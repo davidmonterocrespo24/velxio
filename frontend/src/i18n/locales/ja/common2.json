@@ -6,7 +6,8 @@
         "addBoard": "コンパイルするボードを追加",
         "loading": "読み込み中…",
         "loadMicropython": "MicroPythonを読み込む",
-        "compile": "コンパイル (Ctrl+B)"
+        "compile": "コンパイル (Ctrl+B)",
+        "options": "コンパイルオプション"
       },
       "run": {
         "addBoard": "実行するボードを追加",
@@ -55,7 +56,10 @@
         "pick": "どのボードに書き込みますか？",
         "active": "アクティブ"
       },
-      "dismissError": "エラーを閉じる"
+      "dismissError": "エラーを閉じる",
+      "connectAgentLabel": "AI エージェントを接続 (Claude/Codex)",
+      "compileAllTargets": "すべてのターゲットをコンパイル",
+      "rerunScript": "最新の変更でスクリプトを再実行（再起動なし）"
     },
     "fileExplorer": {
       "workspace": "ワークスペース",
@@ -202,7 +206,9 @@
         "copy": "ボードをコピー (Ctrl+C)",
         "paste": "貼り付け (Ctrl+V)"
       },
-      "circuitCanvas": "回路キャンバス"
+      "circuitCanvas": "回路キャンバス",
+      "selectedBoard": "選択中のボード",
+      "addComponents": "部品を追加"
     },
     "componentPicker": {
       "title": "コンポーネントを追加",
@@ -291,7 +297,8 @@
       "triggerLevelTitle": "アナログトリガーチャンネルが横切る電圧。空欄: 各キャプチャの中央。",
       "circuitNets": "回路のネット",
       "noNetsYet": "回路を実行するとここにネットが表示されます。または配線を右クリックして \"Add to scope\" を選びます。",
-      "noChannelsHintCircuit": "\"+ チャンネル追加\" をクリックして回路のネットを選ぶか、配線を右クリックして \"Add to scope\" を選びます。"
+      "noChannelsHintCircuit": "\"+ チャンネル追加\" をクリックして回路のネットを選ぶか、配線を右クリックして \"Add to scope\" を選びます。",
+      "close": "オシロスコープを閉じる"
     },
     "componentProps": {
       "close": "閉じる",
@@ -500,7 +507,10 @@
       "copy": "コピー",
       "paste": "貼り付け",
       "find": "検索",
-      "replace": "置換"
+      "replace": "置換",
+      "account": "アカウント",
+      "mainMenu": "メニュー",
+      "importFromDisk": "ディスクからインポート…"
     },
     "inspector": {
       "propertiesTab": "プロパティ",
@@ -609,6 +619,43 @@
           "noFiles": "ファイル用の領域なし"
         }
       }
+    },
+    "activity": {
+      "label": "ワークスペースのビュー",
+      "tools": "ワークスペースのツール",
+      "accountTools": "アカウントと設定",
+      "explorer": "エクスプローラー",
+      "accountUnavailable": "このビルドではアカウント機能は利用できません。",
+      "terminal": "ターミナル",
+      "serial": "シリアルモニター",
+      "scope": "オシロスコープ"
+    },
+    "workspace": {
+      "resizeSidebar": "サイドバーの幅を変更",
+      "dragOpenSidebar": "ドラッグしてサイドバーを開く",
+      "status": "ワークスペースの状態",
+      "switchBoard": "ボードを切り替え",
+      "selectBoard": "ボードを選択"
+    },
+    "compileProgress": {
+      "compiling": "{{board}} をコンパイル中…",
+      "compilingBoards_one": "{{count}} 台のボードをコンパイル中…",
+      "compilingBoards_other": "{{count}} 台のボードをコンパイル中…",
+      "queued": "コンパイルの順番待ち…",
+      "queuedHint": "コンパイルは待機中です。順番が来ると自動で開始され、キャンセルされません。",
+      "preparing": "コンパイルを準備中…",
+      "done": "コンパイルに成功しました",
+      "failed": "コンパイルに失敗しました",
+      "serverLoad": "コンパイルサーバーの負荷",
+      "load": {
+        "low": "低い",
+        "moderate": "中程度",
+        "high": "高い",
+        "peak": "非常に高い"
+      },
+      "priority": "優先コンパイル",
+      "showOutput": "出力を表示",
+      "hide": "非表示（コンパイルは継続）"
     }
   },
   "about": {

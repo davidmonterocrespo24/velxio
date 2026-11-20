@@ -6,7 +6,8 @@
         "addBoard": "Board zum Kompilieren hinzufügen",
         "loading": "Laden…",
         "loadMicropython": "MicroPython laden",
-        "compile": "Kompilieren (Strg+B)"
+        "compile": "Kompilieren (Strg+B)",
+        "options": "Kompilieroptionen"
       },
       "run": {
         "addBoard": "Board zum Ausführen hinzufügen",
@@ -55,7 +56,10 @@
         "pick": "Welches Board flashen?",
         "active": "aktiv"
       },
-      "dismissError": "Fehler schließen"
+      "dismissError": "Fehler schließen",
+      "connectAgentLabel": "KI-Agent verbinden (Claude/Codex)",
+      "compileAllTargets": "Alle Ziele kompilieren",
+      "rerunScript": "Skript mit den letzten Änderungen erneut ausführen (ohne Neustart)"
     },
     "fileExplorer": {
       "workspace": "ARBEITSBEREICH",
@@ -202,7 +206,9 @@
         "copy": "Board kopieren (Strg+C)",
         "paste": "Einfügen (Strg+V)"
       },
-      "circuitCanvas": "Schaltungsfläche"
+      "circuitCanvas": "Schaltungsfläche",
+      "selectedBoard": "Ausgewähltes Board",
+      "addComponents": "Bauteile hinzufügen"
     },
     "componentPicker": {
       "title": "Komponente hinzufügen",
@@ -291,7 +297,8 @@
       "triggerLevelTitle": "Spannung, die der analoge Triggerkanal kreuzen muss. Leer: die Mitte jeder Aufnahme.",
       "circuitNets": "Netze der Schaltung",
       "noNetsYet": "Starten Sie die Schaltung, um ihre Netze hier aufzulisten, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“.",
-      "noChannelsHintCircuit": "Klicken Sie auf „+ Kanal hinzufügen“, um ein Netz der Schaltung zu wählen, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“."
+      "noChannelsHintCircuit": "Klicken Sie auf „+ Kanal hinzufügen“, um ein Netz der Schaltung zu wählen, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“.",
+      "close": "Oszilloskop schließen"
     },
     "componentProps": {
       "close": "Schließen",
@@ -500,7 +507,10 @@
       "copy": "Kopieren",
       "paste": "Einfügen",
       "find": "Suchen",
-      "replace": "Ersetzen"
+      "replace": "Ersetzen",
+      "account": "Konto",
+      "mainMenu": "Menü",
+      "importFromDisk": "Von Datenträger importieren…"
     },
     "inspector": {
       "propertiesTab": "Eigenschaften",
@@ -609,6 +619,43 @@
           "noFiles": "kein Platz für Dateien"
         }
       }
+    },
+    "activity": {
+      "label": "Arbeitsbereichsansichten",
+      "tools": "Arbeitsbereichswerkzeuge",
+      "accountTools": "Konto und Einstellungen",
+      "explorer": "Explorer",
+      "accountUnavailable": "Konten sind in dieser Version nicht verfügbar.",
+      "terminal": "Terminal",
+      "serial": "Serieller Monitor",
+      "scope": "Oszilloskop"
+    },
+    "workspace": {
+      "resizeSidebar": "Seitenleiste skalieren",
+      "dragOpenSidebar": "Zum Öffnen der Seitenleiste ziehen",
+      "status": "Arbeitsbereichsstatus",
+      "switchBoard": "Board wechseln",
+      "selectBoard": "Board auswählen"
+    },
+    "compileProgress": {
+      "compiling": "{{board}} wird kompiliert…",
+      "compilingBoards_one": "{{count}} Board wird kompiliert…",
+      "compilingBoards_other": "{{count}} Boards werden kompiliert…",
+      "queued": "Warten auf einen Kompilierplatz…",
+      "queuedHint": "Die Kompilierung wartet in der Warteschlange und startet automatisch.",
+      "preparing": "Kompilierung wird vorbereitet…",
+      "done": "Erfolgreich kompiliert",
+      "failed": "Kompilierung fehlgeschlagen",
+      "serverLoad": "Auslastung des Kompilierservers",
+      "load": {
+        "low": "Niedrig",
+        "moderate": "Mittel",
+        "high": "Hoch",
+        "peak": "Sehr hoch"
+      },
+      "priority": "Priorisierte Kompilierung",
+      "showOutput": "Ausgabe anzeigen",
+      "hide": "Ausblenden (Kompilierung läuft weiter)"
     }
   },
   "about": {

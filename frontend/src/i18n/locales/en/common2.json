@@ -6,7 +6,8 @@
         "addBoard": "Add a board to compile",
         "loading": "Loading…",
         "loadMicropython": "Load MicroPython",
-        "compile": "Compile (Ctrl+B)"
+        "compile": "Compile (Ctrl+B)",
+        "options": "Compile options"
       },
       "run": {
         "addBoard": "Add a board to run",
@@ -55,7 +56,10 @@
         "pick": "Flash which board?",
         "active": "active"
       },
-      "dismissError": "Dismiss error"
+      "dismissError": "Dismiss error",
+      "connectAgentLabel": "Connect AI agent (Claude/Codex)",
+      "compileAllTargets": "Compile all targets",
+      "rerunScript": "Re-run script with your latest edits (no reboot)"
     },
     "fileExplorer": {
       "workspace": "WORKSPACE",
@@ -205,7 +209,9 @@
         "copy": "Copy board (Ctrl+C)",
         "paste": "Paste (Ctrl+V)"
       },
-      "circuitCanvas": "Circuit canvas"
+      "circuitCanvas": "Circuit canvas",
+      "selectedBoard": "Selected board",
+      "addComponents": "Add components"
     },
     "componentPicker": {
       "title": "Add Component",
@@ -294,7 +300,8 @@
       "triggerLevelTitle": "Volts the analog trigger channel must cross. Empty: the middle of each capture.",
       "circuitNets": "Circuit nets",
       "noNetsYet": "Run the circuit to list its nets here, or right-click a wire and choose \"Add to scope\".",
-      "noChannelsHintCircuit": "Click \"+ Add Channel\" to pick a net of the circuit, or right-click a wire and choose \"Add to scope\"."
+      "noChannelsHintCircuit": "Click \"+ Add Channel\" to pick a net of the circuit, or right-click a wire and choose \"Add to scope\".",
+      "close": "Close Scope"
     },
     "componentProps": {
       "close": "Close",
@@ -531,7 +538,9 @@
       "copy": "Copy",
       "paste": "Paste",
       "find": "Find",
-      "replace": "Replace"
+      "replace": "Replace",
+      "mainMenu": "Menu",
+      "importFromDisk": "Import from disk…"
     },
     "inspector": {
       "propertiesTab": "Properties",
@@ -640,6 +649,23 @@
           "noFiles": "no space for files"
         }
       }
+    },
+    "activity": {
+      "label": "Workspace views",
+      "tools": "Workspace tools",
+      "accountTools": "Account and settings",
+      "explorer": "Explorer",
+      "accountUnavailable": "Accounts are unavailable in this build.",
+      "terminal": "Terminal",
+      "serial": "Serial Monitor",
+      "scope": "Scope"
+    },
+    "workspace": {
+      "resizeSidebar": "Resize sidebar",
+      "dragOpenSidebar": "Drag to open sidebar",
+      "status": "Workspace status",
+      "switchBoard": "Switch board",
+      "selectBoard": "Select board"
     }
   },
   "about": {

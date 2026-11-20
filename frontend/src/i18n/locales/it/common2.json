@@ -6,7 +6,8 @@
         "addBoard": "Aggiungi una scheda da compilare",
         "loading": "Caricamento…",
         "loadMicropython": "Carica MicroPython",
-        "compile": "Compila (Ctrl+B)"
+        "compile": "Compila (Ctrl+B)",
+        "options": "Opzioni di compilazione"
       },
       "run": {
         "addBoard": "Aggiungi una scheda da eseguire",
@@ -55,7 +56,10 @@
         "pick": "Quale scheda programmare?",
         "active": "attiva"
       },
-      "dismissError": "Chiudi errore"
+      "dismissError": "Chiudi errore",
+      "connectAgentLabel": "Collega agente IA (Claude/Codex)",
+      "compileAllTargets": "Compila tutte le destinazioni",
+      "rerunScript": "Riesegui lo script con le ultime modifiche (senza riavviare)"
     },
     "fileExplorer": {
       "workspace": "WORKSPACE",
@@ -202,7 +206,9 @@
         "copy": "Copia scheda (Ctrl+C)",
         "paste": "Incolla (Ctrl+V)"
       },
-      "circuitCanvas": "Area del circuito"
+      "circuitCanvas": "Area del circuito",
+      "selectedBoard": "Scheda selezionata",
+      "addComponents": "Aggiungi componenti"
     },
     "componentPicker": {
       "title": "Aggiungi componente",
@@ -291,7 +297,8 @@
       "triggerLevelTitle": "Tensione che il canale di trigger analogico deve attraversare. Vuoto: il centro di ogni acquisizione.",
       "circuitNets": "Nodi del circuito",
       "noNetsYet": "Avvia il circuito per elencare qui i suoi nodi, oppure fai clic destro su un filo e scegli \"Add to scope\".",
-      "noChannelsHintCircuit": "Clicca \"+ Aggiungi canale\" per scegliere un nodo del circuito, oppure fai clic destro su un filo e scegli \"Add to scope\"."
+      "noChannelsHintCircuit": "Clicca \"+ Aggiungi canale\" per scegliere un nodo del circuito, oppure fai clic destro su un filo e scegli \"Add to scope\".",
+      "close": "Chiudi oscilloscopio"
     },
     "componentProps": {
       "close": "Chiudi",
@@ -500,7 +507,10 @@
       "copy": "Copia",
       "paste": "Incolla",
       "find": "Trova",
-      "replace": "Sostituisci"
+      "replace": "Sostituisci",
+      "account": "Account",
+      "mainMenu": "Menu",
+      "importFromDisk": "Importa dal disco…"
     },
     "inspector": {
       "propertiesTab": "Proprietà",
@@ -609,6 +619,43 @@
           "noFiles": "nessuno spazio per i file"
         }
       }
+    },
+    "activity": {
+      "label": "Viste dell’area di lavoro",
+      "tools": "Strumenti dell’area di lavoro",
+      "accountTools": "Account e impostazioni",
+      "explorer": "Esplora file",
+      "accountUnavailable": "Gli account non sono disponibili in questa build.",
+      "terminal": "Terminale",
+      "serial": "Monitor seriale",
+      "scope": "Oscilloscopio"
+    },
+    "workspace": {
+      "resizeSidebar": "Ridimensiona la barra laterale",
+      "dragOpenSidebar": "Trascina per aprire la barra laterale",
+      "status": "Stato dell’area di lavoro",
+      "switchBoard": "Cambia scheda",
+      "selectBoard": "Seleziona scheda"
+    },
+    "compileProgress": {
+      "compiling": "Compilazione di {{board}}…",
+      "compilingBoards_one": "Compilazione di {{count}} scheda…",
+      "compilingBoards_other": "Compilazione di {{count}} schede…",
+      "queued": "In attesa di un posto per la compilazione…",
+      "queuedHint": "La compilazione è in coda. Inizia automaticamente e non viene annullata.",
+      "preparing": "Preparazione della compilazione…",
+      "done": "Compilazione riuscita",
+      "failed": "Compilazione non riuscita",
+      "serverLoad": "Carico del server di compilazione",
+      "load": {
+        "low": "Basso",
+        "moderate": "Moderato",
+        "high": "Alto",
+        "peak": "Molto alto"
+      },
+      "priority": "Compilazione prioritaria",
+      "showOutput": "Mostra output",
+      "hide": "Nascondi (la compilazione continua)"
     }
   },
   "about": {
