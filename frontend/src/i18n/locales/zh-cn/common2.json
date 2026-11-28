@@ -537,6 +537,12 @@
           "flashMode": "Flash 模式",
           "flashFreqMHz": "Flash 速度",
           "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "程序 {{size}}",
+          "appOta": "程序 {{size}}（支持 OTA 更新）",
+          "files": "文件 {{size}} {{type}}",
+          "noFiles": "无文件空间"
         }
       }
     }

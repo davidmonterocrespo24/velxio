@@ -547,6 +547,12 @@
           "flashMode": "Modo de la flash",
           "flashFreqMHz": "Velocidad de la flash",
           "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} para el programa",
+          "appOta": "{{size}} para el programa, con actualización OTA",
+          "files": "{{size}} {{type}} para archivos",
+          "noFiles": "sin espacio para archivos"
         }
       }
     }

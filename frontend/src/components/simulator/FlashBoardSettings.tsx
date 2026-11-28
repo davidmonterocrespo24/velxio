@@ -13,13 +13,19 @@
  *
  *  - "Change", which opens the same Board Options on top of the dialog.
  *    Applying saves them on the board as the context menu does; the source
- *    fingerprint includes them, so the flash rebuilds before writing.
- *  - a suggestion banner when whoever opened the dialog proposed settings
- *    (the agent, from the module the user named). Nothing changes until the
- *    user picks "Use these"; "Keep current" dismisses it.
+ *    fingerprint includes them (and the SPIFFS files), so the flash rebuilds
+ *    before writing.
+ *  - a proposal banner when whoever opened the dialog proposed settings (the
+ *    agent, from the module the user named). Nothing changes until the user
+ *    picks "Use these"; "Keep current" dismisses it.
  *  - "Erase the whole flash first", where the flasher can do it (Web Serial
  *    ESP32). Per flash, not saved: it starts from the board's own "Erase
- *    flash on upload" option and does not rebuild anything.
+ *    flash on upload" option, follows it when Board Options changes it, and
+ *    does not rebuild anything.
+ *
+ * The box unmounts while the dialog compiles and flashes, so what must
+ * outlive that (the proposal answered, the settings changed) is the
+ * dialog's state, handed in.
  */
 import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -27,15 +33,16 @@ import type { BoardInstance } from '../../types/board';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import type { ESP32BoardOptions } from '../../types/boardOptions';
 import {
-  PARTITION_SCHEME_SHORT,
+  PARTITION_SCHEME_LAYOUT,
   boardSupportsPsram,
   effectiveBoardOptions,
+  formatFlashBytes,
   implicitBoardOptions,
   sanitizeSuggestedOptions,
 } from '../../types/boardOptions';
 import { BoardOptionsModal } from './BoardOptionsModal';
 
-/** The keys a suggestion may change, in the order the banner lists them. */
+/** The keys a proposal may change, in the order the banner lists them. */
 const SUGGESTION_KEYS = [
   'flashSize',
   'flashMode',
@@ -54,6 +61,22 @@ function formatPsram(t: T, psram: ESP32BoardOptions['psram']): string {
   return t('editor.flash.settings.psramNone');
 }
 
+/** "3 MB for the program, 896 KB SPIFFS for files", from the real table. */
+function formatPartitions(t: T, scheme: ESP32BoardOptions['partitionScheme']): string {
+  const layout = PARTITION_SCHEME_LAYOUT[scheme];
+  if (!layout) return scheme;
+  const app = t(layout.ota ? 'editor.flash.settings.partition.appOta' : 'editor.flash.settings.partition.app', {
+    size: formatFlashBytes(layout.appBytes),
+  });
+  const files = layout.fsType
+    ? t('editor.flash.settings.partition.files', {
+        size: formatFlashBytes(layout.fsBytes),
+        type: layout.fsType,
+      })
+    : t('editor.flash.settings.partition.noFiles');
+  return `${app}, ${files}`;
+}
+
 function formatValue(t: T, key: SuggestionKey, o: ESP32BoardOptions): string {
   switch (key) {
     case 'flashSize':
@@ -65,7 +88,7 @@ function formatValue(t: T, key: SuggestionKey, o: ESP32BoardOptions): string {
     case 'psram':
       return formatPsram(t, o.psram);
     case 'partitionScheme':
-      return PARTITION_SCHEME_SHORT[o.partitionScheme] ?? o.partitionScheme;
+      return formatPartitions(t, o.partitionScheme);
     case 'cpuFreqMHz':
       return `${o.cpuFreqMHz} MHz`;
   }
@@ -90,6 +113,12 @@ interface Props {
   suggestion: Partial<ESP32BoardOptions> | null;
   /** Who proposed them: 'agent' names the agent in the banner. */
   suggestionSource?: string;
+  /** The proposal the user already answered (the dialog's state). */
+  answered: Partial<ESP32BoardOptions> | null;
+  onAnswer: (proposal: Partial<ESP32BoardOptions> | null) => void;
+  /** The settings were changed from this dialog (the dialog's state). */
+  changed: boolean;
+  onChanged: () => void;
   /** Layer of the Board Options dialog: above the Flash dialog. */
   optionsZIndex: number;
 }
@@ -101,16 +130,14 @@ export const FlashBoardSettings = ({
   onEraseChange,
   suggestion,
   suggestionSource,
+  answered,
+  onAnswer,
+  changed,
+  onChanged,
   optionsZIndex,
 }: Props) => {
   const { t } = useTranslation();
   const [optionsOpen, setOptionsOpen] = useState(false);
-  // The proposal the user answered ("Use these" or "Keep current"). A new
-  // one (the dialog asked again with other settings) is shown again.
-  const [answered, setAnswered] = useState<Partial<ESP32BoardOptions> | null>(null);
-  // Set once the user changed the settings from this dialog: says, next to
-  // the box, that the flash rebuilds with them.
-  const [changed, setChanged] = useState(false);
   const changeRef = useRef<HTMLButtonElement | null>(null);
 
   const effective = useMemo(
@@ -120,7 +147,7 @@ export const FlashBoardSettings = ({
   const saved = !!board.boardOptions;
   const showPsram = boardSupportsPsram(board.boardKind);
 
-  // What the suggestion would change, key by key; empty = nothing to offer.
+  // What the proposal would change, key by key; empty = nothing to offer.
   const proposed = useMemo(
     () => sanitizeSuggestedOptions(board.boardKind, suggestion),
     [board.boardKind, suggestion],
@@ -141,7 +168,13 @@ export const FlashBoardSettings = ({
     useSimulatorStore
       .getState()
       .updateBoard(board.id, { boardOptions: next as ESP32BoardOptions });
-    setChanged(true);
+    onChanged();
+  };
+
+  // Answering removes the buttons that had focus: give it to "Change".
+  const answer = () => {
+    onAnswer(suggestion);
+    requestAnimationFrame(() => changeRef.current?.focus());
   };
 
   const applySuggestion = () => {
@@ -149,22 +182,19 @@ export const FlashBoardSettings = ({
     const picked: Partial<ESP32BoardOptions> = {};
     for (const k of diff) (picked as Record<string, unknown>)[k] = proposed[k];
     save({ ...base, ...picked });
-    setAnswered(suggestion);
-  };
-
-  const closeOptions = () => {
-    setOptionsOpen(false);
-    // Back to where the user was, for the keyboard and screen readers.
-    requestAnimationFrame(() => changeRef.current?.focus());
+    answer();
   };
 
   const fromAgent = suggestionSource === 'agent';
+  const titleId = `flash-settings-${board.id}`;
+  const proposalId = `flash-proposal-${board.id}`;
+  const eraseHintId = `flash-erase-hint-${board.id}`;
 
   return (
-    <section aria-labelledby={`flash-settings-${board.id}`} style={boxStyle}>
+    <section aria-labelledby={titleId} style={boxStyle}>
       <div style={headStyle}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-          <span id={`flash-settings-${board.id}`} style={titleStyle}>
+          <span id={titleId} style={titleStyle}>
             {t('editor.flash.settings.title')}
           </span>
           <span style={sourceStyle}>
@@ -184,8 +214,8 @@ export const FlashBoardSettings = ({
       </div>
 
       {showSuggestion && (
-        <div role="status" style={suggestionStyle}>
-          <div style={{ fontWeight: 600, color: 'var(--wb-13)' }}>
+        <div role="group" aria-labelledby={proposalId} style={suggestionStyle}>
+          <div id={proposalId} style={{ fontWeight: 600, color: 'var(--wb-13)' }}>
             {fromAgent
               ? t('editor.flash.settings.suggestionAgent')
               : t('editor.flash.settings.suggestion')}
@@ -194,7 +224,7 @@ export const FlashBoardSettings = ({
             {diff.map((k) => (
               <li key={k}>
                 {t(`editor.flash.settings.key.${k}`)}:{' '}
-                <span style={{ color: 'var(--wb-10)' }}>{formatValue(t, k, effective)}</span>
+                <span style={{ color: 'var(--wb-11)' }}>{formatValue(t, k, effective)}</span>
                 {' → '}
                 <strong>{formatValue(t, k, { ...effective, ...proposed })}</strong>
               </li>
@@ -204,7 +234,7 @@ export const FlashBoardSettings = ({
             <button type="button" onClick={applySuggestion} style={useBtnStyle}>
               {t('editor.flash.settings.useSuggestion')}
             </button>
-            <button type="button" onClick={() => setAnswered(suggestion)} style={keepBtnStyle}>
+            <button type="button" onClick={answer} style={keepBtnStyle}>
               {t('editor.flash.settings.keepCurrent')}
             </button>
           </div>
@@ -221,7 +251,7 @@ export const FlashBoardSettings = ({
           </>
         )}
         <dt style={dtStyle}>{t('editor.flash.settings.key.partitionScheme')}</dt>
-        <dd style={ddStyle}>{formatValue(t, 'partitionScheme', effective)}</dd>
+        <dd style={ddStyle}>{formatPartitions(t, effective.partitionScheme)}</dd>
       </dl>
 
       {changed && (
@@ -237,12 +267,12 @@ export const FlashBoardSettings = ({
               type="checkbox"
               checked={eraseAll}
               onChange={(e) => onEraseChange(e.target.checked)}
-              aria-describedby={`flash-erase-hint-${board.id}`}
+              aria-describedby={eraseHintId}
               style={{ margin: 0 }}
             />
             {t('editor.flash.settings.erase')}
           </label>
-          <p id={`flash-erase-hint-${board.id}`} style={hintStyle}>
+          <p id={eraseHintId} style={hintStyle}>
             {t('editor.flash.settings.eraseHint')}
           </p>
         </div>
@@ -257,11 +287,16 @@ export const FlashBoardSettings = ({
           currentOptions={board.boardOptions}
           spiffsFiles={board.spiffsFiles ?? []}
           zIndex={optionsZIndex}
-          onClose={closeOptions}
-          onApply={(opts) => save(opts)}
-          onSpiffsChange={(files) =>
-            useSimulatorStore.getState().updateBoard(board.id, { spiffsFiles: files })
-          }
+          onClose={() => setOptionsOpen(false)}
+          onApply={(opts) => {
+            save(opts);
+            // Its "Erase flash on upload" is this dialog's checkbox too.
+            onEraseChange(opts.eraseFlashOnUpload === true);
+          }}
+          onSpiffsChange={(files) => {
+            useSimulatorStore.getState().updateBoard(board.id, { spiffsFiles: files });
+            onChanged();
+          }}
         />
       )}
     </section>
@@ -286,7 +321,8 @@ const headStyle: CSSProperties = {
 
 const titleStyle: CSSProperties = { color: 'var(--wb-12)', fontSize: 12, fontWeight: 600 };
 
-const sourceStyle: CSSProperties = { color: 'var(--wb-9)', fontSize: 11 };
+// --wb-11 on --wb-3 is about 5.6:1 in both themes (--wb-9 was under 3:1).
+const sourceStyle: CSSProperties = { color: 'var(--wb-11)', fontSize: 11 };
 
 const changeBtnStyle: CSSProperties = {
   background: 'transparent',
@@ -308,7 +344,7 @@ const listStyle: CSSProperties = {
   margin: '10px 0 0',
 };
 
-const dtStyle: CSSProperties = { color: 'var(--wb-9)', margin: 0 };
+const dtStyle: CSSProperties = { color: 'var(--wb-11)', margin: 0 };
 
 const ddStyle: CSSProperties = {
   color: 'var(--wb-12)',
@@ -365,6 +401,6 @@ const eraseLabelStyle: CSSProperties = {
 
 const hintStyle: CSSProperties = {
   margin: '4px 0 0 22px',
-  color: 'var(--wb-9)',
+  color: 'var(--wb-11)',
   lineHeight: 1.45,
 };

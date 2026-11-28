@@ -591,6 +591,11 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   // "Flash to real board" from the board context menu. The FlashModal
   // owns its own port-picker / progress UI; we just gate the mount.
   const [flashModalFor, setFlashModalFor] = useState<string | null>(null);
+  // The open dialog, for the window listener below (it is registered once).
+  const flashModalForRef = useRef<string | null>(null);
+  useEffect(() => {
+    flashModalForRef.current = flashModalFor;
+  }, [flashModalFor]);
   // What the request that opened it proposed (the agent's card): shown in
   // the dialog for the user to accept, never applied on its own.
   const [flashSuggestion, setFlashSuggestion] = useState<{
@@ -611,6 +616,11 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       const id = detail?.boardId ?? st.activeBoardId;
       const target = st.boards.find((b) => b.id === id);
       if (!target || boardFlashSupport(target, isTauriRuntime).disabled) return;
+      // The dialog is open for another board (only reachable by keyboard,
+      // the overlay covers the rest): swapping it would drop a flash in
+      // flight. The user closes it first.
+      const open = flashModalForRef.current;
+      if (open !== null && open !== target.id) return;
       setFlashSuggestion(
         detail?.suggestedOptions ? { options: detail.suggestedOptions, source: detail.source } : null,
       );

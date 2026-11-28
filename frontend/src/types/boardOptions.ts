@@ -210,10 +210,13 @@ export function effectiveBoardOptions(
 
 /**
  * Options someone proposes for a board (the agent, from the module the user
- * named), kept to what this board can take: unknown keys and values are
- * dropped, PSRAM is dropped on a chip without it and octal becomes quad off
- * the S3. Only the build settings a module dictates are accepted; the debug
- * level, the cores and the erase flag stay the user's.
+ * named), kept to what this board's build can really take: unknown keys and
+ * values are dropped, and each value is what effectiveBoardOptions makes of
+ * it (PSRAM dropped where the build turns it off, a C5 included; octal
+ * becomes quad off the S3; the CPU at most 160 MHz on a C3 or C6). A
+ * proposal therefore never says something the build will not do. Only the
+ * build settings a module dictates are accepted; the debug level, the cores
+ * and the erase flag stay the user's.
  */
 export function sanitizeSuggestedOptions(
   kind: BoardKind,
@@ -234,22 +237,52 @@ export function sanitizeSuggestedOptions(
   pick('partitionScheme', Object.keys(PARTITION_SCHEME_LABELS) as ESP32PartitionScheme[]);
   pick('psram', ['disabled', 'enabled', 'opi'] as ESP32PsramMode[]);
   if (out.psram && !boardSupportsPsram(kind)) delete out.psram;
-  if (out.psram === 'opi' && !boardSupportsOpiPsram(kind)) out.psram = 'enabled';
+  // What the build makes of the proposal, key by key.
+  const built = effectiveBoardOptions(kind, out as ESP32BoardOptions);
+  if (out.psram !== undefined && built.psram !== out.psram) {
+    if (built.psram === 'disabled') delete out.psram;
+    else out.psram = built.psram;
+  }
+  if (out.cpuFreqMHz !== undefined && built.cpuFreqMHz !== out.cpuFreqMHz) {
+    out.cpuFreqMHz = built.cpuFreqMHz;
+  }
   return out;
 }
 
-/** A partition scheme in a few words, for summaries (the flash dialog). */
-export const PARTITION_SCHEME_SHORT: Record<ESP32PartitionScheme, string> = {
-  default: '1.2 MB app + OTA, 1.5 MB SPIFFS',
-  defaults_ffat: '1.2 MB app + OTA, 1.5 MB FATFS',
-  min_spiffs: '1.9 MB app + OTA, 190 KB SPIFFS',
-  min_ffat: '1.9 MB app + OTA, 190 KB FATFS',
-  no_ota: '2 MB app, 2 MB SPIFFS',
-  no_fs: '2 MB app x2, no filesystem',
-  huge_app: '3 MB app, 1 MB SPIFFS',
-  large_spiffs: '1.9 MB app, 1.4 MB SPIFFS',
-  rainmaker: 'RainMaker 4 MB',
+/**
+ * What each scheme really lays out, read from the partition tables the
+ * server builds (backend espidf_compiler._PARTITION_CSVS), for summaries
+ * (the flash dialog): the space for one program, whether there is a second
+ * one for OTA updates, and the file system. The dropdown labels above are
+ * the Arduino IDE's names and round differently (Huge APP's file system is
+ * 896 KB, not 1 MB).
+ */
+export interface PartitionLayout {
+  appBytes: number;
+  ota: boolean;
+  fsBytes: number;
+  fsType: 'SPIFFS' | 'FATFS' | null;
+}
+
+export const PARTITION_SCHEME_LAYOUT: Record<ESP32PartitionScheme, PartitionLayout> = {
+  default: { appBytes: 0x140000, ota: true, fsBytes: 0x150000, fsType: 'SPIFFS' },
+  defaults_ffat: { appBytes: 0x140000, ota: true, fsBytes: 0x150000, fsType: 'FATFS' },
+  min_spiffs: { appBytes: 0x1e0000, ota: true, fsBytes: 0x20000, fsType: 'SPIFFS' },
+  min_ffat: { appBytes: 0x1e0000, ota: true, fsBytes: 0x20000, fsType: 'FATFS' },
+  no_ota: { appBytes: 0x200000, ota: false, fsBytes: 0x1e0000, fsType: 'SPIFFS' },
+  no_fs: { appBytes: 0x1f0000, ota: true, fsBytes: 0, fsType: null },
+  huge_app: { appBytes: 0x300000, ota: false, fsBytes: 0xe0000, fsType: 'SPIFFS' },
+  large_spiffs: { appBytes: 0x1e0000, ota: false, fsBytes: 0x200000, fsType: 'SPIFFS' },
+  rainmaker: { appBytes: 0x1e0000, ota: true, fsBytes: 0, fsType: null },
 };
+
+/** "3 MB", "1.88 MB", "896 KB": sizes for people, two decimals at most. */
+export function formatFlashBytes(bytes: number): string {
+  if (bytes >= 0x100000) {
+    return `${Number((bytes / 0x100000).toFixed(2))} MB`;
+  }
+  return `${Math.round(bytes / 1024)} KB`;
+}
 
 // Human-readable label for a partition scheme. Used in the modal dropdown
 // so users see "min_spiffs - 1.9MB APP / 190KB SPIFFS (OTA)" instead of

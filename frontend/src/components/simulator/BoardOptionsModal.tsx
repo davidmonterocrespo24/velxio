@@ -20,7 +20,8 @@ import {
   boardSupportsPsram,
   effectiveBoardOptions,
 } from '../../types/boardOptions';
-import { showConfirmDialog } from '../../store/useMessageDialogStore';
+import { showConfirmDialog, useMessageDialogStore } from '../../store/useMessageDialogStore';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import './BoardOptionsModal.css';
 
 interface BoardOptionsModalProps {
@@ -99,6 +100,8 @@ export const BoardOptionsModal = ({
   const [tab, setTab] = useState<TabKey>('options');
   const [draft, setDraft] = useState<ESP32BoardOptions>(seed);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, isOpen);
 
   const update = useCallback(
     (patch: Partial<ESP32BoardOptions>) => setDraft((d) => ({ ...d, ...patch })),
@@ -111,6 +114,9 @@ export const BoardOptionsModal = ({
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      // A message dialog above this one ("Overwrite file?") takes its own
+      // Escape; closing this one under it would leave it orphaned.
+      if (useMessageDialogStore.getState().open) return;
       // Capture phase on window: stopping here keeps the event from the
       // dialog's own listeners further down (and from another window
       // listener when the key is dispatched at the window itself).
@@ -186,10 +192,13 @@ export const BoardOptionsModal = ({
       style={zIndex !== undefined ? { zIndex } : undefined}
     >
       <div
+        ref={dialogRef}
         className="bom-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby={`bom-title-${boardId}`}
+        tabIndex={-1}
+        style={{ outline: 'none' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="bom-header">

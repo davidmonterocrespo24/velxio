@@ -53,6 +53,8 @@ import {
 } from '../../lib/proWebFlash';
 import { openExternal } from '../../desktop/tauriBridge';
 import { useEditorStore } from '../../store/useEditorStore';
+import { useMessageDialogStore } from '../../store/useMessageDialogStore';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useProjectStore } from '../../store/useProjectStore';
 import { boardDisplayName } from '../../types/board';
 import type { ESP32BoardOptions } from '../../types/boardOptions';
@@ -191,6 +193,11 @@ export const FlashModal = ({
   const [eraseAll, setEraseAll] = useState<boolean>(
     () => board.boardOptions?.eraseFlashOnUpload === true,
   );
+  // The settings box unmounts while the dialog compiles and flashes; what
+  // it must remember across that lives here: the proposal the user
+  // answered, and whether the settings were changed from this dialog.
+  const [answeredSuggestion, setAnsweredSuggestion] = useState<Partial<ESP32BoardOptions> | null>(null);
+  const [settingsChanged, setSettingsChanged] = useState(false);
 
   // ── Initial state: enumerate ports (desktop) or arm the web flow ──
   useEffect(() => {
@@ -578,13 +585,18 @@ export const FlashModal = ({
     onClose();
   }, [onClose]);
 
+  // Unmounted any other way (the canvas opened it for another board, the
+  // board was removed): a flash in flight must not go on without a dialog.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   // Escape closes the dialog, except while it compiles or writes: a stray
   // key must not abort a flash half way.
   const busy = state.kind === 'compiling' || state.kind === 'flashing';
   useEffect(() => {
     if (busy) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      // A message dialog above this one handles its own Escape.
+      if (e.key === 'Escape' && !useMessageDialogStore.getState().open) handleClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -604,9 +616,15 @@ export const FlashModal = ({
       onEraseChange={setEraseAll}
       suggestion={suggestedOptions}
       suggestionSource={suggestionSource}
+      answered={answeredSuggestion}
+      onAnswer={setAnsweredSuggestion}
+      changed={settingsChanged}
+      onChanged={() => setSettingsChanged(true)}
       optionsZIndex={OPTIONS_Z}
     />
   ) : null;
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(panelRef);
 
   return (
     <div
@@ -625,7 +643,13 @@ export const FlashModal = ({
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         style={{
+          outline: 'none',
+          // The settings box, a proposal and the notices can outgrow a
+          // short window: the panel scrolls instead of hiding its button.
+          overflowY: 'auto',
           width: 560,
           maxWidth: 'calc(100vw - 32px)',
           maxHeight: 'calc(100vh - 64px)',
@@ -688,6 +712,7 @@ export const FlashModal = ({
           <PickerView
             status={buildStatus}
             settings={settings}
+            settingsChanged={settingsChanged}
             ports={state.ports}
             selected={state.selectedPath}
             onSelect={(p) => setState({ ...state, selectedPath: p })}
@@ -701,6 +726,7 @@ export const FlashModal = ({
             board={board}
             status={buildStatus}
             settings={settings}
+            settingsChanged={settingsChanged}
             mpyWebOk={mpyWebOk}
             onFlash={() => void doWebFlash()}
             bootloader={bootloaderHint}
@@ -908,6 +934,8 @@ interface PickerProps {
   status: BuildStatus;
   /** The ESP32 build settings box, or null. */
   settings: ReactNode;
+  /** The settings were changed from this dialog (the box says it rebuilds). */
+  settingsChanged: boolean;
   ports: SerialPortInfo[];
   selected: string | null;
   onSelect: (path: string) => void;
@@ -935,9 +963,12 @@ function buildStatusOf(
   return needsOwnBuild ? 'own' : 'fresh';
 }
 
-const BuildNotice = ({ status }: { status: BuildStatus }) => {
+const BuildNotice = ({ status, settingsChanged = false }: { status: BuildStatus; settingsChanged?: boolean }) => {
   const { t } = useTranslation();
   if (status === 'fresh' || status === 'own' || status === 'mpy') return null;
+  // Stale because the settings changed here: the settings box already says
+  // the program is rebuilt with them ("the code changed" would be wrong).
+  if (status === 'stale' && settingsChanged) return null;
   return (
     <div
       style={{
@@ -962,7 +993,7 @@ const flashButtonLabel = (t: (k: string) => string, status: BuildStatus, web: bo
   return web ? t('editor.flash.connectFlash') : t('editor.flash.flash');
 };
 
-const PickerView = ({ status, settings, ports, selected, onSelect, onRefresh, onFlash }: PickerProps) => {
+const PickerView = ({ status, settings, settingsChanged, ports, selected, onSelect, onRefresh, onFlash }: PickerProps) => {
   const { t } = useTranslation();
 
   if (ports.length === 0) {
@@ -1008,7 +1039,7 @@ const PickerView = ({ status, settings, ports, selected, onSelect, onRefresh, on
 
       {settings && <div style={{ marginTop: 12 }}>{settings}</div>}
 
-      <BuildNotice status={status} />
+      <BuildNotice status={status} settingsChanged={settingsChanged} />
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 }}>
         <button type="button" onClick={onRefresh} style={secondaryBtnStyle}>
@@ -1034,6 +1065,8 @@ interface WebReadyProps {
   status: BuildStatus;
   /** The ESP32 build settings box, or null. */
   settings: ReactNode;
+  /** The settings were changed from this dialog (the box says it rebuilds). */
+  settingsChanged: boolean;
   /** MicroPython path available (overlay implements firmware+upload). */
   mpyWebOk: boolean;
   onFlash: () => void;
@@ -1051,6 +1084,7 @@ const WebReadyView = ({
   board,
   status,
   settings,
+  settingsChanged,
   mpyWebOk,
   onFlash,
   bootloader,
@@ -1098,7 +1132,7 @@ const WebReadyView = ({
       )}
 
       <div style={{ marginBottom: 12 }}>
-        <BuildNotice status={status} />
+        <BuildNotice status={status} settingsChanged={settingsChanged} />
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

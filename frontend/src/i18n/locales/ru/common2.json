@@ -537,6 +537,12 @@
           "flashMode": "Режим flash",
           "flashFreqMHz": "Частота flash",
           "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} для программы",
+          "appOta": "{{size}} для программы, с обновлением OTA",
+          "files": "{{size}} {{type}} для файлов",
+          "noFiles": "нет места для файлов"
         }
       }
     }
