@@ -511,7 +511,34 @@
       },
       "revision": "实际开发板版本",
       "saveToDrive": "复制到开发板驱动器",
-      "savedToDrive": "已将 {{file}} 复制到 {{drive}}。开发板会重启并运行你的程序。"
+      "savedToDrive": "已将 {{file}} 复制到 {{drive}}。开发板会重启并运行你的程序。",
+      "settings": {
+        "title": "开发板设置",
+        "sourceProject": "已随此项目保存",
+        "sourceDefaults": "此开发板的默认值",
+        "change": "更改",
+        "changeLabel": "更改开发板设置",
+        "flashValue": "{{size}}，{{mode}}，{{freq}} MHz",
+        "psramNone": "无",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "为你的开发板建议的设置",
+        "suggestionAgent": "智能体为你的开发板建议以下设置",
+        "useSuggestion": "使用这些",
+        "keepCurrent": "保留当前设置",
+        "rebuild": "设置已保存。烧录前会用这些设置重新编译程序。",
+        "erase": "先擦除整个 Flash",
+        "eraseHint": "也会删除开发板保存的内容：WiFi、文件和偏好设置。最多多花一分钟。",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "分区",
+          "flashSize": "Flash 容量",
+          "flashMode": "Flash 模式",
+          "flashFreqMHz": "Flash 速度",
+          "cpuFreqMHz": "CPU"
+        }
+      }
     }
   },
   "about": {

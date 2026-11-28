@@ -511,7 +511,34 @@
       },
       "revision": "Revisione della scheda reale",
       "saveToDrive": "Copia sull'unita della scheda",
-      "savedToDrive": "{{file}} copiato su {{drive}}. La scheda si riavvia con il tuo sketch."
+      "savedToDrive": "{{file}} copiato su {{drive}}. La scheda si riavvia con il tuo sketch.",
+      "settings": {
+        "title": "Impostazioni della scheda",
+        "sourceProject": "Salvate con questo progetto",
+        "sourceDefaults": "Predefinite di questa scheda",
+        "change": "Cambia",
+        "changeLabel": "Cambia le impostazioni della scheda",
+        "flashValue": "{{size}}, {{mode}} a {{freq}} MHz",
+        "psramNone": "Nessuna",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Ottale (OPI)",
+        "suggestion": "Impostazioni consigliate per la tua scheda",
+        "suggestionAgent": "L'agente consiglia queste impostazioni per la tua scheda",
+        "useSuggestion": "Usa queste",
+        "keepCurrent": "Mantieni le attuali",
+        "rebuild": "Impostazioni salvate. Il programma viene ricompilato con queste prima di essere caricato.",
+        "erase": "Cancella prima tutta la flash",
+        "eraseHint": "Cancella anche ciò che la scheda ha salvato: WiFi, file e preferenze. Fino a un minuto in più.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partizioni",
+          "flashSize": "Dimensione della flash",
+          "flashMode": "Modalità della flash",
+          "flashFreqMHz": "Velocità della flash",
+          "cpuFreqMHz": "CPU"
+        }
+      }
     }
   },
   "about": {

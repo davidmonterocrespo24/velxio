@@ -548,7 +548,34 @@
       },
       "revision": "Real board revision",
       "saveToDrive": "Copy to the board's drive",
-      "savedToDrive": "Copied {{file}} onto {{drive}}. The board reboots into your sketch."
+      "savedToDrive": "Copied {{file}} onto {{drive}}. The board reboots into your sketch.",
+      "settings": {
+        "title": "Board settings",
+        "sourceProject": "Saved with this project",
+        "sourceDefaults": "Defaults for this board",
+        "change": "Change",
+        "changeLabel": "Change the board settings",
+        "flashValue": "{{size}}, {{mode}} at {{freq}} MHz",
+        "psramNone": "None",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "Suggested settings for your board",
+        "suggestionAgent": "The agent suggests these settings for your board",
+        "useSuggestion": "Use these",
+        "keepCurrent": "Keep current",
+        "rebuild": "Settings saved. The program is rebuilt with them before it is flashed.",
+        "erase": "Erase the whole flash first",
+        "eraseHint": "Also deletes what the board kept: saved WiFi, files and preferences. Adds up to a minute.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partitions",
+          "flashSize": "Flash size",
+          "flashMode": "Flash mode",
+          "flashFreqMHz": "Flash speed",
+          "cpuFreqMHz": "CPU"
+        }
+      }
     }
   },
   "about": {

@@ -511,7 +511,34 @@
       },
       "revision": "実機のリビジョン",
       "saveToDrive": "ボードのドライブにコピー",
-      "savedToDrive": "{{file}} を {{drive}} にコピーしました。ボードはスケッチで再起動します。"
+      "savedToDrive": "{{file}} を {{drive}} にコピーしました。ボードはスケッチで再起動します。",
+      "settings": {
+        "title": "ボードの設定",
+        "sourceProject": "このプロジェクトに保存済み",
+        "sourceDefaults": "このボードの既定値",
+        "change": "変更",
+        "changeLabel": "ボードの設定を変更",
+        "flashValue": "{{size}}、{{mode}} {{freq}} MHz",
+        "psramNone": "なし",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "お使いのボードに推奨される設定",
+        "suggestionAgent": "エージェントがお使いのボードにこの設定を提案しています",
+        "useSuggestion": "この設定を使う",
+        "keepCurrent": "現在の設定のまま",
+        "rebuild": "設定を保存しました。書き込みの前に、この設定でプログラムを再コンパイルします。",
+        "erase": "先にフラッシュ全体を消去する",
+        "eraseHint": "ボードに保存されている WiFi、ファイル、設定も消去されます。最大で 1 分ほど長くかかります。",
+        "key": {
+          "flash": "フラッシュ",
+          "psram": "PSRAM",
+          "partitionScheme": "パーティション",
+          "flashSize": "フラッシュ容量",
+          "flashMode": "フラッシュモード",
+          "flashFreqMHz": "フラッシュ速度",
+          "cpuFreqMHz": "CPU"
+        }
+      }
     }
   },
   "about": {

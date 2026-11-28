@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BoardKind } from '../../types/board';
 import { BOARD_KIND_LABELS } from '../../types/board';
@@ -18,7 +18,7 @@ import {
   PARTITION_SCHEME_LABELS,
   boardSupportsOpiPsram,
   boardSupportsPsram,
-  getDefaultOptionsForKind,
+  effectiveBoardOptions,
 } from '../../types/boardOptions';
 import { showConfirmDialog } from '../../store/useMessageDialogStore';
 import './BoardOptionsModal.css';
@@ -34,6 +34,9 @@ interface BoardOptionsModalProps {
   onClose: () => void;
   onApply: (next: ESP32BoardOptions) => void;
   onSpiffsChange: (next: SpiffsFile[]) => void;
+  /** Stacking layer of the overlay. Default: the stylesheet's (1100). The
+   *  Flash dialog opens this one above itself (it sits at 9600). */
+  zIndex?: number;
 }
 
 type TabKey = 'options' | 'files';
@@ -81,12 +84,16 @@ export const BoardOptionsModal = ({
   onClose,
   onApply,
   onSpiffsChange,
+  zIndex,
 }: BoardOptionsModalProps) => {
   const { t } = useTranslation();
   const seed = useMemo(
-    // Stored options may name only some keys (an example's, or a board
-    // kind's): the rest show the kind's defaults instead of empty selects.
-    () => ({ ...getDefaultOptionsForKind(boardKind), ...(currentOptions ?? {}) }),
+    // What the build really uses (effectiveBoardOptions: the stored options,
+    // which may name only some keys, or the module's when none are stored,
+    // over the SERVER's defaults). It used to fill the gaps with the modal's
+    // own defaults, so a board that saved nothing showed Minimal SPIFFS
+    // while it built with Huge APP, and Apply quietly repartitioned it.
+    () => effectiveBoardOptions(boardKind, currentOptions),
     [currentOptions, boardKind],
   );
   const [tab, setTab] = useState<TabKey>('options');
@@ -97,6 +104,23 @@ export const BoardOptionsModal = ({
     (patch: Partial<ESP32BoardOptions>) => setDraft((d) => ({ ...d, ...patch })),
     [],
   );
+
+  // Escape closes it, as every dialog does. Captured and stopped here so a
+  // dialog underneath (the Flash dialog opens this one) stays open.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // Capture phase on window: stopping here keeps the event from the
+      // dialog's own listeners further down (and from another window
+      // listener when the key is dispatched at the window itself).
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isOpen, onClose]);
 
   // Hooks must run on every render — bail out only AFTER all of them.
   if (!isOpen) return null;
@@ -156,11 +180,21 @@ export const BoardOptionsModal = ({
   };
 
   return (
-    <div className="bom-overlay" onClick={onClose}>
-      <div className="bom-modal" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="bom-overlay"
+      onClick={onClose}
+      style={zIndex !== undefined ? { zIndex } : undefined}
+    >
+      <div
+        className="bom-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`bom-title-${boardId}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="bom-header">
           <div className="bom-title">
-            <div className="bom-title-main">Board Options</div>
+            <div className="bom-title-main" id={`bom-title-${boardId}`}>Board Options</div>
             <div className="bom-title-sub">
               {boardName?.trim() || BOARD_KIND_LABELS[boardKind]} - id {boardId}
             </div>

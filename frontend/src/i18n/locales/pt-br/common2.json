@@ -511,7 +511,34 @@
       },
       "revision": "Revisao da placa real",
       "saveToDrive": "Copiar para a unidade da placa",
-      "savedToDrive": "{{file}} copiado para {{drive}}. A placa reinicia com o seu sketch."
+      "savedToDrive": "{{file}} copiado para {{drive}}. A placa reinicia com o seu sketch.",
+      "settings": {
+        "title": "Configurações da placa",
+        "sourceProject": "Salvas com este projeto",
+        "sourceDefaults": "Padrão desta placa",
+        "change": "Alterar",
+        "changeLabel": "Alterar as configurações da placa",
+        "flashValue": "{{size}}, {{mode}} a {{freq}} MHz",
+        "psramNone": "Sem PSRAM",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "Configurações sugeridas para sua placa",
+        "suggestionAgent": "O agente sugere estas configurações para sua placa",
+        "useSuggestion": "Usar estas",
+        "keepCurrent": "Manter as atuais",
+        "rebuild": "Configurações salvas. O programa é recompilado com elas antes de ser gravado.",
+        "erase": "Apagar toda a flash antes",
+        "eraseHint": "Também apaga o que a placa guardou: Wi-Fi salvo, arquivos e preferências. Leva até um minuto a mais.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partições",
+          "flashSize": "Tamanho da flash",
+          "flashMode": "Modo da flash",
+          "flashFreqMHz": "Velocidade da flash",
+          "cpuFreqMHz": "CPU"
+        }
+      }
     }
   },
   "about": {

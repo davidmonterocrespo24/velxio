@@ -15,6 +15,7 @@
  * can count where people come from without any of these callers knowing.
  */
 import { isTauri } from '../desktop/tauriBridge';
+import type { ESP32BoardOptions } from '../types/boardOptions';
 import { boardKindHasUf2 } from '../utils/uf2Download';
 import { webFlashAvailable, webFlashMpyAvailable } from './proWebFlash';
 
@@ -27,6 +28,13 @@ export interface OpenFlashDetail {
   /** The board to flash. null = the active board. */
   boardId: string | null;
   source: FlashRequestSource;
+  /**
+   * ESP32 build settings the caller proposes for this board (the agent, from
+   * the module the user named: 16 MB of flash, octal PSRAM). The dialog
+   * shows them for the user to accept or keep what the board has; nothing
+   * is applied without that click. Ignored for a board that takes none.
+   */
+  suggestedOptions?: Partial<ESP32BoardOptions>;
 }
 
 /**
@@ -77,9 +85,12 @@ export function boardFlashSupport(
 export function requestFlashDialog(
   boardId: string | null,
   source: FlashRequestSource,
+  extra: { suggestedOptions?: Partial<ESP32BoardOptions> } = {},
 ): void {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(
-    new CustomEvent<OpenFlashDetail>(OPEN_FLASH_EVENT, { detail: { boardId, source } }),
-  );
+  const detail: OpenFlashDetail = { boardId, source };
+  if (extra.suggestedOptions && Object.keys(extra.suggestedOptions).length > 0) {
+    detail.suggestedOptions = extra.suggestedOptions;
+  }
+  window.dispatchEvent(new CustomEvent<OpenFlashDetail>(OPEN_FLASH_EVENT, { detail }));
 }

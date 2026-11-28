@@ -168,6 +168,89 @@ export function implicitBoardOptions(kind: BoardKind): Partial<ESP32BoardOptions
   return opts;
 }
 
+/**
+ * What the server builds with for a key the request leaves out: its own
+ * defaults (backend espidf_compiler._DEFAULT_OPTIONS). They differ from the
+ * modal's DEFAULT_ESP32_OPTIONS in one key: the partition scheme is Huge APP
+ * there, Minimal SPIFFS here. A board that saved no options builds with
+ * Huge APP, whatever the modal used to show.
+ */
+export const BUILD_DEFAULT_ESP32_OPTIONS: ESP32BoardOptions = {
+  ...DEFAULT_ESP32_OPTIONS,
+  partitionScheme: 'huge_app',
+};
+
+/**
+ * The options a build of this board really uses, put together the way the
+ * compile path and the server do it:
+ *
+ *  1. the board's saved options or, when it saved none, the ones its module
+ *     declares (implicitBoardOptions); never both (services/compilation.ts);
+ *  2. over the server's defaults (BUILD_DEFAULT_ESP32_OPTIONS);
+ *  3. then the server's per-chip rules (_normalize_options): no PSRAM on the
+ *     C3, C6 and C5, PSRAM on by default on the P4, the CPU at most 160 MHz
+ *     on the C3 and C6, octal PSRAM only on the S3.
+ *
+ * What the flash dialog shows and the Board Options modal opens with, so
+ * neither says something the build will not do.
+ */
+export function effectiveBoardOptions(
+  kind: BoardKind,
+  saved: Partial<ESP32BoardOptions> | null | undefined,
+): ESP32BoardOptions {
+  const declared = saved ?? implicitBoardOptions(kind) ?? {};
+  const opts: ESP32BoardOptions = { ...BUILD_DEFAULT_ESP32_OPTIONS, ...declared };
+  const chip = esp32ChipOf(kind);
+  if (chip === 'esp32-c3' || chip === 'esp32-c6' || chip === 'esp32-c5') opts.psram = 'disabled';
+  if (chip === 'esp32-p4' && !('psram' in declared)) opts.psram = 'enabled';
+  if ((chip === 'esp32-c3' || chip === 'esp32-c6') && opts.cpuFreqMHz > 160) opts.cpuFreqMHz = 160;
+  if (opts.psram === 'opi' && chip !== 'esp32-s3') opts.psram = 'enabled';
+  return opts;
+}
+
+/**
+ * Options someone proposes for a board (the agent, from the module the user
+ * named), kept to what this board can take: unknown keys and values are
+ * dropped, PSRAM is dropped on a chip without it and octal becomes quad off
+ * the S3. Only the build settings a module dictates are accepted; the debug
+ * level, the cores and the erase flag stay the user's.
+ */
+export function sanitizeSuggestedOptions(
+  kind: BoardKind,
+  raw: unknown,
+): Partial<ESP32BoardOptions> {
+  if (!raw || typeof raw !== 'object' || !isEsp32Family(kind)) return {};
+  const src = raw as Record<string, unknown>;
+  const out: Partial<ESP32BoardOptions> = {};
+  const pick = <K extends keyof ESP32BoardOptions>(key: K, allowed: readonly ESP32BoardOptions[K][]) => {
+    const v = src[key];
+    const hit = allowed.find((a) => String(a) === String(v));
+    if (hit !== undefined) out[key] = hit;
+  };
+  pick('flashSize', FLASH_SIZE_OPTIONS.map((o) => o.value));
+  pick('flashMode', FLASH_MODE_OPTIONS.map((o) => o.value));
+  pick('flashFreqMHz', FLASH_FREQ_OPTIONS.map((o) => o.value));
+  pick('cpuFreqMHz', CPU_FREQ_OPTIONS.map((o) => o.value));
+  pick('partitionScheme', Object.keys(PARTITION_SCHEME_LABELS) as ESP32PartitionScheme[]);
+  pick('psram', ['disabled', 'enabled', 'opi'] as ESP32PsramMode[]);
+  if (out.psram && !boardSupportsPsram(kind)) delete out.psram;
+  if (out.psram === 'opi' && !boardSupportsOpiPsram(kind)) out.psram = 'enabled';
+  return out;
+}
+
+/** A partition scheme in a few words, for summaries (the flash dialog). */
+export const PARTITION_SCHEME_SHORT: Record<ESP32PartitionScheme, string> = {
+  default: '1.2 MB app + OTA, 1.5 MB SPIFFS',
+  defaults_ffat: '1.2 MB app + OTA, 1.5 MB FATFS',
+  min_spiffs: '1.9 MB app + OTA, 190 KB SPIFFS',
+  min_ffat: '1.9 MB app + OTA, 190 KB FATFS',
+  no_ota: '2 MB app, 2 MB SPIFFS',
+  no_fs: '2 MB app x2, no filesystem',
+  huge_app: '3 MB app, 1 MB SPIFFS',
+  large_spiffs: '1.9 MB app, 1.4 MB SPIFFS',
+  rainmaker: 'RainMaker 4 MB',
+};
+
 // Human-readable label for a partition scheme. Used in the modal dropdown
 // so users see "min_spiffs - 1.9MB APP / 190KB SPIFFS (OTA)" instead of
 // the bare key.

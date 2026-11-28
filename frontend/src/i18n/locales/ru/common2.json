@@ -511,7 +511,34 @@
       },
       "revision": "Ревизия реальной платы",
       "saveToDrive": "Скопировать на диск платы",
-      "savedToDrive": "{{file}} скопирован на {{drive}}. Плата перезагрузится с вашим скетчем."
+      "savedToDrive": "{{file}} скопирован на {{drive}}. Плата перезагрузится с вашим скетчем.",
+      "settings": {
+        "title": "Настройки платы",
+        "sourceProject": "Сохранены в этом проекте",
+        "sourceDefaults": "Значения этой платы по умолчанию",
+        "change": "Изменить",
+        "changeLabel": "Изменить настройки платы",
+        "flashValue": "{{size}}, {{mode}} на {{freq}} МГц",
+        "psramNone": "Нет",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "Рекомендуемые настройки для вашей платы",
+        "suggestionAgent": "Агент предлагает эти настройки для вашей платы",
+        "useSuggestion": "Использовать их",
+        "keepCurrent": "Оставить текущие",
+        "rebuild": "Настройки сохранены. Перед прошивкой программа будет пересобрана с ними.",
+        "erase": "Сначала стереть всю flash",
+        "eraseHint": "Также удаляет то, что сохранила плата: Wi-Fi, файлы и настройки. Занимает до минуты дольше.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Разделы",
+          "flashSize": "Размер flash",
+          "flashMode": "Режим flash",
+          "flashFreqMHz": "Частота flash",
+          "cpuFreqMHz": "CPU"
+        }
+      }
     }
   },
   "about": {

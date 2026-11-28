@@ -511,7 +511,34 @@
       },
       "revision": "Revision de la carte reelle",
       "saveToDrive": "Copier sur le lecteur de la carte",
-      "savedToDrive": "{{file}} copie sur {{drive}}. La carte redemarre avec votre sketch."
+      "savedToDrive": "{{file}} copie sur {{drive}}. La carte redemarre avec votre sketch.",
+      "settings": {
+        "title": "Réglages de la carte",
+        "sourceProject": "Enregistrés avec ce projet",
+        "sourceDefaults": "Réglages par défaut de cette carte",
+        "change": "Modifier",
+        "changeLabel": "Modifier les réglages de la carte",
+        "flashValue": "{{size}}, {{mode}} à {{freq}} MHz",
+        "psramNone": "Aucune",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octale (OPI)",
+        "suggestion": "Réglages suggérés pour votre carte",
+        "suggestionAgent": "L'agent suggère ces réglages pour votre carte",
+        "useSuggestion": "Utiliser ceux-ci",
+        "keepCurrent": "Garder les actuels",
+        "rebuild": "Réglages enregistrés. Le programme est recompilé avec eux avant d'être flashé.",
+        "erase": "Effacer toute la flash d'abord",
+        "eraseHint": "Efface aussi ce que la carte a gardé : WiFi enregistré, fichiers et préférences. Jusqu'à une minute de plus.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partitions",
+          "flashSize": "Taille de la flash",
+          "flashMode": "Mode de la flash",
+          "flashFreqMHz": "Vitesse de la flash",
+          "cpuFreqMHz": "CPU"
+        }
+      }
     }
   },
   "about": {
