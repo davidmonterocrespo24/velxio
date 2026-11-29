@@ -487,6 +487,7 @@
       "flashingOn": "Grabando en {{port}}...",
       "success": "Grabado correctamente en {{seconds}} s",
       "compileFailed": "La compilación falló: corrige los errores de abajo y vuelve a intentarlo. {{error}}",
+      "sourcesChanged": "El sketch cambió durante la compilación, así que esa compilación ya no corresponde al código. Recompila para grabar el código actual.",
       "noOutput": "(todavía sin salida)",
       "dontUnplug": "No desconectes la placa mientras se graba.",
       "startOver": "Empezar de nuevo",

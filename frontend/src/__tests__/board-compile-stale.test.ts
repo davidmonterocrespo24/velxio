@@ -44,4 +44,13 @@ describe('fingerprintSources (stale-build detection for Flash)', () => {
     expect(fingerprintSources({ ...settings, spiffsFiles }, files)).not.toBe(compiled);
     expect(fingerprintSources({ ...settings, spiffsFiles: [...settings.spiffsFiles] }, files)).toBe(compiled);
   });
+
+  it('tells a board without a manifest from one with an empty manifest, and keeps the old fingerprint without one', () => {
+    const files = [{ name: 'sketch.ino', content: 'void setup(){}' }];
+    const none = fingerprintSources(board, files);
+    expect(fingerprintSources({ ...board, libraries: undefined }, files)).toBe(none);
+    expect(fingerprintSources({ ...board, libraries: null as never }, files)).toBe(none);
+    // [] builds scoped to no library, null scan-all (services/compilation manifestFieldFor).
+    expect(fingerprintSources({ ...board, libraries: [] }, files)).not.toBe(none);
+  });
 });

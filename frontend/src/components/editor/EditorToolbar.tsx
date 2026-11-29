@@ -693,6 +693,9 @@ export const EditorToolbar = ({
               libraries: mergedLibs ?? activeBoard.libraries,
               spiffsFiles: activeBoard.spiffsFiles,
             },
+            // The sources as they were sent: code typed while the build ran
+            // is not in it, so the build is stale against it.
+            sourceFiles: activeBoard?.activeFileGroupId ? groupFiles : undefined,
           });
           if (result.has_wifi !== undefined) {
             updateBoard(activeBoardId, { hasWifi: result.has_wifi });
@@ -1256,7 +1259,11 @@ export const EditorToolbar = ({
         if (result.success) {
           const program = result.hex_content ?? result.binary_content ?? null;
           if (program) {
-            compileBoardProgram(board.id, program, { wifiRewritten: result.wifi_rewritten, buildSettings: board });
+            compileBoardProgram(board.id, program, {
+              wifiRewritten: result.wifi_rewritten,
+              buildSettings: board,
+              sourceFiles: groupFiles,
+            });
             if (result.has_wifi !== undefined) {
               updateBoard(board.id, { hasWifi: result.has_wifi });
             }

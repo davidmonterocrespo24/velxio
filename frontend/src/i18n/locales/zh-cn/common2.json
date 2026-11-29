@@ -477,6 +477,7 @@
       "flashingOn": "正在通过 {{port}} 烧录...",
       "success": "烧录成功，用时 {{seconds}} 秒",
       "compileFailed": "编译失败：请修正下方错误后重试。{{error}}",
+      "sourcesChanged": "编译期间代码有改动，这次编译的结果已过期。请重新编译，烧录当前的代码。",
       "noOutput": "（暂无输出）",
       "dontUnplug": "烧录时不要拔掉开发板。",
       "startOver": "重新开始",

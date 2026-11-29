@@ -477,6 +477,7 @@
       "flashingOn": "Flashe auf {{port}}...",
       "success": "Erfolgreich geflasht in {{seconds}} s",
       "compileFailed": "Kompilierung fehlgeschlagen: Fehler unten beheben und erneut versuchen. {{error}}",
+      "sourcesChanged": "Der Sketch hat sich während des Kompilierens geändert, dieser Build ist also veraltet. Kompiliere neu, um den aktuellen Code zu flashen.",
       "noOutput": "(noch keine Ausgabe)",
       "dontUnplug": "Board während des Flashens nicht abziehen.",
       "startOver": "Neu anfangen",

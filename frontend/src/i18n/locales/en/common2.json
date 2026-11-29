@@ -514,6 +514,7 @@
       "flashingOn": "Flashing on {{port}}...",
       "success": "Flashed successfully in {{seconds}}s",
       "compileFailed": "Compilation failed — fix the errors below and try again. {{error}}",
+      "sourcesChanged": "The sketch changed during compilation, so that build is out of date. Recompile to flash the current code.",
       "noOutput": "(no output yet)",
       "dontUnplug": "Don't unplug the board while flashing.",
       "startOver": "Start over",

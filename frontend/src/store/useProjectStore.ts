@@ -13,6 +13,12 @@ interface CurrentProject {
 
 interface ProjectState {
   currentProject: CurrentProject | null;
+  /**
+   * Bumped when the workspace becomes another one (another project opened,
+   * or the workspace cleared), so a build that started in the old one is not
+   * recorded in the new. Saving the workspace for the first time keeps it
+   * the same workspace and does not bump it.
+   */
   workspaceVersion: number;
   /**
    * Gallery example currently loaded in the editor (null when the workspace
@@ -37,7 +43,9 @@ export const useProjectStore = create<ProjectState>((set) => ({
   setCurrentProject: (project) => set((state) => ({
     currentProject: project,
     currentExampleId: null,
-    workspaceVersion: state.workspaceVersion + Number(state.currentProject?.id !== project.id),
+    workspaceVersion:
+      state.workspaceVersion +
+      Number(state.currentProject !== null && state.currentProject.id !== project.id),
   })),
   // Also drops the example context: every caller (new project, blank
   // workspace, logout cleanup) means "this workspace is no longer that".

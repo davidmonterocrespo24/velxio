@@ -277,7 +277,9 @@ export const FlashModal = ({
           setState({
             kind: 'error',
             port,
-            message: t('editor.flash.compileFailed', { error: outcome.error }),
+            message: outcome.sourcesChanged
+              ? t('editor.flash.sourcesChanged')
+              : t('editor.flash.compileFailed', { error: outcome.error }),
             log: [...logRef.current],
             stage: 'compile',
           });

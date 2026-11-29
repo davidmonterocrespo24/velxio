@@ -477,6 +477,7 @@
       "flashingOn": "Flash sur {{port}}...",
       "success": "Flash réussi en {{seconds}} s",
       "compileFailed": "La compilation a échoué : corrigez les erreurs ci-dessous et réessayez. {{error}}",
+      "sourcesChanged": "Le sketch a changé pendant la compilation : ce build est donc périmé. Recompilez pour flasher le code actuel.",
       "noOutput": "(pas encore de sortie)",
       "dontUnplug": "Ne débranchez pas la carte pendant le flash.",
       "startOver": "Recommencer",

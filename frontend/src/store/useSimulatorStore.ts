@@ -45,7 +45,11 @@ import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
 import { Stm32Bridge, stm32PinNameToLinear } from '../simulation/Stm32Bridge';
 import { STM32_LED } from '../components/velxio-components/Stm32BluePillElement';
 import { useEditorStore } from './useEditorStore';
-import { fingerprintSources, type BoardBuildSettings } from '../utils/sourceFingerprint';
+import {
+  fingerprintSources,
+  type BoardBuildSettings,
+  type FingerprintFile,
+} from '../utils/sourceFingerprint';
 import { useVfsStore } from './useVfsStore';
 import { b64ToBytes, buildProjectSdImage, decodeSdFiles, bytesToB64 } from '../utils/sdCardFiles';
 import {
@@ -1847,12 +1851,18 @@ interface SimulatorState {
   setBoardPosition: (pos: { x: number; y: number }, boardId?: string) => void;
   setActiveBoardId: (boardId: string) => void;
   /**
-   * Record the simulator program, the compiler Wi-Fi result, and the source
-   * fingerprint used to detect stale builds.
+   * Record a board's build: what its simulator runs. `extras` is what is
+   * known of it: what the compile said (BoardInstance.wifiRewritten), and
+   * what it was built from, fingerprinted to detect a stale build. A build
+   * made from sources read before it ran passes `sourceFiles` (and the
+   * settings in `buildSettings`), so code typed while it compiled makes it
+   * stale; without them the live sources and settings stand in. `sourceHash`
+   * carries a fingerprint already taken (the same build, into another runtime).
    */
   compileBoardProgram: (boardId: string, program: string, extras?: {
     wifiRewritten?: boolean;
     buildSettings?: BoardBuildSettings;
+    sourceFiles?: readonly FingerprintFile[];
     sourceHash?: string | null;
   }) => void;
   loadMicroPythonProgram: (
@@ -4023,7 +4033,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           libraries: settings.libraries,
           spiffsFiles: settings.spiffsFiles,
         },
-        useEditorStore.getState().getGroupFiles(board.activeFileGroupId),
+        extras?.sourceFiles ?? useEditorStore.getState().getGroupFiles(board.activeFileGroupId),
       );
       set((s) => {
         const boards = s.boards.map((b) =>

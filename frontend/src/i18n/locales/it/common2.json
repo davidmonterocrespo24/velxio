@@ -477,6 +477,7 @@
       "flashingOn": "Flash su {{port}}...",
       "success": "Flash completato in {{seconds}} s",
       "compileFailed": "Compilazione fallita: correggi gli errori qui sotto e riprova. {{error}}",
+      "sourcesChanged": "Lo sketch è cambiato durante la compilazione, quindi quella build non è aggiornata. Ricompila per caricare il codice attuale.",
       "noOutput": "(ancora nessun output)",
       "dontUnplug": "Non scollegare la scheda durante il flash.",
       "startOver": "Ricomincia",

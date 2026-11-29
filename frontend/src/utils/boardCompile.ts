@@ -120,7 +120,14 @@ export type BoardCompileOutcome =
       wifiRewritten: boolean;
       elapsedMs: number;
     }
-  | { ok: false; error: string; elapsedMs: number };
+  | {
+      ok: false;
+      error: string;
+      elapsedMs: number;
+      /** The sources or the workspace changed while the build ran: the
+       *  build is good, just of other code. Not a compile error. */
+      sourcesChanged?: true;
+    };
 
 export interface BoardCompileOptions {
   /** Build for this FQBN instead of the kind's own (a hardware revision). */
@@ -188,7 +195,12 @@ export async function compileBoardForFlash(
     const currentBoard = useSimulatorStore.getState().boards.find((item) => item.id === board.id);
     if (useProjectStore.getState().workspaceVersion !== workspace.workspaceVersion ||
         !currentBoard || currentSourceFingerprint(currentBoard) !== sourceHash) {
-      return { ok: false, error: 'The sketch changed during compilation. Compile it again.', elapsedMs };
+      return {
+        ok: false,
+        error: 'The sketch changed during compilation. Compile it again.',
+        elapsedMs,
+        sourcesChanged: true,
+      };
     }
     if (opts.record !== false) {
       const sim = useSimulatorStore.getState();
