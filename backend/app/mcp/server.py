@@ -24,6 +24,7 @@ from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
 
+from app.mcp.vlx import build_vlx, parse_vlx
 from app.mcp.wokwi import (
     format_wokwi_diagram,
     generate_arduino_sketch,
@@ -191,6 +192,22 @@ async def export_wokwi_json(
         return {"error": "circuit must be a JSON object."}
 
     return format_wokwi_diagram(circuit, author=author)
+
+
+@mcp.tool()
+async def export_vlx(circuit: dict[str, Any], files: list[dict[str, str]],
+                     name: str | None = None, language_mode: str | None = None) -> str:
+    """Serialize a create_circuit result and name/content files as native .vlx JSON."""
+    return build_vlx(circuit, files, name, language_mode)
+
+
+@mcp.tool()
+async def import_vlx(vlx_json: str) -> dict[str, Any]:
+    """Read .vlx JSON into a single MCP circuit and its active source files."""
+    try:
+        return parse_vlx(vlx_json)
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        return {"error": f"Invalid VLX project: {exc}"}
 
 
 # ---------------------------------------------------------------------------

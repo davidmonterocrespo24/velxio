@@ -414,3 +414,51 @@ class TestRunProject:
                 files=[{"name": "sketch.ino", "content": "bad code{{{"}]
             )
         assert result["simulation_ready"] is False
+
+
+class TestVlx:
+    @pytest.mark.asyncio
+    async def test_export_sensor_project(self):
+        from app.mcp.server import mcp
+
+        circuit = await create_circuit("esp32:esp32:esp32", [{"id": "sensor", "type": "wokwi-bme280"}],
+            [{"from_part": "esp32", "from_pin": "4", "to_part": "sensor", "to_pin": "SDA"}])
+        files = [{"name": "main.py", "content": "import bme280\n"}, {"name": "bme280.py", "content": "# sensor\n"}]
+        result = await mcp.call_tool("export_vlx", dict(circuit=circuit, files=files, language_mode="micropython"))
+        content = result[0] if isinstance(result, tuple) else result
+        project = json.loads(content[0].text)
+        board, = project["boards"]
+        wire, = project["wires"]
+        assert board["boardKind"] == "esp32"
+        assert board["languageMode"] == "micropython"
+        assert wire["start"]["componentId"] == project["activeBoardId"] == board["id"]
+        assert wire["end"]["componentId"] == project["components"][0]["id"] == "sensor"
+        assert project["fileGroups"][board["activeFileGroupId"]] == files
+
+    @pytest.mark.asyncio
+    async def test_import_project(self):
+        from app.mcp.server import import_vlx
+
+        files = [{"name": "src/main.ino", "content": "// café\r\n"}]
+        board = dict(id="b", boardKind="arduino-uno", x=10, y=20, activeFileGroupId="source")
+        project = dict(format="velxio-project", version=1, boards=[board], activeBoardId="b",
+                       fileGroups={"source": files}, components=[dict(id="led", metadataId="led", x=30, y=20)],
+                       wires=[dict(start=dict(componentId="b", pinName="13"),
+                                   end=dict(componentId="led", pinName="A"), color="red")])
+        result = await import_vlx(json.dumps(project))
+        assert result["files"] == files
+        assert result["circuit"]["board_fqbn"] == "arduino:avr:uno"
+        assert result["circuit"]["connections"] == [
+            dict(from_part="b", from_pin="13", to_part="led", to_pin="A", color="red")]
+        for change, message in [({"version": 2}, "version"), ({"boards": [board, board]}, "one board"),
+                                ({"fileGroups": {}}, "source"), ({"boards": [dict(board, boardKind="?")]}, "board kind")]:
+            assert message in (await import_vlx(json.dumps(project | change)))["error"]
+        assert "Invalid JSON" in (await import_vlx("{"))["error"]
+
+    @pytest.mark.asyncio
+    async def test_export_empty(self):
+        from app.mcp.server import export_vlx
+
+        project = json.loads(await export_vlx(await create_circuit(), []))
+        assert project["components"] == project["wires"] == []
+        assert project["fileGroups"][project["boards"][0]["activeFileGroupId"]] == []
