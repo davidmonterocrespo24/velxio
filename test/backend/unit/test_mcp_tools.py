@@ -509,3 +509,75 @@ class TestVlx:
         result = parse_vlx(json.dumps(project))
         assert result["files"] == files
         assert result["circuit"]["components"][0]["rotate"] == 90
+
+    def test_export_of_a_wokwi_diagram_maps_parts_as_the_editor_does(self):
+        """A circuit from import_wokwi_json: its $serialMonitor wires are dropped
+        (the editor's Wokwi importer drops them too), board-ssd1306 and
+        breadboard-half become catalog parts, and the ssd1306's signal pins
+        become its element pins."""
+        from app.mcp.vlx import build_vlx, parse_vlx
+        from app.mcp.wokwi import parse_wokwi_diagram
+
+        diagram = {
+            "version": 1,
+            "parts": [
+                {"type": "wokwi-arduino-uno", "id": "uno", "top": 0, "left": 0, "attrs": {}},
+                {"type": "board-ssd1306", "id": "oled", "top": 0, "left": 200, "attrs": {}},
+                {"type": "wokwi-breadboard-half", "id": "bb1", "top": 200, "left": 0, "attrs": {}},
+            ],
+            "connections": [
+                ["uno:TX", "$serialMonitor:RX", "", []],
+                ["uno:RX", "$serialMonitor:TX", "", []],
+                ["oled:SDA", "uno:A4", "green", []],
+                ["oled:SCL", "uno:A5", "blue", []],
+                ["oled:VCC", "uno:5V", "red", []],
+            ],
+        }
+        circuit = parse_wokwi_diagram(diagram)
+        project = json.loads(build_vlx(circuit, [], None, None))
+        kinds = {c["id"]: c["metadataId"] for c in project["components"]}
+        assert kinds == {"oled": "ssd1306", "bb1": "breadboard"}
+        ends = [(w["start"]["componentId"], w["start"]["pinName"]) for w in project["wires"]]
+        assert ("oled", "DATA") in ends and ("oled", "CLK") in ends and ("oled", "VIN") in ends
+        assert all(not e.startswith("$") for w in project["wires"]
+                   for e in (w["start"]["componentId"], w["end"]["componentId"]))
+        assert len(project["wires"]) == 3
+
+    def test_a_seat_on_a_breadboard_survives_import_then_export(self):
+        """The editor's seat of a part on a breadboard is a hidden bb wire; read
+        as a plain wire it became a visible one that no longer re-seats."""
+        from app.mcp.vlx import build_vlx, parse_vlx
+
+        editor = dict(format="velxio-project", version=1, activeBoardId="uno",
+                      boards=[dict(id="uno", boardKind="arduino-uno", x=0, y=0,
+                                   activeFileGroupId="group-uno")],
+                      fileGroups={"group-uno": []},
+                      components=[dict(id="bb1", metadataId="breadboard", x=0, y=200),
+                                  dict(id="led1", metadataId="led", x=40, y=200)],
+                      wires=[dict(id="w1", start=dict(componentId="led1", pinName="A"),
+                                  end=dict(componentId="bb1", pinName="10t.a"),
+                                  color="#000000", bb=True, waypoints=[]),
+                             dict(id="w2", start=dict(componentId="uno", pinName="13"),
+                                  end=dict(componentId="bb1", pinName="10t.e"),
+                                  color="#00ff00", waypoints=[])])
+        imported = parse_vlx(json.dumps(editor))
+        again = json.loads(build_vlx(imported["circuit"], imported["files"], None, None))
+        seat, plain = again["wires"]
+        assert seat["bb"] is True
+        assert "bb" not in plain and plain["color"] == "#00ff00"
+
+    def test_import_names_the_board_as_the_other_tools_do(self):
+        """export_wokwi_json and generate_code_files know an Uno as
+        wokwi-arduino-uno; under another type they added a second board."""
+        from app.mcp.vlx import build_vlx, parse_vlx
+        from app.mcp.wokwi import format_wokwi_diagram
+
+        circuit = dict(board_fqbn="arduino:avr:uno", components=[
+            dict(id="led1", type="wokwi-led", left=40, top=0, rotate=0, attrs={})],
+            connections=[dict(from_part="uno", from_pin="13", to_part="led1", to_pin="A", color="green")])
+        imported = parse_vlx(build_vlx(circuit, [], None, None))["circuit"]
+        board, = [p for p in imported["components"] if p["id"] == "uno"]
+        assert board["type"] == "wokwi-arduino-uno"
+        parts = format_wokwi_diagram(imported)["parts"]
+        assert [p["type"] for p in parts].count("wokwi-arduino-uno") == 1
+        assert not any(p["type"].startswith("board-velxio-") for p in parts)

@@ -3,7 +3,7 @@
 import json
 from datetime import datetime, timezone
 
-from app.mcp.wokwi import WOKWI_TO_VELXIO_BOARD
+from app.mcp.wokwi import VELXIO_TO_WOKWI_BOARD, WOKWI_TO_VELXIO_BOARD
 
 # Canonical editor kinds for unambiguous exports.
 BOARD_KINDS = {
@@ -17,6 +17,28 @@ BOARD_KINDS = {
     "esp32:esp32:esp32s3": "esp32-s3",
 }
 FQBNS = {kind: fqbn for fqbn, kind in BOARD_KINDS.items()}
+
+# Wokwi part types and pin names as the editor's own Wokwi importer reads them
+# (frontend/src/utils/wokwiZip.ts wokwiTypeToMetadataId, normalizePinName):
+# the .vlx loader applies no mapping of its own, so a type or pin the catalog
+# does not know renders nothing and its wires attach to nothing.
+PIN_ALIASES = {"ssd1306": {"SDA": "DATA", "SCL": "CLK", "VCC": "VIN"}}
+
+
+def metadata_id(part_type):
+    # Velxio has no half-size breadboard; the full one holds all its holes.
+    if part_type == "wokwi-breadboard-half":
+        return "breadboard"
+    for prefix in ("wokwi-", "board-"):
+        if part_type.startswith(prefix):
+            return part_type[len(prefix):]
+    return part_type
+
+
+def is_instrument(part_id):
+    # Wokwi's own instruments ($serialMonitor) are not parts; the editor drops
+    # their wires on import, and Velxio's serial monitor needs none.
+    return isinstance(part_id, str) and part_id.startswith("$")
 
 
 def project_files(files):
@@ -65,7 +87,7 @@ def build_vlx(circuit, files, name, language_mode):
         components.append(
             dict(
                 id=part["id"],
-                metadataId=part_type.removeprefix("wokwi-"),
+                metadataId=metadata_id(part_type),
                 x=part["left"],
                 y=part["top"],
                 properties=props,
@@ -82,23 +104,33 @@ def build_vlx(circuit, files, name, language_mode):
     if board["id"] in ids or len(ids) != len(components):
         raise ValueError("Board and component IDs must be unique")
 
+    kinds = {p["id"]: p["metadataId"] for p in components}
+
     def endpoint(conn, side):
         part = conn[f"{side}_part"]
+        pin = conn[f"{side}_pin"]
         if part not in ids:
             if part != board["id"] and part not in board_ids:
                 raise ValueError(f"Unknown wire endpoint: {part}")
             part = board["id"]
-        return dict(componentId=part, pinName=conn[f"{side}_pin"], x=0, y=0)
+        pin = PIN_ALIASES.get(kinds.get(part), {}).get(pin, pin)
+        return dict(componentId=part, pinName=pin, x=0, y=0)
+
+    def wire(i, c):
+        w = dict(id=f"wire-{i}", start=endpoint(c, "from"), end=endpoint(c, "to"),
+                 color=c["color"], waypoints=[])
+        # Wokwi's seat of a part on a breadboard is a connection with no
+        # color; the editor's is a hidden bb wire that re-seats with the part.
+        if c["color"] == "":
+            w.update(color="#000000", bb=True)
+        return w
 
     wires = [
-        dict(
-            id=f"wire-{i}",
-            start=endpoint(c, "from"),
-            end=endpoint(c, "to"),
-            color=c["color"],
-            waypoints=[],
+        wire(i, c)
+        for i, c in enumerate(
+            c for c in circuit["connections"]
+            if not is_instrument(c["from_part"]) and not is_instrument(c["to_part"])
         )
-        for i, c in enumerate(circuit["connections"])
     ]
     project = dict(
         format="velxio-project",
@@ -140,7 +172,9 @@ def parse_vlx(raw):
     parts = [
         dict(
             id=board["id"],
-            type=f"board-velxio-{kind}",
+            # The type the other MCP tools know the board by (wokwi.py), so
+            # export_wokwi_json and generate_code_files see it as the board.
+            type=VELXIO_TO_WOKWI_BOARD.get(FQBNS[kind], f"board-velxio-{kind}"),
             left=board["x"],
             top=board["y"],
             rotate=board.get("rotation", 0),
@@ -165,7 +199,8 @@ def parse_vlx(raw):
             from_pin=w["start"]["pinName"],
             to_part=w["end"]["componentId"],
             to_pin=w["end"]["pinName"],
-            color=w["color"],
+            # A bb wire is a part's seat on a breadboard: Wokwi's colorless connection.
+            color="" if w.get("bb") else w["color"],
         )
         for w in project["wires"]
     ]
