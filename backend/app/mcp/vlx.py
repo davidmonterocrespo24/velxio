@@ -41,7 +41,7 @@ def build_vlx(circuit, files, name, language_mode):
         "arduino-nano": "nano",
         "raspberry-pi-pico": "pico",
     }.get(kind, kind)
-    board = dict(id=board_alias, boardKind=kind, x=0, y=0, activeFileGroupId="group-1")
+    board = dict(id=board_alias, boardKind=kind, x=0, y=0)
     if language_mode:
         board["languageMode"] = language_mode
     components = []
@@ -55,8 +55,9 @@ def build_vlx(circuit, files, name, language_mode):
                 raise ValueError("Expected a single board")
             explicit_board = True
             board.update(id=part["id"], x=part["left"], y=part["top"])
-            if part["rotate"]:
-                board["rotation"] = (part["rotate"] // 90) % 4
+            if part["rotate"] % 360:
+                # The editor stores a board's rotation in degrees, like a part's.
+                board["rotation"] = part["rotate"] % 360
             continue
         props = dict(part["attrs"])
         if part["rotate"]:
@@ -70,6 +71,12 @@ def build_vlx(circuit, files, name, language_mode):
                 properties=props,
             )
         )
+
+    # The editor names each board's file group after the board and ignores any
+    # other name on load (useSimulatorStore addBoard), so the sketch has to
+    # live under group-<board id> or the project opens without it.
+    group_id = f"group-{board['id']}"
+    board["activeFileGroupId"] = group_id
 
     ids = {p["id"] for p in components}
     if board["id"] in ids or len(ids) != len(components):
@@ -101,7 +108,7 @@ def build_vlx(circuit, files, name, language_mode):
         activeBoardId=board["id"],
         components=components,
         wires=wires,
-        fileGroups={"group-1": project_files(files)},
+        fileGroups={group_id: project_files(files)},
     )
     if name is not None:
         project["name"] = name
@@ -123,7 +130,11 @@ def parse_vlx(raw):
     kind = board["boardKind"]
     if kind not in FQBNS:
         raise ValueError(f"Unsupported board kind: {kind}")
-    group = board["activeFileGroupId"]
+    # Read the group the editor would load (group-<board id>); fall back to
+    # the saved activeFileGroupId for files other tools wrote.
+    group = f"group-{board['id']}"
+    if group not in project["fileGroups"]:
+        group = board.get("activeFileGroupId")
     if group not in project["fileGroups"]:
         raise ValueError(f"Missing referenced file group: {group}")
     parts = [
@@ -132,7 +143,7 @@ def parse_vlx(raw):
             type=f"board-velxio-{kind}",
             left=board["x"],
             top=board["y"],
-            rotate=90 * board.get("rotation", 0),
+            rotate=board.get("rotation", 0),
             attrs={},
         )
     ]

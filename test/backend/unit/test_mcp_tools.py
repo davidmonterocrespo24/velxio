@@ -462,3 +462,50 @@ class TestVlx:
         project = json.loads(await export_vlx(await create_circuit(), []))
         assert project["components"] == project["wires"] == []
         assert project["fileGroups"][project["boards"][0]["activeFileGroupId"]] == []
+
+    def test_export_names_the_file_group_after_the_board(self):
+        """The editor gives each board the group group-<board id> and ignores any
+        other saved name, so an export under another name opens without its sketch."""
+        from app.mcp.vlx import build_vlx
+
+        circuit = dict(board_fqbn="arduino:avr:uno", components=[
+            dict(id="my-uno", type="wokwi-arduino-uno", left=5, top=6, rotate=0, attrs={})],
+            connections=[])
+        files = [{"name": "sketch.ino", "content": "void setup() {}\nvoid loop() {}\n"}]
+        project = json.loads(build_vlx(circuit, files, None, None))
+        board, = project["boards"]
+        assert board["id"] == "my-uno"
+        assert board["activeFileGroupId"] == "group-my-uno"
+        # What the editor loads for this board:
+        assert project["fileGroups"][f"group-{board['id']}"] == files
+
+    def test_board_rotation_round_trips_in_degrees(self):
+        """The editor stores a board's rotation in degrees (types/board.ts)."""
+        from app.mcp.vlx import build_vlx, parse_vlx
+
+        circuit = dict(board_fqbn="arduino:avr:uno", components=[
+            dict(id="uno", type="wokwi-arduino-uno", left=0, top=0, rotate=270, attrs={}),
+            dict(id="led", type="wokwi-led", left=40, top=0, rotate=90, attrs={"color": "red"})],
+            connections=[])
+        project = json.loads(build_vlx(circuit, [], None, None))
+        assert project["boards"][0]["rotation"] == 270
+        assert project["components"][0]["properties"]["rotation"] == 90
+        parts = {p["id"]: p for p in parse_vlx(json.dumps(project))["circuit"]["components"]}
+        assert parts["uno"]["rotate"] == 270
+        assert parts["led"]["rotate"] == 90
+
+    def test_import_reads_the_group_the_editor_loads(self):
+        """An editor export keeps a stale activeFileGroupId at times; the editor
+        reads group-<board id>, and so must the import."""
+        from app.mcp.vlx import parse_vlx
+
+        files = [{"name": "sketch.ino", "content": "// real\n"}]
+        project = dict(format="velxio-project", version=1,
+                       boards=[dict(id="esp32", boardKind="esp32", x=0, y=0, rotation=90,
+                                    activeFileGroupId="group-1")],
+                       activeBoardId="esp32", components=[], wires=[],
+                       fileGroups={"group-1": [{"name": "old.ino", "content": ""}],
+                                   "group-esp32": files})
+        result = parse_vlx(json.dumps(project))
+        assert result["files"] == files
+        assert result["circuit"]["components"][0]["rotate"] == 90
