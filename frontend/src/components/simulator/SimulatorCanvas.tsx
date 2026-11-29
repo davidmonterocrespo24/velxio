@@ -52,6 +52,7 @@ import { isBoardComponent, boardPinToNumber } from '../../utils/boardPinMapping'
 import { isBreadboard } from '../../utils/breadboardNets';
 import { pickDropSlot } from '../../utils/dropSlot';
 import { registerEditorCommand, setEditingPane } from '../../lib/editorCommands';
+import { canvasMayTakeFocus } from '../../utils/canvasFocus';
 import {
   autoWireColor,
   railWireColor,
@@ -3486,15 +3487,15 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           onFocus={() => setEditingPane('circuit')}
           onMouseDownCapture={(event) => {
             // Parts and drag handles can stop the mouse event before it
-            // reaches the canvas. Focus the canvas without interrupting inputs.
-            const target = event.target;
+            // reaches the canvas, so focus it here, in capture. Not when
+            // what was pressed takes focus itself (a control, or a part with
+            // its own keyboard like the Cardputer): see canvasMayTakeFocus.
+            const canvas = event.currentTarget;
             if (
-              target instanceof Element &&
-              target.closest('button, input, textarea, select, a[href], [contenteditable]')
+              canvasMayTakeFocus(event.nativeEvent.composedPath(), canvas, document.activeElement)
             ) {
-              return;
+              canvas.focus({ preventScroll: true });
             }
-            event.currentTarget.focus({ preventScroll: true });
           }}
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
