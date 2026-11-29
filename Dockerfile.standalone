@@ -63,7 +63,16 @@ RUN --mount=type=secret,id=qemu_license_key \
       elif [ -n "$key" ]; then \
         url="${VELXIO_BINARY_BASE_URL%/}/$asset?key=$key"; \
       else \
-        echo "QEMU runtime file $file is missing. Set VELXIO_LICENSE_KEY in the Compose .env file or your shell, set QEMU_RELEASE_URL for a mirror, or populate prebuilt/qemu/ (see docs/BUILD-QEMU.md)." >&2; \
+        { echo ""; \
+          echo "ERROR: QEMU runtime file $file is missing. Pick one:"; \
+          echo "  a) Get a free personal key at https://velxio.dev/license/signup and pass it:"; \
+          echo "     - docker compose: VELXIO_LICENSE_KEY=vlx_personal_... in the .env file or your shell"; \
+          echo "     - docker build: --secret id=qemu_license_key,env=VELXIO_LICENSE_KEY"; \
+          echo "       (or the legacy --build-arg VELXIO_LICENSE_KEY=vlx_personal_...)"; \
+          echo "  b) Set QEMU_RELEASE_URL to a mirror of the files."; \
+          echo "  c) Build QEMU yourself (see docs/BUILD-QEMU.md) and drop the two .so"; \
+          echo "     files plus the four ROM .bin files into prebuilt/qemu/."; \
+          echo ""; } >&2; \
         exit 1; \
       fi; \
       echo "Downloading $file"; \
