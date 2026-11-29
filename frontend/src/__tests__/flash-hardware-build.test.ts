@@ -213,11 +213,31 @@ describe('a build made while the code changed', () => {
     expect(await compileBoardForFlash(boardOf(id), () => {})).toMatchObject({ ok: true });
   });
 
-  it('is rejected when another project opens while it builds', async () => {
+  it('is kept when the same workspace is saved under a new id while it builds', async () => {
+    // Pro saves a copy when the project is not the user's to write.
     const id = useSimulatorStore.getState().addBoard('arduino-uno' as BoardKind, 0, 0);
-    useProjectStore.getState().setCurrentProject(project('a'));
+    useProjectStore.getState().setCurrentProject(project('theirs'));
     compile.mockImplementation(async () => {
-      useProjectStore.getState().setCurrentProject(project('b'));
+      useProjectStore.getState().setCurrentProject(project('my-copy'));
+      return { success: true, hex_content: ':00000001FF', stdout: '', stderr: '' } as CompileResult;
+    });
+    expect(await compileBoardForFlash(boardOf(id), () => {})).toMatchObject({ ok: true });
+  });
+
+  it('is rejected when another project opens while it builds, even with the same code', async () => {
+    const id = useSimulatorStore.getState().addBoard('arduino-uno' as BoardKind, 0, 0);
+    const board = boardOf(id);
+    const files = useEditorStore.getState().getGroupFiles(board.activeFileGroupId)
+      .map((f) => ({ name: f.name, content: f.content }));
+    compile.mockImplementation(async () => {
+      // Another project: same board id, same sketch. Only the workspace says it is not this one.
+      useSimulatorStore.getState().loadProjectState({
+        boards: [{ ...board, compiledProgram: null }],
+        fileGroups: { [board.activeFileGroupId]: files },
+        components: [],
+        wires: [],
+        activeBoardId: id,
+      });
       return { success: true, hex_content: ':00000001FF', stdout: '', stderr: '' } as CompileResult;
     });
     expect(await compileBoardForFlash(boardOf(id), () => {})).toMatchObject({

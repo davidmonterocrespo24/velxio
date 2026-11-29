@@ -45,6 +45,7 @@ import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
 import { Stm32Bridge, stm32PinNameToLinear } from '../simulation/Stm32Bridge';
 import { STM32_LED } from '../components/velxio-components/Stm32BluePillElement';
 import { useEditorStore } from './useEditorStore';
+import { useProjectStore } from './useProjectStore';
 import {
   fingerprintSources,
   type BoardBuildSettings,
@@ -3827,6 +3828,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         setActiveBoardId,
         recalculateAllWirePositions,
       } = get();
+      // Another workspace: a build still running for the old one must not
+      // be recorded on these boards (utils/boardCompile compileBoardForFlash).
+      useProjectStore.getState().bumpWorkspaceVersion();
       // Tear down current state
       if (get().running) stopSimulation();
       const oldIds = get().boards.map((b) => b.id);

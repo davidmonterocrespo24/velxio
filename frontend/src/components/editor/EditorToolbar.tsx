@@ -16,7 +16,7 @@ import { CircuitVerificationModal } from '../simulator/CircuitVerificationModal'
 import type { BoardKind, LanguageMode } from '../../types/board';
 import { BOARD_KIND_FQBN, BOARD_SUPPORTS_ESPIDF, BOARD_SUPPORTS_MICROPYTHON, fqbnForLanguage, isKnownBoardKind, isPiBoardKind, boardDisplayName } from '../../types/board';
 import { compileCode } from '../../services/compilation';
-import { compileOptionsForBoard } from '../../utils/boardCompile';
+import { compileOptionsForBoard, isCompiledProgramStale } from '../../utils/boardCompile';
 import {
   compileRom,
   isChipProgramFile,
@@ -706,7 +706,12 @@ export const EditorToolbar = ({
           }
         }
         setMessage({ type: 'success', text: 'Compiled successfully' });
-        markCompiled();
+        // Code typed while it built is not in this build: leave the flag up
+        // so the next Run builds again, as the Flash dialog does.
+        const built = activeBoardId
+          ? useSimulatorStore.getState().boards.find((b) => b.id === activeBoardId)
+          : undefined;
+        if (!built || !isCompiledProgramStale(built)) markCompiled();
         setMissingLibHint(false);
         if (progressBoardId) compileProgress.finish(progressBoardId, 'success');
       } else {
@@ -1296,7 +1301,10 @@ export const EditorToolbar = ({
       type: failed > 0 ? 'error' : 'success',
       message: `Done — ${doneParts.join('; ')}`,
     });
-    if (failed === 0) markCompiled();
+    // As in handleCompile: code typed while the boards built keeps the flag up.
+    if (failed === 0 && !useSimulatorStore.getState().boards.some(isCompiledProgramStale)) {
+      markCompiled();
+    }
     setCompileAllRunning(false);
     return { ok, failed };
   };

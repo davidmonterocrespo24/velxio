@@ -14,12 +14,14 @@ interface CurrentProject {
 interface ProjectState {
   currentProject: CurrentProject | null;
   /**
-   * Bumped when the workspace becomes another one (another project opened,
-   * or the workspace cleared), so a build that started in the old one is not
-   * recorded in the new. Saving the workspace for the first time keeps it
-   * the same workspace and does not bump it.
+   * Bumped when the workspace is replaced (useSimulatorStore.loadProjectState:
+   * a project opened, a .vlx imported, a draft restored) or cleared, so a
+   * build that started in the old workspace is not recorded in the new.
+   * Saving does not bump it, whether a first save or a save that gives the
+   * same workspace a new id (Pro saves a copy of a project it may not write).
    */
   workspaceVersion: number;
+  bumpWorkspaceVersion: () => void;
   /**
    * Gallery example currently loaded in the editor (null when the workspace
    * came from a project, a file or scratch). Set by loadExample, cleared
@@ -40,13 +42,8 @@ export const useProjectStore = create<ProjectState>((set) => ({
   workspaceVersion: 0,
   currentExampleId: null,
   // Loading a real project supersedes the example context.
-  setCurrentProject: (project) => set((state) => ({
-    currentProject: project,
-    currentExampleId: null,
-    workspaceVersion:
-      state.workspaceVersion +
-      Number(state.currentProject !== null && state.currentProject.id !== project.id),
-  })),
+  setCurrentProject: (project) => set({ currentProject: project, currentExampleId: null }),
+  bumpWorkspaceVersion: () => set((state) => ({ workspaceVersion: state.workspaceVersion + 1 })),
   // Also drops the example context: every caller (new project, blank
   // workspace, logout cleanup) means "this workspace is no longer that".
   // loadExample re-stamps its id right after calling this.
