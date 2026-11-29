@@ -16,6 +16,11 @@
 #
 # Backward compatibility: the old QEMU_RELEASE_URL ARG is still accepted
 # so forks pointing at a private mirror of the binaries keep working.
+#
+# The key reaches the build as a BuildKit secret (RUN --mount=type=secret),
+# so this file needs BuildKit: the default builder of Docker 23+, Docker
+# Desktop and docker compose. On an older Docker, build with
+# DOCKER_BUILDKIT=1 (the legacy builder stops at that RUN line).
 FROM ubuntu:22.04 AS qemu-provider
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
