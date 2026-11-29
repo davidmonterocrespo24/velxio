@@ -30,6 +30,7 @@ import { LOCALES, LOCALE_META, type Locale } from '../../i18n/config';
 import { getLocaleFromPath, switchLocale } from '../../i18n/path';
 import {
   getEditingPane,
+  setEditingPane,
   hasEditorCommand,
   runEditorCommand,
   subscribeEditorCommands,
@@ -52,6 +53,9 @@ type Item =
        *  one of Sign in / My projects is meaningful at a time. A greyed-out
        *  "My projects" would read as a broken feature in both. */
       optional?: boolean;
+      /** Acts on the code editor: disabled in the Circuit-only view, where
+       *  the editor is hidden and the command would change nothing visible. */
+      code?: boolean;
     }
   | { kind: 'link'; href: string; label: string }
   | { kind: 'separator' };
@@ -96,6 +100,18 @@ export const EditorMenuBar: React.FC = () => {
   const historyIndex = useSimulatorStore((s) => s.historyIndex);
 
   const codeHistory = viewMode === 'code' || (viewMode === 'both' && getEditingPane() === 'code');
+
+  // A circuit edit made from outside the canvas (the Add button and the
+  // component picker, the agent) never focuses it, yet it is the latest
+  // edit: Edit > Undo has to undo it, not the code typed before. A new
+  // history entry replaces the array; undo and redo only move the index.
+  useEffect(
+    () =>
+      useSimulatorStore.subscribe((s, prev) => {
+        if (s.history !== prev.history && s.history.length > 0) setEditingPane('circuit');
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -207,18 +223,19 @@ export const EditorMenuBar: React.FC = () => {
   // in the View menu, like the desktop app.
   const editItems: Item[] = [
     { kind: 'separator' },
-    { kind: 'command', id: 'edit.cut', label: t('editor.menu.cut', 'Cut'), shortcut: 'Ctrl+X' },
-    { kind: 'command', id: 'edit.copy', label: t('editor.menu.copy', 'Copy'), shortcut: 'Ctrl+C' },
-    { kind: 'command', id: 'edit.paste', label: t('editor.menu.paste', 'Paste'), shortcut: 'Ctrl+V' },
+    { kind: 'command', id: 'edit.cut', label: t('editor.menu.cut', 'Cut'), shortcut: 'Ctrl+X', code: true },
+    { kind: 'command', id: 'edit.copy', label: t('editor.menu.copy', 'Copy'), shortcut: 'Ctrl+C', code: true },
+    { kind: 'command', id: 'edit.paste', label: t('editor.menu.paste', 'Paste'), shortcut: 'Ctrl+V', code: true },
     { kind: 'separator' },
-    { kind: 'command', id: 'edit.find', label: t('editor.menu.find', 'Find'), shortcut: 'Ctrl+F' },
-    { kind: 'command', id: 'edit.replace', label: t('editor.menu.replace', 'Replace'), shortcut: 'Ctrl+H' },
+    { kind: 'command', id: 'edit.find', label: t('editor.menu.find', 'Find'), shortcut: 'Ctrl+F', code: true },
+    { kind: 'command', id: 'edit.replace', label: t('editor.menu.replace', 'Replace'), shortcut: 'Ctrl+H', code: true },
     { kind: 'separator' },
     {
       kind: 'command',
       id: 'edit.formatDocument',
       label: t('editor.menu.formatDocument', 'Format document'),
       shortcut: 'Shift+Alt+F',
+      code: true,
     },
   ];
 
@@ -270,7 +287,7 @@ export const EditorMenuBar: React.FC = () => {
       key={item.id}
       role="menuitem"
       className="emb-item"
-      disabled={!hasEditorCommand(item.id)}
+      disabled={!hasEditorCommand(item.id) || (item.code && viewMode === 'circuit')}
       onClick={() => {
         setOpen(null);
         runEditorCommand(item.id);
