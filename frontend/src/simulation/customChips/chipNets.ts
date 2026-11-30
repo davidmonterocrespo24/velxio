@@ -27,6 +27,7 @@ import { UnionFind } from '../spice/unionFind';
 import { isBoardComponent, boardPinToNumber } from '../../utils/boardPinMapping';
 import { syntheticNetPin } from './syntheticPins';
 import { breadboardGroupKey } from '../../utils/breadboardNets';
+import { isChipPad } from './chipBackedParts';
 
 // Structural view of the slice of simulator state this module needs. The real
 // useSimulatorStore state is a superset, so it satisfies this shape directly —
@@ -74,7 +75,8 @@ interface NetInfo {
   /** True if any endpoint on the net is a board pin that resolves to a real
    *  GPIO number (board priority defers to traceDetailed's rule 1). */
   hasBoardPin: boolean;
-  /** Distinct custom-chip endpoint keys on the net. */
+  /** Distinct chip endpoint keys on the net: custom-chip pins and the chip
+   *  pads of chip-backed parts (customChips/chipBackedParts). */
   chipEndpoints: Set<string>;
   /** Board component ids with a numbered pin on this net. Used to work out
    *  which board owns a chip, and so whether a chip-to-chip net crosses two
@@ -195,7 +197,10 @@ function buildIndex(state: ChipNetState): ChipNetIndex {
         info.hasBoardPin = true;
         info.boardIds.add(componentId);
       }
-    } else if (compById.get(componentId)?.metadataId === 'custom-chip') {
+    } else if (isChipPad(compById.get(componentId)?.metadataId, pinName)) {
+      // A chip-backed part's chip pads are chip pins like a custom chip's:
+      // two of them wired to each other (a shift register's serial out on
+      // the next one's serial in) need the one shared key too.
       info.chipEndpoints.add(key);
     }
   }

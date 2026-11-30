@@ -15,11 +15,15 @@
  * handlers. Pins the chip is actively DRIVING are skipped so we never fight its
  * own outputs. This is the input counterpart of the chip-output SPICE path and
  * is solver-agnostic — it reads only the electrical store shape.
+ *
+ * A catalog part that runs a chip model (customChips/chipBackedParts) gets the
+ * same feed on its pads: a 74HC595 with MR tied to VCC sees the rail rise.
  */
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { syntheticChipPin } from '../customChips/syntheticPins';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
+import { CUSTOM_CHIP_ID, chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
 
 // 5V-logic thresholds with a hysteresis band so a node hovering near the
 // midpoint doesn't chatter HIGH/LOW every solve. Digital inputs (a button to
@@ -44,6 +48,23 @@ function chipPinNames(chipJsonStr: string): string[] {
   return [];
 }
 
+/**
+ * Each chip pin of `comp` with the pad it is, [chip pin, pad]: a custom
+ * chip's chip.json pins (each its own pad), or a chip-backed part's pins
+ * under its pad names. Empty for any other part.
+ */
+export function chipInputPads(comp: {
+  metadataId: string;
+  properties?: Record<string, unknown>;
+}): Array<[string, string]> {
+  if (comp.metadataId === CUSTOM_CHIP_ID) {
+    const props = (comp.properties ?? {}) as Record<string, unknown>;
+    return chipPinNames(String(props.chipJson ?? '{}')).map((name): [string, string] => [name, name]);
+  }
+  const spec = chipBackedPart(comp.metadataId);
+  return spec ? chipBackedPinPads(spec) : [];
+}
+
 export function connectChipInputsToSolve(): () => void {
   // Last logic level written per synthetic pin, so we only emit real edges
   // (and so the hysteresis band can hold the previous level).
@@ -56,15 +77,17 @@ export function connectChipInputsToSolve(): () => void {
     if (!pinManager) return;
 
     for (const comp of sim.components) {
-      if (comp.metadataId !== 'custom-chip') continue;
-      const props = comp.properties as Record<string, unknown>;
-      const names = chipPinNames(String(props.chipJson ?? '{}'));
-      if (names.length === 0) continue;
+      const pads = chipInputPads(comp);
+      if (pads.length === 0) continue;
       // Pins the chip is currently driving as outputs — never overwrite those.
+      // The registry keys them by chip pin name.
       const driven = new Set(getChipDrivenPins(comp.id).map((d) => d.pin));
 
-      for (const pinName of names) {
-        if (driven.has(pinName)) continue;
+      for (const [chipPin, pinName] of pads) {
+        if (driven.has(chipPin)) continue;
+        // The net and the synthetic pin are the PAD's: the host keys a pin
+        // no board pin reaches by syntheticChipPin(component, pad), the same
+        // key the wire walk mints for that pad.
         const net = pinNetMap.get(`${comp.id}:${pinName}`);
         if (!net) continue;
         const v = nodeVoltages[net];

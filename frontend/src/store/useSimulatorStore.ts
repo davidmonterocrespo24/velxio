@@ -110,6 +110,7 @@ import {
 import { SINGLE_WIRE_SENSOR_MODELS } from '../simulation/sensorModels';
 import type { LineSupport } from '../simulation/line/LineHost';
 import { traceBoardGpio } from '../simulation/PinTrace';
+import { isChipPart } from '../simulation/customChips/chipBackedParts';
 import {
   attachSpiDevice,
   busRegistry,
@@ -6430,13 +6431,15 @@ export function commitSensorProjectValue(componentId: string, controlKey: string
  * replayed the full set, which is what this now does on every Run. The
  * panel's cache is not touched, so its first open still replays the full
  * project set. A replay, so nothing the part mirrors back is taken for a live
- * edit. Custom chips are left alone: they read properties.attrs themselves,
- * once their module loads, and their attribute defaults come from chip.json.
+ * edit. Chip parts are left alone (a custom chip, or a catalog part that runs
+ * a chip model, see customChips/chipBackedParts): they read properties.attrs
+ * themselves, once their module loads, and their attribute defaults come from
+ * chip.json or the part's registration.
  */
 export function replayProjectSensorValuesOnAttach(componentId: string): void {
   if (!getSensorUpdate(componentId)) return;
   const comp = useSimulatorStore.getState().components.find((c) => c.id === componentId);
-  if (!comp || comp.metadataId === 'custom-chip') return;
+  if (!comp || isChipPart(comp.metadataId)) return;
   const def = getSensorControlForComponent(comp);
   if (!def) return;
   const all = projectSensorValues(comp, def);
