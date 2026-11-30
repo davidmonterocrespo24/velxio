@@ -283,7 +283,10 @@
       "offsetTitle": "该行中心的电压。在此输入数值会固定刻度。",
       "couplingTitle": "耦合：DC 显示带偏置的信号，AC 去掉平均值以显示偏置上的小纹波",
       "triggerLevel": "电平:",
-      "triggerLevelTitle": "模拟触发通道必须穿越的电压。留空：每次采集的中间值。"
+      "triggerLevelTitle": "模拟触发通道必须穿越的电压。留空：每次采集的中间值。",
+      "circuitNets": "电路网络",
+      "noNetsYet": "运行电路后可在此列出其网络，或右键单击导线并选择“Add to scope”。",
+      "noChannelsHintCircuit": "点击“+ 添加通道”选择电路中的网络，或右键单击导线并选择“Add to scope”。"
     },
     "componentProps": {
       "close": "关闭",

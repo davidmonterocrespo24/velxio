@@ -283,7 +283,10 @@
       "offsetTitle": "Tensão no centro da linha. Um valor digitado aqui fixa a escala.",
       "couplingTitle": "Acoplamento: DC mostra o sinal com sua polarização, AC tira a média para mostrar um pequeno ripple sobre uma polarização",
       "triggerLevel": "Nível:",
-      "triggerLevelTitle": "Tensão que o canal de disparo analógico deve cruzar. Vazio: o meio de cada captura."
+      "triggerLevelTitle": "Tensão que o canal de disparo analógico deve cruzar. Vazio: o meio de cada captura.",
+      "circuitNets": "Nós do circuito",
+      "noNetsYet": "Execute o circuito para listar seus nós aqui, ou clique com o botão direito em um fio e escolha \"Add to scope\".",
+      "noChannelsHintCircuit": "Clique em \"+ Adicionar Canal\" para escolher um nó do circuito, ou clique com o botão direito em um fio e escolha \"Add to scope\"."
     },
     "componentProps": {
       "close": "Fechar",

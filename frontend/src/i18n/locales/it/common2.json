@@ -283,7 +283,10 @@
       "offsetTitle": "Tensione al centro della riga. Un valore scritto qui fissa la scala.",
       "couplingTitle": "Accoppiamento: DC mostra il segnale con la sua polarizzazione, AC toglie la media per mostrare un piccolo ripple su una polarizzazione",
       "triggerLevel": "Livello:",
-      "triggerLevelTitle": "Tensione che il canale di trigger analogico deve attraversare. Vuoto: il centro di ogni acquisizione."
+      "triggerLevelTitle": "Tensione che il canale di trigger analogico deve attraversare. Vuoto: il centro di ogni acquisizione.",
+      "circuitNets": "Nodi del circuito",
+      "noNetsYet": "Avvia il circuito per elencare qui i suoi nodi, oppure fai clic destro su un filo e scegli \"Add to scope\".",
+      "noChannelsHintCircuit": "Clicca \"+ Aggiungi canale\" per scegliere un nodo del circuito, oppure fai clic destro su un filo e scegli \"Add to scope\"."
     },
     "componentProps": {
       "close": "Chiudi",

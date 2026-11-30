@@ -34,6 +34,7 @@ import {
   scopeSeedFor,
   scopeUndrawnBusSignal,
 } from '../../store/useSimulatorStore';
+import { useElectricalStore } from '../../store/useElectricalStore';
 import { boardDisplayName } from '../../types/board';
 import type { BoardKind } from '../../types/board';
 import { boardPads } from '../../simulation/boardPads';
@@ -46,6 +47,7 @@ import {
   drawRuler,
   formatVoltsPerDiv,
 } from './oscilloscopeDraw';
+import { circuitNetChoices, type NetChoice } from '../../simulation/scopeNetChoices';
 import './Oscilloscope.css';
 
 /** Vertical divisions an analog channel's row spans. */
@@ -286,6 +288,8 @@ const RulerCanvas: React.FC<RulerCanvasProps> = ({ windowEndMs, windowMs, timeDi
 
 interface ChannelPickerProps {
   onAdd: (boardId: string, pin: number, pinLabel: string) => void;
+  /** A circuit net, offered when the canvas has no board (#274). */
+  onAddNet: (choice: NetChoice) => void;
   activeChannels: OscChannel[];
   onClose: () => void;
   anchorRect: DOMRect;
@@ -294,13 +298,21 @@ interface ChannelPickerProps {
 
 const ChannelPicker: React.FC<ChannelPickerProps> = ({
   onAdd,
+  onAddNet,
   activeChannels,
   onClose,
   anchorRect,
   dropdownRef,
 }) => {
+  const { t } = useTranslation();
   const boards = useSimulatorStore((s) => s.boards);
   const activeBoardId = useSimulatorStore((s) => s.activeBoardId);
+  const components = useSimulatorStore((s) => s.components);
+  const pinNetMap = useElectricalStore((s) => s.pinNetMap);
+  const netChoices = useMemo(
+    () => (boards.length === 0 ? circuitNetChoices(pinNetMap, components) : []),
+    [boards.length, pinNetMap, components],
+  );
   const [selectedBoardId, setSelectedBoardId] = useState<string>(
     activeBoardId ?? boards[0]?.id ?? '',
   );
@@ -328,6 +340,49 @@ const ChannelPicker: React.FC<ChannelPickerProps> = ({
     bottom: window.innerHeight - anchorRect.top + 4,
     zIndex: 9999,
   };
+
+  if (boards.length === 0) {
+    const shown = new Set(
+      activeChannels.filter((c) => c.kind === 'analog').map((c) => (c as { netName?: string }).netName),
+    );
+    return ReactDOM.createPortal(
+      <div ref={dropdownRef} className="osc-picker-dropdown osc-picker-multiboard" style={style}>
+        <div className="osc-picker-board-label">
+          {t('editor.oscilloscope.circuitNets', 'Circuit nets')}
+        </div>
+        {netChoices.length === 0 ? (
+          <div className="osc-picker-note">
+            {t(
+              'editor.oscilloscope.noNetsYet',
+              'Run the circuit to list its nets here, or right-click a wire and choose "Add to scope".',
+            )}
+          </div>
+        ) : (
+          <div className="osc-picker-pins osc-picker-nets">
+            {netChoices.map((choice) => {
+              const added = shown.has(choice.netName);
+              return (
+                <button
+                  key={choice.netName}
+                  className={`osc-pin-btn${added ? ' osc-pin-btn-active' : ''}`}
+                  onClick={() => {
+                    if (!added) {
+                      onAddNet(choice);
+                      onClose();
+                    }
+                  }}
+                  title={added ? 'Already added' : `Monitor ${choice.netName}: ${choice.title}`}
+                >
+                  {choice.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>,
+      document.body,
+    );
+  }
 
   return ReactDOM.createPortal(
     <div ref={dropdownRef} className="osc-picker-dropdown osc-picker-multiboard" style={style}>
@@ -442,6 +497,7 @@ export const Oscilloscope: React.FC = () => {
     setCapturing,
     setTimeDivMs,
     addChannel,
+    addNetChannel,
     removeChannel,
     clearSamples,
     triggerMode,
@@ -472,6 +528,7 @@ export const Oscilloscope: React.FC = () => {
 
   // Any board running → oscilloscope can capture
   const anyRunning = useSimulatorStore((s) => s.boards.some((b) => b.running));
+  const boards = useSimulatorStore((s) => s.boards);
 
   const [showPicker, setShowPicker] = useState(false);
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
@@ -633,6 +690,7 @@ export const Oscilloscope: React.FC = () => {
         {showPicker && pickerAnchor && (
           <ChannelPicker
             onAdd={handleAddChannel}
+            onAddNet={(choice) => addNetChannel(choice.netName, choice.label, choice.probe)}
             activeChannels={channels}
             onClose={() => {
               setShowPicker(false);
@@ -828,7 +886,14 @@ export const Oscilloscope: React.FC = () => {
       {channels.length === 0 ? (
         <div className="osc-empty">
           <span>{t('editor.oscilloscope.noChannels')}</span>
-          <span style={{ color: 'var(--wb-9)' }}>{t('editor.oscilloscope.noChannelsHint')}</span>
+          <span style={{ color: 'var(--wb-9)' }}>
+            {boards.length === 0
+              ? t(
+                  'editor.oscilloscope.noChannelsHintCircuit',
+                  'Click "+ Add Channel" to pick a net of the circuit, or right-click a wire and choose "Add to scope".',
+                )
+              : t('editor.oscilloscope.noChannelsHint')}
+          </span>
         </div>
       ) : (
         <>

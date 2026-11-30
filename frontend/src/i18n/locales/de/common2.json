@@ -283,7 +283,10 @@
       "offsetTitle": "Spannung in der Mitte der Zeile. Ein hier eingegebener Wert legt die Skala fest.",
       "couplingTitle": "Kopplung: DC zeigt das Signal mit seiner Vorspannung, AC zieht den Mittelwert ab, um eine kleine Welligkeit auf einer Vorspannung zu zeigen",
       "triggerLevel": "Pegel:",
-      "triggerLevelTitle": "Spannung, die der analoge Triggerkanal kreuzen muss. Leer: die Mitte jeder Aufnahme."
+      "triggerLevelTitle": "Spannung, die der analoge Triggerkanal kreuzen muss. Leer: die Mitte jeder Aufnahme.",
+      "circuitNets": "Netze der Schaltung",
+      "noNetsYet": "Starten Sie die Schaltung, um ihre Netze hier aufzulisten, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“.",
+      "noChannelsHintCircuit": "Klicken Sie auf „+ Kanal hinzufügen“, um ein Netz der Schaltung zu wählen, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“."
     },
     "componentProps": {
       "close": "Schließen",

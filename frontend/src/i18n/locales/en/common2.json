@@ -290,7 +290,10 @@
       "offsetTitle": "Volts at the centre of the row. A value typed here fixes the scale.",
       "couplingTitle": "Coupling: DC shows the signal with its bias, AC takes the mean away to show a small ripple on a bias",
       "triggerLevel": "Level:",
-      "triggerLevelTitle": "Volts the analog trigger channel must cross. Empty: the middle of each capture."
+      "triggerLevelTitle": "Volts the analog trigger channel must cross. Empty: the middle of each capture.",
+      "circuitNets": "Circuit nets",
+      "noNetsYet": "Run the circuit to list its nets here, or right-click a wire and choose \"Add to scope\".",
+      "noChannelsHintCircuit": "Click \"+ Add Channel\" to pick a net of the circuit, or right-click a wire and choose \"Add to scope\"."
     },
     "componentProps": {
       "close": "Close",

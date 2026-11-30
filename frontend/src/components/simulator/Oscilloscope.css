@@ -392,3 +392,15 @@
   0%, 100% { opacity: 0.6; }
   50%      { opacity: 1; }
 }
+
+/* No board: the circuit's nets, named by their pins (#274). Wider cells. */
+.osc-picker-nets {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.osc-picker-note {
+  color: var(--wb-10);
+  font-size: 11px;
+  padding: 6px 4px;
+  max-width: 260px;
+}

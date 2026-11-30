@@ -283,7 +283,10 @@
       "offsetTitle": "行の中央の電圧。ここに値を入力するとスケールを固定します。",
       "couplingTitle": "結合: DCはバイアスを含めて表示し、ACは平均を除いてバイアス上の小さなリップルを表示します",
       "triggerLevel": "レベル:",
-      "triggerLevelTitle": "アナログトリガーチャンネルが横切る電圧。空欄: 各キャプチャの中央。"
+      "triggerLevelTitle": "アナログトリガーチャンネルが横切る電圧。空欄: 各キャプチャの中央。",
+      "circuitNets": "回路のネット",
+      "noNetsYet": "回路を実行するとここにネットが表示されます。または配線を右クリックして \"Add to scope\" を選びます。",
+      "noChannelsHintCircuit": "\"+ チャンネル追加\" をクリックして回路のネットを選ぶか、配線を右クリックして \"Add to scope\" を選びます。"
     },
     "componentProps": {
       "close": "閉じる",
