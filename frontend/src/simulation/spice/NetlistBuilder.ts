@@ -615,6 +615,20 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   const lines: string[] = [`* Velxio circuit @ ${new Date().toISOString()}`];
   lines.push(...cards);
   lines.push(...modelLines);
+  // A coil a transistor switches integrates with Gear (BDF2) instead of the
+  // trapezoidal rule. When the transistor opens, the coil's current runs into
+  // the drain's avalanche clamp and rings with the device's capacitance at
+  // tens of kHz; the trapezoidal rule, at a step sized to the source (0.5-1
+  // ms), carried that ringing as an oscillation that never decays: 100 mH
+  // switched by a 2N7000 read -555 mA in the coil after it opened, where it
+  // falls to zero (-0.6 mA ringing, at 0.2 us), and the Run check called the
+  // transistor's mean power negative. Gear damps what the step cannot
+  // resolve and reads -0.75 mA at the same step, with fewer points
+  // (velxio/velxio-prod#246). The adapters' start-up `option ... method=gear`
+  // does not reach a circuit loaded after it, so the deck says it itself.
+  if (cards.some((c) => /^L/i.test(c)) && cards.some((c) => /^[MQ]/i.test(c))) {
+    lines.push('.options method=gear maxord=2');
+  }
   // Latch seeds: where each latch net was at the last solve, or a power-up
   // state (the first gate of each loop low, the next high, ...).
   const nodeMemoryCells: NodeMemoryCell[] = latch.outputs.map((o) => {

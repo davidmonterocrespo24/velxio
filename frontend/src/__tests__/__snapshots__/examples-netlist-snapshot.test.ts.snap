@@ -2328,6 +2328,7 @@ D_bk mid lo DBK
 .model RELAY_NO_5 SW(Vt=3 Vh=0.75 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_RED D(Is=1e-20 N=1.7)
+.options method=gear maxord=2
 .op
 .end"
 `;
