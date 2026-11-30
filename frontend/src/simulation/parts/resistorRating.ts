@@ -5,7 +5,7 @@
  *
  * The rating is the part's `power` property, in watts. The inspector offers
  * it as a select on the custom resistor and on every preset (1/8, 1/4, 1/2,
- * 1, 2 and 5 W, component-overrides.json) and stores the choice as text,
+ * 1, 2, 5, 10 and 25 W, component-overrides.json) and stores the choice as text,
  * "0.5"; a project or an example may hold a number, 5. Both readers took
  * only a number, and no resistor declared the property, so every resistor
  * was 1/4 W and the burnout's advice to use a higher-wattage part could not

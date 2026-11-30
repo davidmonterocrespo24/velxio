@@ -132,7 +132,8 @@
           "type": "boolean",
           "defaultValue": false,
           "control": "boolean",
-          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air"
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
         }
       ],
       "defaultValues": {
@@ -421,7 +422,8 @@
           "type": "boolean",
           "defaultValue": false,
           "control": "boolean",
-          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air"
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
         }
       ],
       "defaultValues": {
@@ -478,7 +480,8 @@
           "type": "boolean",
           "defaultValue": false,
           "control": "boolean",
-          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air"
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
         }
       ],
       "defaultValues": {
@@ -516,7 +519,8 @@
           "type": "boolean",
           "defaultValue": false,
           "control": "boolean",
-          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air"
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
         }
       ],
       "defaultValues": {
@@ -652,14 +656,16 @@
             "dc",
             "ac"
           ],
-          "description": "DC for fixed rails, AC for sine waveform output"
+          "description": "DC for fixed rails, AC for sine waveform output",
+          "label": "Mode"
         },
         {
           "name": "voltage",
           "type": "number",
           "defaultValue": 5,
           "control": "text",
-          "description": "Output voltage in V (DC mode) or peak amplitude (AC mode)"
+          "description": "Output voltage in V (DC mode) or peak amplitude (AC mode)",
+          "label": "Voltage (V)"
         },
         {
           "name": "frequency",
@@ -673,7 +679,8 @@
           "type": "number",
           "defaultValue": 1,
           "control": "text",
-          "description": "Current limit in A. Below it the supply holds its voltage; at it the supply holds the current and its voltage drops. The circuit check reports a load at the limit."
+          "description": "Current limit in A. Below it the supply holds its voltage; at it the supply holds the current and its voltage drops. The circuit check reports a load at the limit.",
+          "label": "Current limit (A)"
         }
       ],
       "defaultValues": {
@@ -1301,7 +1308,8 @@
           "type": "string",
           "defaultValue": "0x27",
           "control": "text",
-          "description": "I2C address of the PCF8574 backpack (typical: 0x27 or 0x3F)"
+          "description": "I2C address of the PCF8574 backpack (typical: 0x27 or 0x3F)",
+          "label": "I2C address"
         },
         {
           "name": "background",
@@ -1642,14 +1650,16 @@
             "12",
             "24"
           ],
-          "description": "Nominal coil voltage (V). Contacts pull in at 75% of it"
+          "description": "Nominal coil voltage (V). Contacts pull in at 75% of it",
+          "label": "Coil voltage (V)"
         },
         {
           "name": "coil_resistance",
           "type": "number",
           "defaultValue": 70,
           "control": "text",
-          "description": "Coil resistance (Ω). Sets the coil current (coil voltage / R)"
+          "description": "Coil resistance (Ω). Sets the coil current (coil voltage / R)",
+          "label": "Coil resistance (Ω)"
         },
         {
           "name": "include_flyback",
@@ -2801,7 +2811,8 @@
           "type": "number",
           "defaultValue": 25,
           "control": "number",
-          "description": "On-chip temperature sensor (°C), readable at registers 0x11/0x12"
+          "description": "On-chip temperature sensor (°C), readable at registers 0x11/0x12",
+          "label": "Temperature (°C)"
         }
       ],
       "defaultValues": {
@@ -3474,7 +3485,8 @@
             "cathode",
             "anode"
           ],
-          "description": "Which end of the three LEDs COM is. auto reads the wiring: COM on a supply rail is a common anode, anywhere else (ground) a common cathode."
+          "description": "Which end of the three LEDs COM is. auto reads the wiring: COM on a supply rail is a common anode, anywhere else (ground) a common cathode.",
+          "label": "Common pin"
         }
       ],
       "defaultValues": {
@@ -4201,7 +4213,8 @@
           "type": "string",
           "defaultValue": "",
           "control": "text",
-          "description": "Leave empty to hear every IR emitter. Set a name to hear only emitters carrying the same one."
+          "description": "Leave empty to hear every IR emitter. Set a name to hear only emitters carrying the same one.",
+          "label": "Channel"
         }
       ],
       "defaultValues": {
@@ -4243,7 +4256,8 @@
           "type": "string",
           "defaultValue": "",
           "control": "text",
-          "description": "Leave empty to transmit into the room. Set a name to reach only receivers carrying the same one."
+          "description": "Leave empty to transmit into the room. Set a name to reach only receivers carrying the same one.",
+          "label": "Channel"
         }
       ],
       "defaultValues": {
@@ -4305,7 +4319,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4344,7 +4360,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4384,7 +4402,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4424,7 +4444,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4464,7 +4486,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4504,7 +4528,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4544,7 +4570,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4584,7 +4612,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4624,7 +4654,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4664,7 +4696,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4704,7 +4738,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4744,7 +4780,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4780,7 +4818,8 @@
             "0x76",
             "0x77"
           ],
-          "description": "I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second BMP280 on the bus the other one."
+          "description": "I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second BMP280 on the bus the other one.",
+          "label": "I2C address"
         }
       ],
       "defaultValues": {
@@ -4954,7 +4993,8 @@
           "defaultValue": 3950,
           "control": "number",
           "min": 1,
-          "description": "NTC beta constant, K (3950 is the common 10k module)"
+          "description": "NTC beta constant, K (3950 is the common 10k module)",
+          "label": "Beta (K)"
         },
         {
           "name": "pullup",
@@ -4962,7 +5002,8 @@
           "defaultValue": 10000,
           "control": "number",
           "min": 1,
-          "description": "The module's fixed resistor from VCC to OUT, ohm"
+          "description": "The module's fixed resistor from VCC to OUT, ohm",
+          "label": "Fixed resistor (Ω)"
         }
       ],
       "defaultValues": {
@@ -5034,7 +5075,8 @@
           "defaultValue": 15,
           "control": "number",
           "min": 0.1,
-          "description": "LDR resistance at 10 lux, kOhm (GL5528: 10-20; Wokwi default: 50)"
+          "description": "LDR resistance at 10 lux, kOhm (GL5528: 10-20; Wokwi default: 50)",
+          "label": "RL10 (kΩ)"
         },
         {
           "name": "gamma",
@@ -5042,7 +5084,8 @@
           "defaultValue": 0.6,
           "control": "number",
           "min": 0.1,
-          "description": "LDR slope: log(R) per log(lux) (GL5528: 0.6; Wokwi default: 0.7)"
+          "description": "LDR slope: log(R) per log(lux) (GL5528: 0.6; Wokwi default: 0.7)",
+          "label": "Gamma"
         },
         {
           "name": "threshold",
@@ -5050,7 +5093,8 @@
           "defaultValue": 2.5,
           "control": "number",
           "min": 0,
-          "description": "Digital output threshold, V: DO is HIGH while AO is above it, in the dark (Wokwi default: 2.5)"
+          "description": "Digital output threshold, V: DO is HIGH while AO is above it, in the dark (Wokwi default: 2.5)",
+          "label": "DO threshold (V)"
         }
       ],
       "defaultValues": {
