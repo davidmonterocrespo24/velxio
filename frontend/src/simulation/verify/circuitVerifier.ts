@@ -26,6 +26,7 @@ import { lineGaps } from '../line/requestLine';
 import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
 import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
+import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
 import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
 import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
@@ -1031,7 +1032,7 @@ export async function verifyCircuit(
     // A non-finite source current means ngspice could not find a stable
     // operating point — treat it as a blocking "cannot emulate" fault
     // rather than waving the circuit through as 0 A.
-    if (nonFiniteBranches.has(`v_${src.id}`)) {
+    if (nonFiniteBranches.has(branchKey(`v_${src.id}`))) {
       errors.push({
         severity: 'error',
         code: 'unstable-solve',
@@ -1041,7 +1042,7 @@ export async function verifyCircuit(
       continue;
     }
     const isPsu = src.metadataId === 'power-supply';
-    let i = Math.abs(branchCurrents[`v_${src.id}`] ?? 0);
+    let i = Math.abs(branchCurrents[branchKey(`v_${src.id}`)] ?? 0);
     // Over the window of a moving source: a supply's limiter acts on the
     // current at each instant, so the peak meets it; a short circuit is what
     // flows, its RMS.
@@ -1060,7 +1061,7 @@ export async function verifyCircuit(
       // The rail check gives way off the rails and for a supply that powers a
       // board through its input, so a load that clips the supply still blocks.
       const onRail = isPsu
-        ? supplyOnRailWarning(src, threshold, branchCurrents[`v_${src.id}`] ?? 0, rails, pinNetMap, input)
+        ? supplyOnRailWarning(src, threshold, branchCurrents[branchKey(`v_${src.id}`)] ?? 0, rails, pinNetMap, input)
         : null;
       if (onRail) {
         warnings.push(onRail);
@@ -1085,7 +1086,7 @@ export async function verifyCircuit(
   // that source is the LED forward current.
   const leds = input.components.filter((c) => c.metadataId === 'led');
   for (const led of leds) {
-    if (nonFiniteBranches.has(`v_${led.id}_sense`)) {
+    if (nonFiniteBranches.has(senseBranchKey(led.id))) {
       errors.push({
         severity: 'error',
         code: 'unstable-solve',
@@ -1094,7 +1095,7 @@ export async function verifyCircuit(
       });
       continue;
     }
-    const forward = branchCurrents[`v_${led.id}_sense`] ?? 0;
+    const forward = branchCurrents[senseBranchKey(led.id)] ?? 0;
     const i = Math.abs(forward);
     if (i > config.ledMaxAmps) {
       errors.push({
