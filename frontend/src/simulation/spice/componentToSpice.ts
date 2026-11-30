@@ -538,10 +538,24 @@ function bjtEmission(
   netLookup: NetLookup,
   part: { name: string; model: string; vceo: number; pnp: boolean },
 ): SpiceEmission | null {
-  const c = netLookup('C');
-  const b = netLookup('B');
-  const e = netLookup('E');
-  if (!c || !b || !e) return null;
+  // A lead left unwired still belongs to the transistor: its junctions with
+  // the other two conduct (a night light without its base resistor's lower
+  // leg still lights through base-emitter). The free lead gets a node of its
+  // own, held to ground by 1 GOhm so the deck stays solvable; with two
+  // leads unwired nothing can flow and the part is left out
+  // (velxio/velxio-prod#249).
+  const leads = { C: netLookup('C'), B: netLookup('B'), E: netLookup('E') };
+  const free = (Object.keys(leads) as Array<keyof typeof leads>).filter((k) => !leads[k]);
+  if (free.length > 1) return null;
+  const extra: string[] = [];
+  for (const k of free) {
+    const node = `${comp.id}_nc_${k.toLowerCase()}`;
+    leads[k] = node;
+    extra.push(`R_${comp.id}_nc_${k.toLowerCase()} ${node} 0 1G`);
+  }
+  const c = leads.C!;
+  const b = leads.B!;
+  const e = leads.E!;
   const clamp = bjtBreakdownSubckt(part.vceo);
   const ci = `${comp.id}_ci`;
   const bi = `${comp.id}_bi`;
@@ -552,6 +566,7 @@ function bjtEmission(
       `V_${comp.id}_b ${b} ${bi} DC 0`,
       `Q_${comp.id} ${ci} ${bi} ${e} ${part.name}`,
       `X_${comp.id}_bv ${hi} ${lo} ${clamp.name}`,
+      ...extra,
     ],
     modelsUsed: new Set([part.model, clamp.text]),
   };
@@ -1286,17 +1301,21 @@ const MAPPERS: Record<string, Mapper> = {
     const R0 = parseValueWithUnits(comp.properties.R0, 10_000);
     const beta = Number(comp.properties.beta ?? 3950);
     const Rntc = ntcResistance(Tc, R0, 298.15, beta);
-    if (!vcc || !gnd || !out) {
+    if (!out || (!vcc && !gnd)) {
       // Fallback for legacy 2-pin wiring ('1' / '2'): emit bare thermistor.
       const pins = twoPin(comp, netLookup, '1', '2');
       if (!pins) return null;
       return emitResistor(comp, pins, Rntc);
     }
+    // The legs that are wired, as the light module does (#188): without GND,
+    // OUT reads VCC through the fixed resistor; without VCC, 0 V through the
+    // thermistor. The module used to vanish whole, OUT floating to 0 V
+    // (velxio/velxio-prod#260).
     const Rpull = parseValueWithUnits(comp.properties.pullup, 10_000);
-    return {
-      cards: [`R_${comp.id}_pull ${vcc} ${out} ${Rpull}`, `R_${comp.id}_ntc ${out} ${gnd} ${Rntc}`],
-      modelsUsed: new Set(),
-    };
+    const cards: string[] = [];
+    if (vcc) cards.push(`R_${comp.id}_pull ${vcc} ${out} ${Rpull}`);
+    if (gnd) cards.push(`R_${comp.id}_ntc ${out} ${gnd} ${Rntc}`);
+    return { cards, modelsUsed: new Set() };
   },
 
   // Ammeter — inserts a 0 V source so ngspice reports the branch current.
