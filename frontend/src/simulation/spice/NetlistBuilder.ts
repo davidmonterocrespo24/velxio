@@ -275,7 +275,17 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       }
     }
   };
-  hinted(GROUND_PIN_RE, (key) => uf.setCanonical(key, '0'));
+  // A bench supply or a generator stacked on another source (two supplies in
+  // series for +/-12 V: VN's + on VP's GND) has its own + on a net that is
+  // ground already; its GND pin hinting ground too put both of its terminals
+  // on node 0 and shorted it (an LM741 read +1.5 V with -12 V at its input,
+  // velxio/velxio-prod#253). Its GND is then just its net, below ground. The
+  // rule runs to a fixed point: dropping one hint can unground another
+  // source's + net.
+  const droppedGround = stackedSourceGrounds(uf, components, wires, pinKey);
+  hinted(GROUND_PIN_RE, (key) => {
+    if (!droppedGround.has(key)) uf.setCanonical(key, '0');
+  });
   // A VCC pin is a guess as well, and a supply the user wired beats it. On a
   // net that a battery, a bench supply, a generator or a regulator holds, or
   // that one reaches through a switch, an ammeter or any series part, the
@@ -572,9 +582,24 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   }
 
   // ── 7. Auto pull-downs for floating nets ─────────────────────────────────
+  // One per group of nets joined by DC paths that nothing ties to ground,
+  // not one per net: a circuit powered only by a battery got 100 MOhm to
+  // ground at every node, and its current leaked through them (an open
+  // branch read 42.7 nA instead of its contact's 9.0 nA, two ammeters in one
+  // loop disagreed). With one reference per group no current can flow
+  // through it. It goes on a battery's negative terminal when the group has
+  // one, so the wire labels read from there, as on a bench
+  // (velxio/velxio-prod#258).
   const floating = detectFloatingNets(netNames, cards, padNodes);
-  for (const net of floating) {
-    cards.push(`R_autopull_${net} ${net} 0 100Meg`);
+  const negatives = new Set<string>();
+  for (const comp of components) {
+    if (!/^battery/.test(comp.metadataId)) continue;
+    const neg = netLookup(comp.id, '−') ?? netLookup(comp.id, '-') ?? netLookup(comp.id, 'GND');
+    if (neg) negatives.add(neg);
+  }
+  for (const group of floatingGroups(floating, cards)) {
+    const ref = group.find((n) => negatives.has(n)) ?? group[0]!;
+    cards.push(`R_autopull_${ref} ${ref} 0 100Meg`);
   }
 
   // ── 7.5. Op-amps on positive feedback ────────────────────────────────────
@@ -1356,6 +1381,95 @@ function dcPathNodes(card: string): string[] {
  *
  * Returns the set of nets that should receive an auto 100 MΩ pull-down.
  */
+/**
+ * The floating nets in groups joined by DC paths (the same paths
+ * detectFloatingNets follows), each group in the order the nets were found.
+ * The walk goes through any node, a part's internal ones included (a
+ * battery's cell behind its ESR, an ammeter's shunt): a floating net reaches
+ * no ground by any path, so neither does anything the walk visits.
+ */
+function floatingGroups(floating: ReadonlySet<string>, cards: readonly string[]): string[][] {
+  const adj = new Map<string, Set<string>>();
+  const link = (a: string, b: string) => {
+    if (a === b) return;
+    if (!adj.has(a)) adj.set(a, new Set());
+    if (!adj.has(b)) adj.set(b, new Set());
+    adj.get(a)!.add(b);
+    adj.get(b)!.add(a);
+  };
+  for (const line of cards) {
+    const nodes = dcPathNodes(line);
+    for (let i = 1; i < nodes.length; i++) link(nodes[0]!, nodes[i]!);
+  }
+  const seen = new Set<string>();
+  const groups: string[][] = [];
+  for (const start of floating) {
+    if (seen.has(start)) continue;
+    const group: string[] = [];
+    const queue = [start];
+    seen.add(start);
+    while (queue.length) {
+      const n = queue.shift()!;
+      if (floating.has(n)) group.push(n);
+      for (const m of adj.get(n) ?? []) {
+        if (!seen.has(m)) {
+          seen.add(m);
+          queue.push(m);
+        }
+      }
+    }
+    groups.push(group);
+  }
+  return groups;
+}
+
+/**
+ * The GND pins of sources stacked on another one, whose ground hint must be
+ * dropped (see the call). A source is a bench supply or a generator: its +
+ * pin (`+` / `SIG`) on a net that a board grounds, or that another kept GND
+ * hint grounds, means its own GND sits below ground. Repeated until nothing
+ * changes, in the components' order.
+ */
+function stackedSourceGrounds(
+  uf: UnionFind,
+  components: BuildNetlistInput['components'],
+  wires: BuildNetlistInput['wires'],
+  pinKey: (id: string, pin: string) => string,
+): Set<string> {
+  const wired = new Set<string>();
+  for (const w of wires) {
+    wired.add(pinKey(w.start.componentId, w.start.pinName));
+    wired.add(pinKey(w.end.componentId, w.end.pinName));
+  }
+  const sources: Array<{ pos: string; gnd: string }> = [];
+  const hints: string[] = [];
+  for (const comp of components) {
+    for (const pin of ['GND', 'gnd', 'VSS', 'VEE']) {
+      const key = pinKey(comp.id, pin);
+      if (wired.has(key) && GROUND_PIN_RE.test(pin)) hints.push(key);
+    }
+    if (comp.metadataId !== 'power-supply' && comp.metadataId !== 'signal-generator') continue;
+    const gnd = pinKey(comp.id, 'GND');
+    const pos = [pinKey(comp.id, '+'), pinKey(comp.id, 'SIG')].find((k) => wired.has(k));
+    if (pos && wired.has(gnd)) sources.push({ pos, gnd });
+  }
+  const dropped = new Set<string>();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const s of sources) {
+      if (dropped.has(s.gnd) || !uf.has(s.pos)) continue;
+      const others = new Set(
+        hints.filter((h) => h !== s.gnd && !dropped.has(h) && uf.has(h)).map((h) => uf.root(h)),
+      );
+      if (uf.find(s.pos) === '0' || others.has(uf.root(s.pos))) {
+        dropped.add(s.gnd);
+        changed = true;
+      }
+    }
+  }
+  return dropped;
+}
+
 function detectFloatingNets(
   netNames: Map<string, string>,
   cards: string[],
