@@ -93,6 +93,19 @@ describe('parseSearchQuery', () => {
     const gates = parseSearchQuery('and')!;
     expect(gates.tokens[0].required).toBe(true);
   });
+  it('treats "module" and "breakout" as filler, but not "board" or "shield"', () => {
+    const required = (query: string) => parseSearchQuery(query)!.tokens.map((t) => t.required);
+    expect(required('oled module')).toEqual([true, false]);
+    expect(required('sensor modules')).toEqual([true, false]);
+    expect(required('pressure breakout')).toEqual([true, false]);
+    expect(required('modulo rele')).toEqual([false, true]);
+    expect(required('relais modul')).toEqual([true, false]);
+    // A whole query of filler is still searched as typed.
+    expect(required('module')).toEqual([true]);
+    // These name a real kind of part: relaxing them floods the result.
+    expect(required('grove shield')).toEqual([true, true]);
+    expect(required('dev board')).toEqual([true, true]);
+  });
   it('expands a token through the synonym table, itself first', () => {
     expect(expandSearchToken('temperatura')[0]).toBe('temperatura');
     expect(expandSearchToken('temperatura')).toContain('temperature');
@@ -174,6 +187,43 @@ describe('rankBySearch', () => {
     const direct = scoreSearch(parsed, fields(CATALOGUE.find((p) => p.id === 'pushbutton')!));
     expect(direct).toBeGreaterThan(0);
     expect(scoreSearch(parsed, fields(CATALOGUE.find((p) => p.id === 'led')!))).toBe(0);
+  });
+});
+
+describe('filler words and model numbers', () => {
+  // None of these parts says "module" or "breakout" anywhere except the one
+  // that is literally named so.
+  const PARTS: Part[] = [
+    {
+      id: 'ssd1306',
+      name: 'SSD1306 OLED',
+      tags: 'ssd1306 oled',
+      keywords: 'oled display screen i2c 128x64',
+    },
+    { id: 'relay', name: 'Relay', tags: 'relay', keywords: 'relay switch coil' },
+    {
+      id: 'relay-module',
+      name: 'Relay Module',
+      tags: 'relay module',
+      keywords: 'relay switch optocoupler',
+    },
+    { id: 'bme280', name: 'BME280', tags: 'bme280', keywords: 'temperature pressure i2c' },
+    { id: 'mcp4725', name: 'MCP4725 DAC', tags: 'mcp4725 dac', keywords: 'dac analog output i2c' },
+  ];
+  const find = (query: string) => rankBySearch(PARTS, query, fields).map((p) => p.id);
+
+  it('does not fail a query on "module" or "breakout"', () => {
+    expect(find('oled module')).toEqual(['ssd1306']);
+    expect(find('oled modules')).toEqual(['ssd1306']);
+    expect(find('bme280 breakout')).toEqual(['bme280']);
+    expect(find('modulo oled')).toEqual(['ssd1306']);
+    expect(find('modul oled')).toEqual(['ssd1306']);
+  });
+
+  it('still scores the filler word where a part does carry it', () => {
+    expect(find('relay module')).toEqual(['relay-module', 'relay']);
+    expect(find('modulo rele')).toEqual(['relay-module', 'relay']);
+    expect(find('module')).toEqual(['relay-module']);
   });
 });
 

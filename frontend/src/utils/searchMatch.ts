@@ -11,8 +11,9 @@
  *   - typos: "potenciometer", "ultrasnic", "arduno" still land on the part;
  *   - another language or an alias: "temperatura", "pantalla", "btn" go
  *     through the synonym table in ./searchSynonyms.ts;
- *   - little words ("sensor de temperatura", "led and button") never make a
- *     query fail: a stopword only adds score, it is not required to match.
+ *   - little words ("sensor de temperatura", "led and button") and filler
+ *     like "module" or "breakout" ("oled module") never make a query fail: a
+ *     stopword only adds score, it is not required to match.
  *
  * And the result is RANKED, so a whole-word hit on the name outranks a
  * substring buried in a description, which outranks a typo-tolerant hit.

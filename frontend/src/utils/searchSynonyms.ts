@@ -23,6 +23,13 @@
  * fail on "de". They still add score when they do match, so the AND gate is
  * findable as "and gate" ("gate" is required, "and" is a bonus) and a query
  * made only of stopwords ("and", "or") is searched as typed.
+ *
+ * "module" and "breakout" (and their plural and localized forms) are here too:
+ * people add them to almost any part ("oled module", "relay module",
+ * "bme280 breakout"), but most catalogue entries never say it, so requiring
+ * the word failed the query. "board" and "shield" are NOT: they name real
+ * kinds of thing ("grove shield", a dev board), and relaxing them turns a
+ * narrow query into hundreds of hits.
  */
 export const STOPWORDS: ReadonlySet<string> = new Set([
   // en
@@ -40,6 +47,10 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'at',
   'by',
   'my',
+  'module',
+  'modules',
+  'breakout',
+  'breakouts',
   // es
   'de',
   'del',
@@ -59,6 +70,8 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'por',
   'al',
   'mi',
+  'modulo', // also pt, it
+  'modulos', // also pt
   // pt
   'da',
   'do',
@@ -99,6 +112,7 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'zum',
   'zur',
   'im',
+  'modul',
   // it
   'il',
   'lo',
