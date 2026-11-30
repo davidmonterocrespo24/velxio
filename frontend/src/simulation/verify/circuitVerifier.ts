@@ -605,11 +605,13 @@ export async function verifyCircuit(
     // sub-circuits and mask dead branches — for POWER reachability these are
     // barriers, for RETURN reachability they are the highway.
     const NEG_PIN_NAMES = ['−', '-', 'GND'];
+    const negPinsOf = (info: SupplySourceInfo): readonly string[] => info.negPins ?? NEG_PIN_NAMES;
     const returnNets = new Set<string>(['0']);
     for (const src of input.components) {
-      if (!dcSourceIds.has(src.id)) continue;
+      const info = dcSourceIds.has(src.id) ? sourceInfo(src) : null;
+      if (!info) continue;
       for (const pinName of wiredPins.get(src.id) ?? []) {
-        if (!NEG_PIN_NAMES.includes(pinName)) continue;
+        if (!negPinsOf(info).includes(pinName)) continue;
         const net = netOf(src.id, pinName);
         if (net) returnNets.add(net);
       }
@@ -805,7 +807,7 @@ export async function verifyCircuit(
       const set = wiredPins.get(src.id);
       if (!set || set.size === 0) continue; // fully unwired — not a mistake yet
       const posPin = [...set].find((p) => info.posPins.includes(p));
-      const negPin = [...set].find((p) => NEG_PIN_NAMES.includes(p));
+      const negPin = [...set].find((p) => negPinsOf(info).includes(p));
       if (!posPin !== !negPin) {
         const wired = posPin ? 'positive (+)' : 'negative (−)';
         const missing = posPin ? 'negative (−)' : 'positive (+)';
@@ -1498,10 +1500,50 @@ async function transientReadings(input: BuildNetlistInput, withCapture = false):
   return out;
 }
 
-/** Nominal positive-output voltage + positive pin names of a power source. */
-function sourceInfo(
+/** What the graph rules know of a power source: its positive pins and its
+ *  nominal voltage on them. */
+export interface SupplySourceInfo {
+  posPins: string[];
+  volts: number;
+  /** Its return pins, when they are not named as a battery's (NEG_PIN_NAMES:
+   *  '−', '-', 'GND'), such as a converter's OUT-. */
+  negPins?: string[];
+}
+
+type SupplySourceReader = (
   comp: BuildNetlistInput['components'][number],
-): { posPins: string[]; volts: number } | null {
+) => SupplySourceInfo | null;
+
+// Overlay seam: a private build registers a part it ships outside the OSS tree
+// as a power source (a battery whose voltage is a property, a converter's
+// output), with a reader that takes its positive pins and nominal voltage from
+// the part's properties. The rules that use sourceInfo then treat it as they
+// treat a battery: a board supply pin over its rating, a GPIO over its limit,
+// an unpowered net, a missing return path, a relay coil against its supply.
+// Empty in a pure OSS build, and consulted after the built-in sources so an
+// OSS part keeps its own reading.
+const registeredSupplies: Record<string, SupplySourceReader> = {};
+
+/** Declare a part a private build ships as a power source (see the note
+ *  above). Registering the same id again replaces its reader. */
+export function registerSupplySource(metadataId: string, read: SupplySourceReader): void {
+  registeredSupplies[metadataId] = read;
+}
+
+/** Nominal positive-output voltage + positive pin names of a power source. */
+function sourceInfo(comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null {
+  const builtIn = builtInSourceInfo(comp);
+  if (builtIn) return builtIn;
+  const info = registeredSupplies[comp.metadataId]?.(comp) ?? null;
+  if (!info || !Number.isFinite(info.volts)) return null;
+  return {
+    posPins: [...info.posPins],
+    volts: Math.abs(info.volts),
+    ...(info.negPins ? { negPins: [...info.negPins] } : {}),
+  };
+}
+
+function builtInSourceInfo(comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null {
   const id = comp.metadataId;
   if (id === 'battery-9v') return { posPins: ['+'], volts: 9 };
   if (id === 'battery-aa') return { posPins: ['+'], volts: 1.5 };
