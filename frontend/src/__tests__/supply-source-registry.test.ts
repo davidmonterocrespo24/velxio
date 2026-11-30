@@ -235,3 +235,67 @@ describe('registerSupplySource: Rule 1 reads the current of a registered source'
     },
   );
 });
+
+describe('registerSupplySource: the reader sees which pins of the part are wired', () => {
+  // A converter module: 5 V on OUT+ / OUT- while something feeds IN+ / IN-.
+  // Its reader says so from the wiring it is given; with nothing on its input
+  // its output is no source, and the load on it is reported as unpowered.
+  const CONVERTER = 'test-registered-converter';
+  registerSpiceMapper(CONVERTER, (comp, netLookup) => {
+    const pos = netLookup('OUT+');
+    const neg = netLookup('OUT-');
+    if (!pos || !neg) return null;
+    return {
+      cards: [`V_${comp.id} ${pos} ${comp.id}_int DC 5`, `R_${comp.id}_out ${comp.id}_int ${neg} 0.05`],
+      modelsUsed: new Set(),
+      supplies: [pos],
+    };
+  });
+  const seen: string[][] = [];
+  registerSupplySource(CONVERTER, (_comp, ctx) => {
+    seen.push([...ctx.wiredPins].sort());
+    return ctx.wiredPins.has('IN+') && ctx.wiredPins.has('IN-')
+      ? { posPins: ['OUT+'], negPins: ['OUT-'], volts: 5 }
+      : null;
+  });
+
+  const load: BuildNetlistInput['wires'] = [
+    w('o1', ['conv', 'OUT+'], ['r1', '1']),
+    w('o2', ['r1', '2'], ['conv', 'OUT-']),
+  ];
+  const unpoweredLoad = (r: Awaited<ReturnType<typeof verifyCircuit>>) =>
+    r.warnings.find((x) => x.code === 'unpowered-net' && x.message.includes('resistor r1'));
+
+  it(
+    'a converter with nothing on its input powers nothing: its load is unpowered',
+    { timeout: 30_000 },
+    async () => {
+      seen.length = 0;
+      const r = await verifyCircuit({
+        components: [part('conv', CONVERTER), part('r1', 'resistor', { value: '1k' })],
+        wires: load,
+        boards: [],
+        analysis: { kind: 'op' },
+      });
+      expect(seen[0], 'the reader is given the wired pins').toEqual(['OUT+', 'OUT-']);
+      expect(unpoweredLoad(r), 'r1 reported as unpowered').toBeDefined();
+    },
+  );
+
+  it('fed from a battery, the same converter powers its load', { timeout: 30_000 }, async () => {
+    seen.length = 0;
+    const r = await verifyCircuit({
+      components: [
+        part('bat', 'battery-9v'),
+        part('conv', CONVERTER),
+        part('r1', 'resistor', { value: '1k' }),
+      ],
+      wires: [w('i1', ['bat', '+'], ['conv', 'IN+']), w('i2', ['conv', 'IN-'], ['bat', '−']), ...load],
+      boards: [],
+      analysis: { kind: 'op' },
+    });
+    expect(seen[0]).toEqual(['IN+', 'IN-', 'OUT+', 'OUT-']);
+    expect(unpoweredLoad(r)).toBeUndefined();
+    expect(noReturn(r, 'conv')).toBeUndefined();
+  });
+});

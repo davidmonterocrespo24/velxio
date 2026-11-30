@@ -37,7 +37,7 @@ import { COMPONENT_RATINGS } from './componentRatings';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
 import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
 import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
-import { gpioOverVoltages } from './gpioOverVoltage';
+import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
 import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
 import { flagProperty } from '../../utils/flagProperty';
 import type { TimeWaveforms } from '../spice/types';
@@ -402,6 +402,13 @@ export async function verifyCircuit(
   const fightingPins = new Set(pinDriveConflicts.map((c) => c.componentId ?? ''));
 
 
+  // Every part's wired pins, by component id. The graph rules read them, and
+  // so does a registered supply's reader (sourceOf): a converter whose input
+  // is not wired is no source at all.
+  const wiredPins = wiredPinsByPart(input);
+  const sourceOf = (comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null =>
+    sourceInfo(comp, wiredPins.get(comp.id) ?? NO_PINS);
+
   // ── Board over-voltage (graph-based, no solve) ─────────────────────────
   // Runs BEFORE the solve so it still reports even when an external source on
   // a board's vcc rail makes the .op singular. A board's supply pins collapse
@@ -426,7 +433,7 @@ export async function verifyCircuit(
         if (!sp) continue;
         const src = input.components.find((c) => c.id === srcEnd.componentId);
         if (!src) continue;
-        const info = sourceInfo(src);
+        const info = sourceOf(src);
         if (!info || !info.posPins.includes(srcEnd.pinName)) continue;
         if (info.volts > sp.absMaxVoltage) {
           boardWarned.add(board.id);
@@ -447,19 +454,8 @@ export async function verifyCircuit(
 
   // ── Wiring ERC (graph-based, no solve) ─────────────────────────────────
   // Bad-connection checks that don't need a solve, so they run even when the
-  // circuit is too incomplete to solve. Build a per-component set of wired pin
-  // names from the wires first.
-  const wiredPins = new Map<string, Set<string>>();
-  for (const wire of input.wires) {
-    for (const end of [wire.start, wire.end]) {
-      let s = wiredPins.get(end.componentId);
-      if (!s) {
-        s = new Set();
-        wiredPins.set(end.componentId, s);
-      }
-      s.add(end.pinName);
-    }
-  }
+  // circuit is too incomplete to solve. They read the per-component set of
+  // wired pin names built above.
   const pinWired = (set: Set<string> | undefined, name: string): boolean => {
     if (!set) return false;
     if (set.has(name)) return true;
@@ -588,7 +584,7 @@ export async function verifyCircuit(
     // drive) — never report them or their nets as unpowered.
     const isActiveChip = (metadataId: string): boolean => metadataId === 'custom-chip';
     const dcSourceIds = new Set(
-      input.components.filter((c) => sourceInfo(c) !== null).map((c) => c.id),
+      input.components.filter((c) => sourceOf(c) !== null).map((c) => c.id),
     );
 
     const netOf = (entityId: string, pinName: string): string | undefined =>
@@ -608,7 +604,7 @@ export async function verifyCircuit(
     const negPinsOf = (info: SupplySourceInfo): readonly string[] => info.negPins ?? NEG_PIN_NAMES;
     const returnNets = new Set<string>(['0']);
     for (const src of input.components) {
-      const info = dcSourceIds.has(src.id) ? sourceInfo(src) : null;
+      const info = dcSourceIds.has(src.id) ? sourceOf(src) : null;
       if (!info) continue;
       for (const pinName of wiredPins.get(src.id) ?? []) {
         if (!negPinsOf(info).includes(pinName)) continue;
@@ -700,7 +696,7 @@ export async function verifyCircuit(
       if (boardVccByKind.has(c.metadataId) || isActiveChip(c.metadataId)) {
         addEntitySourceNets(c.id);
       }
-      const info = sourceInfo(c);
+      const info = sourceOf(c);
       if (!info) continue;
       for (const pinName of wiredPins.get(c.id) ?? []) {
         if (!info.posPins.includes(pinName)) continue;
@@ -802,7 +798,7 @@ export async function verifyCircuit(
     // source whose + side never reconnects to its − side, drives nothing —
     // the audited "floating battery" circuit ran with zero findings.
     for (const src of input.components) {
-      const info = sourceInfo(src);
+      const info = sourceOf(src);
       if (!info) continue;
       const set = wiredPins.get(src.id);
       if (!set || set.size === 0) continue; // fully unwired — not a mistake yet
@@ -864,7 +860,7 @@ export async function verifyCircuit(
         }
       }
       for (const c of input.components) {
-        const info = sourceInfo(c);
+        const info = sourceOf(c);
         if (info) {
           for (const pinName of wiredPins.get(c.id) ?? []) {
             if (!info.posPins.includes(pinName)) continue;
@@ -1302,7 +1298,7 @@ export async function verifyCircuit(
   // solve of its own with no pad driven. Non-blocking, like the other
   // over-voltage warnings; a failure there never takes the check down.
   try {
-    const overs = await gpioOverVoltages(input, sourceInfo, async (deck) => {
+    const overs = await gpioOverVoltages(input, sourceOf, async (deck) => {
       const cooked = await runSpice(deck);
       const voltagesOf: Record<string, number> = {};
       for (const name of cooked.variableNames) {
@@ -1511,18 +1507,37 @@ export interface SupplySourceInfo {
   negPins?: string[];
 }
 
-type SupplySourceReader = (
+/** What the circuit check tells a supply reader of the part's place on the
+ *  canvas, beside the part itself. */
+export interface SupplySourceContext {
+  /** The part's pins that have a wire on them (its pad names). */
+  wiredPins: ReadonlySet<string>;
+}
+
+/**
+ * Reads a registered part as a power source, or null when it is none right
+ * now. A reader that needs nothing but the part's properties (a cell) ignores
+ * `ctx`. One whose output exists only while something feeds it (a converter,
+ * a regulator module) answers null when `ctx.wiredPins` lacks its input pins:
+ * an output with nothing on its input powers nothing, and the loads on it are
+ * then reported as unpowered instead of passing as fed. The reader judges the
+ * wiring only; whether the net on the input is itself powered is not known to
+ * it.
+ */
+export type SupplySourceReader = (
   comp: BuildNetlistInput['components'][number],
+  ctx: SupplySourceContext,
 ) => SupplySourceInfo | null;
 
 // Overlay seam: a private build registers a part it ships outside the OSS tree
 // as a power source (a battery whose voltage is a property, a converter's
 // output), with a reader that takes its positive pins and nominal voltage from
-// the part's properties. The rules that use sourceInfo then treat it as they
-// treat a battery: a board supply pin over its rating, a GPIO over its limit,
-// an unpowered net, a missing return path, a relay coil against its supply.
-// Empty in a pure OSS build, and consulted after the built-in sources so an
-// OSS part keeps its own reading.
+// the part's properties (and, for a converter, whether its input is wired).
+// The rules that use sourceInfo then treat it as they treat a battery: a board
+// supply pin over its rating, a GPIO over its limit, an unpowered net, a
+// missing return path, a relay coil against its supply. Empty in a pure OSS
+// build, and consulted after the built-in sources so an OSS part keeps its own
+// reading.
 const registeredSupplies: Record<string, SupplySourceReader> = {};
 
 /** Declare a part a private build ships as a power source (see the note
@@ -1546,11 +1561,20 @@ export function isSupplySourceId(metadataId: string): boolean {
   return BUILT_IN_SOURCE_RE.test(metadataId) || Object.hasOwn(registeredSupplies, metadataId);
 }
 
-/** Nominal positive-output voltage + positive pin names of a power source. */
-function sourceInfo(comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null {
+/** No pins: a part with no wire on it. */
+const NO_PINS: ReadonlySet<string> = new Set();
+
+/**
+ * Nominal positive-output voltage + positive pin names of a power source.
+ * `wired` is the part's wired pins, which a registered reader is given.
+ */
+function sourceInfo(
+  comp: BuildNetlistInput['components'][number],
+  wired: ReadonlySet<string>,
+): SupplySourceInfo | null {
   const builtIn = builtInSourceInfo(comp);
   if (builtIn) return builtIn;
-  const info = registeredSupplies[comp.metadataId]?.(comp) ?? null;
+  const info = registeredSupplies[comp.metadataId]?.(comp, { wiredPins: wired }) ?? null;
   if (!info || !Number.isFinite(info.volts)) return null;
   return {
     posPins: [...info.posPins],
@@ -2057,8 +2081,9 @@ export function findSourceConflicts(
   return out;
 }
 
-/** How a part that powers a net holds it, for findPinDriveConflicts. */
-function heldLevel(part: BuildNetlistInput['components'][number]): string {
+/** How a part that powers a net holds it, for findPinDriveConflicts.
+ *  `wired` is the part's wired pins (sourceInfo). */
+function heldLevel(part: BuildNetlistInput['components'][number], wired: ReadonlySet<string>): string {
   const v = (x: number) => formatQuantity(x, 'V');
   if (part.metadataId === 'power-supply') {
     const set = readValueField(part, 'voltage');
@@ -2072,7 +2097,7 @@ function heldLevel(part: BuildNetlistInput['components'][number]): string {
       ? `holds that net at ${v(readValueField(part, 'offset'))}`
       : `drives that net with its ${waveform} wave`;
   }
-  const info = sourceInfo(part);
+  const info = sourceInfo(part, wired);
   return info ? `holds that net at ${v(info.volts)}` : 'holds that net';
 }
 
@@ -2102,6 +2127,7 @@ export function findPinDriveConflicts(
   const out: CircuitWarning[] = [];
   if (partPoweredNets.size === 0) return out;
   const reported = new Set<string>();
+  const wired = wiredPinsByPart(input);
   for (const board of input.boards) {
     for (const [pinName, state] of Object.entries(board.pins ?? {})) {
       if (state.type === 'input') continue;
@@ -2116,7 +2142,7 @@ export function findPinDriveConflicts(
         const pin = describeSourceCard(pinCard, input, synthesizedPins).text;
         const who = `${part.metadataId} ${part.id}`;
         const own = `${who} ${part.metadataId.startsWith('reg-') ? 'output (VOUT)' : 'output'}`;
-        const holds = heldLevel(part);
+        const holds = heldLevel(part, wired.get(part.id) ?? NO_PINS);
         const driven = synthesizedPins?.has(`${board.id}:${pinName}`)
           ? `the check assumed the pin is an output the sketch may drive, while ${who} ${holds}`
           : `the sketch drives the pin as an output while ${who} ${holds}`;
