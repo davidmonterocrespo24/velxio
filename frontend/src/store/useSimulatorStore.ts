@@ -5911,9 +5911,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         for (let i = 0; i < updatedWires.length; i++) {
           const wire = updatedWires[i];
           if (!wire.autoRouted || wire.bb || !pinned.has(wire.id) || kept.has(wire.id)) continue;
-          const rects = rectsById
-            .filter((r) => r.id !== wire.start.componentId && r.id !== wire.end.componentId)
-            .map((r) => r.rect);
+          // The parts at the wire's own ends are obstacles too: the router
+          // carves an exit from the pin through its box and keeps the rest
+          // of the body blocked. Left out, routes ran along a resistor over
+          // its bands and across a meter's face (velxio/velxio-prod#268).
+          const rects = rectsById.map((r) => r.rect);
           const routed = routeAroundObstacles(
             { x: wire.start.x, y: wire.start.y },
             { x: wire.end.x, y: wire.end.y },
