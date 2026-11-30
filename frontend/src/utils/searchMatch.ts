@@ -8,11 +8,14 @@
  *   - punctuation and spacing differences: "hc-sr04", "hc sr04" and "hcsr04"
  *     are the same query, and "ssd 1306" finds the SSD1306;
  *   - accents: "botón" and "boton" are the same word;
- *   - typos: "potenciometer", "ultrasnic", "arduno" still land on the part;
+ *   - typos: "potenciometer", "ultrasnic", "arduno" still land on the part,
+ *     but a model number that only resembles the start of another ("mcp42"
+ *     vs "mcp4725") is another part, not a typo;
  *   - another language or an alias: "temperatura", "pantalla", "btn" go
  *     through the synonym table in ./searchSynonyms.ts;
- *   - little words ("sensor de temperatura", "led and button") never make a
- *     query fail: a stopword only adds score, it is not required to match.
+ *   - little words ("sensor de temperatura", "led and button") and filler
+ *     like "module" or "breakout" ("oled module") never make a query fail: a
+ *     stopword only adds score, it is not required to match.
  *
  * And the result is RANKED, so a whole-word hit on the name outranks a
  * substring buried in a description, which outranks a typo-tolerant hit.
@@ -196,6 +199,10 @@ function matchTokenForm(form: string, field: PreparedField): number {
     }
   }
   if (best > 0) return best;
+  // Not for a model number: "mcp42" is one edit from "mcp47", the first five
+  // letters of "mcp4725", and that is another chip, not a typo. A whole-word
+  // typo in a model number ("ssd1036") is still rescued by the pass above.
+  if (/\d/.test(form)) return 0;
   // A typo inside the first letters of a longer word ("potenc" vs
   // "potentiometer" typed as "potenz"): compare against the word's prefix.
   for (const w of words) {
