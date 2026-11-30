@@ -939,4 +939,193 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='25' width='52' height='9' rx='2' fill='#2a2a2e'/><rect x='2' y='23' width='7' height='13' rx='1.5' fill='#c9a23a'/><rect x='51' y='23' width='7' height='13' rx='1.5' fill='#c9a23a'/><circle cx='30' cy='29' r='9' fill='#202024' stroke='#000' stroke-width='0.8'/><text x='30' y='31' font-family='monospace' font-size='4' font-weight='600' fill='#e6e6e6' text-anchor='middle'>S402C</text><path d='M26 38 L24 54' stroke='#d22' stroke-width='1.6'/><path d='M30 38 L30 54' stroke='#111' stroke-width='1.6'/><path d='M34 38 L36 54' stroke='#e6c51a' stroke-width='1.6'/></svg>",
   },
+  {
+    id: 'pro-24c01',
+    label: "24C01 I2C EEPROM (128 bytes)",
+    description:
+      "24C01 (AT24C01): 1 Kbit (128 bytes) serial EEPROM on I2C at 0x50 (A0-A2 select 0x50-0x57) - available in the online editor",
+    category: 'other',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='7' font-weight='600' fill='#e6e6e6' text-anchor='middle'>24C01</text></svg>",
+  },
+  {
+    id: 'pro-24lc256',
+    label: "24LC256 I2C EEPROM (32 KB)",
+    description:
+      "Microchip 24LC256: 32 KB serial EEPROM on I2C at 0x50 (A0-A2 select 0x50-0x57) - available in the online editor",
+    category: 'other',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='6' font-weight='600' fill='#e6e6e6' text-anchor='middle'>24LC256</text></svg>",
+  },
+  {
+    id: 'pro-6n137',
+    label: "6N137 High-Speed Optocoupler",
+    description:
+      "6N137 high-speed optocoupler with a logic output: VO goes LOW while the input LED (ANODE HIGH, CATHODE LOW through its resistor) is on and VE is HIGH or open - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='7' font-weight='600' fill='#e6e6e6' text-anchor='middle'>6N137</text></svg>",
+  },
+  {
+    id: 'pro-74hc138',
+    label: "74HC138 3-to-8 Decoder",
+    description:
+      "74HC138 3-to-8 line decoder with active-LOW outputs: address A0-A2 pulls one of Y0-Y7 LOW while E1 and E2 are LOW and E3 HIGH; otherwise all eight are HIGH - available in the online editor",
+    category: 'logic',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='8' font-weight='600' fill='#e6e6e6' text-anchor='middle'>138</text></svg>",
+  },
+  {
+    id: 'pro-74hc165',
+    label: "74HC165 Shift Register (parallel in, serial out)",
+    description:
+      "74HC165 8-bit parallel-in, serial-out shift register: read eight buttons or switches on three pins - available in the online editor",
+    category: 'logic',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='8' font-weight='600' fill='#e6e6e6' text-anchor='middle'>165</text></svg>",
+  },
+  {
+    id: 'pro-74hct125',
+    label: "74HCT125 Quad Buffer (3-state)",
+    description:
+      "74HCT125 four buffers with three-state outputs: nY follows nA while nOE is LOW and is released (high impedance) while nOE is HIGH - available in the online editor",
+    category: 'logic',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='16.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='16.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='23.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='30.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='30.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='37.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='44.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='44.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='7' font-weight='600' fill='#e6e6e6' text-anchor='middle'>HCT125</text></svg>",
+  },
+  {
+    id: 'pro-74ls47',
+    label: "74LS47 BCD to 7-Segment Decoder (common anode)",
+    description:
+      "74LS47 BCD-to-7-segment decoder and driver for common-anode displays: open-collector outputs a-g, active LOW, sink the lit segments - available in the online editor",
+    category: 'logic',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='7' font-weight='600' fill='#e6e6e6' text-anchor='middle'>74LS47</text></svg>",
+  },
+  {
+    id: 'pro-battery-12v',
+    label: "12V Battery (SLA)",
+    description:
+      "A 12 V sealed lead-acid battery for alarm, solar and robot-base projects - available in the online editor - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='16' y='8' width='9' height='8' fill='#c0392b'/><rect x='35' y='8' width='9' height='8' fill='#8d959b'/><rect x='3' y='14' width='54' height='42' rx='3' fill='#202326'/><rect x='8' y='24' width='44' height='12' rx='2' fill='#e3b505'/><text x='30' y='33' font-family='monospace' font-size='8' font-weight='700' fill='#1a1d21' text-anchor='middle'>SLA</text><text x='30' y='50' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>12V</text></svg>",
+  },
+  {
+    id: 'pro-battery-18650',
+    label: "18650 Li-ion Cell 3.7V",
+    description:
+      "One 18650 Li-ion cell in its holder, 3.7 V behind its internal resistance - available in the online editor - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='4' y='15' width='52' height='40' rx='3' fill='#1d1f22'/><rect x='9' y='22' width='40' height='18' rx='5' fill='#2f8f5b'/><rect x='49' y='27' width='4' height='8' rx='1' fill='#b9c0c6'/><text x='29' y='34' font-family='monospace' font-size='7' font-weight='700' fill='#f4f7fb' text-anchor='middle'>18650</text><text x='30' y='51' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>3.7V</text></svg>",
+  },
+  {
+    id: 'pro-battery-2s',
+    label: "2S Li-ion Pack 7.4V",
+    description:
+      "Two Li-ion cells in series, the 7.4 V pack of robot cars and motor drivers - available in the online editor - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='4' y='15' width='52' height='40' rx='3' fill='#1d1f22'/><rect x='8' y='19' width='42' height='10' rx='4' fill='#2f6fb8'/><rect x='10' y='32' width='42' height='10' rx='4' fill='#2f6fb8'/><text x='30' y='52' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>7.4V</text></svg>",
+  },
+  {
+    id: 'pro-battery-3s',
+    label: "3S Li-ion Pack 11.1V",
+    description:
+      "Three Li-ion cells in series, the 11.1 V pack for 12 V motors and LED strips - available in the online editor - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='4' y='15' width='52' height='40' rx='5' fill='#1e5aa8' stroke='#123a6e'/><rect x='9' y='24' width='42' height='12' rx='2' fill='#f2f4f7'/><text x='30' y='33' font-family='monospace' font-size='8' font-weight='700' fill='#1a1d21' text-anchor='middle'>3S</text><text x='30' y='50' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>11.1V</text></svg>",
+  },
+  {
+    id: 'pro-battery-lipo-3v7',
+    label: "LiPo Battery 1S 3.7V",
+    description:
+      "The 1S LiPo pouch cell of ESP32 and XIAO projects, 3.7 V behind its internal resistance - available in the online editor - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='6' y='15' width='48' height='40' rx='3' fill='#c9ccd1' stroke='#8f949b'/><rect x='11' y='23' width='38' height='26' rx='2' fill='#1f6fb2'/><text x='30' y='34' font-family='monospace' font-size='8' font-weight='700' fill='#f4f7fb' text-anchor='middle'>LiPo</text><text x='30' y='44' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>3.7V</text></svg>",
+  },
+  {
+    id: 'pro-battery',
+    label: "Battery Pack (set voltage)",
+    description:
+      "A battery with the voltage you set, sagging under load by its internal resistance, and known to the circuit check - available in the online editor - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='6' y='15' width='48' height='40' rx='4' fill='#2d3a4a' stroke='#18212c'/><path d='M25 22 L25 34 M29 25 L29 31 M33 22 L33 34 M37 25 L37 31' stroke='#dfe7f0' stroke-width='1.6'/><text x='30' y='48' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>V=?</text></svg>",
+  },
+  {
+    id: 'pro-buck',
+    label: "Buck Converter (LM2596 DC-DC Step-Down)",
+    description:
+      "An LM2596 step-down module: 12 V in, 5 V out at up to 3 A, drawing only the power it delivers - available in the online editor - available in the online editor",
+    category: 'analog',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='2' y='12' width='56' height='36' rx='3' fill='#1f5fa8' stroke='#123e72'/><circle cx='7' cy='18' r='2.6' fill='#c9a23a'/><circle cx='7' cy='42' r='2.6' fill='#c9a23a'/><circle cx='53' cy='18' r='2.6' fill='#c9a23a'/><circle cx='53' cy='42' r='2.6' fill='#c9a23a'/><rect x='17' y='16' width='14' height='14' rx='2' fill='#2a2a2e'/><circle cx='24' cy='23' r='4.5' fill='#3a3a40'/><rect x='34' y='17' width='12' height='10' rx='1' fill='#17171a'/><rect x='14' y='33' width='8' height='8' rx='1' fill='#2e6fe0'/><circle cx='18' cy='37' r='2' fill='#d4b257'/><rect x='25' y='33' width='24' height='9' rx='1' fill='#0b1a12'/><text x='37' y='40' font-family='monospace' font-size='7' font-weight='700' fill='#7dffb0' text-anchor='middle'>5.00</text></svg>",
+  },
+  {
+    id: 'pro-cd4017',
+    label: "CD4017 Decade Counter",
+    description:
+      "CD4017 decade counter with ten decoded outputs: each rising CLK edge moves the single HIGH output from Q0 to Q9 and back - available in the online editor",
+    category: 'logic',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='8' font-weight='600' fill='#e6e6e6' text-anchor='middle'>4017</text></svg>",
+  },
+  {
+    id: 'pro-cd4094',
+    label: "CD4094 Shift Register (shift and store)",
+    description:
+      "CD4094 8-stage shift-and-store register with three-state outputs: shiftOut() or SPI clocks bits in on CLK, STR HIGH passes them to Q1-Q8 (MSB on Q8), OE HIGH drives the outputs - available in the online editor",
+    category: 'logic',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='8' font-weight='600' fill='#e6e6e6' text-anchor='middle'>4094</text></svg>",
+  },
+  {
+    id: 'pro-cd4511',
+    label: "CD4511 BCD to 7-Segment Decoder",
+    description:
+      "CD4511 BCD-to-7-segment latch, decoder and driver for common-cathode displays - available in the online editor",
+    category: 'logic',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='9.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='9.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='15.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='21.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='27.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='33.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='39.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='45.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='12' width='2.4' height='7' fill='#b9c0c6'/><rect x='51.0' y='41' width='2.4' height='7' fill='#b9c0c6'/><rect x='6' y='18' width='48' height='24' rx='2' fill='#1b1b1e' stroke='#08080a' stroke-width='1'/><path d='M6 26 A4 4 0 0 1 6 34' fill='#2c2c30'/><text x='31' y='33' font-family='monospace' font-size='8' font-weight='600' fill='#e6e6e6' text-anchor='middle'>4511</text></svg>",
+  },
+  {
+    id: 'pro-emergency-stop',
+    label: "Emergency Stop Button",
+    description:
+      "A latching mushroom-head emergency stop with one NC and one NO contact, wired the fail-safe way: pressed or a cut wire reads as stop - available in the online editor",
+    category: 'input',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='6' y='6' width='48' height='48' rx='6' fill='#f2c200' stroke='#a88600' stroke-width='1.2'/><circle cx='30' cy='30' r='21' fill='#ffd21a' stroke='#a88600' stroke-width='0.8'/><circle cx='30' cy='30' r='17.5' fill='#2a2a2a'/><circle cx='30' cy='30' r='16' fill='none' stroke='#2fb34a' stroke-width='2'/><circle cx='31' cy='31.8' r='14' fill='#000' opacity='0.28'/><circle cx='30' cy='30' r='14' fill='#c4161c' stroke='#7a0c10' stroke-width='1'/><circle cx='26.5' cy='26' r='6' fill='#e8454a' opacity='0.55'/></svg>",
+  },
+  {
+    id: 'pro-oled-128x32',
+    label: "SSD1306 OLED 0.91 inch 128x32 (I2C)",
+    description:
+      "The 0.91 inch 128x32 SSD1306 OLED on its long 4-pin I2C module, drawn by Adafruit_SSD1306, U8g2 and MicroPython as on the bench - available in the online editor",
+    category: 'displays',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='2' y='18' width='56' height='24' rx='2' fill='#025caf' stroke='#be9b72' stroke-width='0.6'/><circle cx='6' cy='23.5' r='1.5' fill='#9d9d9a'/><circle cx='6' cy='28' r='1.5' fill='#9d9d9a'/><circle cx='6' cy='32.5' r='1.5' fill='#9d9d9a'/><circle cx='6' cy='37' r='1.5' fill='#9d9d9a'/><rect x='11' y='19' width='45' height='22' rx='1' fill='#0c0e13' stroke='#3a3f4a' stroke-width='0.5'/><rect x='15' y='25' width='37' height='10' fill='#05070a'/><rect x='17' y='27' width='16' height='2.5' rx='0.5' fill='#c8e6ff'/><rect x='17' y='31' width='26' height='2' rx='0.5' fill='#c8e6ff'/></svg>",
+  },
+  {
+    id: 'pro-oled-72x40',
+    label: "SSD1306 OLED 0.42 inch 72x40 (I2C)",
+    description:
+      "The tiny 0.42 inch 72x40 SSD1306 OLED on a 4-pin I2C module, with the 28-column window U8g2's 72X40_ER driver writes - available in the online editor",
+    category: 'displays',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='8' width='36' height='44' rx='2.5' fill='#025caf' stroke='#be9b72' stroke-width='0.6'/><circle cx='22.5' cy='13' r='1.8' fill='#9d9d9a'/><circle cx='27.5' cy='13' r='1.8' fill='#9d9d9a'/><circle cx='32.5' cy='13' r='1.8' fill='#9d9d9a'/><circle cx='37.5' cy='13' r='1.8' fill='#9d9d9a'/><rect x='15' y='21' width='30' height='24' rx='1' fill='#0c0e13' stroke='#3a3f4a' stroke-width='0.5'/><rect x='18' y='26' width='24' height='13' fill='#05070a'/><rect x='20' y='28' width='12' height='2.5' rx='0.5' fill='#c8e6ff'/><rect x='20' y='33' width='18' height='2' rx='0.5' fill='#c8e6ff'/></svg>",
+  },
+  {
+    id: 'pro-rotary-selector',
+    label: "Rotary Selector Switch (1P12T)",
+    description:
+      "A 1-pole, 12-throw rotary selector with an adjustable stop, read with one pin per position or a resistor ladder into one analog pin - available in the online editor",
+    category: 'input',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='5' y='5' width='50' height='50' rx='5' fill='#2b2e33' stroke='#16181b' stroke-width='1'/><line x1='15.5' y1='27.1' x2='11.6' y2='26.1' stroke='#aeb4bb' stroke-width='1.6' stroke-linecap='round'/><line x1='19.4' y1='20.4' x2='16.6' y2='17.6' stroke='#ffcf33' stroke-width='1.6' stroke-linecap='round'/><line x1='26.1' y1='16.5' x2='25.1' y2='12.6' stroke='#aeb4bb' stroke-width='1.6' stroke-linecap='round'/><line x1='33.9' y1='16.5' x2='34.9' y2='12.6' stroke='#aeb4bb' stroke-width='1.6' stroke-linecap='round'/><line x1='40.6' y1='20.4' x2='43.4' y2='17.6' stroke='#aeb4bb' stroke-width='1.6' stroke-linecap='round'/><line x1='44.5' y1='27.1' x2='48.4' y2='26.1' stroke='#aeb4bb' stroke-width='1.6' stroke-linecap='round'/><circle cx='30.8' cy='32.2' r='12' fill='#000' opacity='0.3'/><g transform='rotate(-45 30 31)'><circle cx='30' cy='31' r='12' fill='#1b1c1f' stroke='#0b0c0d' stroke-width='1'/><rect x='27.8' y='20' width='4.4' height='22' rx='2' fill='#33363b'/><line x1='30' y1='21.5' x2='30' y2='27' stroke='#f4f4f4' stroke-width='2' stroke-linecap='round'/></g><g fill='#b9c0c6'><rect x='9.4' y='51' width='1.4' height='6'/><rect x='12.9' y='51' width='1.4' height='6'/><rect x='16.4' y='51' width='1.4' height='6'/><rect x='19.9' y='51' width='1.4' height='6'/><rect x='23.4' y='51' width='1.4' height='6'/><rect x='26.9' y='51' width='1.4' height='6'/><rect x='30.4' y='51' width='1.4' height='6'/><rect x='33.9' y='51' width='1.4' height='6'/><rect x='37.4' y='51' width='1.4' height='6'/><rect x='40.9' y='51' width='1.4' height='6'/><rect x='44.4' y='51' width='1.4' height='6'/><rect x='47.9' y='51' width='1.4' height='6'/><rect x='51.4' y='51' width='1.4' height='6'/></g></svg>",
+  },
 ];
