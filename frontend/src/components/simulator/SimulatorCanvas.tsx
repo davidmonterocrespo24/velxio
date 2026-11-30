@@ -583,6 +583,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
      *  exactly under the cursor instead of at some default point. */
     worldX: number;
     worldY: number;
+    /** Opened while the simulation runs: only "Add to scope", nothing
+     *  that edits the circuit (velxio/velxio-prod#272). */
+    readOnly?: boolean;
   } | null>(null);
   // Board removal confirmation dialog
   const [boardToRemove, setBoardToRemove] = useState<string | null>(null);
@@ -3517,20 +3520,22 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             // Right-click on a wire → open its color / delete context menu.
             // Right-clicks on a board are handled by the board element's own
             // onContextMenu (which stops propagation), so this only fires over
-            // empty canvas or a wire. Disabled while the simulation runs
-            // (canvas is interact-only then).
-            if (interactionRunning) return;
+            // empty canvas or a wire. While the simulation runs the canvas is
+            // interact-only: the menu opens with "Add to scope" alone, the one
+            // thing a running circuit makes you want to do to a wire
+            // (velxio/velxio-prod#272).
             const world = toWorld(e.clientX, e.clientY);
             const threshold = 8 / zoomRef.current;
             const wire = findWireNearPoint(wiresRef.current, world.x, world.y, threshold);
             if (wire) {
-              setSelectedWire(wire.id);
+              if (!interactionRunning) setSelectedWire(wire.id);
               setWireContextMenu({
                 wireId: wire.id,
                 x: e.clientX,
                 y: e.clientY,
                 worldX: world.x,
                 worldY: world.y,
+                readOnly: interactionRunning,
               });
             }
           }}
@@ -4280,59 +4285,63 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   fontSize: 13,
                 }}
               >
-                {/* Add node — first, and the reason the discoverability of the
-                    toolbar tool alone was not enough: right-clicking the wire
-                    is where people actually look for "do something to this
-                    wire", and the click position is already the drop point. */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    splitWireWithJunction(
-                      wireContextMenu.wireId,
-                      wireContextMenu.worldX,
-                      wireContextMenu.worldY,
-                      8 / zoomRef.current,
-                    );
-                    setSelectedWire(null);
-                    setWireContextMenu(null);
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    marginBottom: 8,
-                    padding: '7px 6px',
-                    background: 'none',
-                    border: 'none',
-                    borderBottom: '1px solid var(--wb-7)',
-                    color: 'var(--wb-13)',
-                    cursor: 'pointer',
-                    fontSize: 13,
-                    textAlign: 'left',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--wb-4)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'none';
-                  }}
-                >
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  >
-                    <path d="M2 12h20M12 12v10" />
-                    <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
-                  </svg>
-                  {t('editor.canvas.addNodeHere', 'Add node here')}
-                </button>
+                {!wireContextMenu.readOnly && (
+                  <>
+                    {/* Add node — first, and the reason the discoverability of the
+                        toolbar tool alone was not enough: right-clicking the wire
+                        is where people actually look for "do something to this
+                        wire", and the click position is already the drop point. */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        splitWireWithJunction(
+                          wireContextMenu.wireId,
+                          wireContextMenu.worldX,
+                          wireContextMenu.worldY,
+                          8 / zoomRef.current,
+                        );
+                        setSelectedWire(null);
+                        setWireContextMenu(null);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        width: '100%',
+                        marginBottom: 8,
+                        padding: '7px 6px',
+                        background: 'none',
+                        border: 'none',
+                        borderBottom: '1px solid var(--wb-7)',
+                        color: 'var(--wb-13)',
+                        cursor: 'pointer',
+                        fontSize: 13,
+                        textAlign: 'left',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'var(--wb-4)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'none';
+                      }}
+                    >
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      >
+                        <path d="M2 12h20M12 12v10" />
+                        <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+                      </svg>
+                      {t('editor.canvas.addNodeHere', 'Add node here')}
+                    </button>
 
+                  </>
+                )}
                 {/* Put this wire on the scope. Sits beside "Add node here"
                     because both answer "do something to this wire", which is
                     what a right-click on it means. */}
@@ -4379,66 +4388,70 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   {t('editor.canvas.probeWire', 'Add to scope')}
                 </button>
 
-                <div style={{ padding: '2px 4px 8px', color: 'var(--wb-10)', fontSize: 11 }}>
-                  {t('editor.selectionBar.changeColor')}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {Object.values(WIRE_KEY_COLORS).map((color) => (
+                {!wireContextMenu.readOnly && (
+                  <>
+                    <div style={{ padding: '2px 4px 8px', color: 'var(--wb-10)', fontSize: 11 }}>
+                      {t('editor.selectionBar.changeColor')}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {Object.values(WIRE_KEY_COLORS).map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          title={color}
+                          onClick={() => {
+                            recordUpdateWire(wireContextMenu.wireId, { color: wire.color }, { color });
+                            setWireContextMenu(null);
+                          }}
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: '50%',
+                            backgroundColor: color,
+                            border:
+                              color.toLowerCase() === wire.color?.toLowerCase()
+                                ? '2px solid var(--wb-13)'
+                                : '1px solid var(--color-border-strong)',
+                            cursor: 'pointer',
+                            padding: 0,
+                            flexShrink: 0,
+                          }}
+                        />
+                      ))}
+                    </div>
                     <button
-                      key={color}
                       type="button"
-                      title={color}
                       onClick={() => {
-                        recordUpdateWire(wireContextMenu.wireId, { color: wire.color }, { color });
+                        recordRemoveWire(wireContextMenu.wireId);
+                        setSelectedWire(null);
                         setWireContextMenu(null);
                       }}
                       style={{
-                        width: 22,
-                        height: 22,
-                        borderRadius: '50%',
-                        backgroundColor: color,
-                        border:
-                          color.toLowerCase() === wire.color?.toLowerCase()
-                            ? '2px solid var(--wb-13)'
-                            : '1px solid var(--color-border-strong)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        width: '100%',
+                        marginTop: 8,
+                        padding: '7px 6px',
+                        background: 'none',
+                        border: 'none',
+                        borderTop: '1px solid var(--wb-7)',
+                        color: 'var(--color-feedback-error)',
                         cursor: 'pointer',
-                        padding: 0,
-                        flexShrink: 0,
+                        fontSize: 13,
+                        textAlign: 'left',
                       }}
-                    />
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    recordRemoveWire(wireContextMenu.wireId);
-                    setSelectedWire(null);
-                    setWireContextMenu(null);
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    marginTop: 8,
-                    padding: '7px 6px',
-                    background: 'none',
-                    border: 'none',
-                    borderTop: '1px solid var(--wb-7)',
-                    color: 'var(--color-feedback-error)',
-                    cursor: 'pointer',
-                    fontSize: 13,
-                    textAlign: 'left',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--wb-4)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'none';
-                  }}
-                >
-                  {t('editor.selectionBar.deleteKind.wire')}
-                </button>
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'var(--wb-4)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'none';
+                      }}
+                    >
+                      {t('editor.selectionBar.deleteKind.wire')}
+                    </button>
+                  </>
+                )}
               </div>
             </>
           );
