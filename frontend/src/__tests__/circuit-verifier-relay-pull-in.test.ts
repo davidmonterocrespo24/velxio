@@ -79,6 +79,13 @@ describe('rule C uses the relay\'s real pull-in (velxio/velxio-prod#108)', () =>
     expect(mismatch(await verifyCircuit(relayOn(3.7)))).toBeDefined();
   });
 
+  it('warns at exactly 3.75 V and says "at or under" (velxio/velxio-prod#266)', { timeout: 60_000 }, async () => {
+    // The check is <= 75 %: the text said "under 75%" while it warned at 75 %.
+    const finding = mismatch(await verifyCircuit(relayOn(3.75)));
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('at or under 75% of its rating');
+  });
+
   it('quotes the 75% figure when it already warned (2.9 V)', { timeout: 60_000 }, async () => {
     const finding = mismatch(await verifyCircuit(relayOn(2.9)));
     expect(finding).toBeDefined();

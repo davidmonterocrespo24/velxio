@@ -12,7 +12,15 @@
  * operating point to each part's rating and draws smoke on it. We do the same,
  * but wrap the threshold in a first-order "thermal" delay so a brief inrush
  * spike doesn't destroy a part — only a sustained overload (or a catastrophic
- * >=3x overload, which is instant) does.
+ * one, which is instant) does.
+ *
+ * Each part's stress is a ratio (above 1 for BURN_DELAY_MS it burns; at or above
+ * CATASTROPHIC_RATIO it burns at once), and the ratio is the part's own:
+ * - a resistor: power / (RESISTOR_BURN_SAFETY x its rating), so it burns after
+ *   0.7 s above 2x its rated power and at once at 6x
+ *   (velxio/velxio-prod#266);
+ * - an electrolytic capacitor: its voltage over its rated voltage, so 3x
+ *   burns it at once, and more than 0.5 V backwards bursts it at once.
  *
  * The LED keeps its own burnout in BasicParts (it has a per-frame render loop);
  * this monitor covers passive parts that don't: resistors (power) and
