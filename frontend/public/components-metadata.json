@@ -2694,6 +2694,17 @@
             0
           ],
           "control": "range"
+        },
+        {
+          "name": "common",
+          "type": "string",
+          "defaultValue": "cathode",
+          "control": "select",
+          "options": [
+            "cathode",
+            "anode"
+          ],
+          "description": "Which end of the segment LEDs the common pins are. cathode: a segment lights while its pin is HIGH. anode: the common pins go to the supply and a segment lights while its pin is LOW, as a 74LS47 or a pin that sinks it drives one."
         }
       ],
       "defaultValues": {
@@ -2713,7 +2724,8 @@
           0,
           0,
           0
-        ]
+        ],
+        "common": "cathode"
       },
       "pinCount": 47,
       "tags": [

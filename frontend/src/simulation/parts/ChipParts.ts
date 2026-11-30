@@ -3,7 +3,8 @@
  *
  * Implements:
  *  - 74HC595 8-bit Serial-to-Parallel Shift Register (a chip-backed part)
- *  - wokwi-7segment display (direct drive, or any chip output on its pins)
+ *  - wokwi-7segment display (direct drive, or any chip output on its pins),
+ *    common cathode (lit on HIGH) or common anode (lit on LOW)
  */
 
 import { PartSimulationRegistry } from './PartSimulationRegistry';
@@ -119,6 +120,32 @@ function flush7SegValues(element: HTMLElement) {
     s.lastFlushMs = Date.now();
     write7SegValues(element, s);
   }, SEVEN_SEG_FLUSH_GAP_MS - (now - s.lastFlushMs));
+}
+
+/**
+ * Whether the display is common anode (its `common` property): the common
+ * pins go to the supply and a segment lights while its pin is LOW, which is
+ * what an active-low driver puts out (a 74LS47, a GPIO sinking the segment).
+ * Anything else is common cathode, the default and every project saved before
+ * the property: a segment lights while its pin is HIGH.
+ *
+ * The digit-select pins keep their rule in both modes (HIGH = enabled): a
+ * common anode's digit is lit while its common pin is at the supply.
+ */
+function isCommonAnode(element: HTMLElement): boolean {
+  const common = String((element as unknown as { common?: unknown }).common ?? 'cathode');
+  return common.trim().toLowerCase() === 'anode';
+}
+
+/**
+ * Whether a segment pin at `level` lights its segment on this display. A
+ * level the resolver cannot call (FLOATING, CONFLICT) lights nothing in
+ * either mode, so a segment left unwired on a common anode stays dark.
+ */
+export function segmentLit(element: HTMLElement, level: boolean | string): boolean {
+  const high = level === true || level === 'HIGH';
+  const low = level === false || level === 'LOW';
+  return isCommonAnode(element) ? low : high;
 }
 
 function handle7SegSegment(element: HTMLElement, segIdx: number, state: boolean) {
@@ -241,16 +268,18 @@ PartSimulationRegistry.register('7segment', {
       for (let d = 0; d < s.digits; d++) s.digitEnabled[d] = true;
     }
 
-    // Subscribe to A-G + DP segment pins.
+    // Subscribe to A-G + DP segment pins. Lit on HIGH, or on LOW for a
+    // common anode (segmentLit), read at every edge so a change of the
+    // property takes effect at the next one.
     for (let i = 0; i < SEGMENT_NAMES.length; i++) {
       const seg = SEGMENT_NAMES[i];
       if (useResolver) {
         const resolver = getPinResolver!(seg);
         if (!resolver) continue;
-        handle7SegSegment(element, i, resolver.getCurrentState() === 'HIGH');
+        handle7SegSegment(element, i, segmentLit(element, resolver.getCurrentState()));
         unsubscribers.push(
           resolver.onChange((state) => {
-            handle7SegSegment(element, i, state === 'HIGH');
+            handle7SegSegment(element, i, segmentLit(element, state));
           }),
         );
       } else {
@@ -258,7 +287,7 @@ PartSimulationRegistry.register('7segment', {
         if (arduinoPin === null) continue;
         unsubscribers.push(
           pinManager.onPinChange(arduinoPin, (_: number, state: boolean) => {
-            handle7SegSegment(element, i, state);
+            handle7SegSegment(element, i, segmentLit(element, state));
           }),
         );
       }
@@ -267,7 +296,8 @@ PartSimulationRegistry.register('7segment', {
     // CLN (colon, clock-style displays): drives the element's colonValue.
     // Also flip `colon` on so the two dots render at all — wokwi-7segment
     // hides them unless clock mode is enabled, and a wired CLN pin is the
-    // clearest signal the user wants a clock face.
+    // clearest signal the user wants a clock face. The colon dots share the
+    // display's common, so they light on the same level as a segment.
     {
       const setColon = (state: boolean) => {
         const el = element as unknown as { colon: boolean; colonValue: boolean };
@@ -277,14 +307,16 @@ PartSimulationRegistry.register('7segment', {
       if (useResolver) {
         const resolver = getPinResolver!('CLN');
         if (resolver) {
-          setColon(resolver.getCurrentState() === 'HIGH');
-          unsubscribers.push(resolver.onChange((state) => setColon(state === 'HIGH')));
+          setColon(segmentLit(element, resolver.getCurrentState()));
+          unsubscribers.push(resolver.onChange((state) => setColon(segmentLit(element, state))));
         }
       } else {
         const arduinoPin = getArduinoPinHelper('CLN');
         if (arduinoPin !== null) {
           unsubscribers.push(
-            pinManager.onPinChange(arduinoPin, (_: number, state: boolean) => setColon(state)),
+            pinManager.onPinChange(arduinoPin, (_: number, state: boolean) =>
+              setColon(segmentLit(element, state)),
+            ),
           );
         }
       }
@@ -302,7 +334,7 @@ PartSimulationRegistry.register('7segment', {
       // to legacy direct-drive: ensure digit 0 is enabled.
       const s = get7SegState(element);
       if (!s.digitEnabled.some(Boolean)) s.digitEnabled[0] = true;
-      handle7SegSegment(element, segIdx, state);
+      handle7SegSegment(element, segIdx, segmentLit(element, state));
       return;
     }
     if (upper === 'COM.1' || upper === 'COM.2') {
@@ -312,7 +344,7 @@ PartSimulationRegistry.register('7segment', {
     if (upper === 'CLN') {
       const el = element as unknown as { colon: boolean; colonValue: boolean };
       el.colon = true;
-      el.colonValue = state;
+      el.colonValue = segmentLit(element, state);
       return;
     }
     const dm = upper.match(/^DIG(\d+)$/);

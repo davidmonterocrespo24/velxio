@@ -629,6 +629,117 @@ describe('7segment — attachEvents', () => {
   });
 });
 
+describe('7segment — common anode (lit on LOW)', () => {
+  // element.values is written at most every 8 ms (SEVEN_SEG_FLUSH_GAP_MS);
+  // settle() lets the trailing write land.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const settle = () => vi.advanceTimersByTime(20);
+
+  /** Attach through the pinManager path; returns each segment pin's change callback by pin number. */
+  function attachDirect(el: HTMLElement, map: Record<string, number>) {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const sim = makeSimulator();
+    const callbacks = new Map<number, (pin: number, state: boolean) => void>();
+    sim.pinManager.onPinChange.mockImplementation(
+      (pin: number, cb: (pin: number, state: boolean) => void) => {
+        callbacks.set(pin, cb);
+        return () => {};
+      },
+    );
+    logic.attachEvents!(el, sim as any, pinMap(map));
+    return (pin: number, state: boolean) => {
+      callbacks.get(pin)!(pin, state);
+      settle();
+    };
+  }
+
+  it('a project saved before the property is common cathode: lit on HIGH, dark on LOW', () => {
+    const el = makeElement({ values: new Array(8).fill(0) });
+    const drive = attachDirect(el, { A: 2 });
+    drive(2, true);
+    expect((el as any).values[0]).toBe(1);
+    drive(2, false);
+    expect((el as any).values[0]).toBe(0);
+  });
+
+  it("common: 'anode' lights a segment while its pin is LOW (an active-low driver sinking it)", () => {
+    const el = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    const drive = attachDirect(el, { A: 2, B: 3 });
+    drive(2, false); // A sunk: lit
+    drive(3, true); // B held HIGH: dark
+    expect((el as any).values.slice(0, 3)).toEqual([1, 0, 0]);
+    drive(2, true);
+    expect((el as any).values[0]).toBe(0);
+  });
+
+  it('on the resolver path: LOW lights, HIGH and a floating pin do not; unwired segments stay dark', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const el = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    const sim = makeSimulator();
+    const listeners = new Map<string, (s: string) => void>();
+    const initial: Record<string, string> = { A: 'LOW', B: 'HIGH', C: 'FLOATING' };
+    const getPinResolver = (pin: string) =>
+      pin in initial
+        ? {
+            getCurrentState: () => initial[pin],
+            onChange: (cb: (s: string) => void) => {
+              listeners.set(pin, cb);
+              return () => {};
+            },
+          }
+        : null;
+    logic.attachEvents!(el, sim as any, noPins, '7seg-anode', getPinResolver as any);
+    settle();
+    // Seeded from the current levels: A lit; B, C and the unwired D..DP dark.
+    expect((el as any).values).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    listeners.get('C')!('LOW');
+    listeners.get('A')!('FLOATING');
+    settle();
+    expect((el as any).values.slice(0, 3)).toEqual([0, 0, 1]);
+  });
+
+  it('a board that reports pins by name (onPinStateChange) follows the same rule', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const anode = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    logic.onPinStateChange!('A', false, anode);
+    expect((anode as any).values[0]).toBe(1);
+    const cathode = makeElement({ values: new Array(8).fill(0), common: 'cathode' });
+    logic.onPinStateChange!('A', false, cathode);
+    expect((cathode as any).values[0]).toBe(0);
+  });
+
+  it('the colon (CLN) shares the common: lit on LOW for an anode, on HIGH by default', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const anode = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    const driveAnode = attachDirect(anode, { CLN: 7 });
+    driveAnode(7, false);
+    expect((anode as any).colonValue).toBe(true);
+    driveAnode(7, true);
+    expect((anode as any).colonValue).toBe(false);
+
+    const old = makeElement({ values: new Array(8).fill(0) });
+    const driveOld = attachDirect(old, { CLN: 7 });
+    driveOld(7, true);
+    expect((old as any).colonValue).toBe(true);
+    driveOld(7, false);
+    expect((old as any).colonValue).toBe(false);
+
+    const byName = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    logic.onPinStateChange!('CLN', false, byName);
+    expect((byName as any).colonValue).toBe(true);
+  });
+
+  it('the property dialog offers the two values the part reads, cathode by default', async () => {
+    const { default: metadata } = await import('../../public/components-metadata.json');
+    const seg = (metadata as { components: any[] }).components.find((c) => c.id === '7segment');
+    const common = seg.properties.find((p: { name: string }) => p.name === 'common');
+    expect(common).toMatchObject({ control: 'select', defaultValue: 'cathode' });
+    expect(common.options).toEqual(['cathode', 'anode']);
+    expect(seg.defaultValues.common).toBe('cathode');
+  });
+});
+
 // ─── RGB LED ──────────────────────────────────────────────────────────────────
 
 describe('RGB LED — attachEvents', () => {
