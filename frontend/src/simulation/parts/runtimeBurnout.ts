@@ -30,6 +30,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { parseValueWithUnits } from '../spice/valueParser';
 import { pinCurrentFindings } from '../verify/pinCurrent';
+import { solvedGpioOverVoltages } from '../verify/gpioOverVoltage';
 import { readSpan, spanStats } from '../spice/waveformStats';
 import type { TimeWaveforms } from '../spice/types';
 import { formatRating, isRatedResistor, resistorPowerRating } from './resistorRating';
@@ -290,6 +291,37 @@ function checkPinCurrents(): void {
 }
 
 /**
+ * A GPIO the running circuit holds above what its pad takes
+ * (velxio/velxio-prod#261): reported once per pin per run, as a warning, the
+ * same finding the check before Run gives for the canvas as it stood.
+ */
+const reportedGpioOver = new Set<string>();
+
+function checkGpioOverVoltages(): void {
+  const { boards } = useSimulatorStore.getState();
+  const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
+  if (!boards?.length || !nodeVoltages || !pinNetMap) return;
+  for (const f of solvedGpioOverVoltages(boards, nodeVoltages, pinNetMap)) {
+    const key = `${f.boardId}:${f.pinName}`;
+    if (reportedGpioOver.has(key)) continue;
+    reportedGpioOver.add(key);
+    // eslint-disable-next-line no-console
+    console.warn(`[gpio-over-voltage] ${f.message}`);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('velxio-circuit-fault', {
+            detail: { componentId: f.boardId, kind: 'over-voltage', message: f.message, severity: 'warning' },
+          }),
+        );
+      } catch {
+        /* CustomEvent unavailable — the console.warn is enough */
+      }
+    }
+  }
+}
+
+/**
  * The transistors a published solve takes past a datasheet rating
  * (velxio/velxio-prod#138): V_CEO / V_DSS at its highest, the current, the
  * mean power (transistorStress). The step after a pad edge is where a coil
@@ -385,7 +417,10 @@ function check(): void {
   // pin is overloaded by an inrush, and no part burns on one at once (see
   // decideBurn). The operating point it settles to is checked as any is.
   const transient = stepAtS !== undefined;
-  if (!transient) checkPinCurrents();
+  if (!transient) {
+    checkPinCurrents();
+    checkGpioOverVoltages();
+  }
   checkTransistors();
   const sim = useSimulatorStore.getState();
   const now = Date.now();
@@ -422,6 +457,7 @@ export function installRuntimeBurnoutMonitor(): void {
       lastHexEpoch = s.hexEpoch;
       overSinceByComponent.clear();
       reportedPinCurrent.clear();
+      reportedGpioOver.clear();
       reportedTransistor.clear();
       transistorOverSince.clear();
     }
