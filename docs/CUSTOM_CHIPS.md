@@ -209,6 +209,26 @@ Each is fully explained in
 
 ---
 
+## A catalog part on a chip model
+
+A part of the catalog can run a chip model too, under its own id and with its
+own element: `registerChipBackedPart(metadataId, spec)` in
+[`simulation/parts/CustomChipPart.ts`](../frontend/src/simulation/parts/CustomChipPart.ts)
+puts it on the same host as a custom chip, in the tab and in the QEMU workers.
+`spec` names the WASM (base64, inlined in the bundle so the chip is on its pins
+before the firmware's first instruction), the chip's pins, `pinRename` for the
+pins the element names differently, and `outputs`, the pads the chip drives.
+Everything that treats a custom chip as a chip then treats the part as one:
+its outputs move the nets they are on (LEDs, the next chip, the SPICE solve),
+the solve feeds its inputs back, and two chip pads wired to each other share
+one key ([`customChips/chipBackedParts.ts`](../frontend/src/simulation/customChips/chipBackedParts.ts)).
+
+The 74HC595 is the first one: the element `velxio-74hc595` keeps its pin
+names (DS, SHCP, STCP, MR, Q7S) and runs the gallery's `sn74hc595.c`, rebuilt
+into the bundle by `simulation/parts/chipModels/build.sh`.
+
+---
+
 ## Where to read next
 
 | If you want to … | Read |

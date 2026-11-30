@@ -17,6 +17,7 @@ import { parseValueWithUnits } from './valueParser';
 import { isAuxRailNet } from './boardPinGroups';
 import { LM358_SUBCKT } from './models/lm358Subckt';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
+import { chipBackedPart, chipPinPad } from '../customChips/chipBackedParts';
 import { HC14_VT_NEG_FRACTION, HC14_VT_POS_FRACTION } from '../LogicFamilies';
 import {
   LDR_MODULE_DO_OFF_OHMS,
@@ -579,29 +580,52 @@ function mosfetEmission(
   };
 }
 
+/**
+ * A chip's driven outputs as SPICE sources: a DC voltage source for every pin
+ * the chip's WASM is currently driving as an output (recorded in
+ * customChips/chipPinDrives, by chip pin name). This makes the chip a
+ * first-class SPICE source on its nets, so LEDs, resistors and analog parts
+ * wired straight to a chip output pin are driven by the engine — exactly like
+ * a board GPIO. Chip pins wired to a real board pin resolve to that board's
+ * source instead and aren't recorded here. `padOf` names the component pad a
+ * chip pin is: the same name on a custom chip, the part's own name on a
+ * chip-backed part (customChips/chipBackedParts).
+ */
+export function chipDriveEmission(
+  comp: ComponentForSpice,
+  netLookup: NetLookup,
+  padOf: (pin: string) => string,
+): SpiceEmission | null {
+  const driven = getChipDrivenPins(comp.id);
+  if (driven.length === 0) return null;
+  const cid = String(comp.id).replace(/[^A-Za-z0-9_]/g, '_');
+  const cards: string[] = [];
+  for (const { pin, voltage } of driven) {
+    const net = netLookup(padOf(pin));
+    // Never stamp a chip source onto a rail — it would fight the rail's own
+    // ideal source (aux rails included).
+    if (!net || net === '0' || net === 'vcc_rail' || isAuxRailNet(net)) continue;
+    const pid = String(pin).replace(/[^A-Za-z0-9_]/g, '_');
+    cards.push(`V_${cid}_${pid} ${net} 0 DC ${voltage}`);
+  }
+  if (cards.length === 0) return null;
+  return { cards, modelsUsed: new Set() };
+}
+
+/**
+ * The mapper of a chip-backed part: its chip's outputs, on the pads they
+ * are. Consulted after the static and the registered mappers, so a part
+ * that maps itself keeps its own cards (and adds these with chipDriveEmission).
+ */
+function chipBackedMapper(metadataId: string): Mapper | undefined {
+  const spec = chipBackedPart(metadataId);
+  if (!spec) return undefined;
+  return (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => chipPinPad(spec, pin));
+}
+
 const MAPPERS: Record<string, Mapper> = {
-  // Custom chip — emit a DC voltage source for every pin the chip's WASM is
-  // currently driving as an output (recorded in customChips/chipPinDrives).
-  // This makes the chip a first-class SPICE source on its nets, so LEDs,
-  // resistors and analog parts wired straight to a chip output pin are driven
-  // by the engine — exactly like a board GPIO. Chip pins wired to a real board
-  // pin resolve to that board's source instead and aren't recorded here.
-  'custom-chip': (comp, netLookup) => {
-    const driven = getChipDrivenPins(comp.id);
-    if (driven.length === 0) return null;
-    const cid = String(comp.id).replace(/[^A-Za-z0-9_]/g, '_');
-    const cards: string[] = [];
-    for (const { pin, voltage } of driven) {
-      const net = netLookup(pin);
-      // Never stamp a chip source onto a rail — it would fight the rail's own
-      // ideal source (aux rails included).
-      if (!net || net === '0' || net === 'vcc_rail' || isAuxRailNet(net)) continue;
-      const pid = String(pin).replace(/[^A-Za-z0-9_]/g, '_');
-      cards.push(`V_${cid}_${pid} ${net} 0 DC ${voltage}`);
-    }
-    if (cards.length === 0) return null;
-    return { cards, modelsUsed: new Set() };
-  },
+  // Custom chip: its pins are its pads.
+  'custom-chip': (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => pin),
 
   // Passive — Velxio existing parts
   resistor: (comp, netLookup) => {
@@ -2047,7 +2071,8 @@ export function componentToSpice(
   netLookup: NetLookup,
   ctx: MapperContext,
 ): SpiceEmission | null {
-  const mapper = MAPPERS[comp.metadataId] ?? proMappers[comp.metadataId];
+  const mapper =
+    MAPPERS[comp.metadataId] ?? proMappers[comp.metadataId] ?? chipBackedMapper(comp.metadataId);
   if (!mapper) return null;
   return mapper(comp, netLookup, ctx);
 }

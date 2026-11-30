@@ -2084,6 +2084,30 @@
     {
       "thumbnail": "",
       "tags": [
+        "74hc595",
+        "595",
+        "shift register",
+        "serial to parallel",
+        "sipo",
+        "output expander",
+        "shiftout",
+        "ic",
+        "74hc",
+        "dip16",
+        "logic"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 16,
+      "id": "74hc595",
+      "tagName": "velxio-74hc595",
+      "name": "74HC595 Shift Register",
+      "category": "logic",
+      "description": "8-bit serial-in, parallel-out shift register with output latches (SN74HC595), for driving 8 LEDs or a 7-segment display from 3 pins. shiftOut() or SPI clocks bits in on SHCP with the data on DS; a rising edge on STCP copies them to Q0-Q7. Q7S is the serial out: wire it to the next chip's DS to chain several. OE high turns Q0-Q7 off (wire it to GND to keep them on); MR low clears the register (wire it to VCC). Power from VCC and GND."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "ic",
         "74hc",
         "74hc86",
