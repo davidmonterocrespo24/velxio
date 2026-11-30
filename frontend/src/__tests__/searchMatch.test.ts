@@ -225,6 +225,23 @@ describe('filler words and model numbers', () => {
     expect(find('modulo rele')).toEqual(['relay-module', 'relay']);
     expect(find('module')).toEqual(['relay-module']);
   });
+
+  it('does not take a model number for a typo in the first digits of another', () => {
+    // "mcp42" is one edit from "mcp47", the start of "mcp4725": another chip.
+    expect(find('mcp42')).toEqual([]);
+    // A real prefix of the model number still finds it.
+    expect(find('mcp47')).toEqual(['mcp4725']);
+    expect(find('mcp4725')).toEqual(['mcp4725']);
+  });
+
+  it('still rescues a typo in a whole model number', () => {
+    expect(find('ssd1036')).toEqual(['ssd1306']);
+    expect(find('bme208')).toEqual(['bme280']);
+  });
+
+  it('still forgives a typo in the first letters of a word without digits', () => {
+    expect(ids('potenz')).toEqual(['potentiometer']);
+  });
 });
 
 describe('matchesSearch', () => {
