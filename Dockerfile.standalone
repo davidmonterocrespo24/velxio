@@ -46,8 +46,11 @@ COPY prebuilt/qemu/ /qemu/
 # so a NeoPixel strip of 2+ pixels lights on the ESP32, #381; the arm64
 # build of 1.2.9 was published after the first amd64 image, hence .1;
 # 2026-10-31: 1.2.10 gives the ESP32-S3 its own GPIO register map, so an I2C
-# device answers on the S3 and attachInterrupt() reaches its ISR, #405).
-ARG QEMU_ASSETS_REV=xtensa-1.2.10
+# device answers on the S3 and attachInterrupt() reaches its ISR, #405;
+# 2026-11-30: 1.2.11, xtensa and riscv32, reads the ADC through each chip's
+# attenuation and eFuse calibration on the ESP32, S3 and C3, reports the
+# configured WiFi RSSI without jitter and sends beacons every 100 TU).
+ARG QEMU_ASSETS_REV=xtensa-1.2.11
 # Download arch-specific .so and arch-independent ROM files.
 # The gated endpoint serves the same byte-for-byte content as the legacy
 # GitHub Release path; asset paths just drop the .so extension since the
