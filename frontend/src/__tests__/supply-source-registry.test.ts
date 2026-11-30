@@ -6,7 +6,7 @@
  * is no source to them, as before, even when it emits a voltage source.
  */
 import { describe, it, expect } from 'vitest';
-import { registerSupplySource, verifyCircuit } from '../simulation/verify/circuitVerifier';
+import { isSupplySourceId, registerSupplySource, verifyCircuit } from '../simulation/verify/circuitVerifier';
 import { registerSpiceMapper, type Mapper } from '../simulation/spice/componentToSpice';
 import { parseValueWithUnits } from '../simulation/spice/valueParser';
 import type { BuildNetlistInput } from '../simulation/spice/types';
@@ -161,6 +161,77 @@ describe('registerSupplySource: a source needs its return path', () => {
       expect(noReturn(await verifyCircuit(closedLoop(OUTPUT_NO_NEG)), 'out')?.message).toContain(
         'positive (+)',
       );
+    },
+  );
+});
+
+describe('registerSupplySource: Rule 1 reads the current of a registered source', () => {
+  /** The source's + wired straight onto its own − (a pack shorted by a wire). */
+  const shorted = (metadataId: string, voltage = '9'): BuildNetlistInput => ({
+    components: [part('bat', metadataId, { voltage })],
+    wires: [w('w1', ['bat', '+'], ['bat', '−'])],
+    boards: [],
+    analysis: { kind: 'op' },
+  });
+  const shortOf = (r: Awaited<ReturnType<typeof verifyCircuit>>, id: string) =>
+    r.errors.find((x) => x.code === 'short-circuit' && x.componentId === id);
+
+  it('a registered pack shorted is a short circuit, as a 9 V battery is', { timeout: 30_000 }, async () => {
+    const battery = shortOf(await verifyCircuit(shorted('battery-9v')), 'bat');
+    expect(battery, 'the built-in battery, the reference').toBeDefined();
+    const pack = shortOf(await verifyCircuit(shorted(CELL)), 'bat');
+    expect(pack, 'the registered pack').toBeDefined();
+    // 9 V behind the mapper's 0.1 ohm: 90 A.
+    expect(pack!.metric).toBeGreaterThan(80);
+    expect(pack!.message).toContain(`${CELL} bat`);
+  });
+
+  it('an unregistered part with the same cards is not read, as before', { timeout: 30_000 }, async () => {
+    expect(shortOf(await verifyCircuit(shorted(UNREGISTERED)), 'bat')).toBeUndefined();
+  });
+
+  it('isSupplySourceId knows the built-in kinds and the registered ids', () => {
+    expect(isSupplySourceId('battery-9v')).toBe(true);
+    expect(isSupplySourceId('power-supply')).toBe(true);
+    expect(isSupplySourceId('signal-generator')).toBe(true);
+    expect(isSupplySourceId(CELL)).toBe(true);
+    expect(isSupplySourceId(UNREGISTERED)).toBe(false);
+    expect(isSupplySourceId('resistor')).toBe(false);
+    // An inherited key is no registration.
+    expect(isSupplySourceId('toString')).toBe(false);
+  });
+
+  // A registered source that moves on its own: a 10 V-peak sine, 0 V at
+  // t = 0, so the operating point sees no current at all. Over the window it
+  // drives 7.07 V RMS into 10 ohm: 0.70 A RMS, over the 0.5 A threshold.
+  const SINE = 'test-registered-sine-source';
+  registerSpiceMapper(SINE, (comp, netLookup) => {
+    const pos = netLookup('+');
+    const neg = netLookup('−');
+    if (!pos || !neg) return null;
+    return {
+      cards: [`V_${comp.id} ${pos} ${comp.id}_int SIN(0 10 50)`, `R_${comp.id}_esr ${comp.id}_int ${neg} 0.1`],
+      modelsUsed: new Set(),
+      supplies: [pos],
+    };
+  });
+  registerSupplySource(SINE, () => ({ posPins: ['+'], volts: 10 }));
+
+  it(
+    'the window of a moving circuit gives a registered source its RMS current',
+    { timeout: 60_000 },
+    async () => {
+      const input: BuildNetlistInput = {
+        components: [part('ac', SINE), part('r1', 'resistor', { value: '10' })],
+        wires: [w('w1', ['ac', '+'], ['r1', '1']), w('w2', ['r1', '2'], ['ac', '−'])],
+        boards: [],
+        analysis: { kind: 'tran', step: '1.000e-4', stop: '8.000e-2', period: 0.02, timeVarying: true },
+      };
+      const finding = shortOf(await verifyCircuit(input), 'ac');
+      expect(finding, 'short circuit read over the window').toBeDefined();
+      expect(finding!.message).toContain('RMS');
+      expect(finding!.metric).toBeGreaterThan(0.65);
+      expect(finding!.metric).toBeLessThan(0.75);
     },
   );
 });

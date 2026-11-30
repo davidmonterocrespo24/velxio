@@ -1003,10 +1003,13 @@ export async function verifyCircuit(
   );
 
   // ── Rule 1: short circuit / power source overload ──────────────────────
-  // Every voltage source (battery / signal-generator / power-supply) emits
-  // a branch current `i(v_<id>)`. SPICE convention: V-source's current is
-  // measured + → − INTERNALLY, so external current draw is the absolute
-  // value.
+  // Every voltage source (battery / signal-generator / power-supply, and a
+  // part registered with registerSupplySource, whose mapper names its source
+  // V_<id> as a battery's does) emits a branch current `i(v_<id>)`. A
+  // registered pack shorted is a short circuit as a 9 V battery is; before,
+  // only the three built-in kinds were read. SPICE convention: V-source's
+  // current is measured + → − INTERNALLY, so external current draw is the
+  // absolute value.
   //
   // power-supply components carry a per-instance `currentLimit` property
   // that overrides the global short-circuit threshold. The supply's model
@@ -1023,9 +1026,7 @@ export async function verifyCircuit(
   // 3.3 V board's VIN / 5V powers the board and meets no rail there
   // (NetlistBuilder, poweredInputRails).
   const rails = boardRailsOf(netlist);
-  const sourceComponents = input.components.filter((c) =>
-    /^(battery|signal-generator|power-supply)/.test(c.metadataId),
-  );
+  const sourceComponents = input.components.filter((c) => isSupplySourceId(c.metadataId));
   for (const src of sourceComponents) {
     // Fighting a pin the sketch drives: named above as that conflict, and its
     // current is the fight's, not a load's.
@@ -1411,7 +1412,7 @@ export async function verifyCircuit(
 interface TransientReadings {
   /** Rated resistor id -> time-weighted mean of (V1 - V2)^2 / R, W. */
   resistorWatts: Map<string, number>;
-  /** Battery, generator or supply id -> its current's RMS and peak, A. */
+  /** Power source id (isSupplySourceId) -> its current's RMS and peak, A. */
   sourceAmps: Map<string, { rms: number; peak: number }>;
   /** Electrolytic capacitor id -> lowest and highest V(+) - V(-), V. */
   capVolts: Map<string, { min: number; max: number }>;
@@ -1487,7 +1488,7 @@ async function transientReadings(input: BuildNetlistInput, withCapture = false):
     if (st) out.resistorWatts.set(id!, (st.rms * st.rms) / R);
   }
   for (const c of input.components) {
-    if (/^(battery|signal-generator|power-supply)/.test(c.metadataId)) {
+    if (isSupplySourceId(c.metadataId)) {
       const samples = read(`i(v_${c.id})`);
       const st = samples ? spanStats(time, samples, span) : null;
       if (st) out.sourceAmps.set(c.id, { rms: st.rms, peak: st.peak });
@@ -1528,6 +1529,21 @@ const registeredSupplies: Record<string, SupplySourceReader> = {};
  *  above). Registering the same id again replaces its reader. */
 export function registerSupplySource(metadataId: string, read: SupplySourceReader): void {
   registeredSupplies[metadataId] = read;
+}
+
+/** The power sources the simulator ships, by catalog id prefix. */
+const BUILT_IN_SOURCE_RE = /^(battery|signal-generator|power-supply)/;
+
+/**
+ * True for a part that is a power source by its kind: a battery, the signal
+ * generator, the bench supply, or a part a private build registered with
+ * registerSupplySource. What the current rules ask (Rule 1: a short circuit,
+ * a supply at its limit, also over the window of a moving circuit). A
+ * registered part counts whatever its reader says of it right now: its
+ * branch current is what flows, wired or not.
+ */
+export function isSupplySourceId(metadataId: string): boolean {
+  return BUILT_IN_SOURCE_RE.test(metadataId) || Object.hasOwn(registeredSupplies, metadataId);
 }
 
 /** Nominal positive-output voltage + positive pin names of a power source. */
