@@ -17,7 +17,13 @@ import type { PinSourceState } from '../spice/types';
 import type { StoreSnapshot } from '../spice/storeAdapter';
 import type { Wire } from '../../types/wire';
 import { buildNetlist } from '../spice/NetlistBuilder';
-import { verifyCircuit, occupiedSourcePairs, sourcePairKey, type VerificationResult } from './circuitVerifier';
+import {
+  verifyCircuit,
+  isSupplySourceId,
+  occupiedSourcePairs,
+  sourcePairKey,
+  type VerificationResult,
+} from './circuitVerifier';
 import { ratedPartFromRegistry } from './partRatings';
 
 /** The slice of the simulator store the pre-flight reads. */
@@ -149,17 +155,23 @@ export function buildPreflightSnapshot(state: PreflightState): PreflightSnapshot
   return { snap: { components: state.components, wires, boards }, synthesizedPins };
 }
 
+/**
+ * Whether the canvas has anything the pre-flight can check: a board, or a
+ * power source (a battery, the generator, the bench supply, or a part a
+ * private build registered as one with registerSupplySource). With neither,
+ * nothing drives a current and Run goes ahead unchecked. A board-less canvas
+ * powered by a registered pack used to be one of those: every rule the pack
+ * meets was skipped.
+ */
+export function preflightHasSubject(state: Pick<PreflightState, 'components' | 'boards'>): boolean {
+  return state.boards.length > 0 || state.components.some((c) => isSupplySourceId(c.metadataId));
+}
+
 export async function verifyCircuitFromStore(): Promise<VerificationResult | null> {
   try {
     const sim = useSimulatorStore.getState();
     // Skip if the circuit has not got anything analysable on it yet.
-    const hasSource = sim.components.some(
-      (c) =>
-        c.metadataId.startsWith('signal-generator') ||
-        c.metadataId.startsWith('battery') ||
-        c.metadataId.startsWith('power-supply'),
-    );
-    if (!hasSource && sim.boards.length === 0) return null;
+    if (!preflightHasSubject(sim)) return null;
 
     const { snap, synthesizedPins } = buildPreflightSnapshot({
       components: sim.components.map((c) => ({ id: c.id, metadataId: c.metadataId, properties: c.properties })),
