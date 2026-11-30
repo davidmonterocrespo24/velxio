@@ -203,6 +203,22 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
     ? `${formatVoltsPerDiv(voltsPerDiv)}/div${channel.coupling === 'ac' ? ' AC' : ''}`
     : null;
 
+  // The row grows with the panel (velxio/velxio-prod#271): a new size is a
+  // repaint even with no new sample, or a stopped scope would show its old
+  // picture stretched to the new box.
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (!r) return;
+      setBox((b) => (b.w === r.width && b.h === r.height ? b : { w: r.width, h: r.height }));
+    });
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
@@ -235,7 +251,7 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
     // draw the edges that arrive in it.
   }, [
     samples, samples.length, color, isAnalog, windowEndMs, windowMs, triggerXFrac,
-    voltsPerDiv, yOffsetV, shiftV, scaleText, noDataLabel, theme,
+    voltsPerDiv, yOffsetV, shiftV, scaleText, noDataLabel, theme, box,
   ]);
 
   return (

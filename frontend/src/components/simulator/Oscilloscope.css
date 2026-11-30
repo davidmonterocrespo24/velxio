@@ -220,6 +220,10 @@
 /* ── Waveform area ── */
 .osc-waveforms {
   flex: 1;
+  /* The rows share the panel's height (velxio/velxio-prod#271): each grows
+     from 60 px, and past what fits they keep 60 px and scroll. */
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--wb-0);
@@ -243,7 +247,8 @@
   display: flex;
   align-items: stretch;
   border-bottom: 1px solid var(--wb-1);
-  height: 60px;
+  flex: 1 0 60px;
+  min-height: 60px;
 }
 
 .osc-channel-label {
