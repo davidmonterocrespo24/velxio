@@ -35,6 +35,7 @@ import { PadTimeline, stateKey, type WindowResult, type WindowState } from './Pa
 import { transientShortfall } from './transientShortfall';
 import { mixCaptures } from './waveformStats';
 import type { SolveAnalysis, SolveResult } from './ports/SolverPort';
+import { gateOutputLevel } from '../digital/latchHandoff';
 
 /** What the service needs from the simulator store. */
 export interface SimulatorStorePort {
@@ -1819,7 +1820,12 @@ export class CircuitSimulationService {
     const input = buildInputFromStore(snap as Parameters<typeof buildInputFromStore>[0]);
     // The analysis the deck's card runs, with the start-up a periodic source
     // settles through before the stored window (velxio/velxio-prod#143).
-    input.memory = { switches: this.switchMemory, nodes: this.nodeMemory };
+    const seq = state.hydrationSeq;
+    input.memory = {
+      switches: this.switchMemory,
+      nodes: this.nodeMemory,
+      handoff: (key) => gateOutputLevel(seq ?? -1, key),
+    };
     const built = buildNetlist(input);
     const { netlist, pinNetMap, nets, voltageSources, sourcedNets, staticPads, memoryCells, nodeMemoryCells } = built;
     let analysis = built.analysis;

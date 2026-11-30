@@ -619,12 +619,17 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // state (the first gate of each loop low, the next high, ...).
   const nodeMemoryCells: NodeMemoryCell[] = latch.outputs.map((o) => {
     const remembered = memory?.nodes?.get(o.key);
+    // A latch this deck has no memory of starts where the digital engine
+    // left it, when that engine ran the circuit (#250); only then at power-up.
+    const handedOff = remembered === undefined ? memory?.handoff?.(o.key) : undefined;
     const seed =
       remembered !== undefined && Number.isFinite(remembered)
         ? Math.round(remembered * 1000) / 1000
-        : o.powerUpHigh
-          ? dominantVcc
-          : 0;
+        : handedOff !== undefined
+          ? handedOff * dominantVcc
+          : o.powerUpHigh
+            ? dominantVcc
+            : 0;
     return { key: o.key, net: o.net, threshold: dominantVcc / 2, seed };
   });
   // Op-amp seeds: where OUT was at the last solve, or its low rail at power
