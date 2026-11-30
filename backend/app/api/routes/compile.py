@@ -151,6 +151,15 @@ def _artifact_load(key: str) -> dict | None:
         return None
 
 
+_SIZE_LINE = re.compile(r"^\s*(Sketch uses .*|Global variables use .*)$", re.MULTILINE)
+
+
+def _size_summary(stdout: str) -> list[str]:
+    """arduino-cli's two size lines ("Sketch uses ..." / "Global variables
+    use ..."), as the build printed them."""
+    return [m.group(1).rstrip() for m in _SIZE_LINE.finditer(stdout)]
+
+
 def _artifact_store_sync(key: str, result: dict) -> None:
     """Persist a SUCCESSFUL build. Failures are never cached — a compile error
     is usually the user's half-written code, and they will edit and retry.
@@ -165,8 +174,13 @@ def _artifact_store_sync(key: str, result: dict) -> None:
         ARTIFACT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         # The build log is per-run noise and can be hundreds of KB; a cache hit
         # says so in its place rather than replaying someone else's ninja run.
+        # The size summary is the build's, not the run's: it rides along, so a
+        # cache hit still says how much flash and RAM the sketch takes
+        # (velxio/velxio-prod#256).
         slim = dict(result)
-        slim["stdout"] = "[served from the build cache - identical sources]"
+        slim["stdout"] = "\n".join(
+            ["[served from the build cache - identical sources]", *_size_summary(result.get("stdout") or "")]
+        )
         slim["built_at"] = time.time()
         tmp = _artifact_path(key).with_suffix(".tmp")
         tmp.write_text(json.dumps(slim))

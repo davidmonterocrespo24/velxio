@@ -208,6 +208,31 @@ def test_artifact_store_stamps_built_at(tmp_path, monkeypatch):
     assert abs(data["built_at"] - time.time()) < 5
 
 
+def test_a_cache_hit_keeps_the_size_summary(tmp_path, monkeypatch):
+    # velxio/velxio-prod#256: a cache hit replaced the whole log, so the
+    # console never said how much flash and RAM the sketch takes.
+    monkeypatch.setattr(compile_route, "ARTIFACT_CACHE_DIR", tmp_path)
+    stdout = (
+        "Compiling sketch...\n"
+        "Sketch uses 924 bytes (2%) of program storage space. Maximum is 32256 bytes.\n"
+        "Global variables use 9 bytes (0%) of dynamic memory, leaving 2039 bytes for local variables. Maximum is 2048 bytes.\n"
+    )
+    compile_route._artifact_store_sync("k", {"success": True, "stdout": stdout, "hex_content": "x"})
+    data = json.loads((tmp_path / "k.json").read_text())
+    assert data["stdout"].splitlines() == [
+        "[served from the build cache - identical sources]",
+        "Sketch uses 924 bytes (2%) of program storage space. Maximum is 32256 bytes.",
+        "Global variables use 9 bytes (0%) of dynamic memory, leaving 2039 bytes for local variables. Maximum is 2048 bytes.",
+    ]
+
+
+def test_a_build_without_sizes_caches_the_note_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(compile_route, "ARTIFACT_CACHE_DIR", tmp_path)
+    compile_route._artifact_store_sync("k", {"success": True, "stdout": "ninja: done", "hex_content": "x"})
+    data = json.loads((tmp_path / "k.json").read_text())
+    assert data["stdout"] == "[served from the build cache - identical sources]"
+
+
 # ── review follow-ups (2026-09-12): each one a finding the seams review raised ─
 
 def test_wokwi_specs_resolve_by_base_name_and_pins_are_kept():
