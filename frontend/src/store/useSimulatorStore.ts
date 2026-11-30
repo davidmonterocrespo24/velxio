@@ -5299,6 +5299,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       set((state) => ({
         components: state.components.filter((c) => c.id !== id),
         wires: state.wires.filter((w) => w.start.componentId !== id && w.end.componentId !== id),
+        // A part placed later under the same id is a new one, not a burnt one.
+        ...(state.burntComponents.has(id)
+          ? { burntComponents: new Set([...state.burntComponents].filter((b) => b !== id)) }
+          : {}),
         ...(seated.length > 0
           ? {
               boards: state.boards.map((b) =>
@@ -5486,6 +5490,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         history: [],
         historyIndex: -1,
         hydrationSeq: state.hydrationSeq + 1,
+        // Parts burnt on the canvas going away stay there: the set is by id,
+        // and the next project's R1 or D1 would be born open and charred
+        // until a page reload (velxio/velxio-prod#257). hexEpoch re-arms the
+        // parts that latch a burnout of their own (the LED), as a Reset does.
+        ...(state.burntComponents.size > 0
+          ? { burntComponents: new Set<string>(), hexEpoch: state.hexEpoch + 1 }
+          : {}),
         ...(state.boards.some((b) => b.seatedOn && !breadboards.has(b.seatedOn))
           ? {
               boards: state.boards.map((b) =>
