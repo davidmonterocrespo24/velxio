@@ -1,0 +1,420 @@
+/**
+ * The 74HC595 part on the sn74hc595 chip model (simulation/parts/ChipParts.ts).
+ *
+ * Each case runs a real Uno (avr8js behind AVRSimulator) on a sketch built
+ * with the production toolchain, and the real '74hc595' part attached the way
+ * DynamicComponent attaches it: its pins resolved by the wire walk over the
+ * circuit stated here, and the bus fabric resolving the same circuit with
+ * the app's own resolver. Nothing on the path from the guest's pins to the
+ * chip's outputs is mocked; the LED cases end in a real ngspice solve.
+ *
+ * What stood here before (a handler that poked the DOM of a wokwi-led wired
+ * straight to a Q pin) fails every case: it moved no net, had no cascade, and
+ * left the outputs as they were when OE went high.
+ *
+ * Sketches:
+ *   - fixtures/chips-spi-console: a serial console (`s DATA CLK HH` is
+ *     shiftOut(DATA, CLK, MSBFIRST, HH), `h P` / `l P` drive a pin);
+ *   - fixtures/shift595-setup: shiftOut() of 0x3C then 0xA5, and a latch
+ *     pulse, as the first thing setup() does.
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { AVRSimulator } from '../simulation/AVRSimulator';
+import { PinManager } from '../simulation/PinManager';
+import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+import '../simulation/parts/ChipParts';
+import { CHIP_MODEL_WASM_B64 } from '../simulation/parts/chipModels/chipModelBytes.generated';
+import { useSimulatorStore } from '../store/useSimulatorStore';
+import { useElectricalStore } from '../store/useElectricalStore';
+import { busRegistry } from '../simulation/buses/registry';
+import { createStoreNetResolver } from '../simulation/buses/storeResolver';
+import { traceDetailed } from '../simulation/PinTrace';
+import { getChipDrivenPins } from '../simulation/customChips/chipPinDrives';
+import { syntheticChipPin } from '../simulation/customChips/syntheticPins';
+import { chipVirtualPin } from '../simulation/customChips/chipVirtualPin';
+import { buildNetlist } from '../simulation/spice/NetlistBuilder';
+import { runNetlist } from './helpers/testSolver';
+
+// ── Frame clock ──────────────────────────────────────────────────────────────
+// The simulator runs its production loop off requestAnimationFrame; here every
+// frame() is 1 ms of guest time.
+const frameCallbacks = new Map<number, FrameRequestCallback>();
+let frameId = 0;
+let frameClockMs = 0;
+vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+  frameCallbacks.set(++frameId, cb);
+  return frameId;
+});
+vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+  frameCallbacks.delete(id);
+});
+if (typeof (globalThis as { document?: unknown }).document === 'undefined') {
+  vi.stubGlobal('document', { getElementById: () => null, activeElement: null });
+}
+function frame(): void {
+  frameClockMs += 1;
+  const due = [...frameCallbacks.values()];
+  frameCallbacks.clear();
+  for (const cb of due) cb(frameClockMs);
+}
+// The chip's "ready" line and the host's notes, kept off the test output.
+vi.spyOn(console, 'log').mockImplementation(() => {});
+vi.spyOn(console, 'info').mockImplementation(() => {});
+
+// ── Fixtures ─────────────────────────────────────────────────────────────────
+const fixture = (p: string) => fileURLToPath(new URL(`./board-buses/fixtures/${p}`, import.meta.url));
+const CONSOLE_HEX = readFileSync(fixture('chips-spi-console/uno/spi-console.ino.hex'), 'utf-8');
+const SETUP_HEX = readFileSync(fixture('shift595-setup/uno/shift595-setup.ino.hex'), 'utf-8');
+
+class SketchConsole {
+  private out = '';
+  private readonly sim: AVRSimulator;
+  constructor(sim: AVRSimulator) {
+    this.sim = sim;
+    sim.onSerialData = (ch: string) => {
+      this.out += ch;
+    };
+  }
+
+  get length(): number {
+    return this.out.length;
+  }
+
+  waitFor(text: string, from = 0, maxFrames = 3000): void {
+    const seen = () => this.out.indexOf(text, from) >= 0;
+    for (let i = 0; i < maxFrames && !seen(); i++) frame();
+    if (!seen()) throw new Error(`sketch never printed ${text}; got ${JSON.stringify(this.out.slice(from))}`);
+  }
+
+  /** Type one command line; returns the sketch's answer (the text after '='). */
+  cmd(line: string, maxFrames = 400): string {
+    const mark = this.out.length;
+    this.sim.serialWrite(`${line}\n`);
+    for (let i = 0; i < maxFrames; i++) {
+      const m = /=([^\r\n]*)\r?\n/.exec(this.out.slice(mark));
+      if (m) return m[1].trim();
+      frame();
+    }
+    throw new Error(`no answer to "${line}"; got ${JSON.stringify(this.out.slice(mark))}`);
+  }
+}
+
+// ── The circuit ──────────────────────────────────────────────────────────────
+// One Uno and the parts below, as the store would hold them. The part's pins
+// and the bus fabric both resolve through the wire walk over this state.
+const BOARD = 'uno-595';
+type Part = { id: string; metadataId: string; x: number; y: number; properties: Record<string, unknown> };
+type Wire = { id: string; start: { componentId: string; pinName: string }; end: { componentId: string; pinName: string } };
+let state: { components: Part[]; wires: Wire[]; boards: Array<{ id: string; boardKind: string }> } = {
+  components: [],
+  wires: [],
+  boards: [],
+};
+busRegistry.setResolver(createStoreNetResolver(() => state as never));
+
+const part = (id: string, metadataId: string, properties: Record<string, unknown> = {}): Part => ({
+  id,
+  metadataId,
+  x: 0,
+  y: 0,
+  properties,
+});
+
+function circuit(parts: Part[], wires: Array<[string, string, string, string]>): void {
+  state = {
+    components: parts,
+    wires: wires.map(([a, ap, b, bp], i) => ({
+      id: `w${i}`,
+      start: { componentId: a, pinName: ap },
+      end: { componentId: b, pinName: bp },
+    })),
+    boards: [{ id: BOARD, boardKind: 'arduino-uno' }],
+  };
+  busRegistry.netlistChanged();
+}
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  while (cleanups.length) {
+    try {
+      cleanups.pop()!();
+    } catch {
+      /* a part that throws on teardown must not hide the next test */
+    }
+  }
+  frameCallbacks.clear();
+  state = { components: [], wires: [], boards: [] };
+  useSimulatorStore.setState({ components: [], wires: [] } as never);
+  useElectricalStore.getState().reset();
+  busRegistry.clear();
+  busRegistry.setResolver(createStoreNetResolver(() => state as never));
+});
+
+function uno(hex: string): { sim: AVRSimulator; con: SketchConsole } {
+  const sim = new AVRSimulator(new PinManager(), 'uno');
+  busRegistry.bindBoard(BOARD, sim);
+  cleanups.push(() => busRegistry.unbindBoard(BOARD));
+  sim.loadHex(hex);
+  const con = new SketchConsole(sim);
+  cleanups.push(() => sim.stop());
+  return { sim, con };
+}
+
+/** Press Run: the frame loop starts and setup() runs to its READY. */
+function run(sim: AVRSimulator, con: SketchConsole): void {
+  const mark = con.length;
+  sim.start();
+  con.waitFor('READY', mark);
+}
+
+/** Attach the '74hc595' part the way DynamicComponent does. Synchronous: no await. */
+function attach595(sim: unknown, id: string): HTMLElement {
+  const el = { id } as unknown as HTMLElement;
+  const off = PartSimulationRegistry.get('74hc595')!.attachEvents!(
+    el,
+    sim as never,
+    (pad) => traceDetailed(state as never, id, pad, 0).arduinoPin,
+    id,
+  );
+  cleanups.push(off);
+  return el;
+}
+
+const Q = ['Q0', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7'];
+
+/** The byte a 595 drives on Q0..Q7 (bit i = Qi), from the chip's drives. */
+function drivenByte(id: string): number {
+  const v = new Map(getChipDrivenPins(id).map((d) => [d.pin, d.voltage]));
+  let byte = 0;
+  Q.forEach((q, i) => {
+    if ((v.get(q) ?? 0) > 2.5) byte |= 1 << i;
+  });
+  return byte;
+}
+
+/** Q pins the chip drives at all (a released pin is no drive). */
+const drivenQ = (id: string) =>
+  getChipDrivenPins(id)
+    .map((d) => d.pin)
+    .filter((p) => Q.includes(p))
+    .sort();
+
+/** RCLK pulse on STCP. */
+function latch(con: SketchConsole, stcp: number): void {
+  con.cmd(`l ${stcp}`);
+  con.cmd(`h ${stcp}`);
+  con.cmd(`l ${stcp}`);
+}
+
+/** The LED's current, in amps, from a real solve of the circuit as it stands. */
+async function ledCurrent(led: string): Promise<number> {
+  const { netlist } = buildNetlist({
+    components: state.components.map((c) => ({ id: c.id, metadataId: c.metadataId, properties: c.properties })),
+    wires: state.wires,
+    boards: [{ id: BOARD, vcc: 5, pins: {}, groundPinNames: ['GND.1', 'GND.2'], vccPinNames: ['5V'] }],
+    analysis: { kind: 'op' },
+  } as never);
+  const solved = await runNetlist(netlist);
+  return Math.abs(solved.dcValue(`i(v_${led}_sense)`));
+}
+
+/** A 595 on D2 (DS), D3 (SHCP), D4 (STCP), powered, with a red LED behind 220 ohms on Q0. */
+function ledOnQ0(extra: Array<[string, string, string, string]> = []): void {
+  circuit(
+    [part('sr', '74hc595'), part('r1', 'resistor', { value: '220' }), part('led1', 'led', { color: 'red' })],
+    [
+      [BOARD, '2', 'sr', 'DS'],
+      [BOARD, '3', 'sr', 'SHCP'],
+      [BOARD, '4', 'sr', 'STCP'],
+      [BOARD, '5V', 'sr', 'VCC'],
+      [BOARD, 'GND.1', 'sr', 'GND'],
+      ['sr', 'Q0', 'r1', '1'],
+      ['r1', '2', 'led1', 'A'],
+      ['led1', 'C', BOARD, 'GND.2'],
+      ...extra,
+    ],
+  );
+}
+
+// ── The model ────────────────────────────────────────────────────────────────
+
+describe('the 74HC595 model the bundle carries', () => {
+  it('is the gallery template sn74hc595.c, compiled (the chips-spi fixture, whose manifest names that source)', () => {
+    const wasm = readFileSync(fixture('chips-spi-chips/sn74hc595.wasm'));
+    expect(Buffer.from(CHIP_MODEL_WASM_B64.sn74hc595, 'base64').equals(wasm)).toBe(true);
+    const manifest = JSON.parse(readFileSync(fixture('chips-spi-chips/manifest.json'), 'utf-8'));
+    const source = readFileSync(
+      fileURLToPath(new URL('../components/customChips/examples/sn74hc595.c', import.meta.url)),
+    );
+    expect(manifest.sn74hc595.sourceSha256).toBe(createHash('sha256').update(source).digest('hex'));
+  });
+});
+
+// ── Nets ─────────────────────────────────────────────────────────────────────
+
+describe('a 74HC595 moves the nets its outputs are on', () => {
+  it('an LED behind a resistor on Q0 lights after shiftOut() and a latch, and goes dark on the next byte', async () => {
+    ledOnQ0();
+    const { sim, con } = uno(CONSOLE_HEX);
+    attach595(sim, 'sr');
+    run(sim, con);
+
+    con.cmd('s 2 3 01');
+    latch(con, 4);
+    // The digital side: the LED's walk crosses the resistor to Q0, and the
+    // key it lands on is the one the chip drives.
+    const key = traceDetailed(state as never, 'led1', 'A', 0).arduinoPin;
+    expect(key).toBe(syntheticChipPin('sr', 'Q0'));
+    expect(sim.pinManager.getPinState(key!)).toBe(true);
+    // The analog side: Q0 is a 5 V source on its net, and the LED conducts.
+    expect(drivenByte('sr')).toBe(0x01);
+    expect(await ledCurrent('led1')).toBeGreaterThan(5e-3);
+
+    con.cmd('s 2 3 00');
+    latch(con, 4);
+    expect(sim.pinManager.getPinState(key!)).toBe(false);
+    expect(await ledCurrent('led1')).toBeLessThan(1e-6);
+  });
+
+  it('two 595s chained Q7S to DS: the first byte shifted ends up in the second chip', () => {
+    circuit(
+      [part('srA', '74hc595'), part('srB', '74hc595')],
+      [
+        [BOARD, '2', 'srA', 'DS'],
+        [BOARD, '3', 'srA', 'SHCP'],
+        [BOARD, '4', 'srA', 'STCP'],
+        [BOARD, '3', 'srB', 'SHCP'],
+        [BOARD, '4', 'srB', 'STCP'],
+        ['srA', 'Q7S', 'srB', 'DS'],
+      ],
+    );
+    // The chain is one net with one key at both ends.
+    expect(traceDetailed(state as never, 'srA', 'Q7S', 0).arduinoPin).toBe(
+      traceDetailed(state as never, 'srB', 'DS', 0).arduinoPin,
+    );
+    const { sim, con } = uno(CONSOLE_HEX);
+    attach595(sim, 'srA');
+    attach595(sim, 'srB');
+    run(sim, con);
+
+    con.cmd('s 2 3 3C');
+    con.cmd('s 2 3 A5');
+    latch(con, 4);
+    expect({ a: drivenByte('srA'), b: drivenByte('srB') }).toEqual({ a: 0xa5, b: 0x3c });
+  });
+
+  it('OE high releases Q0-Q7 (the LED goes dark) and OE low drives the latched byte again', async () => {
+    ledOnQ0([[BOARD, '5', 'sr', 'OE']]);
+    const { sim, con } = uno(CONSOLE_HEX);
+    attach595(sim, 'sr');
+    run(sim, con);
+
+    con.cmd('l 5');
+    con.cmd('s 2 3 FF');
+    latch(con, 4);
+    expect(drivenByte('sr')).toBe(0xff);
+    expect(await ledCurrent('led1')).toBeGreaterThan(5e-3);
+
+    con.cmd('h 5');
+    // Released, not driven low: no Q pin is a source any more.
+    expect(drivenQ('sr')).toEqual([]);
+    expect(await ledCurrent('led1')).toBeLessThan(1e-6);
+
+    con.cmd('l 5');
+    expect(drivenByte('sr')).toBe(0xff);
+    expect(await ledCurrent('led1')).toBeGreaterThan(5e-3);
+  });
+});
+
+// ── setup() ──────────────────────────────────────────────────────────────────
+
+describe('the first shiftOut() in setup()', () => {
+  it('lands: the part is on its pins the moment it attaches, before the guest runs', () => {
+    circuit(
+      [part('srA', '74hc595'), part('srB', '74hc595')],
+      [
+        [BOARD, '2', 'srA', 'DS'],
+        [BOARD, '3', 'srA', 'SHCP'],
+        [BOARD, '4', 'srA', 'STCP'],
+        [BOARD, '3', 'srB', 'SHCP'],
+        [BOARD, '4', 'srB', 'STCP'],
+        ['srA', 'Q7S', 'srB', 'DS'],
+      ],
+    );
+    const { sim, con } = uno(SETUP_HEX);
+    attach595(sim, 'srA');
+    attach595(sim, 'srB');
+    // No await anywhere between the attach and the run: the chips set up
+    // inside attachEvents (their outputs already registered, LOW). Soft, so
+    // a chip that is not there yet also shows what it costs: the bytes below.
+    expect.soft(drivenQ('srA')).toEqual(Q);
+    run(sim, con);
+    expect({ a: drivenByte('srA'), b: drivenByte('srB') }).toEqual({ a: 0xa5, b: 0x3c });
+  });
+});
+
+// ── The element ──────────────────────────────────────────────────────────────
+
+describe("the element's output dots", () => {
+  it('follow Q0-Q7', () => {
+    ledOnQ0();
+    const { sim, con } = uno(CONSOLE_HEX);
+    const el = attach595(sim, 'sr') as unknown as { values?: number[] };
+    run(sim, con);
+    con.cmd('s 2 3 81');
+    latch(con, 4);
+    expect(el.values).toEqual([1, 0, 0, 0, 0, 0, 0, 1]);
+  });
+});
+
+// ── QEMU ─────────────────────────────────────────────────────────────────────
+
+describe('on a board whose QEMU worker hosts chips', () => {
+  it("ships the model to the worker under the chip's pin names, the chain included", () => {
+    // The chain's net goes to the worker from the store's circuit.
+    useSimulatorStore.setState({
+      components: [part('srA', '74hc595'), part('srB', '74hc595')],
+      wires: [
+        { id: 'w0', start: { componentId: 'srA', pinName: 'Q7S' }, end: { componentId: 'srB', pinName: 'DS' } },
+      ],
+    } as never);
+    const registerSensor = vi.fn();
+    const unregisterSensor = vi.fn();
+    // The ESP32 bridge shim's surface: pin events, and sensor records the
+    // worker hosts.
+    const sim = {
+      sendPinEvent: () => {},
+      registerSensor,
+      unregisterSensor,
+      updateSensor: () => {},
+      pinManager: new PinManager(),
+    };
+    const gpio: Record<string, number> = { DS: 23, SHCP: 18, STCP: 5 };
+    const off = PartSimulationRegistry.get('74hc595')!.attachEvents!(
+      { id: 'srB' } as unknown as HTMLElement,
+      sim as never,
+      (pad) => gpio[pad] ?? null,
+      'srB',
+    );
+    try {
+      expect(registerSensor).toHaveBeenCalledTimes(1);
+      const [type, slot, record] = registerSensor.mock.calls[0];
+      expect(type).toBe('custom-chip');
+      expect(slot).toBe(chipVirtualPin('srB'));
+      expect(record.wasm_b64).toBe(CHIP_MODEL_WASM_B64.sn74hc595);
+      expect(record.component_id).toBe('srB');
+      expect(record.pin_map).toEqual({ SER: 23, SRCLK: 18, RCLK: 5 });
+      // The worker reads pad voltages and nets by the chip's own pin names.
+      expect(Object.keys(record.pad_volts).sort()).toEqual(
+        ['GND', 'OE', 'QH', 'RCLK', 'SER', 'SRCLK', 'SRCLR', 'VCC', ...Q].sort(),
+      );
+      expect(record.nets).toEqual([{ pin: 'SER', net: 'srA::Q7S', remote: false }]);
+    } finally {
+      off();
+    }
+    expect(unregisterSensor).toHaveBeenCalledWith(chipVirtualPin('srB'));
+  });
+});
