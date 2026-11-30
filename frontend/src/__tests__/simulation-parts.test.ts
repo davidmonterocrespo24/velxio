@@ -647,7 +647,7 @@ describe('7segment — common anode (lit on LOW)', () => {
         return () => {};
       },
     );
-    logic.attachEvents!(el, sim as any, pinMap(map));
+    logic.attachEvents!(el, sim as any, pinMap(map), '7seg-direct');
     return (pin: number, state: boolean) => {
       callbacks.get(pin)!(pin, state);
       settle();
