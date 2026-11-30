@@ -261,7 +261,7 @@ const LOGIC_EDGE_VOLTS = 0.05;
 const L293D_VT = 1.9;
 
 /** `0..1` step of `V(net)` around `threshold`, with a finite slope (see the gates note). */
-function logicStep(net: string, threshold: number): string {
+function logicStep(net: string, threshold: number | string): string {
   return `(0.5*(1+tanh((V(${net})-${threshold})/${LOGIC_EDGE_VOLTS})))`;
 }
 
@@ -1535,8 +1535,11 @@ const MAPPERS: Record<string, Mapper> = {
   // ── 74HC series logic ICs (multiple gates per package) ──────────────────
   // Each IC emits one B-source + pull-down per internal gate. Pin naming
   // follows the datasheet: gate index prefixes (1A, 1B, 1Y, 2A, ...) plus
-  // VCC / GND for the package power (not used by the behavioral gates here —
-  // they reference ctx.vcc directly).
+  // VCC / GND for the package power. The gates run from those pins when they
+  // are wired, as the op-amps do since #17: a 74HC08 on 3.3 V puts out 3.3 V
+  // and switches at half of it, and one whose VCC net nothing powers puts
+  // out nothing. Left unwired, VCC is the board's logic rail and GND is
+  // ground, as before the pins counted (velxio/velxio-prod#265).
   ...(() => {
     type MultiMapper = (
       comp: ComponentForSpice,
@@ -1544,11 +1547,24 @@ const MAPPERS: Record<string, Mapper> = {
       ctx: MapperContext,
     ) => SpiceEmission | null;
 
+    /** The package supply as expressions: its span (VCC - GND), the switching
+     *  threshold and the output's floor, all absolute (node 0 based). */
+    function icSupply(netLookup: NetLookup, ctx: MapperContext) {
+      const vccNet = netLookup('VCC');
+      const gndNet = netLookup('GND');
+      const gnd = gndNet && gndNet !== '0' ? `V(${gndNet})` : null;
+      const top = vccNet ? `V(${vccNet})` : `${ctx.vcc}`;
+      const span: number | string = vccNet || gnd ? (gnd ? `(${top}-${gnd})` : top) : ctx.vcc;
+      const T: number | string = typeof span === 'number' ? span / 2 : gnd ? `(${gnd}+${span}/2)` : `(${span}/2)`;
+      const floor = gnd ? `${gnd} + ` : '';
+      return { span, T, floor, wired: !!(vccNet || gnd) };
+    }
+
     function ic2InputQuad(
-      build: (a: string, b: string, y: string, T: number, vcc: number) => string,
+      build: (a: string, b: string, y: string, T: number | string, vcc: number | string) => string,
     ): MultiMapper {
       return (comp, netLookup, ctx) => {
-        const T = ctx.vcc / 2;
+        const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
         for (let i = 1; i <= 4; i++) {
           const a = netLookup(`${i}A`);
@@ -1556,7 +1572,7 @@ const MAPPERS: Record<string, Mapper> = {
           const y = netLookup(`${i}Y`);
           if (!a || !b || !y) continue; // skip unwired gates silently
           const out = gateOutput(`${comp.id}_${i}`, y, ctx);
-          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${build(a, b, y, T, ctx.vcc)}`);
+          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, b, y, T, span)}`);
           cards.push(...out.cards);
           cards.push(`R_${comp.id}_${i}_load ${y} 0 1Meg`);
         }
@@ -1566,17 +1582,17 @@ const MAPPERS: Record<string, Mapper> = {
     }
 
     function ic1InputHex(
-      build: (a: string, y: string, T: number, vcc: number) => string,
+      build: (a: string, y: string, T: number | string, vcc: number | string, floor: string) => string,
     ): MultiMapper {
       return (comp, netLookup, ctx) => {
-        const T = ctx.vcc / 2;
+        const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
         for (let i = 1; i <= 6; i++) {
           const a = netLookup(`${i}A`);
           const y = netLookup(`${i}Y`);
           if (!a || !y) continue;
           const out = gateOutput(`${comp.id}_${i}`, y, ctx);
-          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${build(a, y, T, ctx.vcc)}`);
+          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, y, T, span, floor)}`);
           cards.push(...out.cards);
           cards.push(`R_${comp.id}_${i}_load ${y} 0 1Meg`);
         }
@@ -1614,10 +1630,18 @@ const MAPPERS: Record<string, Mapper> = {
       // implied the other and there was no solution: an RC on the input
       // stopped the transient at 5 ms without a word, and an input parked
       // at 2.5 V hung the operating point (velxio/velxio-prod#144).
-      'ic-74hc14': ic1InputHex((a, y, _T, vcc) => {
-        const hi = round3(HC14_VT_POS_FRACTION * vcc);
-        const lo = round3(HC14_VT_NEG_FRACTION * vcc);
-        return `${vcc} * (1 - u(V(${a}) - (${lo} + u(V(${y})-${vcc / 2}) * ${round3(hi - lo)})))`;
+      'ic-74hc14': ic1InputHex((a, y, _T, vcc, floor) => {
+        if (typeof vcc === 'number' && floor === '') {
+          const hi = round3(HC14_VT_POS_FRACTION * vcc);
+          const lo = round3(HC14_VT_NEG_FRACTION * vcc);
+          return `${vcc} * (1 - u(V(${a}) - (${lo} + u(V(${y})-${vcc / 2}) * ${round3(hi - lo)})))`;
+        }
+        // Powered from its pins: the same thresholds, as fractions of the
+        // span the pins give, above the GND pin's level.
+        const base = floor === '' ? '0' : floor.replace(/ \+ $/, '');
+        const lo = `(${base}+${HC14_VT_NEG_FRACTION}*${vcc})`;
+        const band = `${round3(HC14_VT_POS_FRACTION - HC14_VT_NEG_FRACTION)}*${vcc}`;
+        return `${vcc} * (1 - u(V(${a}) - (${lo} + u(V(${y})-(${base}+${vcc}/2)) * ${band})))`;
       }),
     };
   })(),
