@@ -478,20 +478,30 @@ export async function verifyCircuit(
     if (!rating) continue;
     const set = wiredPins.get(comp.id);
     if (!set || set.size === 0) continue; // not connected yet — not a mistake
+    // A part the simulation feeds from the rail when its pins are left
+    // unwired works on the canvas: say what it runs from, and that a real
+    // one would not (velxio/velxio-prod#252).
+    const railVolts = input.boards[0]?.vcc ?? 5;
     if (!rating.supplyPins.some((sp) => pinWired(set, sp.name))) {
+      const pin = rating.supplyPins[0]?.name ?? 'VCC';
       warnings.push({
         severity: 'warning',
         code: 'missing-connection',
         componentId: comp.id,
-        message: `${rating.label} ${comp.id} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.`,
+        message: rating.railWhenUnwired
+          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation runs it from the ${formatVolts(railVolts)} ${input.boards.length > 0 ? 'board rail' : 'default rail'}, but a real one would have no supply. Wire ${pin} to the supply it should run from.`
+          : `${rating.label} ${comp.id} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.`,
       });
     }
     if (!rating.gndPins.some((g) => pinWired(set, g))) {
+      const pin = rating.gndPins[0] ?? 'GND';
       warnings.push({
         severity: 'warning',
         code: 'missing-connection',
         componentId: comp.id,
-        message: `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
+        message: rating.railWhenUnwired
+          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation ties it to ground, but a real one would have no return. Wire ${pin} to ground (or to the negative supply).`
+          : `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
       });
     }
   }
