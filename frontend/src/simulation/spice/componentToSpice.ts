@@ -2073,9 +2073,22 @@ for (const [variant, base] of Object.entries(MAPPER_ALIASES)) {
  */
 const HAND_SWITCHES: ReadonlySet<string> = new Set(['pushbutton', 'pushbutton-6mm', 'slide-switch']);
 
+// Overlay seam: a private build registers a part it ships outside the OSS tree
+// whose contacts a person works on the canvas (a latching button, a rotary
+// selector), as with registerSpiceMapper. Its mapper's cards are then the
+// hand contacts of the deck (NetlistBuilder, handContacts) and a canvas with
+// it is told how long a press settles (storeAdapter, switchSettleS). Only the
+// contacts belong in such a mapper's cards: every card it emits is taken for
+// one a press changes. Empty in a pure OSS build.
+const registeredHandSwitches = new Set<string>();
+
+export function registerHandSwitch(metadataId: string): void {
+  registeredHandSwitches.add(metadataId);
+}
+
 /** True for a part whose contacts a person works by hand (HAND_SWITCHES). */
 export function isHandSwitch(metadataId: string): boolean {
-  return HAND_SWITCHES.has(metadataId);
+  return HAND_SWITCHES.has(metadataId) || registeredHandSwitches.has(metadataId);
 }
 
 /** True if we have a mapping for this metadataId. */

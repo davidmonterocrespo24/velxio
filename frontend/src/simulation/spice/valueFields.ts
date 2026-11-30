@@ -116,9 +116,28 @@ const ALIASES: Readonly<Record<string, string>> = {
   'photoresistor-sensor': 'photoresistor',
 };
 
+// Overlay seam: a private build registers the number fields of a part it
+// ships outside the OSS tree, next to the SPICE mapper it registers for the
+// same id (componentToSpice, registerSpiceMapper), with the fallbacks that
+// mapper uses. Every reader above then agrees with its netlist: the circuit
+// check's invalid-value, the inspector's readout, readValueField. Empty in a
+// pure OSS build, and consulted after FIELDS so an OSS part keeps its own.
+const registeredFields: Record<string, readonly ValueField[]> = {};
+
+/**
+ * Declare the number fields of a part a private build ships (see the note
+ * above), each as a row of FIELDS is. Registering the same id again replaces
+ * its fields.
+ */
+export function registerValueFields(metadataId: string, fields: readonly ValueField[]): void {
+  registeredFields[metadataId] = [...fields];
+}
+
 /** The number fields of a part (none for a part the simulator reads no number from). */
 export function valueFieldsOf(metadataId: string): readonly ValueField[] {
-  return FIELDS[metadataId] ?? FIELDS[ALIASES[metadataId] ?? ''] ?? [];
+  return (
+    FIELDS[metadataId] ?? FIELDS[ALIASES[metadataId] ?? ''] ?? registeredFields[metadataId] ?? []
+  );
 }
 
 /** One number field of a part, or undefined if that property is not one. */
