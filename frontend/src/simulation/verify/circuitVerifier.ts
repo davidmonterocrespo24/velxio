@@ -30,7 +30,7 @@ import { UnionFind } from '../spice/unionFind';
 import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
 import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
 import type { BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
-import { readValueField, unreadableValues } from '../spice/valueFields';
+import { formatFieldValue, readValueField, unreadableValues } from '../spice/valueFields';
 import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
 import { COMPONENT_RATINGS } from './componentRatings';
@@ -340,7 +340,7 @@ export async function verifyCircuit(
   // reported at all (unreadableValues).
   for (const comp of input.components) {
     for (const bad of unreadableValues(comp)) {
-      const fallback = formatQuantity(bad.field.fallback, bad.field.unit);
+      const fallback = formatFieldValue(bad.field.fallback, bad.field.unit);
       if (bad.empty) {
         warnings.push({
           severity: 'warning',

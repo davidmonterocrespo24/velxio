@@ -168,6 +168,45 @@ export function parseValueWithUnits(input: unknown, fallback = NaN): number {
   return parsed.ok ? parsed.value : fallback;
 }
 
+const RATIO_RE = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(%?)$/;
+const RATIO_HOW_TO = 'write a fraction from 0 to 1 like 0.85, or a percentage like 85%';
+
+/**
+ * Read a ratio field (an efficiency, a duty, a share): a fraction from 0 to 1
+ * ("0.85", or a number), or a percentage from 0 to 100 ("85%", "85 %"). The
+ * value is the fraction, so "85%" and "0.85" are both 0.85. A bare number
+ * over 1 is out of range, not a percentage: "85" could mean either, and the
+ * field says which to write instead of guessing. No scale factors or unit
+ * letters: "850m" is not a ratio anybody types.
+ */
+export function parseRatio(input: unknown): ValueParse {
+  const inRange = (value: number, max: number, text: string): ValueParse =>
+    value >= 0 && value <= max
+      ? { ok: true, value: max === 1 ? value : value / 100 }
+      : fail('range', `${text} is outside ${max === 1 ? '0 to 1' : '0% to 100%'}; ${RATIO_HOW_TO}`);
+  if (typeof input === 'number') {
+    return Number.isFinite(input) ? inRange(input, 1, String(input)) : fail('range', `${input} is not a finite number`);
+  }
+  if (input === undefined || input === null) return fail('empty', 'no value');
+  if (typeof input !== 'string') return fail('syntax', `${String(input)} is not a number`);
+  const text = input.trim().replace(/^\u2212/, '-');
+  if (!text) return fail('empty', 'no value');
+  const m = RATIO_RE.exec(text);
+  if (!m) {
+    if (text.includes(',')) {
+      return fail('comma', `"${text}" has a comma: write the decimal point as a dot (0.85 or 85%, not 0,85)`);
+    }
+    return fail('syntax', `"${text}" is not a fraction or a percentage; ${RATIO_HOW_TO}`);
+  }
+  return inRange(Number(m[1]), m[2] === '%' ? 100 : 1, `"${text}"`);
+}
+
+/** A ratio as a person reads it: 0.85 is "85 %". */
+export function formatRatio(value: number): string {
+  if (!Number.isFinite(value)) return `${value}`;
+  return `${Number((value * 100).toPrecision(4))} %`;
+}
+
 /** Format a number back into a compact SPICE-style string. */
 export function formatValueWithUnits(value: number): string {
   if (!Number.isFinite(value)) return '0';

@@ -8,6 +8,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { componentToSpice, registerSpiceMapper } from '../simulation/spice/componentToSpice';
+import { verifyCircuit } from '../simulation/verify/circuitVerifier';
 import { parseValueWithUnits } from '../simulation/spice/valueParser';
 import {
   elementValueOf,
@@ -118,5 +119,67 @@ describe('registerValueFields: what it leaves alone', () => {
     registerValueFields(id, [{ prop: 'a', label: 'a', unit: 'V', fallback: 1 }]);
     registerValueFields(id, [{ prop: 'b', label: 'b', unit: 'A', fallback: 2 }]);
     expect(valueFieldsOf(id).map((f) => f.prop)).toEqual(['b']);
+  });
+});
+
+describe("a 'ratio' field: a fraction or a percentage, from 0 to 1", () => {
+  // A converter's efficiency, the case that had no unit: "85%" was no value
+  // to the shared parser, so the field had no readout and a wrong text no
+  // finding.
+  const CONVERTER = 'test-registered-ratio-part';
+  registerValueFields(CONVERTER, [
+    { prop: 'efficiency', label: 'efficiency', unit: 'ratio', fallback: 0.85 },
+  ]);
+  const part = (efficiency?: unknown) => ({
+    metadataId: CONVERTER,
+    properties: efficiency === undefined ? {} : { efficiency },
+  });
+
+  it('reads 0.85, 85% and 85 % as 0.85, and a number as it is', () => {
+    expect(readValueField(part('0.85'), 'efficiency')).toBe(0.85);
+    expect(readValueField(part('85%'), 'efficiency')).toBe(0.85);
+    expect(readValueField(part(' 85 % '), 'efficiency')).toBe(0.85);
+    expect(readValueField(part('100%'), 'efficiency')).toBe(1);
+    expect(readValueField(part('0%'), 'efficiency')).toBe(0);
+    expect(readValueField(part(0.7), 'efficiency')).toBe(0.7);
+    expect(readValueField(part(), 'efficiency')).toBe(0.85);
+  });
+
+  it('a text out of 0 to 1 (or 0% to 100%), or not a ratio, runs with the fallback and is reported', () => {
+    for (const bad of ['85', '120%', '-5%', '1.5', 'high', '850m', '0,85']) {
+      expect(readValueField(part(bad), 'efficiency'), bad).toBe(0.85);
+      const found = unreadableValues(part(bad));
+      expect(found.map((u) => [u.field.prop, u.empty]), bad).toEqual([['efficiency', false]]);
+    }
+    expect(unreadableValues(part('85'))[0]!.why).toContain('85%');
+    expect(unreadableValues(part('0,85'))[0]!.why).toContain('comma');
+    expect(unreadableValues(part(''))[0]!.empty).toBe(true);
+    for (const ok of ['0.85', '85%', '1', '0']) expect(unreadableValues(part(ok)), ok).toEqual([]);
+  });
+
+  it('reads out as a percentage, and so does the fallback', () => {
+    const f = valueFieldOf(CONVERTER, 'efficiency')!;
+    expect(readoutOf(f, '0.9')).toEqual({ ok: true, text: '90 %' });
+    expect(readoutOf(f, '87.5%')).toEqual({ ok: true, text: '87.5 %' });
+    const bad = readoutOf(f, '90');
+    expect(bad.ok).toBe(false);
+    expect(bad.ok ? '' : bad.fallback).toBe('85 %');
+  });
+
+  it('the circuit check names the field and the percentage it runs with', { timeout: 30_000 }, async () => {
+    const r = await verifyCircuit({
+      components: [{ id: 'u1', metadataId: CONVERTER, properties: { efficiency: '85' } }],
+      wires: [],
+      boards: [],
+      analysis: { kind: 'op' },
+    });
+    const finding = r.errors.find((e) => e.code === 'invalid-value' && e.componentId === 'u1');
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('efficiency "85"');
+    expect(finding!.message).toContain('runs with 85 %');
+  });
+
+  it('a unit that is not a ratio still reads "85%" as no value, as before', () => {
+    expect(readValueField({ metadataId: CELL, properties: { voltage: '85%' } }, 'voltage')).toBe(3.7);
   });
 });

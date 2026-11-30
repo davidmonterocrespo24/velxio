@@ -19,9 +19,16 @@
  * in one place and not the other fails there (value-fields.test.ts).
  */
 import { PASSIVE_PRESETS } from './componentToSpice';
-import { parseValue, formatQuantity } from './valueParser';
+import { parseValue, parseRatio, formatQuantity, formatRatio, type ValueParse } from './valueParser';
 
-export type ValueUnit = 'Ω' | 'F' | 'H' | 'V' | 'A' | 'Hz';
+/**
+ * A field's unit. 'ratio' is a dimensionless share (a converter's
+ * efficiency): its text is a fraction ("0.85") or a percentage ("85%"), from
+ * 0 to 1 (parseRatio), and it reads out as a percentage. A mapper reads such
+ * a field through readValueField, which knows the unit; parseValueWithUnits
+ * would take "85%" for no value at all.
+ */
+export type ValueUnit = 'Ω' | 'F' | 'H' | 'V' | 'A' | 'Hz' | 'ratio';
 
 export interface ValueField {
   /** The component property that holds the text. */
@@ -150,13 +157,26 @@ interface PartLike {
   properties: Record<string, unknown>;
 }
 
+/** A field's text read for its unit: a ratio by parseRatio, any other unit by
+ *  the shared parser. */
+export function parseFieldValue(unit: ValueUnit, raw: unknown): ValueParse {
+  return unit === 'ratio' ? parseRatio(raw) : parseValue(raw);
+}
+
+/** A field's number as a person reads it: "4.7 kΩ", "85 %". */
+export function formatFieldValue(value: number, unit: ValueUnit): string {
+  return unit === 'ratio' ? formatRatio(value) : formatQuantity(value, unit);
+}
+
 /**
  * The number the netlist uses for a field: its text read by the shared
- * parser, or the field's fallback when it is missing or unreadable.
+ * parser (parseFieldValue, for the field's unit), or the field's fallback
+ * when it is missing or unreadable.
  */
 export function readValueField(comp: PartLike, prop: string): number {
   const f = valueFieldOf(comp.metadataId, prop);
-  const parsed = parseValue(comp.properties[prop]);
+  const raw = comp.properties[prop];
+  const parsed = f ? parseFieldValue(f.unit, raw) : parseValue(raw);
   if (parsed.ok) return parsed.value;
   return f ? f.fallback : NaN;
 }
@@ -172,7 +192,7 @@ export function readValueField(comp: PartLike, prop: string): number {
 export function elementValueOf(metadataId: string, prop: string, raw: unknown): unknown {
   const f = valueFieldOf(metadataId, prop);
   if (!f?.drawn) return raw;
-  const parsed = parseValue(raw);
+  const parsed = parseFieldValue(f.unit, raw);
   return String(parsed.ok ? parsed.value : f.fallback);
 }
 
@@ -214,7 +234,7 @@ export function unreadableValues(comp: PartLike): UnreadableValue[] {
     if (!fieldIsRead(comp, f)) continue;
     const raw = comp.properties[f.prop];
     if (raw === undefined || raw === null) continue;
-    const parsed = parseValue(raw);
+    const parsed = parseFieldValue(f.unit, raw);
     if (!parsed.ok) out.push({ field: f, raw, why: parsed.message, empty: parsed.reason === 'empty' });
   }
   return out;
@@ -226,12 +246,12 @@ export type ValueReadout =
   | { ok: false; comma: boolean; fallback: string; why: string };
 
 export function readoutOf(field: ValueField, raw: unknown): ValueReadout {
-  const parsed = parseValue(raw);
-  if (parsed.ok) return { ok: true, text: formatQuantity(parsed.value, field.unit) };
+  const parsed = parseFieldValue(field.unit, raw);
+  if (parsed.ok) return { ok: true, text: formatFieldValue(parsed.value, field.unit) };
   return {
     ok: false,
     comma: parsed.reason === 'comma',
-    fallback: formatQuantity(field.fallback, field.unit),
+    fallback: formatFieldValue(field.fallback, field.unit),
     why: parsed.message,
   };
 }
