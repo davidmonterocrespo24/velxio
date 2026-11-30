@@ -2448,6 +2448,22 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                 openChipInEditor(draggedComponentId);
               }
             } else if (
+              getSensorControlForComponent(component) !== undefined &&
+              useSimulatorStore.getState().boards.length === 0 &&
+              !useElectricalStore.getState().paused &&
+              [...useElectricalStore.getState().pinNetMap.keys()].some((k) =>
+                k.startsWith(`${component.id}:`),
+              )
+            ) {
+              // A sensor in a circuit with no board that the solver is running
+              // (the LDR module of a light meter): its panel is how its light,
+              // temperature or distance is set, so a click opens it, as it
+              // does on a running board. interactionRunning never covers this
+              // case: it waits for a submittedNetlist the app's store port
+              // never fills (velxio/velxio-prod#267).
+              setSensorControlComponentId(draggedComponentId);
+              setSensorControlMetadataId(component.metadataId);
+            } else if (
               isBreadboard(component.metadataId) &&
               (() => {
                 // A wire crossing the breadboard body sits visually ON TOP of
