@@ -34,6 +34,7 @@ import { formatFieldValue, readValueField, unreadableValues } from '../spice/val
 import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
 import { COMPONENT_RATINGS } from './componentRatings';
+import { chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
 import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
 import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
@@ -41,6 +42,13 @@ import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
 import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
 import { flagProperty } from '../../utils/flagProperty';
 import type { TimeWaveforms } from '../spice/types';
+
+/**
+ * The pads a chip-backed part takes its supply on, by name: VCC, VDD, VIN and
+ * the rail names (5V, 3V3), numbered or not. Its ground pads are the ones
+ * the netlist grounds (GROUND_PIN_RE).
+ */
+const CHIP_SUPPLY_PAD_RE = /^(vcc|vdd|vin|5v|3v3|3\.3v)([._]?\d+)?$/i;
 
 export type WarningSeverity = 'error' | 'warning';
 export type WarningCode =
@@ -487,6 +495,56 @@ export async function verifyCircuit(
         code: 'missing-connection',
         componentId: comp.id,
         message: `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
+      });
+    }
+  }
+
+  // Missing power on a chip-backed part: a catalog chip whose model runs on
+  // the custom-chip host (registerChipBackedPart: the 74HC595, a decoder, a
+  // counter). The host runs the model whether or not the chip's supply is
+  // wired, so the simulation never shows this mistake, and the unpowered-net
+  // rules below only judge the pins that ARE wired: a 74HC595 with VCC left
+  // open passed with no finding at all. The real chip takes its power on
+  // those pads and does nothing without them. Same rule as the rated parts
+  // above, with the pads read from the part's own pin list (CHIP_SUPPLY_PAD_RE,
+  // GROUND_PIN_RE), so a part registered from outside this module is covered
+  // too. A pad counts as connected when it reaches another part or a board,
+  // not merely a breadboard hole: a DIP chip seated in a breadboard has a
+  // seat wire on every pin, its empty VCC column included. The user-programmed
+  // custom chip stays out: it counts as self-powered (isActiveChip below), as
+  // its chip.json need not list a supply at all.
+  let strips: Map<string, string[]> | undefined;
+  for (const comp of input.components) {
+    if (COMPONENT_RATINGS[comp.metadataId]) continue; // the rule above covers it
+    const spec = chipBackedPart(comp.metadataId);
+    if (!spec) continue;
+    const set = wiredPins.get(comp.id);
+    if (!set || set.size === 0) continue; // not connected yet, not a mistake
+    strips ??= wireStripGraph(input);
+    const graph = strips;
+    const connected = (pad: string): boolean =>
+      pinWired(set, pad) && pinReachesAnotherPart(input, graph, comp.id, pad);
+    // Wired up = some pin reaches another part: a chip only seated in a
+    // breadboard, nothing else wired yet, is not a mistake either.
+    if (![...set].some(connected)) continue;
+    const pads = chipBackedPinPads(spec).map(([, pad]) => pad);
+    const supplyPads = pads.filter((pad) => CHIP_SUPPLY_PAD_RE.test(pad));
+    const groundPads = pads.filter((pad) => GROUND_PIN_RE.test(pad));
+    const missing: Array<[string[], string, string]> = [
+      [supplyPads, 'power', "the supply its logic runs from, the board's 5V or 3V3 pin"],
+      [groundPads, 'ground', "the board's GND"],
+    ];
+    for (const [group, what, fix] of missing) {
+      if (group.length === 0 || group.some(connected)) continue;
+      const pin = group.join(' or ');
+      warnings.push({
+        severity: 'warning',
+        code: 'missing-connection',
+        componentId: comp.id,
+        message:
+          `${comp.metadataId} ${comp.id} is wired up but its ${pin} pin connects to nothing (no wire, ` +
+          `or a breadboard column with nothing else in it), so the chip has no ${what}: a real one ` +
+          `would do nothing, though the simulation runs it anyway. Wire ${pin} to ${fix}.`,
       });
     }
   }
@@ -1927,6 +1985,67 @@ function firstBoardPin(
 }
 
 /**
+ * The wires as a graph: a `<part>:<pin>` node per wire end, joined to the
+ * other end, and to a `group|<part>|<key>` node for the strip it sits on when
+ * the part joins some of its own pins (a breadboard's columns and rails, a
+ * hub). A part's other pins are not joined: nothing crosses a part.
+ */
+function wireStripGraph(input: BuildNetlistInput): Map<string, string[]> {
+  const meta = new Map(input.components.map((c) => [c.id, c.metadataId] as const));
+  const adj = new Map<string, string[]>();
+  const link = (a: string, b: string) => {
+    (adj.get(a) ?? adj.set(a, []).get(a)!).push(b);
+    (adj.get(b) ?? adj.set(b, []).get(b)!).push(a);
+  };
+  for (const wire of input.wires) {
+    link(
+      `${wire.start.componentId}:${wire.start.pinName}`,
+      `${wire.end.componentId}:${wire.end.pinName}`,
+    );
+    for (const end of [wire.start, wire.end]) {
+      const m = meta.get(end.componentId);
+      const key = m && hasInternalNets(m) ? breadboardGroupKey(m, end.pinName) : null;
+      if (key) link(`${end.componentId}:${end.pinName}`, `group|${end.componentId}|${key}`);
+    }
+  }
+  return adj;
+}
+
+/**
+ * Whether pin `pinName` of part `compId` reaches a pin of another part or a
+ * board over the wires and breadboard strips (`graph` from wireStripGraph).
+ * A strip is crossed, not counted: a pin seated in a breadboard hole has a
+ * seat wire to it, so a chip pushed into a breadboard has every pin wired
+ * even where its column holds nothing else. Its own other pins do not count
+ * either (an MR tied to its own VCC powers nothing).
+ */
+function pinReachesAnotherPart(
+  input: BuildNetlistInput,
+  graph: Map<string, string[]>,
+  compId: string,
+  pinName: string,
+): boolean {
+  const meta = new Map(input.components.map((c) => [c.id, c.metadataId] as const));
+  const start = `${compId}:${pinName}`;
+  const seen = new Set<string>([start]);
+  const queue = [start];
+  while (queue.length) {
+    const at = queue.shift()!;
+    if (at !== start && !at.startsWith('group|')) {
+      const owner = at.slice(0, at.indexOf(':'));
+      const m = meta.get(owner);
+      if (owner !== compId && !(m && hasInternalNets(m))) return true;
+    }
+    for (const next of graph.get(at) ?? []) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      queue.push(next);
+    }
+  }
+  return false;
+}
+
+/**
  * The board pin nearest to `from` (`<part>:<pin>` keys) over wires and the
  * strips of a breadboard, that `accept` takes. A part is not crossed: the pin
  * found is the one the person wired the part's terminal to. All of a board's
@@ -1938,21 +2057,8 @@ function nearestBoardPin(
   from: readonly string[],
   accept: (boardId: string, pinName: string) => boolean,
 ): { boardId: string; pinName: string } | undefined {
-  const meta = new Map(input.components.map((c) => [c.id, c.metadataId] as const));
   const boards = new Set(input.boards.map((b) => b.id));
-  const adj = new Map<string, string[]>();
-  const link = (a: string, b: string) => {
-    (adj.get(a) ?? adj.set(a, []).get(a)!).push(b);
-    (adj.get(b) ?? adj.set(b, []).get(b)!).push(a);
-  };
-  for (const wire of input.wires) {
-    link(`${wire.start.componentId}:${wire.start.pinName}`, `${wire.end.componentId}:${wire.end.pinName}`);
-    for (const end of [wire.start, wire.end]) {
-      const m = meta.get(end.componentId);
-      const key = m && hasInternalNets(m) ? breadboardGroupKey(m, end.pinName) : null;
-      if (key) link(`${end.componentId}:${end.pinName}`, `group|${end.componentId}|${key}`);
-    }
-  }
+  const adj = wireStripGraph(input);
   const seen = new Set<string>(from);
   const queue = [...from];
   while (queue.length) {

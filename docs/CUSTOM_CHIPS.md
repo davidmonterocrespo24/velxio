@@ -232,6 +232,13 @@ starts from it ([`customChips/chipBlobs.ts`](../frontend/src/simulation/customCh
 This is the tab's host only for now: a chip run in a board's QEMU worker is
 given no blob, and `vx_blob_size` answers 0 there.
 
+Unlike a custom chip, which the Run check treats as self-powered, a
+chip-backed part is a load that needs its supply wired. Once it is wired up,
+a supply pad (VCC, VDD, VIN, 5V, 3V3) or a ground pad (GND, VSS) that reaches
+no other part is reported as a missing connection, read from the pads `spec`
+lists, so name them as the datasheet does. A pad seated in an empty
+breadboard column counts as open.
+
 The 74HC595 is the first one: the element `velxio-74hc595` keeps its pin
 names (DS, SHCP, STCP, MR, Q7S) and runs the gallery's `sn74hc595.c`, rebuilt
 into the bundle by `simulation/parts/chipModels/build.sh`.
