@@ -38,6 +38,7 @@ import {
   recordChipBackedPart,
   type ChipBackedPartSpec,
 } from '../customChips/chipBackedParts';
+import { blobFromProperty, blobToProperty, type ChipBlobSpec } from '../customChips/chipBlobs';
 
 /**
  * Compiled modules by their WASM, so a chip compiles once per page however
@@ -172,6 +173,51 @@ export interface ChipHostModel {
    */
   outputs?: readonly string[];
   onOutput?: (pad: string, high: boolean) => void;
+  /**
+   * Browser host only: named byte storage the chip starts with (vx_blob_*),
+   * and where what it writes there goes. onBlobsWritten is given the current
+   * bytes of each blob the chip wrote since the last call: at most every
+   * BLOB_SAVE_GAP_MS while it runs, and once more when it detaches.
+   */
+  blobs?: ReadonlyMap<string, Uint8Array>;
+  onBlobsWritten?: (written: ReadonlyMap<string, Uint8Array>) => void;
+}
+
+/** Shortest gap between two saves of a running chip's blobs. A sketch that
+ *  writes its EEPROM in loop() would otherwise re-encode it every frame. */
+const BLOB_SAVE_GAP_MS = 500;
+
+/**
+ * The blobs of a chip-backed part as its component holds them (chipBlobs), or
+ * undefined for a part that declares none.
+ */
+function savedBlobs(
+  specs: Readonly<Record<string, ChipBlobSpec>> | undefined,
+  props: Record<string, unknown> | undefined,
+): Map<string, Uint8Array> | undefined {
+  if (!specs) return undefined;
+  const out = new Map<string, Uint8Array>();
+  for (const [name, spec] of Object.entries(specs)) out.set(name, blobFromProperty(props?.[spec.property], spec));
+  return out;
+}
+
+/** Put the blobs a chip wrote back into its component's properties. A part
+ *  deleted meanwhile has nowhere to keep them. */
+function persistBlobs(
+  componentId: string,
+  specs: Readonly<Record<string, ChipBlobSpec>>,
+  written: ReadonlyMap<string, Uint8Array>,
+): void {
+  const store = useSimulatorStore.getState();
+  const component = store.components.find((c) => c.id === componentId);
+  if (!component) return;
+  const patch: Record<string, string> = {};
+  for (const [name, bytes] of written) {
+    const spec = specs[name];
+    if (spec) patch[spec.property] = blobToProperty(bytes);
+  }
+  if (Object.keys(patch).length === 0) return;
+  store.updateComponent(componentId, { properties: { ...component.properties, ...patch } });
 }
 
 /** Numeric values feed vx_attr_read; strings feed vx_attr_string_read. */
@@ -319,6 +365,7 @@ export function registerChipBackedPart(metadataId: string, spec: ChipBackedPartS
         ...(saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : {}),
       });
       const onOutput = spec.onOutput;
+      const blobSpecs = spec.blobs;
       return attachChipHost(simulator, getArduinoPin, componentId, {
         metadataId,
         wasmBase64: spec.wasmBase64,
@@ -332,6 +379,8 @@ export function registerChipBackedPart(metadataId: string, spec: ChipBackedPartS
         romBytes: null,
         outputs: spec.outputs,
         onOutput: onOutput ? (pad, high) => onOutput(element, pad, high) : undefined,
+        blobs: savedBlobs(blobSpecs, component?.properties as Record<string, unknown> | undefined),
+        onBlobsWritten: blobSpecs ? (written) => persistBlobs(componentId, blobSpecs, written) : undefined,
       });
     },
   });
@@ -684,6 +733,32 @@ export function attachChipHost(
   let extensionCleanup: (() => void) | undefined;
   let outputCleanup: (() => void) | undefined;
 
+  // What the chip wrote into its blobs goes back to the part (onBlobsWritten):
+  // the spans it touched are collected every frame, and handed over at most
+  // every BLOB_SAVE_GAP_MS, and at once when the part detaches.
+  const pendingBlobs = new Set<string>();
+  let lastBlobSaveMs = -Infinity;
+  const saveBlobs = (now: boolean) => {
+    const inst = instance;
+    if (!inst || !model.onBlobsWritten) return;
+    for (const name of inst.takeBlobDirty().keys()) pendingBlobs.add(name);
+    if (pendingBlobs.size === 0) return;
+    const nowMs = performance.now();
+    if (!now && nowMs - lastBlobSaveMs < BLOB_SAVE_GAP_MS) return;
+    lastBlobSaveMs = nowMs;
+    const written = new Map<string, Uint8Array>();
+    for (const name of pendingBlobs) {
+      const bytes = inst.blobBytes(name);
+      if (bytes) written.set(name, Uint8Array.from(bytes));
+    }
+    pendingBlobs.clear();
+    try {
+      model.onBlobsWritten(written);
+    } catch (e) {
+      console.warn(`[${tag}:${componentId}] could not keep the chip's storage:`, e);
+    }
+  };
+
   // The chip keeps the board's time: the guest clock of the engine binding,
   // the one the fabric's software UART already runs on. A simulator with
   // no binding (the board-less stub) has no guest clock, and then the tick
@@ -719,6 +794,7 @@ export function attachChipHost(
         strAttrs,
         display,
         romBytes,
+        blobs: model.blobs ? new Map(model.blobs) : null,
         log: (s: string) => console.log(`[chip:${componentId}] ${s.replace(/\n$/, '')}`),
       };
       // A part that holds its module (registerChipBackedPart) is created at
@@ -861,6 +937,7 @@ export function attachChipHost(
         // Whatever the chip drew since the last frame reaches the canvas now,
         // running or stopped — a stopped chip still shows its last picture.
         paintFramebufferIfDirty();
+        saveBlobs(false);
         // Freeze the chip while the simulation is stopped — but keep the rAF
         // alive so Run resumes instantly.
         //   - Board-less: driven by the editor Run/Stop via the electrical
@@ -909,6 +986,8 @@ export function attachChipHost(
     if (rafHandle) cancelAnimationFrame(rafHandle);
     rafHandle = 0;
     if (keyboardCleanup) keyboardCleanup();
+    // The last writes of this Run, before the instance (and its blobs) go.
+    saveBlobs(true);
     if (instance) instance.dispose();
     instance = null;
     // Drop this chip's SPICE voltage sources so a stopped chip stops

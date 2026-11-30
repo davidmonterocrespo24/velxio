@@ -19,6 +19,7 @@
  * chip runtime.
  */
 import { registerChipLikePads } from './chipLikePads';
+import type { ChipBlobSpec } from './chipBlobs';
 
 /** The metadata id of the user-programmed custom chip. */
 export const CUSTOM_CHIP_ID = 'custom-chip';
@@ -56,6 +57,14 @@ export interface ChipBackedPartSpec {
   attrs?: Readonly<Record<string, number | string>>;
   /** Resistors the module carries on its lines, by chip pin (ChipInstanceOptions.pulls). */
   pulls?: Readonly<Record<string, 'up' | 'down'>>;
+  /**
+   * Named byte storage the chip keeps from one Run to the next (vx_blob_*),
+   * by blob name: an EEPROM's cells, a flash. Each one lives in a component
+   * property as base64 (see chipBlobs), so what a sketch wrote is there at
+   * the next Run and in the saved project. In this tab's host only: a chip
+   * run in a board's QEMU worker is given no blob (vx_blob_size answers 0).
+   */
+  blobs?: Readonly<Record<string, ChipBlobSpec>>;
   /**
    * Called in the tab when an output pad changes level, with the part's
    * element: an element that shows its outputs (an IC's state dots) follows

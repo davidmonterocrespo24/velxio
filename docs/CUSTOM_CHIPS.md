@@ -223,6 +223,15 @@ its outputs move the nets they are on (LEDs, the next chip, the SPICE solve),
 the solve feeds its inputs back, and two chip pads wired to each other share
 one key ([`customChips/chipBackedParts.ts`](../frontend/src/simulation/customChips/chipBackedParts.ts)).
 
+A part with memory of its own (an EEPROM, a flash) declares `blobs`: by blob
+name, its size in bytes, the component property that keeps it as base64, and
+the byte an erased cell reads. The chip finds it through `vx_blob_size` /
+`vx_blob_read` / `vx_blob_write`, and what it writes goes back into that
+property while it runs and at Stop, so the next Run (and the saved project)
+starts from it ([`customChips/chipBlobs.ts`](../frontend/src/simulation/customChips/chipBlobs.ts)).
+This is the tab's host only for now: a chip run in a board's QEMU worker is
+given no blob, and `vx_blob_size` answers 0 there.
+
 The 74HC595 is the first one: the element `velxio-74hc595` keeps its pin
 names (DS, SHCP, STCP, MR, Q7S) and runs the gallery's `sn74hc595.c`, rebuilt
 into the bundle by `simulation/parts/chipModels/build.sh`.
