@@ -767,6 +767,10 @@ void loop() {
       w('w11', ['rbp2', '2'], ['arduino-uno', 'GND'], '#000000'),
       // A1 probes the output
       w('w12', ['u1', 'OUT'], ['arduino-uno', 'A1'], '#ffaa00'),
+      // The LM358's own supply: V+ on the Uno's 5 V, V- on its ground. A real
+      // part has no other (velxio/velxio-prod#252).
+      w('wvp', ['arduino-uno', '5V'], ['u1', 'V+'], '#ff0000'),
+      w('wvm', ['u1', 'V-'], ['arduino-uno', 'GND'], '#000000'),
     ],
   },
 
@@ -803,6 +807,10 @@ void loop() {
       w('w4', ['pot', 'SIG'], ['u1', 'IN+']),
       w('w5', ['u1', 'OUT'], ['u1', 'IN-']),
       w('w6', ['u1', 'OUT'], ['arduino-uno', 'A1'], '#ffaa00'),
+      // The LM358's own supply: V+ on the Uno's 5 V, V- on its ground. A real
+      // part has no other (velxio/velxio-prod#252).
+      w('wvp', ['arduino-uno', '5V'], ['u1', 'V+'], '#ff0000'),
+      w('wvm', ['u1', 'V-'], ['arduino-uno', 'GND'], '#000000'),
     ],
   },
 
@@ -848,6 +856,10 @@ void loop() {
       w('w9', ['u1', 'OUT'], ['rl', '1']),
       w('w10', ['rl', '2'], ['led1', 'A']),
       w('w11', ['led1', 'C'], ['arduino-uno', 'GND'], '#000000'),
+      // The LM358's own supply: V+ on the Uno's 5 V, V- on its ground. A real
+      // part has no other (velxio/velxio-prod#252).
+      w('wvp', ['arduino-uno', '5V'], ['u1', 'V+'], '#ff0000'),
+      w('wvm', ['u1', 'V-'], ['arduino-uno', 'GND'], '#000000'),
     ],
   },
 
@@ -909,6 +921,10 @@ void loop() {
       w('w14', ['rg', '2'], ['arduino-uno', 'GND'], '#000000'),
       // A2 probes OUT
       w('w15', ['u1', 'OUT'], ['arduino-uno', 'A2'], '#ffaa00'),
+      // The LM358's own supply: V+ on the Uno's 5 V, V- on its ground. A real
+      // part has no other (velxio/velxio-prod#252).
+      w('wvp', ['arduino-uno', '5V'], ['u1', 'V+'], '#ff0000'),
+      w('wvm', ['u1', 'V-'], ['arduino-uno', 'GND'], '#000000'),
     ],
   },
 
@@ -958,6 +974,10 @@ void loop() {
       w('w11', ['rfb', '2'], ['u1', 'IN+']),
       // A1 probes OUT
       w('w12', ['u1', 'OUT'], ['arduino-uno', 'A1'], '#ffaa00'),
+      // The LM358's own supply: V+ on the Uno's 5 V, V- on its ground. A real
+      // part has no other (velxio/velxio-prod#252).
+      w('wvp', ['arduino-uno', '5V'], ['u1', 'V+'], '#ff0000'),
+      w('wvm', ['u1', 'V-'], ['arduino-uno', 'GND'], '#000000'),
     ],
   },
 
