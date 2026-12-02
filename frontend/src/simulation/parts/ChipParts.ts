@@ -230,18 +230,39 @@ PartSimulationRegistry.register('7segment', {
     const useResolver = typeof getPinResolver === 'function';
 
     // Figure out which digit-select pins this display exposes and subscribe
-    // to whichever ones are actually wired. Polarity: HIGH = digit enabled.
+    // to whichever ones something DRIVES. Polarity: HIGH = digit enabled.
+    //
+    // A select pin the trace answers with no driver for is skipped before a
+    // resolver is built for it: null (nothing wired) or a negative number (a
+    // supply rail, GND or VCC alike). DynamicComponent hands a resolver for
+    // every pin, wired or not, and that resolver reads such a pin FLOATING or
+    // LOW, which disabled the digit: a single display driven by a 74HC595
+    // (or any part other than a board) stayed dark with its COM on GND or
+    // left open, and so did a common anode with its COM on the 5 V rail. A
+    // pin tied to a rail keeps its digit lit (the common is connected); a
+    // display with no driven select pin at all lights every digit (below).
     const digitPinNames: string[] = s.digits === 1
       ? ['COM.1', 'COM.2']                                       // 1-digit: both COM pins map to digit 0
       : Array.from({ length: s.digits }, (_, i) => `DIG${i + 1}`); // 2/3/4-digit: DIG1..DIGn
     let digitPinsWired = 0;
+    const driven = new Set<number>();
+    const railTied = new Set<number>();
     for (let d = 0; d < digitPinNames.length; d++) {
       const pinName = digitPinNames[d];
       const digitIdx = s.digits === 1 ? 0 : d;
+      const traced = getArduinoPinHelper(pinName);
+      if (traced === null) continue; // open: no driver
+      if (traced < 0) {
+        // On a supply rail: always enabled, nothing to follow.
+        digitPinsWired++;
+        railTied.add(digitIdx);
+        continue;
+      }
       if (useResolver) {
         const resolver = getPinResolver!(pinName);
         if (!resolver) continue;
         digitPinsWired++;
+        driven.add(digitIdx);
         // Seed initial state — important when the wire is already
         // settled at sim start (e.g. examples that hard-wire a COM to GND).
         handle7SegDigit(element, digitIdx, resolver.getCurrentState() === 'HIGH');
@@ -251,19 +272,23 @@ PartSimulationRegistry.register('7segment', {
           }),
         );
       } else {
-        const pin = getArduinoPinHelper(pinName);
-        if (pin === null) continue;
         digitPinsWired++;
+        driven.add(digitIdx);
         unsubscribers.push(
-          pinManager.onPinChange(pin, (_: number, state: boolean) => {
+          pinManager.onPinChange(traced, (_: number, state: boolean) => {
             handle7SegDigit(element, digitIdx, state);
           }),
         );
       }
     }
-    // No digit-select pin wired → direct drive (common cathode tied to GND,
-    // or a single display being lit unconditionally). Enable every digit
-    // so segment writes propagate immediately.
+    // A digit whose common is on a rail and that nothing else selects is lit
+    // for good. One a driven pin also selects follows that pin.
+    for (const d of railTied) {
+      if (!driven.has(d)) s.digitEnabled[d] = true;
+    }
+    // No digit-select pin driven or tied → direct drive (a common left open,
+    // or a single display being lit unconditionally). Enable every digit so
+    // segment writes propagate immediately.
     if (digitPinsWired === 0) {
       for (let d = 0; d < s.digits; d++) s.digitEnabled[d] = true;
     }

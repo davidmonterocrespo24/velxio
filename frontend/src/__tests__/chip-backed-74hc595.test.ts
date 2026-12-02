@@ -32,6 +32,7 @@ import { useElectricalStore } from '../store/useElectricalStore';
 import { busRegistry } from '../simulation/buses/registry';
 import { createStoreNetResolver } from '../simulation/buses/storeResolver';
 import { traceDetailed } from '../simulation/PinTrace';
+import { createDefaultPinResolver } from '../simulation/PinResolver';
 import { getChipDrivenPins } from '../simulation/customChips/chipPinDrives';
 import { syntheticChipPin } from '../simulation/customChips/syntheticPins';
 import { chipVirtualPin } from '../simulation/customChips/chipVirtualPin';
@@ -367,6 +368,109 @@ describe("the element's output dots", () => {
     con.cmd('s 2 3 81');
     latch(con, 4);
     expect(el.values).toEqual([1, 0, 0, 0, 0, 0, 0, 1]);
+  });
+});
+
+// ── A 7-segment display on Q0-Q7 ─────────────────────────────────────────────
+//
+// The display is attached the way DynamicComponent attaches it: a resolver for
+// EVERY pin (createDefaultPinResolver over the wire walk), wired or not, and
+// the walk itself as the pin helper. A mock resolver that answers null for an
+// unwired pin hides what the app does: the real one reads an open COM as
+// FLOATING and a COM on a rail as LOW, and both used to switch the digit off.
+
+const SEGMENTS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'DP'];
+
+/** A 595 on D2/D3/D4 with Q0..Q7 on A..DP of a single-digit display, its COM.1 on board pin `com` (or open). */
+function sevenSegOn595(com: string | null): void {
+  circuit(
+    [part('sr', '74hc595'), part('seg', '7segment')],
+    [
+      [BOARD, '2', 'sr', 'DS'],
+      [BOARD, '3', 'sr', 'SHCP'],
+      [BOARD, '4', 'sr', 'STCP'],
+      [BOARD, '5V', 'sr', 'VCC'],
+      [BOARD, 'GND.1', 'sr', 'GND'],
+      ...Q.map((q, i): [string, string, string, string] => ['sr', q, 'seg', SEGMENTS[i]]),
+      ...(com ? [['seg', 'COM.1', BOARD, com] as [string, string, string, string]] : []),
+    ],
+  );
+}
+
+/** Attach the '7segment' part as DynamicComponent does, resolver included. */
+function attach7seg(sim: AVRSimulator, id: string, common?: 'anode'): { values: number[] } {
+  const el = { id, values: new Array(8).fill(0), digits: 1, ...(common ? { common } : {}) };
+  // DynamicComponent's getArduinoPin: one argument from a part, two from the resolver.
+  const tracer = (idOrPin: string, maybePin?: string): number | null =>
+    traceDetailed(state as never, maybePin !== undefined ? idOrPin : id, maybePin ?? idOrPin, 0).arduinoPin;
+  const getPinResolver = (pinName: string) =>
+    createDefaultPinResolver(
+      id,
+      pinName,
+      {
+        components: state.components as never,
+        boards: state.boards as never,
+        wires: state.wires as never,
+        ownerBoard: null,
+        ownerBoardVcc: 5,
+        subscribeArduinoPin: (pin, cb) => sim.pinManager.onPinChange(pin, cb),
+        readArduinoPin: (pin) => sim.pinManager.getPinState(pin),
+      },
+      tracer,
+    );
+  const off = PartSimulationRegistry.get('7segment')!.attachEvents!(
+    el as unknown as HTMLElement,
+    sim as never,
+    (pad) => tracer(pad),
+    id,
+    getPinResolver,
+  );
+  cleanups.push(off);
+  return el;
+}
+
+/** element.values is written at most every 8 ms; let the trailing write land. */
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+describe('a single-digit 7-segment display on the outputs, with the real pin resolver', () => {
+  const cases: Array<{ name: string; com: string | null; common?: 'anode'; byte: string }> = [
+    // Common cathode: a segment lights while its Q is HIGH, so 0x01 lights A.
+    { name: 'common cathode, COM on GND', com: 'GND.2', byte: '01' },
+    { name: 'common cathode, COM left open', com: null, byte: '01' },
+    // Common anode: a segment lights while its Q is LOW, so 0xFE lights A.
+    { name: 'common anode, COM on the 5 V rail', com: '5V', common: 'anode', byte: 'FE' },
+    { name: 'common anode, COM left open', com: null, common: 'anode', byte: 'FE' },
+  ];
+  for (const c of cases) {
+    it(`${c.name}: segment A alone lights after shiftOut() and a latch`, async () => {
+      sevenSegOn595(c.com);
+      const { sim, con } = uno(CONSOLE_HEX);
+      attach595(sim, 'sr');
+      const seg = attach7seg(sim, 'seg', c.common);
+      run(sim, con);
+
+      con.cmd(`s 2 3 ${c.byte}`);
+      latch(con, 4);
+      await settle();
+      expect({ case: c.name, values: seg.values }).toEqual({ case: c.name, values: [1, 0, 0, 0, 0, 0, 0, 0] });
+    });
+  }
+
+  it('a COM driven by a board pin still selects the digit (the multiplex wiring)', async () => {
+    sevenSegOn595('6');
+    const { sim, con } = uno(CONSOLE_HEX);
+    attach595(sim, 'sr');
+    const seg = attach7seg(sim, 'seg');
+    run(sim, con);
+
+    con.cmd('l 6');
+    con.cmd('s 2 3 01');
+    latch(con, 4);
+    await settle();
+    expect(seg.values).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    con.cmd('h 6');
+    await settle();
+    expect(seg.values).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
 
