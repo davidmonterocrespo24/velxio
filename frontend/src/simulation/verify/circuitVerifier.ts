@@ -1114,11 +1114,20 @@ export async function verifyCircuit(
     const fromWave = wave !== undefined && (isPsu ? wave.peak : wave.rms) > i;
     if (fromWave) i = isPsu ? wave.peak : wave.rms;
     // The limit the netlist was built with (valueFields): "500m" is 0.5 A,
-    // and never under the floor the model applies.
+    // and never under the floor the model applies. A registered source with a
+    // rated current (SupplySourceInfo.limitAmps) is held to that instead of
+    // the short-circuit threshold, and above it is overloaded, as the bench
+    // supply is at its limit (its model does not clamp, so strictly above).
+    const ratedLimit = isPsu ? undefined : sourceOf(src)?.limitAmps;
     const threshold = isPsu
       ? Math.max(MIN_SUPPLY_LIMIT_A, readValueField(src, 'currentLimit'))
-      : config.shortCircuitAmps;
-    if (isPsu ? i >= threshold * (1 - 1e-3) : i >= threshold) {
+      : ratedLimit ?? config.shortCircuitAmps;
+    const over = isPsu
+      ? i >= threshold * (1 - 1e-3)
+      : ratedLimit !== undefined
+        ? i > ratedLimit
+        : i >= threshold;
+    if (over) {
       // A supply on a board's rail is at its limit because the two fight,
       // whichever reading put it there: an AC supply's peak over the window
       // comes out a hair above its operating point, and it is the same fight.
@@ -1129,6 +1138,19 @@ export async function verifyCircuit(
         : null;
       if (onRail) {
         warnings.push(onRail);
+        continue;
+      }
+      if (ratedLimit !== undefined) {
+        errors.push({
+          severity: 'error',
+          code: 'source-overload',
+          componentId: src.id,
+          message:
+            `${src.metadataId} ${src.id} is delivering ${formatAmps(i)}${fromWave ? ' RMS' : ''}, above the ` +
+            `${formatAmps(ratedLimit)} it is rated for: the load asks for more than it is made to deliver. ` +
+            'Reduce the load, check for power tied to GND, or use a source rated for more current.',
+          metric: i,
+        });
         continue;
       }
       errors.push({
@@ -1571,6 +1593,19 @@ export interface SupplySourceInfo {
   /** Its return pins, when they are not named as a battery's (NEG_PIN_NAMES:
    *  '−', '-', 'GND'), such as a converter's OUT-. */
   negPins?: string[];
+  /**
+   * The most current the source is made to deliver, in amps: a converter's
+   * current limit, a pack's rated discharge. Rule 1 (short circuit / source
+   * overload) holds a registered source to it instead of the fixed
+   * short-circuit threshold (VerifierConfig.shortCircuitAmps, 0.5 A): above
+   * it the source is reported as overloaded, as the bench supply is at its
+   * currentLimit, and a normal load of 1 or 2 A on a pack rated for more is
+   * no "possible short circuit". Read from `i(v_<id>)`, so the mapper's
+   * source named V_<id> must carry the current this limit is about (the
+   * converter's output current, not its input). Absent, zero or not a finite
+   * number: the fixed threshold, as for a battery.
+   */
+  limitAmps?: number;
 }
 
 /** What the circuit check tells a supply reader of the part's place on the
@@ -1601,9 +1636,11 @@ export type SupplySourceReader = (
 // the part's properties (and, for a converter, whether its input is wired).
 // The rules that use sourceInfo then treat it as they treat a battery: a board
 // supply pin over its rating, a GPIO over its limit, an unpowered net, a
-// missing return path, a relay coil against its supply. Empty in a pure OSS
-// build, and consulted after the built-in sources so an OSS part keeps its own
-// reading.
+// missing return path, a relay coil against its supply. Rule 1 reads its
+// branch current `i(v_<id>)` against `limitAmps` when the reader gives one (a
+// source overload above it), and against the fixed 0.5 A short-circuit
+// threshold when it does not. Empty in a pure OSS build, and consulted after
+// the built-in sources so an OSS part keeps its own reading.
 const registeredSupplies: Record<string, SupplySourceReader> = {};
 
 /** Declare a part a private build ships as a power source (see the note
@@ -1642,10 +1679,12 @@ function sourceInfo(
   if (builtIn) return builtIn;
   const info = registeredSupplies[comp.metadataId]?.(comp, { wiredPins: wired }) ?? null;
   if (!info || !Number.isFinite(info.volts)) return null;
+  const limit = info.limitAmps;
   return {
     posPins: [...info.posPins],
     volts: Math.abs(info.volts),
     ...(info.negPins ? { negPins: [...info.negPins] } : {}),
+    ...(typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? { limitAmps: limit } : {}),
   };
 }
 

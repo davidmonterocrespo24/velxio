@@ -236,6 +236,48 @@ describe('registerSupplySource: Rule 1 reads the current of a registered source'
   );
 });
 
+describe('registerSupplySource: a rated current (limitAmps) for Rule 1', () => {
+  // A pack rated for 3 A: 12 V behind the mapper's 0.1 ohm ESR.
+  const RATED = 'test-registered-rated-pack';
+  registerSpiceMapper(RATED, cellMapper);
+  registerSupplySource(RATED, (comp) => ({
+    posPins: ['+'],
+    volts: parseValueWithUnits(comp.properties.voltage, 12),
+    limitAmps: 3,
+  }));
+
+  /** The pack across a load of `ohms`: 12 V / (ohms + 0.1). */
+  const loaded = (metadataId: string, ohms: string): BuildNetlistInput => ({
+    components: [part('bat', metadataId, { voltage: '12' }), part('r1', 'resistor', { value: ohms })],
+    wires: [w('w1', ['bat', '+'], ['r1', '1']), w('w2', ['r1', '2'], ['bat', '−'])],
+    boards: [],
+    analysis: { kind: 'op' },
+  });
+  const rule1 = (r: Awaited<ReturnType<typeof verifyCircuit>>) =>
+    r.errors.filter((x) => (x.code === 'short-circuit' || x.code === 'source-overload') && x.componentId === 'bat');
+
+  it('a normal 1 A load is no short circuit for a pack rated for 3 A', { timeout: 30_000 }, async () => {
+    // 12 V into 11.9 ohm: 1.0 A.
+    expect(rule1(await verifyCircuit(loaded(RATED, '11.9')))).toEqual([]);
+  });
+
+  it('4 A from it is an overload of its rating, not a short circuit', { timeout: 30_000 }, async () => {
+    // 12 V into 2.9 ohm: 4.0 A.
+    const found = rule1(await verifyCircuit(loaded(RATED, '2.9')));
+    expect(found.map((f) => f.code)).toEqual(['source-overload']);
+    expect(found[0]!.metric).toBeGreaterThan(3.9);
+    expect(found[0]!.metric).toBeLessThan(4.1);
+    expect(found[0]!.message).toContain('3.00 A it is rated for');
+    expect(found[0]!.message).not.toContain('—');
+  });
+
+  it('without limitAmps the fixed 0.5 A threshold holds, as before: 1 A is a possible short', { timeout: 30_000 }, async () => {
+    const found = rule1(await verifyCircuit(loaded(CELL, '11.9')));
+    expect(found.map((f) => f.code)).toEqual(['short-circuit']);
+    expect(found[0]!.message).toContain('threshold 500.0 mA');
+  });
+});
+
 describe('registerSupplySource: the reader sees which pins of the part are wired', () => {
   // A converter module: 5 V on OUT+ / OUT- while something feeds IN+ / IN-.
   // Its reader says so from the wiring it is given; with nothing on its input
