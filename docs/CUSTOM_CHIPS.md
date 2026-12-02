@@ -249,7 +249,8 @@ chip-backed part is a load that needs its supply wired. Once it is wired up,
 a supply pad (VCC, VDD, VIN, 5V, 3V3) or a ground pad (GND, VSS) that reaches
 no other part is reported as a missing connection, read from the pads `spec`
 lists, so name them as the datasheet does. A pad seated in an empty
-breadboard column counts as open.
+breadboard column counts as open; one wired to a pad of a socket a board is
+plugged into counts as connected, the board's pad being right there.
 
 The 74HC595 is the first one: the element `velxio-74hc595` keeps its pin
 names (DS, SHCP, STCP, MR, Q7S) and runs the gallery's `sn74hc595.c`, rebuilt

@@ -7,11 +7,12 @@
  * it, so the reSpeaker's data pin read as the display's backlight.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { traceDetailed } from '../simulation/PinTrace';
+import { boardSeatedOnSocketPad, traceDetailed } from '../simulation/PinTrace';
 
 const PADS = [
   { name: 'D0', x: 0, y: 0 },
   { name: 'D6', x: 0, y: 72 },
+  { name: '3V3', x: 0, y: 144 },
 ];
 
 function mount(id: string, socket: boolean): void {
@@ -54,5 +55,18 @@ describe('two sockets, one board', () => {
     expect(traceDetailed(state([]), 'audio', 'D6')?.arduinoPin ?? null).toBeNull();
     expect(traceDetailed(state([wire]), 'audio', 'D6')?.arduinoPin).toBe(40);
     expect(traceDetailed(state([wire]), 'audio', 'D0')?.arduinoPin ?? null).toBeNull();
+  });
+});
+
+describe('boardSeatedOnSocketPad (the circuit check asks it of a socket pad)', () => {
+  it('names the board on a pad of the socket it sits in, a supply pad included', () => {
+    expect(boardSeatedOnSocketPad(state([]), 'display', '3V3')).toBe('xiao');
+    expect(boardSeatedOnSocketPad(state([]), 'display', 'D6')).toBe('xiao');
+  });
+
+  it('answers null for the other socket, a pad the board does not have, and a part that is no socket', () => {
+    expect(boardSeatedOnSocketPad(state([]), 'audio', '3V3')).toBeNull();
+    expect(boardSeatedOnSocketPad(state([]), 'display', 'NOPE')).toBeNull();
+    expect(boardSeatedOnSocketPad(state([]), 'xiao', '3V3')).toBeNull();
   });
 });

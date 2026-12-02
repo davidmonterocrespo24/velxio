@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest';
 import { verifyCircuit } from '../simulation/verify/circuitVerifier';
 import { recordChipBackedPart } from '../simulation/customChips/chipBackedParts';
 import { BOARD_PIN_GROUPS } from '../simulation/spice/boardPinGroups';
+import { registerInternalNetGroups } from '../utils/breadboardNets';
 import type { BoardForSpice, BuildNetlistInput } from '../simulation/spice/types';
 // Registers the '74hc595' chip-backed part, as the app does at startup.
 import '../simulation/parts/ChipParts';
@@ -68,8 +69,13 @@ const dataWires: Wire[] = [
 const vccWire = w('p1', ['sr', 'VCC'], ['esp32', '3V3']);
 const gndWire = w('p2', ['sr', 'GND'], ['esp32', 'GND.2']);
 
-async function findings(components: Comp[], wires: Wire[], boards: BoardForSpice[] = [esp32()]) {
-  const r = await verifyCircuit({ components, wires, boards, analysis: { kind: 'op' } });
+async function findings(
+  components: Comp[],
+  wires: Wire[],
+  boards: BoardForSpice[] = [esp32()],
+  config: Parameters<typeof verifyCircuit>[1] = {},
+) {
+  const r = await verifyCircuit({ components, wires, boards, analysis: { kind: 'op' } }, config);
   return [...r.errors, ...r.warnings];
 }
 const missingOf = (fs: Awaited<ReturnType<typeof findings>>, id: string) =>
@@ -165,6 +171,29 @@ describe('verifyCircuit: a chip-backed part without its supply', () => {
       [clocked, w('c2', ['u1', 'VSS'], ['esp32', 'GND']), w('c3', ['u1', 'VDD'], ['esp32', '3V3'])],
     );
     expect(missingOf(fed, 'u1')).toEqual([]);
+  });
+
+  it('counts a VCC on a carrier pad that a seated board sits on as connected', async () => {
+    // A carrier a board plugs into (a socket), which joins its two GND pads
+    // itself: the wire walk crosses such a part like a strip. The board's
+    // 3V3 pad is on the carrier's 3V3 with no wire drawn, which only the
+    // canvas knows (VerifierConfig.socketSeatedPad, from the seating).
+    registerInternalNetGroups('test-socket-carrier', (pin) => (/^GND/.test(pin) ? 'gnd' : null));
+    const comps = [...shiftRegister(), part('car', 'test-socket-carrier')];
+    const wires = [...dataWires, gndWire, w('s1', ['sr', 'VCC'], ['car', '3V3'])];
+
+    // The board is seated: its 3V3 is on the carrier's.
+    const seated = (id: string, pin: string) => id === 'car' && pin === '3V3';
+    expect(
+      missingOf(await findings(comps, wires, [esp32()], { socketSeatedPad: seated }), 'sr'),
+    ).toEqual([]);
+
+    // Nothing seated there: the carrier pad is a dead end, VCC is open.
+    const open = missingOf(
+      await findings(comps, wires, [esp32()], { socketSeatedPad: () => false }),
+      'sr',
+    );
+    expect(open.map((f) => f.message.match(/its (\w+) pin/)?.[1])).toEqual(['VCC']);
   });
 
   it('leaves the user-programmed custom chip alone: it is self-powered', async () => {

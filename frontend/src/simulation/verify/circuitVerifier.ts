@@ -128,6 +128,14 @@ export interface VerifierConfig {
    * component registry; without it, the rule is skipped.
    */
   ratingsOf?: RatingsLookup;
+  /**
+   * Whether pad `pinName` of part `componentId` has a board's pad on it
+   * through a socket (a carrier a board is plugged into): one net with no
+   * wire drawn, which the wires alone cannot show. verifyCircuitFromStore
+   * answers it from the canvas (PinTrace boardSeatedOnSocketPad); without
+   * it, a socket pad joins nothing but its wires.
+   */
+  socketSeatedPad?: (componentId: string, pinName: string) => boolean;
 }
 
 
@@ -523,7 +531,7 @@ export async function verifyCircuit(
     strips ??= wireStripGraph(input);
     const graph = strips;
     const connected = (pad: string): boolean =>
-      pinWired(set, pad) && pinReachesAnotherPart(input, graph, comp.id, pad);
+      pinWired(set, pad) && pinReachesAnotherPart(input, graph, comp.id, pad, config.socketSeatedPad);
     // Wired up = some pin reaches another part: a chip only seated in a
     // breadboard, nothing else wired yet, is not a mistake either.
     if (![...set].some(connected)) continue;
@@ -2017,13 +2025,18 @@ function wireStripGraph(input: BuildNetlistInput): Map<string, string[]> {
  * A strip is crossed, not counted: a pin seated in a breadboard hole has a
  * seat wire to it, so a chip pushed into a breadboard has every pin wired
  * even where its column holds nothing else. Its own other pins do not count
- * either (an MR tied to its own VCC powers nothing).
+ * either (an MR tied to its own VCC powers nothing). A pad a board is seated
+ * on through a socket (`seated`, VerifierConfig.socketSeatedPad) is reached:
+ * the board's pad is on it, though no wire says so, and a carrier that joins
+ * some of its own pins was crossed like a strip, so a VCC wired to its 3V3
+ * read as connected to nothing.
  */
 function pinReachesAnotherPart(
   input: BuildNetlistInput,
   graph: Map<string, string[]>,
   compId: string,
   pinName: string,
+  seated?: (componentId: string, pinName: string) => boolean,
 ): boolean {
   const meta = new Map(input.components.map((c) => [c.id, c.metadataId] as const));
   const start = `${compId}:${pinName}`;
@@ -2031,10 +2044,12 @@ function pinReachesAnotherPart(
   const queue = [start];
   while (queue.length) {
     const at = queue.shift()!;
-    if (at !== start && !at.startsWith('group|')) {
-      const owner = at.slice(0, at.indexOf(':'));
+    if (!at.startsWith('group|')) {
+      const i = at.indexOf(':');
+      const owner = at.slice(0, i);
+      if (seated?.(owner, at.slice(i + 1))) return true;
       const m = meta.get(owner);
-      if (owner !== compId && !(m && hasInternalNets(m))) return true;
+      if (at !== start && owner !== compId && !(m && hasInternalNets(m))) return true;
     }
     for (const next of graph.get(at) ?? []) {
       if (seen.has(next)) continue;

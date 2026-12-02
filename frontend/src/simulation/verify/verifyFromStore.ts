@@ -25,6 +25,7 @@ import {
   type VerificationResult,
 } from './circuitVerifier';
 import { ratedPartFromRegistry } from './partRatings';
+import { boardSeatedOnSocketPad } from '../PinTrace';
 
 /** The slice of the simulator store the pre-flight reads. */
 export interface PreflightState {
@@ -179,8 +180,13 @@ export async function verifyCircuitFromStore(): Promise<VerificationResult | nul
       boards: sim.boards.map((b) => ({ id: b.id, boardKind: b.boardKind })),
     });
     const input = buildInputFromStore(snap);
-    // The transistors are held to the ratings in their metadata (#138).
-    const result = await verifyCircuit(input, { synthesizedPins, ratingsOf: ratedPartFromRegistry });
+    // The transistors are held to the ratings in their metadata (#138). A
+    // board plugged into a socket is on the socket's pads with no wire drawn.
+    const result = await verifyCircuit(input, {
+      synthesizedPins,
+      ratingsOf: ratedPartFromRegistry,
+      socketSeatedPad: (componentId, pinName) => boardSeatedOnSocketPad(sim, componentId, pinName) !== null,
+    });
     // Concise outcome log: verification failing silently in production is
     // hard to spot otherwise (the rules read 0 A when currents are missing).
     console.log(
