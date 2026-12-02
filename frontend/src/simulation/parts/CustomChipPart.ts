@@ -229,14 +229,23 @@ function savedBlobs(
   return out;
 }
 
-/** Put the blobs a chip wrote back into its component's properties. A part
- *  deleted meanwhile has nowhere to keep them. */
+/**
+ * Put the blobs a chip wrote back into its component's properties. A part
+ * deleted meanwhile has nowhere to keep them, and neither has one whose canvas
+ * was replaced since the chip attached (`hydrationSeq`, the store's count of
+ * bulk loads, as it stood at the attach): a project or an example loaded
+ * while the chip still had unsaved writes may hold a component with the same
+ * id (gallery projects reuse ids such as u1), and the last writes of the old
+ * chip, saved at its detach or by the next tick, landed in that one.
+ */
 function persistBlobs(
   componentId: string,
   specs: Readonly<Record<string, ChipBlobSpec>>,
   written: ReadonlyMap<string, Uint8Array>,
+  hydrationSeq: number,
 ): void {
   const store = useSimulatorStore.getState();
+  if (store.hydrationSeq !== hydrationSeq) return;
   const component = store.components.find((c) => c.id === componentId);
   if (!component) return;
   const patch: Record<string, string> = {};
@@ -396,6 +405,8 @@ export function registerChipBackedPart(metadataId: string, spec: ChipBackedPartS
       });
       const onOutput = spec.onOutput;
       const blobSpecs = spec.blobs;
+      // The canvas this chip belongs to: its writes go back only to it.
+      const hydrationSeq = useSimulatorStore.getState().hydrationSeq;
       return attachChipHost(simulator, getArduinoPin, componentId, {
         metadataId,
         wasmBase64: spec.wasmBase64,
@@ -410,7 +421,9 @@ export function registerChipBackedPart(metadataId: string, spec: ChipBackedPartS
         outputs: spec.outputs,
         onOutput: onOutput ? (pad, high) => onOutput(element, pad, high) : undefined,
         blobs: savedBlobs(blobSpecs, component?.properties as Record<string, unknown> | undefined),
-        onBlobsWritten: blobSpecs ? (written) => persistBlobs(componentId, blobSpecs, written) : undefined,
+        onBlobsWritten: blobSpecs
+          ? (written) => persistBlobs(componentId, blobSpecs, written, hydrationSeq)
+          : undefined,
         hostInWorker: spec.hostInWorker === true,
       });
     },

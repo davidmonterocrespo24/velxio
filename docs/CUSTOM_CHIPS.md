@@ -239,7 +239,10 @@ the byte an erased cell reads. The chip finds it through `vx_blob_size` /
 property while it runs and at Stop, so the next Run (and the saved project)
 starts from it ([`customChips/chipBlobs.ts`](../frontend/src/simulation/customChips/chipBlobs.ts)).
 This is the tab's host only: a part that runs in a board's worker
-(`hostInWorker`) is given no blob there, and `vx_blob_size` answers 0.
+(`hostInWorker`) is given no blob there, and `vx_blob_size` answers 0. What a
+chip writes is kept only in the project it was attached in: a project loaded
+while it still had unsaved writes does not receive them, whatever its parts'
+ids.
 
 Unlike a custom chip, which the Run check treats as self-powered, a
 chip-backed part is a load that needs its supply wired. Once it is wired up,

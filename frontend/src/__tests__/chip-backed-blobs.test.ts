@@ -170,6 +170,27 @@ describe('a chip-backed part keeps its blob in its properties across Runs', () =
     expect(props('u3')).toEqual({});
   });
 
+  it('writes still unsaved when another project is loaded never land in its part of the same id', () => {
+    // Gallery projects reuse ids (u1, u2): the next project may hold a part
+    // with the id of the one still running.
+    canvas([{ id: 'u1', metadataId: MEMORY }]);
+    const { chip, stop } = run('u1', MEMORY);
+    write(chip, 0, [0x11, 0x22]);
+    frame(); // saved while it runs (the first save is never held back)
+    expect([...blobFromProperty(props('u1').cells, { bytes: 2, property: 'cells' })]).toEqual([0x11, 0x22]);
+
+    write(chip, 0, [0x33]); // inside the 500 ms gap: not saved yet
+    const other = blobToProperty(Uint8Array.from([0xa5, 0xa5]));
+    // The load (setComponents, a bulk replacement) lands before the old
+    // part's Stop does.
+    useSimulatorStore.getState().setComponents([
+      { id: 'u1', metadataId: MEMORY, x: 0, y: 0, properties: { cells: other, label: 'other project' } },
+    ] as never);
+    frame(); // the old chip's tick, between the load and its detach
+    stop(); // and its detach: the last writes of that Run
+    expect(props('u1')).toEqual({ cells: other, label: 'other project' });
+  });
+
   it('a part that declares no blob gives its chip none, as before', () => {
     canvas([{ id: 'u4', metadataId: VOLATILE }]);
     const { chip, stop } = run('u4', VOLATILE);
