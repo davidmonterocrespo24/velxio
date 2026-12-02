@@ -628,7 +628,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-28byj48',
     label: "28BYJ-48 Stepper Motor (5 V, geared)",
     description:
-      "The 5 V geared kit stepper with its five wires, 2048 steps per turn behind a ULN2003 - available in the online editor - available in the online editor",
+      "The 5 V geared kit stepper with its five wires, 2048 steps per turn behind a ULN2003 - available in the online editor",
     category: 'motors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='3' y='14' width='54' height='8' rx='4' fill='#c3cad0' stroke='#7d868d' stroke-width='0.8'/><circle cx='9' cy='18' r='1.6' fill='#ffffff'/><circle cx='51' cy='18' r='1.6' fill='#ffffff'/><circle cx='30' cy='28' r='18' fill='#b7bec4' stroke='#6f787f' stroke-width='1'/><circle cx='30' cy='18' r='5' fill='#d5dade' stroke='#7d868d' stroke-width='0.8'/><rect x='29.2' y='8' width='1.6' height='9' rx='0.8' fill='#e85d3a'/><circle cx='30' cy='18' r='2.6' fill='#d4a84a'/><text x='30' y='34' font-family='monospace' font-size='5.5' font-weight='700' fill='#3d464d' text-anchor='middle'>28BYJ-48</text><rect x='23' y='41' width='14' height='7' rx='1' fill='#2f6fb5'/><path d='M25 48 L25 57' stroke='#2a6fdb' stroke-width='1.6'/><path d='M27.5 48 L27.5 57' stroke='#ff8fc8' stroke-width='1.6'/><path d='M30 48 L30 57' stroke='#f2cf2b' stroke-width='1.6'/><path d='M32.5 48 L32.5 57' stroke='#ff8a1f' stroke-width='1.6'/><path d='M35 48 L35 57' stroke='#d83a2e' stroke-width='1.6'/></svg>",
@@ -646,7 +646,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-bh1750',
     label: "BH1750 Light Sensor (GY-302)",
     description:
-      "BH1750 (GY-302) lux sensor over I2C with its full instruction set and the ADDR pin - available in the online editor - available in the online editor",
+      "BH1750 (GY-302) lux sensor over I2C with its full instruction set and the ADDR pin - available in the online editor",
     category: 'sensors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8' y='6' width='44' height='48' rx='3' fill='#1f5fa8' stroke='#123d6e' stroke-width='1'/><rect x='22' y='14' width='16' height='10' rx='1' fill='#2a2a2e'/><rect x='25' y='16' width='10' height='6' rx='0.8' fill='#f4e9a8'/><text x='30' y='36' font-family='monospace' font-size='6.5' font-weight='600' fill='#eef3fa' text-anchor='middle'>GY-302</text><circle cx='14' cy='47' r='2.4' fill='#c9a23a'/><circle cx='22' cy='47' r='2.4' fill='#c9a23a'/><circle cx='30' cy='47' r='2.4' fill='#c9a23a'/><circle cx='38' cy='47' r='2.4' fill='#c9a23a'/><circle cx='46' cy='47' r='2.4' fill='#c9a23a'/></svg>",
@@ -655,7 +655,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-bts7960',
     label: "BTS7960 43A H-Bridge (IBT-2)",
     description:
-      "The 43 A BTS7960 (IBT-2) H-bridge for big DC motors, RPWM forward and LPWM reverse - available in the online editor - available in the online editor",
+      "The 43 A BTS7960 (IBT-2) H-bridge for big DC motors, RPWM forward and LPWM reverse - available in the online editor",
     category: 'motors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='3' y='8' width='54' height='44' rx='3' fill='#a5302a' stroke='#6d1d19' stroke-width='1'/><rect x='10' y='12' width='40' height='26' rx='1.5' fill='#b8c0c6'/><rect x='12.0' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='16.5' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='21.0' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='25.5' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='30.0' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='34.5' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='39.0' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='43.5' y='14' width='2.2' height='22' fill='#8e989f'/><rect x='6' y='41' width='24' height='7' rx='1' fill='#2f6fd1'/><circle cx='9' cy='44.5' r='1.6' fill='#cfd6da'/><circle cx='15' cy='44.5' r='1.6' fill='#cfd6da'/><circle cx='21' cy='44.5' r='1.6' fill='#cfd6da'/><circle cx='27' cy='44.5' r='1.6' fill='#cfd6da'/><circle cx='36' cy='44' r='1.8' fill='#c9a23a'/><circle cx='40' cy='44' r='1.8' fill='#c9a23a'/><circle cx='44' cy='44' r='1.8' fill='#c9a23a'/><circle cx='48' cy='44' r='1.8' fill='#c9a23a'/><circle cx='52' cy='44' r='1.8' fill='#c9a23a'/><text x='30' y='51' font-family='monospace' font-size='4.6' font-weight='600' fill='#ffffff' text-anchor='middle'>BTS7960</text></svg>",
@@ -682,7 +682,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-drv8833',
     label: "DRV8833 Dual H-Bridge Motor Driver",
     description:
-      "A DRV8833 dual H-bridge on 3.3 V or 5 V logic, with coast, brake and sleep as on the real chip - available in the online editor - available in the online editor",
+      "A DRV8833 dual H-bridge on 3.3 V or 5 V logic, with coast, brake and sleep as on the real chip - available in the online editor",
     category: 'motors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='10' y='10' width='40' height='40' rx='2' fill='#4b2a7a' stroke='#2e1a4d' stroke-width='1'/><circle cx='14' cy='15.0' r='1.7' fill='#c9a23a'/><circle cx='46' cy='15.0' r='1.7' fill='#c9a23a'/><circle cx='14' cy='20.5' r='1.7' fill='#c9a23a'/><circle cx='46' cy='20.5' r='1.7' fill='#c9a23a'/><circle cx='14' cy='26.0' r='1.7' fill='#c9a23a'/><circle cx='46' cy='26.0' r='1.7' fill='#c9a23a'/><circle cx='14' cy='31.5' r='1.7' fill='#c9a23a'/><circle cx='46' cy='31.5' r='1.7' fill='#c9a23a'/><circle cx='14' cy='37.0' r='1.7' fill='#c9a23a'/><circle cx='46' cy='37.0' r='1.7' fill='#c9a23a'/><circle cx='14' cy='42.5' r='1.7' fill='#c9a23a'/><circle cx='46' cy='42.5' r='1.7' fill='#c9a23a'/><rect x='24' y='19' width='12' height='12' rx='1' fill='#17171a'/><text x='30' y='45' font-family='monospace' font-size='4.6' font-weight='600' fill='#ffffff' text-anchor='middle'>DRV8833</text></svg>",
@@ -709,7 +709,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-ina219',
     label: "INA219 Current and Power Sensor (I2C)",
     description:
-      "INA219 current sensor whose 0.1 ohm shunt is part of the circuit, so it measures what the circuit really draws - available in the online editor - available in the online editor",
+      "INA219 current sensor whose 0.1 ohm shunt is part of the circuit, so it measures what the circuit really draws - available in the online editor",
     category: 'sensors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='10' width='52' height='40' rx='3' fill='#4a2c8a' stroke='#2e1b5a' stroke-width='1'/><circle cx='11' cy='17' r='2.4' fill='#c9a23a'/><circle cx='18' cy='17' r='2.4' fill='#c9a23a'/><circle cx='25' cy='17' r='2.4' fill='#c9a23a'/><circle cx='32' cy='17' r='2.4' fill='#c9a23a'/><circle cx='39' cy='17' r='2.4' fill='#c9a23a'/><circle cx='46' cy='17' r='2.4' fill='#c9a23a'/><rect x='34' y='25' width='14' height='7' rx='0.8' fill='#2a2a2e'/><text x='41' y='30.5' font-family='monospace' font-size='3.6' font-weight='600' fill='#d8d8d8' text-anchor='middle'>R100</text><rect x='12' y='25' width='12' height='8' rx='0.8' fill='#17171a'/><text x='30' y='45' font-family='monospace' font-size='7' font-weight='600' fill='#eef3fa' text-anchor='middle'>INA219</text></svg>",
@@ -718,7 +718,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-ina226',
     label: "INA226 Current and Power Sensor (I2C)",
     description:
-      "INA226 16-bit current and power monitor with alert, measuring the real circuit through its shunt - available in the online editor - available in the online editor",
+      "INA226 16-bit current and power monitor with alert, measuring the real circuit through its shunt - available in the online editor",
     category: 'sensors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='10' width='52' height='40' rx='3' fill='#4a2c8a' stroke='#2e1b5a' stroke-width='1'/><circle cx='9' cy='17' r='2.4' fill='#c9a23a'/><circle cx='15' cy='17' r='2.4' fill='#c9a23a'/><circle cx='21' cy='17' r='2.4' fill='#c9a23a'/><circle cx='27' cy='17' r='2.4' fill='#c9a23a'/><circle cx='33' cy='17' r='2.4' fill='#c9a23a'/><circle cx='39' cy='17' r='2.4' fill='#c9a23a'/><circle cx='45' cy='17' r='2.4' fill='#c9a23a'/><circle cx='51' cy='17' r='2.4' fill='#c9a23a'/><rect x='34' y='25' width='14' height='7' rx='0.8' fill='#2a2a2e'/><text x='41' y='30.5' font-family='monospace' font-size='3.6' font-weight='600' fill='#d8d8d8' text-anchor='middle'>R100</text><rect x='12' y='25' width='12' height='8' rx='0.8' fill='#17171a'/><text x='30' y='45' font-family='monospace' font-size='7' font-weight='600' fill='#eef3fa' text-anchor='middle'>INA226</text></svg>",
@@ -727,7 +727,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-l298n',
     label: "L298N Dual H-Bridge Motor Driver Module",
     description:
-      "The red L298N dual H-bridge module in the circuit solve, with the 2 V its outputs lose and its 5V regulator output, for two DC motors or a stepper - available in the online editor - available in the online editor",
+      "The red L298N dual H-bridge module in the circuit solve, with the 2 V its outputs lose and its 5V regulator output, for two DC motors or a stepper - available in the online editor",
     category: 'motors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='6' width='52' height='48' rx='3' fill='#b8322a' stroke='#7c1f1a' stroke-width='1'/><rect x='6' y='9' width='12' height='7' rx='1' fill='#2f6fd1'/><circle cx='9' cy='12.5' r='1.6' fill='#cfd6da'/><circle cx='15' cy='12.5' r='1.6' fill='#cfd6da'/><rect x='42' y='9' width='12' height='7' rx='1' fill='#2f6fd1'/><circle cx='45' cy='12.5' r='1.6' fill='#cfd6da'/><circle cx='51' cy='12.5' r='1.6' fill='#cfd6da'/><rect x='20' y='9' width='20' height='22' rx='1' fill='#22262a'/><rect x='22' y='11' width='2' height='18' fill='#3d434a'/><rect x='26' y='11' width='2' height='18' fill='#3d434a'/><rect x='30' y='11' width='2' height='18' fill='#3d434a'/><rect x='34' y='11' width='2' height='18' fill='#3d434a'/><rect x='21' y='36' width='18' height='7' rx='1' fill='#2f6fd1'/><circle cx='24' cy='39.5' r='1.6' fill='#cfd6da'/><circle cx='30' cy='39.5' r='1.6' fill='#cfd6da'/><circle cx='36' cy='39.5' r='1.6' fill='#cfd6da'/><circle cx='12' cy='47' r='1.8' fill='#c9a23a'/><circle cx='18' cy='47' r='1.8' fill='#c9a23a'/><circle cx='24' cy='47' r='1.8' fill='#c9a23a'/><circle cx='30' cy='47' r='1.8' fill='#c9a23a'/><circle cx='36' cy='47' r='1.8' fill='#c9a23a'/><circle cx='42' cy='47' r='1.8' fill='#c9a23a'/><text x='30' y='55' font-family='monospace' font-size='5.5' font-weight='600' fill='#ffffff' text-anchor='middle'>L298N</text></svg>",
@@ -736,7 +736,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-l9110s',
     label: "L9110S 2-Channel Motor Driver",
     description:
-      "The small L9110S two-channel driver for toy and TT gear motors, two inputs per motor for direction and speed - available in the online editor - available in the online editor",
+      "The small L9110S two-channel driver for toy and TT gear motors, two inputs per motor for direction and speed - available in the online editor",
     category: 'motors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='6' y='10' width='48' height='40' rx='3' fill='#2e7d4f' stroke='#1b4d30' stroke-width='1'/><rect x='10' y='13' width='12' height='7' rx='1' fill='#2f6fd1'/><circle cx='13' cy='16.5' r='1.6' fill='#cfd6da'/><circle cx='19' cy='16.5' r='1.6' fill='#cfd6da'/><rect x='38' y='13' width='12' height='7' rx='1' fill='#2f6fd1'/><circle cx='41' cy='16.5' r='1.6' fill='#cfd6da'/><circle cx='47' cy='16.5' r='1.6' fill='#cfd6da'/><rect x='14' y='25' width='9' height='8' rx='1' fill='#17171a'/><rect x='37' y='25' width='9' height='8' rx='1' fill='#17171a'/><circle cx='15' cy='40' r='1.8' fill='#c9a23a'/><circle cx='21' cy='40' r='1.8' fill='#c9a23a'/><circle cx='27' cy='40' r='1.8' fill='#c9a23a'/><circle cx='33' cy='40' r='1.8' fill='#c9a23a'/><circle cx='39' cy='40' r='1.8' fill='#c9a23a'/><circle cx='45' cy='40' r='1.8' fill='#c9a23a'/><text x='30' y='48' font-family='monospace' font-size='5' font-weight='600' fill='#ffffff' text-anchor='middle'>L9110S</text></svg>",
@@ -754,7 +754,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-max30102',
     label: "MAX30102 Pulse Oximeter and Heart-Rate Sensor",
     description:
-      "MAX30102 pulse oximeter: heart rate and SpO2 from a real pulse wave over I2C, ready for SparkFun MAX3010x - available in the online editor - available in the online editor",
+      "MAX30102 pulse oximeter: heart rate and SpO2 from a real pulse wave over I2C, ready for SparkFun MAX3010x - available in the online editor",
     category: 'sensors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='5' y='6' width='50' height='48' rx='3' fill='#5a2a86' stroke='#3a1a5a' stroke-width='1'/><rect x='20' y='14' width='20' height='13' rx='1.2' fill='#1a1a1e'/><rect x='22' y='16' width='6' height='9' rx='0.8' fill='#ff3b3b'/><rect x='31' y='16' width='6' height='9' rx='0.8' fill='#28323a'/><text x='30' y='38' font-family='monospace' font-size='7' font-weight='600' fill='#eef3fa' text-anchor='middle'>30102</text><circle cx='11' cy='48' r='2.4' fill='#c9a23a'/><circle cx='17' cy='48' r='2.4' fill='#c9a23a'/><circle cx='23' cy='48' r='2.4' fill='#c9a23a'/><circle cx='29' cy='48' r='2.4' fill='#c9a23a'/><circle cx='35' cy='48' r='2.4' fill='#c9a23a'/><circle cx='41' cy='48' r='2.4' fill='#c9a23a'/><circle cx='47' cy='48' r='2.4' fill='#c9a23a'/></svg>",
@@ -763,7 +763,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-max7219',
     label: "MAX7219 8x8 LED Matrix (FC-16, 4 in 1)",
     description:
-      "MAX7219 8x8 LED matrices chained on one board, the 4-in-1 FC-16 module by default, driven by LedControl and MD_Parola - available in the online editor - available in the online editor",
+      "MAX7219 8x8 LED matrices chained on one board, the 4-in-1 FC-16 module by default, driven by LedControl and MD_Parola - available in the online editor",
     category: 'displays',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='3' y='12' width='54' height='36' rx='2.5' fill='#1d4e89' stroke='#12345e' stroke-width='1'/><rect x='7' y='16' width='43' height='22' rx='1' fill='#000'/><circle cx='9.0' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='14.2' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='16.8' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='19.4' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='22.0' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='24.6' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='27.2' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='9.0' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='14.2' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='16.8' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='19.4' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='22.0' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='24.6' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='27.2' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='9.0' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='23.2' r='0.95' fill='#ff3a28'/><circle cx='14.2' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='16.8' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='19.4' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='22.0' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='24.6' cy='23.2' r='0.95' fill='#ff3a28'/><circle cx='27.2' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='9.0' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='14.2' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='16.8' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='19.4' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='22.0' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='24.6' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='27.2' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='9.0' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='14.2' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='16.8' cy='28.4' r='0.95' fill='#ff3a28'/><circle cx='19.4' cy='28.4' r='0.95' fill='#ff3a28'/><circle cx='22.0' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='24.6' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='27.2' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='9.0' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='14.2' cy='31.0' r='0.95' fill='#ff3a28'/><circle cx='16.8' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='19.4' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='22.0' cy='31.0' r='0.95' fill='#ff3a28'/><circle cx='24.6' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='27.2' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='9.0' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='14.2' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='16.8' cy='33.6' r='0.95' fill='#ff3a28'/><circle cx='19.4' cy='33.6' r='0.95' fill='#ff3a28'/><circle cx='22.0' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='24.6' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='27.2' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='9.0' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='11.6' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='14.2' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='16.8' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='19.4' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='22.0' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='24.6' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='27.2' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='36.2' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='38.8' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='41.4' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='44.0' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='46.6' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='49.2' cy='18.0' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='36.2' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='38.8' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='41.4' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='44.0' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='46.6' cy='20.6' r='0.95' fill='#ff3a28'/><circle cx='49.2' cy='20.6' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='23.2' r='0.95' fill='#ff3a28'/><circle cx='36.2' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='38.8' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='41.4' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='44.0' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='46.6' cy='23.2' r='0.95' fill='#ff3a28'/><circle cx='49.2' cy='23.2' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='36.2' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='38.8' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='41.4' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='44.0' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='46.6' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='49.2' cy='25.8' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='36.2' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='38.8' cy='28.4' r='0.95' fill='#ff3a28'/><circle cx='41.4' cy='28.4' r='0.95' fill='#ff3a28'/><circle cx='44.0' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='46.6' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='49.2' cy='28.4' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='36.2' cy='31.0' r='0.95' fill='#ff3a28'/><circle cx='38.8' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='41.4' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='44.0' cy='31.0' r='0.95' fill='#ff3a28'/><circle cx='46.6' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='49.2' cy='31.0' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='36.2' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='38.8' cy='33.6' r='0.95' fill='#ff3a28'/><circle cx='41.4' cy='33.6' r='0.95' fill='#ff3a28'/><circle cx='44.0' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='46.6' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='49.2' cy='33.6' r='0.95' fill='#3a1210'/><circle cx='31.0' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='33.6' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='36.2' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='38.8' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='41.4' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='44.0' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='46.6' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='49.2' cy='36.2' r='0.95' fill='#3a1210'/><circle cx='53' cy='19' r='1.3' fill='#c9a23a'/><circle cx='53' cy='24' r='1.3' fill='#c9a23a'/><circle cx='53' cy='29' r='1.3' fill='#c9a23a'/><circle cx='53' cy='34' r='1.3' fill='#c9a23a'/><circle cx='53' cy='39' r='1.3' fill='#c9a23a'/><text x='8' y='45' font-family='monospace' font-size='5' font-weight='600' fill='#dfe9f7'>FC-16</text></svg>",
@@ -781,7 +781,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-mcp23017',
     label: "MCP23017 16-bit I/O Expander (I2C)",
     description:
-      "MCP23017 sixteen-pin I2C expander that drives LEDs and reads buttons on its own pins - available in the online editor - available in the online editor",
+      "MCP23017 sixteen-pin I2C expander that drives LEDs and reads buttons on its own pins - available in the online editor",
     category: 'logic',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='6' width='52' height='48' rx='3' fill='#1f5fa8' stroke='#123d6e' stroke-width='1'/><circle cx='14' cy='11' r='2.4' fill='#c9a23a'/><circle cx='20' cy='11' r='2.4' fill='#c9a23a'/><circle cx='26' cy='11' r='2.4' fill='#c9a23a'/><circle cx='32' cy='11' r='2.4' fill='#c9a23a'/><circle cx='38' cy='11' r='2.4' fill='#c9a23a'/><circle cx='44' cy='11' r='2.4' fill='#c9a23a'/><circle cx='50' cy='11' r='2.4' fill='#c9a23a'/><circle cx='14' cy='49' r='2.4' fill='#c9a23a'/><circle cx='20' cy='49' r='2.4' fill='#c9a23a'/><circle cx='26' cy='49' r='2.4' fill='#c9a23a'/><circle cx='32' cy='49' r='2.4' fill='#c9a23a'/><circle cx='38' cy='49' r='2.4' fill='#c9a23a'/><circle cx='44' cy='49' r='2.4' fill='#c9a23a'/><circle cx='50' cy='49' r='2.4' fill='#c9a23a'/><rect x='14' y='21' width='38' height='18' rx='1.5' fill='#1b1b1e'/><text x='33' y='33' font-family='monospace' font-size='7' font-weight='600' fill='#d6d6d6' text-anchor='middle'>23017</text><circle cx='8' cy='20' r='2.4' fill='#c9a23a'/><circle cx='8' cy='28' r='2.4' fill='#c9a23a'/><circle cx='8' cy='36' r='2.4' fill='#c9a23a'/></svg>",
@@ -799,7 +799,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-rc522',
     label: "RC522 RFID Reader (MFRC522)",
     description:
-      "RC522 RFID reader that reads the UID of the card you put on it with the MFRC522 library - available in the online editor - available in the online editor",
+      "RC522 RFID reader that reads the UID of the card you put on it with the MFRC522 library - available in the online editor",
     category: 'communication',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8' y='3' width='44' height='54' rx='2' fill='#1f5fa8' stroke='#123d6e' stroke-width='1'/><rect x='13' y='8' width='34' height='24' rx='4' fill='none' stroke='#d8c48a' stroke-width='1.6'/><rect x='17' y='12' width='26' height='16' rx='2.5' fill='none' stroke='#d8c48a' stroke-width='1.1'/><rect x='22' y='35' width='16' height='9' rx='0.8' fill='#17171a'/><text x='30' y='41' font-family='monospace' font-size='3.6' font-weight='600' fill='#9aa0a8' text-anchor='middle'>RC522</text><circle cx='13' cy='52' r='2.4' fill='#c9a23a'/><circle cx='18' cy='52' r='2.4' fill='#c9a23a'/><circle cx='23' cy='52' r='2.4' fill='#c9a23a'/><circle cx='28' cy='52' r='2.4' fill='#c9a23a'/><circle cx='33' cy='52' r='2.4' fill='#c9a23a'/><circle cx='38' cy='52' r='2.4' fill='#c9a23a'/><circle cx='43' cy='52' r='2.4' fill='#c9a23a'/><circle cx='48' cy='52' r='2.4' fill='#c9a23a'/></svg>",
@@ -808,7 +808,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-servo-360',
     label: "Continuous Rotation Servo (360)",
     description:
-      "A continuous rotation servo whose pulse sets a speed, so a robot on two of them drives in the World - available in the online editor - available in the online editor",
+      "A continuous rotation servo whose pulse sets a speed, so a robot on two of them drives in the World - available in the online editor",
     category: 'motors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8' y='20' width='44' height='22' rx='3' fill='#3d6fd6' stroke='#2a4e9a' stroke-width='1'/><rect x='3' y='27' width='5' height='8' rx='1' fill='#2a4e9a'/><rect x='52' y='27' width='5' height='8' rx='1' fill='#2a4e9a'/><circle cx='22' cy='31' r='8' fill='#e9edf0' stroke='#9aa4ac' stroke-width='0.8'/><circle cx='22' cy='31' r='2.2' fill='#9aa4ac'/><path d='M 22 17 A 14 14 0 1 1 9.5 24.5' stroke='#ffb020' stroke-width='1.8' fill='none'/><polygon points='7,21 8.5,28 13,24' fill='#ffb020'/><text x='42' y='34' font-family='monospace' font-size='7' font-weight='700' fill='#ffffff' text-anchor='middle'>360</text></svg>",
@@ -817,7 +817,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-sim800l',
     label: "SIM800L GSM Module (SMS)",
     description:
-      "SIM800L GSM module that answers AT commands and sends SMS to its own panel - available in the online editor - available in the online editor",
+      "SIM800L GSM module that answers AT commands and sends SMS to its own panel - available in the online editor",
     category: 'communication',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='6' y='10' width='48' height='40' rx='2' fill='#b4232c' stroke='#7a161c' stroke-width='1'/><rect x='12' y='16' width='22' height='20' rx='1.2' fill='#c9ccd1'/><text x='23' y='28' font-family='monospace' font-size='3.6' font-weight='600' fill='#30343a' text-anchor='middle'>SIM800L</text><rect x='37' y='17' width='13' height='16' rx='1.2' fill='#2a2a2e'/><path d='M8 10 q-2 -2 0 -4 q2 -2 4 0 q2 -2 4 0 q2 -2 4 0' stroke='#d8c48a' stroke-width='1.2' fill='none'/><circle cx='14' cy='44' r='2.4' fill='#c9a23a'/><circle cx='22' cy='44' r='2.4' fill='#c9a23a'/><circle cx='30' cy='44' r='2.4' fill='#c9a23a'/><circle cx='38' cy='44' r='2.4' fill='#c9a23a'/><circle cx='46' cy='44' r='2.4' fill='#c9a23a'/></svg>",
@@ -835,7 +835,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-st7735',
     label: "ST7735 TFT 1.8\" 128x160 (SPI)",
     description:
-      "The 1.8 inch 128x160 ST7735 colour TFT on SPI, with the 1.44 inch and 0.96 inch modules as variants, in every rotation of Adafruit_ST7735 and TFT_eSPI - available in the online editor - available in the online editor",
+      "The 1.8 inch 128x160 ST7735 colour TFT on SPI, with the 1.44 inch and 0.96 inch modules as variants, in every rotation of Adafruit_ST7735 and TFT_eSPI - available in the online editor",
     category: 'displays',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='11' y='2' width='38' height='56' rx='3' fill='#b0151d' stroke='#7a0e14' stroke-width='1'/><circle cx='15.2' cy='6' r='1.5' fill='#c9a23a'/><circle cx='19.4' cy='6' r='1.5' fill='#c9a23a'/><circle cx='23.6' cy='6' r='1.5' fill='#c9a23a'/><circle cx='27.8' cy='6' r='1.5' fill='#c9a23a'/><circle cx='32' cy='6' r='1.5' fill='#c9a23a'/><circle cx='36.2' cy='6' r='1.5' fill='#c9a23a'/><circle cx='40.4' cy='6' r='1.5' fill='#c9a23a'/><circle cx='44.6' cy='6' r='1.5' fill='#c9a23a'/><rect x='14' y='11' width='32' height='40' rx='1' fill='#0b0b0e' stroke='#2a2a30' stroke-width='0.8'/><rect x='16' y='13' width='28' height='36' fill='#0e1d30'/><rect x='17' y='15' width='4' height='9' fill='#ff3b30'/><rect x='22' y='15' width='4' height='9' fill='#ffc800'/><rect x='27' y='15' width='4' height='9' fill='#00dc50'/><rect x='32' y='15' width='4' height='9' fill='#00c8ff'/><rect x='37' y='15' width='5' height='9' fill='#2850ff'/><rect x='17' y='29' width='20' height='3.5' rx='1.5' fill='#f2e6d8'/><rect x='17' y='36' width='13' height='3' rx='1.5' fill='#5a6b80'/></svg>",
@@ -844,7 +844,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-st7789',
     label: "ST7789 IPS TFT 240x240 / 240x320 (SPI)",
     description:
-      "The small ST7789 IPS colour TFTs on SPI, 1.3 inch 240x240 to 2.0 inch 240x320, driven by TFT_eSPI, Adafruit_ST7789 and Arduino_GFX - available in the online editor - available in the online editor",
+      "The small ST7789 IPS colour TFTs on SPI, 1.3 inch 240x240 to 2.0 inch 240x320, driven by TFT_eSPI, Adafruit_ST7789 and Arduino_GFX - available in the online editor",
     category: 'displays',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='6' y='4' width='48' height='52' rx='3' fill='#1d4e89' stroke='#12345e' stroke-width='1'/><circle cx='12.5' cy='8' r='1.5' fill='#c9a23a'/><circle cx='17.5' cy='8' r='1.5' fill='#c9a23a'/><circle cx='22.5' cy='8' r='1.5' fill='#c9a23a'/><circle cx='27.5' cy='8' r='1.5' fill='#c9a23a'/><circle cx='32.5' cy='8' r='1.5' fill='#c9a23a'/><circle cx='37.5' cy='8' r='1.5' fill='#c9a23a'/><circle cx='42.5' cy='8' r='1.5' fill='#c9a23a'/><circle cx='47.5' cy='8' r='1.5' fill='#c9a23a'/><rect x='10' y='13' width='40' height='40' rx='1.5' fill='#0b0b0e' stroke='#2a2a30' stroke-width='0.8'/><rect x='12' y='15' width='36' height='36' fill='#101c2c'/><circle cx='30' cy='33' r='12' fill='#ff7a1a'/><circle cx='30' cy='33' r='7' fill='#ffd84a'/><rect x='14' y='17' width='14' height='3' rx='1.5' fill='#f2e6d8'/></svg>",
@@ -853,7 +853,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-tb6612fng',
     label: "TB6612FNG Dual Motor Driver",
     description:
-      "A TB6612FNG dual motor driver whose speed, direction and standby pins drive real DC motors in the circuit - available in the online editor - available in the online editor",
+      "A TB6612FNG dual motor driver whose speed, direction and standby pins drive real DC motors in the circuit - available in the online editor",
     category: 'motors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='8' width='36' height='44' rx='2' fill='#c0392b' stroke='#82251c' stroke-width='1'/><circle cx='16' cy='12.0' r='1.7' fill='#c9a23a'/><circle cx='44' cy='12.0' r='1.7' fill='#c9a23a'/><circle cx='16' cy='17.5' r='1.7' fill='#c9a23a'/><circle cx='44' cy='17.5' r='1.7' fill='#c9a23a'/><circle cx='16' cy='23.0' r='1.7' fill='#c9a23a'/><circle cx='44' cy='23.0' r='1.7' fill='#c9a23a'/><circle cx='16' cy='28.5' r='1.7' fill='#c9a23a'/><circle cx='44' cy='28.5' r='1.7' fill='#c9a23a'/><circle cx='16' cy='34.0' r='1.7' fill='#c9a23a'/><circle cx='44' cy='34.0' r='1.7' fill='#c9a23a'/><circle cx='16' cy='39.5' r='1.7' fill='#c9a23a'/><circle cx='44' cy='39.5' r='1.7' fill='#c9a23a'/><circle cx='16' cy='45.0' r='1.7' fill='#c9a23a'/><circle cx='44' cy='45.0' r='1.7' fill='#c9a23a'/><rect x='24' y='20' width='12' height='14' rx='1' fill='#17171a'/><text x='30' y='47' font-family='monospace' font-size='5' font-weight='600' fill='#ffffff' text-anchor='middle'>TB6612</text></svg>",
@@ -889,7 +889,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-tm1637-display',
     label: "TM1637 4-Digit 7-Segment Display",
     description:
-      "TM1637 four-digit seven-segment module with colon, decoded bit by bit - available in the online editor - available in the online editor",
+      "TM1637 four-digit seven-segment module with colon, decoded bit by bit - available in the online editor",
     category: 'displays',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='2' y='14' width='56' height='32' rx='2' fill='#1f5fa8' stroke='#123d6e' stroke-width='1'/><rect x='5' y='17' width='44' height='26' rx='1.5' fill='#16181c'/><text x='27' y='35' font-family='monospace' font-size='12' font-weight='600' fill='#ff4040' text-anchor='middle'>12:34</text><circle cx='54' cy='20' r='2.4' fill='#c9a23a'/><circle cx='54' cy='27' r='2.4' fill='#c9a23a'/><circle cx='54' cy='34' r='2.4' fill='#c9a23a'/><circle cx='54' cy='41' r='2.4' fill='#c9a23a'/></svg>",
@@ -898,7 +898,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-uln2003',
     label: "ULN2003A Darlington Array (7 ch)",
     description:
-      "Seven Darlington sink switches for steppers, relays and LED strings, with the real saturation drop and clamp diodes in the circuit solve - available in the online editor - available in the online editor",
+      "Seven Darlington sink switches for steppers, relays and LED strings, with the real saturation drop and clamp diodes in the circuit solve - available in the online editor",
     category: 'electromech',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='8.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='14.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='14.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='20.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='20.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='26.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='26.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='32.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='32.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='38.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='38.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='44.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='44.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='50.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='50.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='5' y='20' width='50' height='20' rx='2' fill='#1b1b1e' stroke='#4a4a52' stroke-width='1'/><path d='M5 27 A3 3 0 0 1 5 33' fill='#0d0d10' stroke='#4a4a52' stroke-width='0.8'/><circle cx='15.0' cy='24.5' r='1.2' fill='#3ddc84'/><circle cx='21.0' cy='24.5' r='1.2' fill='#3ddc84'/><circle cx='27.0' cy='24.5' r='1.2' fill='#3ddc84'/><circle cx='33.0' cy='24.5' r='1.2' fill='#3ddc84'/><text x='30' y='35.5' font-family='monospace' font-size='7.2' font-weight='700' fill='#eef3fa' text-anchor='middle'>ULN2003</text></svg>",
@@ -907,7 +907,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-uln2803',
     label: "ULN2803A Darlington Array (8 ch)",
     description:
-      "Eight Darlington sink switches for relays, solenoids and LED strings, with the real saturation drop and clamp diodes in the circuit solve - available in the online editor - available in the online editor",
+      "Eight Darlington sink switches for relays, solenoids and LED strings, with the real saturation drop and clamp diodes in the circuit solve - available in the online editor",
     category: 'electromech',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='8.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='13.4' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='13.4' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='18.7' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='18.7' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='23.9' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='23.9' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='29.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='29.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='34.5' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='34.5' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='39.7' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='39.7' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='45.0' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='45.0' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='50.2' y='13' width='1.6' height='7' fill='#b9c0c6'/><rect x='50.2' y='40' width='1.6' height='7' fill='#b9c0c6'/><rect x='5' y='20' width='50' height='20' rx='2' fill='#1b1b1e' stroke='#4a4a52' stroke-width='1'/><path d='M5 27 A3 3 0 0 1 5 33' fill='#0d0d10' stroke='#4a4a52' stroke-width='0.8'/><circle cx='14.2' cy='24.5' r='1.2' fill='#3ddc84'/><circle cx='19.5' cy='24.5' r='1.2' fill='#3ddc84'/><circle cx='24.8' cy='24.5' r='1.2' fill='#3ddc84'/><circle cx='30.0' cy='24.5' r='1.2' fill='#3ddc84'/><text x='30' y='35.5' font-family='monospace' font-size='7.2' font-weight='700' fill='#eef3fa' text-anchor='middle'>ULN2803</text></svg>",
@@ -916,7 +916,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-wheel-encoder',
     label: "Wheel Encoder (FC-03 Slot Speed Sensor)",
     description:
-      "An FC-03 slot speed sensor that counts the slots of a disc on any DC motor, edges on the board clock for attachInterrupt - available in the online editor - available in the online editor",
+      "An FC-03 slot speed sensor that counts the slots of a disc on any DC motor, edges on the board clock for attachInterrupt - available in the online editor",
     category: 'sensors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='14' width='52' height='32' rx='3' fill='#1d4e89' stroke='#12345e' stroke-width='1'/><circle cx='9' cy='19' r='1.8' fill='#c9a23a'/><circle cx='9' cy='26' r='1.8' fill='#c9a23a'/><circle cx='9' cy='33' r='1.8' fill='#c9a23a'/><circle cx='9' cy='40' r='1.8' fill='#c9a23a'/><rect x='18' y='30' width='8' height='6' rx='0.6' fill='#17171a'/><circle cx='22' cy='21' r='1.5' fill='#ff4b3a'/><circle cx='42' cy='30' r='13' fill='#2b2f33' stroke='#111' stroke-width='0.6'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(0 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(30 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(60 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(90 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(120 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(150 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(180 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(210 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(240 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(270 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(300 42 30)'/><rect x='41.2' y='18' width='1.6' height='4' fill='#1d4e89' transform='rotate(330 42 30)'/><circle cx='42' cy='30' r='2.4' fill='#cfd6da'/><rect x='38' y='9' width='8' height='12' rx='1' fill='#141618'/></svg>",
@@ -925,7 +925,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-yf-s201',
     label: "YF-S201 Water Flow Sensor",
     description:
-      "YF-S201 water flow sensor: 7.5 pulses per second per litre per minute for an interrupt to count - available in the online editor - available in the online editor",
+      "YF-S201 water flow sensor: 7.5 pulses per second per litre per minute for an interrupt to count - available in the online editor",
     category: 'sensors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='22' width='52' height='14' rx='2' fill='#1d1d20'/><rect x='2' y='20' width='7' height='18' rx='1.5' fill='#c9a23a'/><rect x='51' y='20' width='7' height='18' rx='1.5' fill='#c9a23a'/><circle cx='30' cy='29' r='10' fill='#202024' stroke='#000' stroke-width='0.8'/><text x='30' y='31' font-family='monospace' font-size='4.6' font-weight='600' fill='#e6e6e6' text-anchor='middle'>S201</text><path d='M26 39 L24 54' stroke='#d22' stroke-width='1.6'/><path d='M30 39 L30 54' stroke='#111' stroke-width='1.6'/><path d='M34 39 L36 54' stroke='#e6c51a' stroke-width='1.6'/></svg>",
@@ -934,7 +934,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-yf-s402c',
     label: "YF-S402C Water Flow Sensor",
     description:
-      "YF-S402C small-pipe flow sensor: 23 pulses per second per litre per minute - available in the online editor - available in the online editor",
+      "YF-S402C small-pipe flow sensor: 23 pulses per second per litre per minute - available in the online editor",
     category: 'sensors',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='4' y='25' width='52' height='9' rx='2' fill='#2a2a2e'/><rect x='2' y='23' width='7' height='13' rx='1.5' fill='#c9a23a'/><rect x='51' y='23' width='7' height='13' rx='1.5' fill='#c9a23a'/><circle cx='30' cy='29' r='9' fill='#202024' stroke='#000' stroke-width='0.8'/><text x='30' y='31' font-family='monospace' font-size='4' font-weight='600' fill='#e6e6e6' text-anchor='middle'>S402C</text><path d='M26 38 L24 54' stroke='#d22' stroke-width='1.6'/><path d='M30 38 L30 54' stroke='#111' stroke-width='1.6'/><path d='M34 38 L36 54' stroke='#e6c51a' stroke-width='1.6'/></svg>",
@@ -1006,7 +1006,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-battery-12v',
     label: "12V Battery (SLA)",
     description:
-      "A 12 V sealed lead-acid battery for alarm, solar and robot-base projects - available in the online editor - available in the online editor",
+      "A 12 V sealed lead-acid battery for alarm, solar and robot-base projects - available in the online editor",
     category: 'analog',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='16' y='8' width='9' height='8' fill='#c0392b'/><rect x='35' y='8' width='9' height='8' fill='#8d959b'/><rect x='3' y='14' width='54' height='42' rx='3' fill='#202326'/><rect x='8' y='24' width='44' height='12' rx='2' fill='#e3b505'/><text x='30' y='33' font-family='monospace' font-size='8' font-weight='700' fill='#1a1d21' text-anchor='middle'>SLA</text><text x='30' y='50' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>12V</text></svg>",
@@ -1015,7 +1015,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-battery-18650',
     label: "18650 Li-ion Cell 3.7V",
     description:
-      "One 18650 Li-ion cell in its holder, 3.7 V behind its internal resistance - available in the online editor - available in the online editor",
+      "One 18650 Li-ion cell in its holder, 3.7 V behind its internal resistance - available in the online editor",
     category: 'analog',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='4' y='15' width='52' height='40' rx='3' fill='#1d1f22'/><rect x='9' y='22' width='40' height='18' rx='5' fill='#2f8f5b'/><rect x='49' y='27' width='4' height='8' rx='1' fill='#b9c0c6'/><text x='29' y='34' font-family='monospace' font-size='7' font-weight='700' fill='#f4f7fb' text-anchor='middle'>18650</text><text x='30' y='51' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>3.7V</text></svg>",
@@ -1024,7 +1024,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-battery-2s',
     label: "2S Li-ion Pack 7.4V",
     description:
-      "Two Li-ion cells in series, the 7.4 V pack of robot cars and motor drivers - available in the online editor - available in the online editor",
+      "Two Li-ion cells in series, the 7.4 V pack of robot cars and motor drivers - available in the online editor",
     category: 'analog',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='4' y='15' width='52' height='40' rx='3' fill='#1d1f22'/><rect x='8' y='19' width='42' height='10' rx='4' fill='#2f6fb8'/><rect x='10' y='32' width='42' height='10' rx='4' fill='#2f6fb8'/><text x='30' y='52' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>7.4V</text></svg>",
@@ -1033,7 +1033,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-battery-3s',
     label: "3S Li-ion Pack 11.1V",
     description:
-      "Three Li-ion cells in series, the 11.1 V pack for 12 V motors and LED strips - available in the online editor - available in the online editor",
+      "Three Li-ion cells in series, the 11.1 V pack for 12 V motors and LED strips - available in the online editor",
     category: 'analog',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='4' y='15' width='52' height='40' rx='5' fill='#1e5aa8' stroke='#123a6e'/><rect x='9' y='24' width='42' height='12' rx='2' fill='#f2f4f7'/><text x='30' y='33' font-family='monospace' font-size='8' font-weight='700' fill='#1a1d21' text-anchor='middle'>3S</text><text x='30' y='50' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>11.1V</text></svg>",
@@ -1042,7 +1042,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-battery-lipo-3v7',
     label: "LiPo Battery 1S 3.7V",
     description:
-      "The 1S LiPo pouch cell of ESP32 and XIAO projects, 3.7 V behind its internal resistance - available in the online editor - available in the online editor",
+      "The 1S LiPo pouch cell of ESP32 and XIAO projects, 3.7 V behind its internal resistance - available in the online editor",
     category: 'analog',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='6' y='15' width='48' height='40' rx='3' fill='#c9ccd1' stroke='#8f949b'/><rect x='11' y='23' width='38' height='26' rx='2' fill='#1f6fb2'/><text x='30' y='34' font-family='monospace' font-size='8' font-weight='700' fill='#f4f7fb' text-anchor='middle'>LiPo</text><text x='30' y='44' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>3.7V</text></svg>",
@@ -1051,7 +1051,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-battery',
     label: "Battery Pack (set voltage)",
     description:
-      "A battery with the voltage you set, sagging under load by its internal resistance, and known to the circuit check - available in the online editor - available in the online editor",
+      "A battery with the voltage you set, sagging under load by its internal resistance, and known to the circuit check - available in the online editor",
     category: 'analog',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M21 4 L21 16' stroke='#d63a2f' stroke-width='2.4'/><path d='M39 4 L39 16' stroke='#20262c' stroke-width='2.4'/><circle cx='21' cy='4' r='2.4' fill='#c9a23a'/><circle cx='39' cy='4' r='2.4' fill='#c9a23a'/><rect x='6' y='15' width='48' height='40' rx='4' fill='#2d3a4a' stroke='#18212c'/><path d='M25 22 L25 34 M29 25 L29 31 M33 22 L33 34 M37 25 L37 31' stroke='#dfe7f0' stroke-width='1.6'/><text x='30' y='48' font-family='monospace' font-size='8' font-weight='700' fill='#ffe08a' text-anchor='middle'>V=?</text></svg>",
@@ -1060,7 +1060,7 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
     id: 'pro-buck',
     label: "Buck Converter (LM2596 DC-DC Step-Down)",
     description:
-      "An LM2596 step-down module: 12 V in, 5 V out at up to 3 A, drawing only the power it delivers - available in the online editor - available in the online editor",
+      "An LM2596 step-down module: 12 V in, 5 V out at up to 3 A, drawing only the power it delivers - available in the online editor",
     category: 'analog',
     thumbnailSvg:
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='2' y='12' width='56' height='36' rx='3' fill='#1f5fa8' stroke='#123e72'/><circle cx='7' cy='18' r='2.6' fill='#c9a23a'/><circle cx='7' cy='42' r='2.6' fill='#c9a23a'/><circle cx='53' cy='18' r='2.6' fill='#c9a23a'/><circle cx='53' cy='42' r='2.6' fill='#c9a23a'/><rect x='17' y='16' width='14' height='14' rx='2' fill='#2a2a2e'/><circle cx='24' cy='23' r='4.5' fill='#3a3a40'/><rect x='34' y='17' width='12' height='10' rx='1' fill='#17171a'/><rect x='14' y='33' width='8' height='8' rx='1' fill='#2e6fe0'/><circle cx='18' cy='37' r='2' fill='#d4b257'/><rect x='25' y='33' width='24' height='9' rx='1' fill='#0b1a12'/><text x='37' y='40' font-family='monospace' font-size='7' font-weight='700' fill='#7dffb0' text-anchor='middle'>5.00</text></svg>",
