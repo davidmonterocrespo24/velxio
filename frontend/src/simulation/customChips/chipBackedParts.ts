@@ -61,10 +61,23 @@ export interface ChipBackedPartSpec {
    * Named byte storage the chip keeps from one Run to the next (vx_blob_*),
    * by blob name: an EEPROM's cells, a flash. Each one lives in a component
    * property as base64 (see chipBlobs), so what a sketch wrote is there at
-   * the next Run and in the saved project. In this tab's host only: a chip
-   * run in a board's QEMU worker is given no blob (vx_blob_size answers 0).
+   * the next Run and in the saved project. In this tab's host only: a part
+   * that runs in a board's worker (hostInWorker) is given no blob there
+   * (vx_blob_size answers 0).
    */
   blobs?: Readonly<Record<string, ChipBlobSpec>>;
+  /**
+   * Run the chip in the board's worker on a board that hosts chips there (a
+   * QEMU ESP32 board, an STM32 board), as a custom chip is. Off by default:
+   * a chip-backed part runs in this tab on every board. In a worker the
+   * chip's outputs reach only the board's GPIOs and the pins of other chips
+   * in that worker, never this tab: an LED, a 7-segment segment or the next
+   * chip wired to an output pad would never move, onOutput would never be
+   * called and no blob would be kept. Opt in only for a part whose outputs
+   * all go to board pins or to a bus of the board (an I2C or SPI device that
+   * must answer the guest within its transfer).
+   */
+  hostInWorker?: boolean;
   /**
    * Called in the tab when an output pad changes level, with the part's
    * element: an element that shows its outputs (an IC's state dots) follows

@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { AVRSimulator } from '../simulation/AVRSimulator';
 import { PinManager } from '../simulation/PinManager';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+import { chipRunsInWorker, registerChipBackedPart } from '../simulation/parts/CustomChipPart';
 import '../simulation/parts/ChipParts';
 import { CHIP_MODEL_WASM_B64 } from '../simulation/parts/chipModels/chipModelBytes.generated';
 import { useSimulatorStore } from '../store/useSimulatorStore';
@@ -474,38 +475,95 @@ describe('a single-digit 7-segment display on the outputs, with the real pin res
   });
 });
 
-// ── QEMU ─────────────────────────────────────────────────────────────────────
+// ── Boards whose chips run in a worker ───────────────────────────────────────
+//
+// On a QEMU ESP32 board (the OSS bridge has no hostsCustomChips(), so it hosts
+// chips) and on an STM32 board (whose shim answers true), a custom chip runs in
+// the board's worker. A pin a chip writes there reaches only the board's GPIOs
+// and the other chips in that worker, never the tab: a 74HC595 sent there lit
+// no LED and no 7-segment on its outputs, and its state dots never moved. It
+// stays in the tab on those boards, and takes the worker only when a part's
+// spec asks for it (hostInWorker).
 
-describe('on a board whose QEMU worker hosts chips', () => {
-  it("ships the model to the worker under the chip's pin names, the chain included", () => {
+/** The surface of the ESP32 / STM32 bridge shims a chip host looks at. */
+function workerBoardShim(hostsCustomChips?: () => boolean) {
+  return {
+    sendPinEvent: vi.fn(),
+    setPinState: vi.fn(),
+    registerSensor: vi.fn(),
+    unregisterSensor: vi.fn(),
+    updateSensor: vi.fn(),
+    pinManager: new PinManager(),
+    ...(hostsCustomChips ? { hostsCustomChips } : {}),
+  };
+}
+
+describe('on a board whose worker hosts chips (QEMU ESP32, STM32)', () => {
+  const boards: Array<[string, (() => boolean) | undefined]> = [
+    ['the OSS QEMU ESP32 bridge (no opinion: hosts chips)', undefined],
+    ['the STM32 shim (hosts chips)', () => true],
+  ];
+  for (const [name, hosts] of boards) {
+    it(`${name}: the 74HC595 runs in this tab and its outputs reach the canvas`, () => {
+      useSimulatorStore.setState({ components: [part('sr', '74hc595')], wires: [] } as never);
+      const sim = workerBoardShim(hosts);
+      const gpio: Record<string, number> = { DS: 23, SHCP: 18, STCP: 5 };
+      const el = { id: 'sr' } as unknown as HTMLElement & { values?: number[] };
+      const off = PartSimulationRegistry.get('74hc595')!.attachEvents!(
+        el,
+        sim as never,
+        (pad) => gpio[pad] ?? null,
+        'sr',
+      );
+      cleanups.push(off);
+      expect(sim.registerSensor).not.toHaveBeenCalled();
+
+      // The guest's GPIO edges, as the bridge reports them: shiftOut(0x81), then a latch.
+      const pin = (p: number, high: boolean) => sim.pinManager.triggerPinChange(p, high, 'mcu');
+      for (let bit = 7; bit >= 0; bit--) {
+        pin(23, ((0x81 >> bit) & 1) === 1);
+        pin(18, true);
+        pin(18, false);
+      }
+      pin(5, true);
+      pin(5, false);
+
+      // The nets: Q0's key is HIGH for whatever is wired to it (an LED, a segment).
+      expect(sim.pinManager.getPinState(syntheticChipPin('sr', 'Q0'))).toBe(true);
+      expect(sim.pinManager.getPinState(syntheticChipPin('sr', 'Q1'))).toBe(false);
+      expect(drivenByte('sr')).toBe(0x81);
+      // The element's state dots (onOutput, a tab-only hook).
+      expect(el.values).toEqual([1, 0, 0, 0, 0, 0, 0, 1]);
+    });
+  }
+
+  it("a part whose spec opts in (hostInWorker) is shipped to the worker under the chip's pin names, the chain included", () => {
+    const WORKER_PART = 'test-595-in-worker';
+    registerChipBackedPart(WORKER_PART, {
+      wasmBase64: CHIP_MODEL_WASM_B64.sn74hc595,
+      pins: ['SER', 'SRCLK', 'RCLK', 'SRCLR', 'OE', 'QH', ...Q, 'GND', 'VCC'],
+      pinRename: { SER: 'DS', SRCLK: 'SHCP', RCLK: 'STCP', SRCLR: 'MR', QH: 'Q7S' },
+      outputs: [...Q, 'Q7S'],
+      hostInWorker: true,
+    });
     // The chain's net goes to the worker from the store's circuit.
     useSimulatorStore.setState({
-      components: [part('srA', '74hc595'), part('srB', '74hc595')],
+      components: [part('srA', WORKER_PART), part('srB', WORKER_PART)],
       wires: [
         { id: 'w0', start: { componentId: 'srA', pinName: 'Q7S' }, end: { componentId: 'srB', pinName: 'DS' } },
       ],
     } as never);
-    const registerSensor = vi.fn();
-    const unregisterSensor = vi.fn();
-    // The ESP32 bridge shim's surface: pin events, and sensor records the
-    // worker hosts.
-    const sim = {
-      sendPinEvent: () => {},
-      registerSensor,
-      unregisterSensor,
-      updateSensor: () => {},
-      pinManager: new PinManager(),
-    };
+    const sim = workerBoardShim();
     const gpio: Record<string, number> = { DS: 23, SHCP: 18, STCP: 5 };
-    const off = PartSimulationRegistry.get('74hc595')!.attachEvents!(
+    const off = PartSimulationRegistry.get(WORKER_PART)!.attachEvents!(
       { id: 'srB' } as unknown as HTMLElement,
       sim as never,
       (pad) => gpio[pad] ?? null,
       'srB',
     );
     try {
-      expect(registerSensor).toHaveBeenCalledTimes(1);
-      const [type, slot, record] = registerSensor.mock.calls[0];
+      expect(sim.registerSensor).toHaveBeenCalledTimes(1);
+      const [type, slot, record] = sim.registerSensor.mock.calls[0];
       expect(type).toBe('custom-chip');
       expect(slot).toBe(chipVirtualPin('srB'));
       expect(record.wasm_b64).toBe(CHIP_MODEL_WASM_B64.sn74hc595);
@@ -519,6 +577,28 @@ describe('on a board whose QEMU worker hosts chips', () => {
     } finally {
       off();
     }
-    expect(unregisterSensor).toHaveBeenCalledWith(chipVirtualPin('srB'));
+    expect(sim.unregisterSensor).toHaveBeenCalledWith(chipVirtualPin('srB'));
+  });
+});
+
+describe('chipRunsInWorker: which chips a worker board takes', () => {
+  const qemu = workerBoardShim();
+  const stm32 = workerBoardShim(() => true);
+  const inBrowserEsp32 = workerBoardShim(() => false);
+  const avr = { usart: {}, i2cBus: {}, registerSensor: () => {}, pinManager: new PinManager() };
+
+  it('the custom chip goes to the worker of a board that hosts chips, and nowhere else', () => {
+    const chip = { metadataId: 'custom-chip' };
+    expect(chipRunsInWorker(qemu, chip)).toBe(true);
+    expect(chipRunsInWorker(stm32, chip)).toBe(true);
+    expect(chipRunsInWorker(inBrowserEsp32, chip)).toBe(false);
+    expect(chipRunsInWorker(avr, chip)).toBe(false);
+  });
+
+  it('a chip-backed part stays in this tab unless its spec opts in', () => {
+    expect(chipRunsInWorker(qemu, { metadataId: '74hc595' })).toBe(false);
+    expect(chipRunsInWorker(stm32, { metadataId: '74hc595', hostInWorker: false })).toBe(false);
+    expect(chipRunsInWorker(qemu, { metadataId: 'some-i2c-part', hostInWorker: true })).toBe(true);
+    expect(chipRunsInWorker(inBrowserEsp32, { metadataId: 'some-i2c-part', hostInWorker: true })).toBe(false);
   });
 });

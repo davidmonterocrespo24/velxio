@@ -181,6 +181,34 @@ export interface ChipHostModel {
    */
   blobs?: ReadonlyMap<string, Uint8Array>;
   onBlobsWritten?: (written: ReadonlyMap<string, Uint8Array>) => void;
+  /**
+   * A chip-backed part that asks to run in a board's worker
+   * (ChipBackedPartSpec.hostInWorker). The custom chip always may; see
+   * chipRunsInWorker.
+   */
+  hostInWorker?: boolean;
+}
+
+/**
+ * Whether `model` runs in the board's worker on `simulator` rather than in
+ * this tab: an ESP32-kind bridge (QEMU, or the STM32 worker behind the same
+ * surface) that hosts chips there, for the custom chip or a chip-backed part
+ * that opts in. Every other chip-backed part stays in this tab, where its
+ * outputs drive the canvas: in a worker a pin the chip writes reaches only
+ * the board's GPIOs and the other chips there, so an LED or a 7-segment on a
+ * 74HC595 output stayed dark on those boards, and onOutput never ran.
+ */
+export function chipRunsInWorker(
+  simulator: unknown,
+  model: Pick<ChipHostModel, 'metadataId' | 'hostInWorker'>,
+): boolean {
+  const sim = simulator as { registerSensor?: unknown } | null;
+  if (model.metadataId !== CUSTOM_CHIP_ID && model.hostInWorker !== true) return false;
+  return (
+    detectSimulatorKind(sim) === 'esp32' &&
+    typeof sim?.registerSensor === 'function' &&
+    hostsChipsInWorker(sim)
+  );
 }
 
 /** Shortest gap between two saves of a running chip's blobs. A sketch that
@@ -333,7 +361,9 @@ PartSimulationRegistry.register(CUSTOM_CHIP_ID, {
  * treats a custom chip as a chip treats this part as one too (the wire
  * walk's chip-like outputs, the chip net index, the solve's input feed, the
  * SPICE sources of its outputs; see customChips/chipBackedParts). The WASM
- * is compiled once, synchronously, at the part's first attach.
+ * is compiled once, synchronously, at the part's first attach. It runs in
+ * this tab on every board, unless `spec.hostInWorker` sends it to the worker
+ * of a board that hosts chips there (chipRunsInWorker).
  *
  * Generic on purpose: an extension (a private build's catalog) registers its
  * own chip-backed parts the same way.
@@ -381,6 +411,7 @@ export function registerChipBackedPart(metadataId: string, spec: ChipBackedPartS
         onOutput: onOutput ? (pad, high) => onOutput(element, pad, high) : undefined,
         blobs: savedBlobs(blobSpecs, component?.properties as Record<string, unknown> | undefined),
         onBlobsWritten: blobSpecs ? (written) => persistBlobs(componentId, blobSpecs, written) : undefined,
+        hostInWorker: spec.hostInWorker === true,
       });
     },
   });
@@ -427,8 +458,7 @@ function watchOutputPads(
 
 /**
  * Run `model` as the chip of `componentId` on `simulator`: in the board's
- * QEMU worker when it hosts chips there, else in this tab. Returns the
- * detach.
+ * worker when chipRunsInWorker says so, else in this tab. Returns the detach.
  */
 export function attachChipHost(
   simulator: unknown,
@@ -457,11 +487,10 @@ export function attachChipHost(
   // The same shim also fronts an overlay's in-browser ESP32 engine, which
   // has no worker either: it answers hostsChipsInWorker() false and the
   // chip takes the browser path below, like any other browser board.
-  if (
-    detectSimulatorKind(sim) === 'esp32' &&
-    typeof sim.registerSensor === 'function' &&
-    hostsChipsInWorker(sim)
-  ) {
+  //
+  // A chip-backed part takes this path only when its spec opts in
+  // (chipRunsInWorker): its outputs are meant for the canvas.
+  if (chipRunsInWorker(sim, model)) {
     // Resolve each chip pin name → ESP32 GPIO via the diagram's wires. The
     // backend runtime uses this to call qemu_picsimlab_set_pin when the chip
     // does vx_pin_write, and to read live GPIO state for vx_pin_read.

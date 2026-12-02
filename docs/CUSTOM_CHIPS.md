@@ -214,7 +214,16 @@ Each is fully explained in
 A part of the catalog can run a chip model too, under its own id and with its
 own element: `registerChipBackedPart(metadataId, spec)` in
 [`simulation/parts/CustomChipPart.ts`](../frontend/src/simulation/parts/CustomChipPart.ts)
-puts it on the same host as a custom chip, in the tab and in the QEMU workers.
+puts it on the same host as a custom chip. It runs in the tab on every board,
+the QEMU ESP32 and STM32 boards included, where a custom chip goes to the
+board's worker instead: a pin a chip writes in a worker reaches only the
+board's GPIOs and the other chips in that worker, never the canvas, so an LED
+or a 7-segment on a chip-backed part's output would never move there. A part
+may set `hostInWorker: true` to run in the worker like a custom chip (an I2C
+or SPI device that must answer the guest within its transfer), but only when
+all its outputs go to board pins or a bus: in the worker it drives no net of
+the canvas, `onOutput` is not called and no blob is kept. A chip-to-chip net
+between a part in the tab and a custom chip in a worker is not carried.
 `spec` names the WASM (base64, inlined in the bundle so the chip is on its pins
 before the firmware's first instruction), the chip's pins, `pinRename` for the
 pins the element names differently, and `outputs`, the pads the chip drives.
@@ -229,8 +238,8 @@ the byte an erased cell reads. The chip finds it through `vx_blob_size` /
 `vx_blob_read` / `vx_blob_write`, and what it writes goes back into that
 property while it runs and at Stop, so the next Run (and the saved project)
 starts from it ([`customChips/chipBlobs.ts`](../frontend/src/simulation/customChips/chipBlobs.ts)).
-This is the tab's host only for now: a chip run in a board's QEMU worker is
-given no blob, and `vx_blob_size` answers 0 there.
+This is the tab's host only: a part that runs in a board's worker
+(`hostInWorker`) is given no blob there, and `vx_blob_size` answers 0.
 
 Unlike a custom chip, which the Run check treats as self-powered, a
 chip-backed part is a load that needs its supply wired. Once it is wired up,
