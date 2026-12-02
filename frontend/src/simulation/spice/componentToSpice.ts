@@ -2116,7 +2116,19 @@ export function isHandSwitch(metadataId: string): boolean {
   return HAND_SWITCHES.has(metadataId) || registeredHandSwitches.has(metadataId);
 }
 
-/** True if we have a mapping for this metadataId. */
+/**
+ * True if we have a mapping for this metadataId.
+ *
+ * A chip-backed part (customChips/chipBackedParts) is left out on purpose,
+ * though componentToSpice maps it (chipBackedMapper). The readers of this are
+ * partPinOwnership (a mapped part claims none of the board pins it drives)
+ * and the canvas's pin echo. A chip output wired straight to a board pin is
+ * driven through setPinState, with no source in the netlist (only an output
+ * on a synthetic pin is one, see chipDriveEmission): counted as mapped, the
+ * part would stop claiming that pin, and the solve's threshold of the net
+ * could override the chip's level. The custom chip is in MAPPERS, so it
+ * counts as mapped and claims nothing.
+ */
 export function isSpiceMapped(metadataId: string): boolean {
   return metadataId in MAPPERS || metadataId in proMappers;
 }

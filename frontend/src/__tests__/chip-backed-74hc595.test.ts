@@ -358,6 +358,55 @@ describe('the first shiftOut() in setup()', () => {
   });
 });
 
+describe('when the browser refuses the synchronous compile', () => {
+  it('the part still starts, late, and says so as an error naming it', async () => {
+    const PART = 'test-595-refused-sync';
+    registerChipBackedPart(PART, {
+      wasmBase64: CHIP_MODEL_WASM_B64.sn74hc595,
+      pins: ['SER', 'SRCLK', 'RCLK', 'SRCLR', 'OE', 'QH', ...Q, 'GND', 'VCC'],
+      outputs: Q,
+    });
+    useSimulatorStore.setState({ components: [part('late', PART)], wires: [] } as never);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // A browser that refuses `new WebAssembly.Module` on its main thread. A
+    // subclass, so `instanceof WebAssembly.Module` still holds for the module
+    // the async compile makes.
+    const RealModule = WebAssembly.Module;
+    class RefusingModule extends RealModule {
+      constructor(bytes: BufferSource) {
+        if (bytes) throw new RangeError('synchronous compile refused (test)');
+        super(bytes);
+      }
+    }
+    (WebAssembly as { Module: typeof WebAssembly.Module }).Module = RefusingModule;
+    let off: () => void;
+    try {
+      off = PartSimulationRegistry.get(PART)!.attachEvents!(
+        { id: 'late' } as unknown as HTMLElement,
+        { pinManager: new PinManager() } as never,
+        () => null,
+        'late',
+      );
+    } finally {
+      (WebAssembly as { Module: typeof WebAssembly.Module }).Module = RealModule;
+    }
+    cleanups.push(off);
+    try {
+      // Nothing on its pins yet: the instance waits for the async compile.
+      expect(drivenQ('late')).toEqual([]);
+      const said = error.mock.calls.map((c) => String(c[0]));
+      expect(said.some((m) => m.includes(`[${PART}:late]`) && m.includes('could not be compiled synchronously'))).toBe(true);
+      // ...and it does start.
+      for (let i = 0; i < 50 && drivenQ('late').length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(drivenQ('late')).toEqual(Q);
+    } finally {
+      error.mockRestore();
+      warn.mockRestore();
+    }
+  });
+});
+
 // ── The element ──────────────────────────────────────────────────────────────
 
 describe("the element's output dots", () => {

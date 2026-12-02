@@ -387,7 +387,8 @@ export function registerChipBackedPart(metadataId: string, spec: ChipBackedPartS
       try {
         module = new WebAssembly.Module(decodeWasmBase64(spec.wasmBase64) as BufferSource);
       } catch (e) {
-        console.warn(`[${metadataId}] the chip model could not be compiled synchronously:`, e);
+        // The host says what this costs, naming the part (attachChipHost).
+        console.warn(`[${metadataId}] the browser refused to compile the chip model synchronously:`, e);
         module = null;
       }
     }
@@ -843,6 +844,18 @@ export function attachChipHost(
       // once the first time too: its chip is on the pins before the
       // firmware's first instruction, a shiftOut() in setup() included.
       const compiled = model.module?.() ?? compiledChipModule(wasmBase64);
+      if (!compiled && model.module) {
+        // A part meant to be on its pins before the firmware's first
+        // instruction is not: what the guest does on them until the async
+        // compile below lands is lost. Said as an error, naming the part, so
+        // a display that stays blank after a shiftOut() in setup() has a
+        // cause on the console. The next Run finds the module compiled.
+        console.error(
+          `[${tag}:${componentId}] the chip model could not be compiled synchronously, so this part ` +
+            'starts only after an asynchronous compile: pin activity before then (a shiftOut() in ' +
+            'setup()) is lost. Run again once it has loaded.',
+        );
+      }
       const inst = compiled
         ? ChipInstance.createSync({ wasm: compiled, ...chipOptions })
         : await ChipInstance.create({ wasm: decodeWasmBase64(wasmBase64), ...chipOptions });
