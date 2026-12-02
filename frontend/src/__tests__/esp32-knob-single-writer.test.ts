@@ -12,19 +12,29 @@
  * the listener down for 300 ms, so it won on the first input after a pause and
  * stuck on pads the SPICE feed does not overwrite (VP and VN, or a pot with
  * only SIG wired). The potentiometer part already writes raw / 1023 * 3.3 V.
+ *
+ * With the pot wired to VCC and GND the solve wrote SIG as well, and a solve
+ * reports the knob where it was when it began: one that landed after the next
+ * turn wrote the older position over the newer, and a rising knob read
+ * backwards now and then. Once a solve drives SIG, the part leaves it alone.
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getBoardSimulator, useSimulatorStore } from '../store/useSimulatorStore';
+import { useElectricalStore } from '../store/useElectricalStore';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
-import '../simulation/parts/ComplexParts';
+import { solveDrivesPotWiper } from '../simulation/parts/ComplexParts';
+import { connectAnalogInputsToMcu } from '../simulation/spice/connectAnalogInputsToMcu';
 import * as Esp32ElementModule from '../components/velxio-components/Esp32Element';
 
 const CANVAS = join(__dirname, '../components/simulator/SimulatorCanvas.tsx');
 
 const boards: string[] = [];
+const disconnect: Array<() => void> = [];
 afterEach(() => {
+  for (const off of disconnect.splice(0)) off();
+  useElectricalStore.getState().reset();
   for (const id of boards.splice(0)) useSimulatorStore.getState().removeBoard?.(id);
 });
 
@@ -67,5 +77,90 @@ describe('one writer for the knob on an ESP32 (velxio/velxio-prod#175)', () => {
     expect(calls.map(([ch]) => ch)).toEqual([6, 6]); // GPIO34 is ADC1 channel 6
     expect(calls[0]![1]).toBeCloseTo(3300, 6);
     expect(calls[1]![1]).toBeCloseTo((512 / 1023) * 3300, 6);
+  });
+});
+
+/** A pot on an ESP32 whose SIG is GPIO34, with every ADC write recorded. */
+function knobOnEsp32() {
+  const id = useSimulatorStore.getState().addBoard('esp32' as never, 0, 0);
+  boards.push(id);
+  const shim = getBoardSimulator(id) as unknown as { bridge: { setAdc(ch: number, mv: number): void } };
+  const writes: number[] = [];
+  shim.bridge.setAdc = (_ch, mv) => {
+    writes.push(mv);
+  };
+  let onInput: (() => void) | null = null;
+  const el = {
+    value: '0',
+    addEventListener: (_e: string, cb: () => void) => {
+      onInput = cb;
+    },
+    removeEventListener: () => {},
+  } as unknown as HTMLElement & { value: string };
+  PartSimulationRegistry.get('potentiometer')!.attachEvents!(
+    el,
+    getBoardSimulator(id) as never,
+    (pin: string) => (pin === 'SIG' ? 34 : null),
+    'pot1',
+  );
+  const turn = (raw: number) => {
+    el.value = String(raw);
+    onInput!();
+  };
+  return { id, writes, turn };
+}
+
+/** A solve of the divider with the knob at `raw`, landing now. */
+function solveLands(boardId: string, raw: number, wiper = true) {
+  const net = 'n_sig';
+  useElectricalStore.getState().setSolveResult({
+    ...useElectricalStore.getState(),
+    nodeVoltages: { [net]: (raw / 1023) * 3.3, n_vcc: 3.3 },
+    pinNetMap: new Map([
+      [`${boardId}:34`, net],
+      ['pot1:SIG', net],
+    ]),
+    sourcedNets: new Set(wiper ? [net, 'n_vcc'] : ['n_vcc']),
+  });
+}
+
+describe('the solve and the part do not take turns at SIG', () => {
+  it('a turning knob never reads backwards when the solves lag one turn behind', () => {
+    const { id, writes, turn } = knobOnEsp32();
+    disconnect.push(connectAnalogInputsToMcu());
+    solveLands(id, 0);
+    writes.length = 0;
+    // Each turn asks for a solve; each solve lands after the next turn.
+    let solving = 0;
+    for (const raw of [100, 200, 300, 400, 500]) {
+      turn(raw);
+      solveLands(id, solving);
+      solving = raw;
+    }
+    solveLands(id, solving);
+    expect(writes.length).toBeGreaterThan(0);
+    for (let i = 1; i < writes.length; i++) expect(writes[i]!).toBeGreaterThanOrEqual(writes[i - 1]!);
+    expect(writes[writes.length - 1]!).toBeCloseTo((500 / 1023) * 3300, 6);
+  });
+
+  it('the part still writes SIG before any solve, and when no solve drives it', () => {
+    const { id, writes, turn } = knobOnEsp32();
+    expect(solveDrivesPotWiper('pot1')).toBe(false);
+    turn(512);
+    expect(writes[writes.length - 1]!).toBeCloseTo((512 / 1023) * 3300, 6);
+    // SIG alone wired: its net is in the map but nothing sources it.
+    solveLands(id, 0, false);
+    expect(solveDrivesPotWiper('pot1')).toBe(false);
+    turn(1023);
+    expect(writes[writes.length - 1]!).toBeCloseTo(3300, 6);
+  });
+
+  it('once a solve drives SIG, a turn writes nothing itself', () => {
+    const { id, writes, turn } = knobOnEsp32();
+    solveLands(id, 0);
+    expect(solveDrivesPotWiper('pot1')).toBe(true);
+    writes.length = 0;
+    turn(700);
+    expect(writes).toEqual([]);
   });
 });
