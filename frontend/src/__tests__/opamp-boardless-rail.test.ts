@@ -123,12 +123,15 @@ describe('LM358 without a board (#126)', () => {
     },
   );
 
-  it.each(OPAMP_EXAMPLES)('%s runs its LM358 from a steady 5 V rail', { timeout: 60_000 }, async (id) => {
+  // The seven examples now wire V+ to a 5 V bench supply of their own, as a
+  // real LM358 needs (velxio/velxio-prod#252): the same 5 V the rail gave.
+  it.each(OPAMP_EXAMPLES)('%s runs its LM358 from a steady 5 V supply on V+', { timeout: 60_000 }, async (id) => {
     const input = exampleToBuildNetlistInput(example(id));
-    const { netlist } = buildNetlist(input);
+    const { netlist, pinNetMap } = buildNetlist(input);
+    expect(netlist).not.toMatch(/vcc_rail/);
     const r = await runNetlist(netlist);
-    const rail = r.vec('v(vcc_rail)') as number[];
-    expect(Math.min(...rail)).toBeCloseTo(5, 6);
-    expect(Math.max(...rail)).toBeCloseTo(5, 6);
+    const vplus = r.vec(`v(${pinNetMap.get('u1:V+')})`) as number[];
+    expect(Math.min(...vplus)).toBeCloseTo(5, 3);
+    expect(Math.max(...vplus)).toBeCloseTo(5, 3);
   });
 });

@@ -3,6 +3,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { emitPropertyChange, firstBoardPin } from './partUtils';
 import { releaseLineGap, requestLine } from '../line/requestLine';
 import { LED_VISIBLE_BRIGHTNESS, reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
+import { senseBranchKey } from '../spice/branchKey';
 
 /**
  * Boards whose digital inputs are driven from the SPICE solve
@@ -214,7 +215,7 @@ PartSimulationRegistry.register('led', {
       // Digital fallback (anodeHigh && cathodeLow) is only used if
       // the electrical store can't be loaded at all — e.g. in a
       // Node-side test harness that stubs it out.
-      const reading = solvedLedBranch(`v_${componentId}_sense`);
+      const reading = solvedLedBranch(senseBranchKey(componentId));
       // A non-finite branch current (NaN / Infinity) that ngspice actually
       // returned is NOT "no data" — it means the solver could not find a
       // stable operating point for this LED. In practice that is the textbook

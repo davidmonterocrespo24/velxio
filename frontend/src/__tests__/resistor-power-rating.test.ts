@@ -58,7 +58,7 @@ describe('the inspector offers the power rating (#104)', () => {
       const power = entry!.properties.find((p) => p.name === 'power');
       expect(power, `${id} has no power property`).toBeDefined();
       expect(power!.control, id).toBe('select');
-      expect(power!.options, id).toEqual(['0.125', '0.25', '0.5', '1', '2', '5']);
+      expect(power!.options, id).toEqual(['0.125', '0.25', '0.5', '1', '2', '5', '10', '25']);
       expect(power!.defaultValue, id).toBe('0.25');
       expect(entry!.defaultValues.power, id).toBe('0.25');
     }

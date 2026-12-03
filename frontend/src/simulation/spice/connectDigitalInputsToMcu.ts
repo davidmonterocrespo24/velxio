@@ -43,6 +43,7 @@ import { stm32PinNameToLinear } from '../Stm32Bridge';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { sanitizeSpiceId } from './NetlistBuilder';
 import { boardInputSwitch } from '../LogicFamilies';
+import { takePullSeed } from '../pullSeeds';
 
 // Each board switches at its own input levels, with a hysteresis band so a
 // node hovering near the midpoint doesn't chatter (boardInputSwitch): about
@@ -145,16 +146,22 @@ export function connectDigitalInputsToMcu(): () => void {
         if (!Number.isFinite(v)) continue;
         const stateKey = `${board.id}:${gpio}`;
         const prev = lastLevel.get(stateKey);
+        // The simulator set this pin HIGH itself when the pull-up came on
+        // (pullSeeds): the circuit's first word on it is decided from where
+        // the pin was, LOW for a pin with no history (it rises from 0 V), and
+        // pushed even if the memory already says so (#259).
+        const seededHigh = takePullSeed(sim, gpio);
+        const from = seededHigh ? (prev ?? false) : prev;
         let next: boolean;
         if (v >= vHigh) next = true;
         else if (v <= vLow) next = false;
-        else if (prev !== undefined) next = prev; // inside the band — hold
+        else if (from !== undefined) next = from; // inside the band — hold
         // A node sitting in the undefined band with no history is not
         // something to have an opinion about: real silicon reads it as
         // whatever its own input stage decides, and inventing a LOW here
         // pushed a falling edge into the guest that no circuit asked for.
         else continue;
-        if (prev === next) continue;
+        if (prev === next && !(seededHigh && !next)) continue;
         lastLevel.set(stateKey, next);
         sim.setPinState(gpio, next);
       }

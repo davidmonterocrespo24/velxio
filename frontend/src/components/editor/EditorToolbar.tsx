@@ -866,6 +866,10 @@ export const EditorToolbar = ({
         setCompiling(false);
         // Force the chip parts to re-attach with their freshly compiled WASM.
         useSimulatorStore.getState().restartParts();
+      } else if (useSimulatorStore.getState().burntComponents.size > 0) {
+        // A fresh Run re-arms the parts a fault destroyed, as Reset does on a
+        // board: a canvas with no board has no Reset (velxio/velxio-prod#257).
+        useSimulatorStore.getState().restartParts();
       }
       setElectricalPaused(false);
       setMessage(null);

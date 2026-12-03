@@ -34,6 +34,8 @@ import {
   type DigitalComponent,
 } from './digitalGateEngine';
 import { PROPERTY_CHANGE_EVENT, type PropertyChangeDetail } from '../parts/partUtils';
+import { recordGateOutputs } from './latchHandoff';
+import { logicGateLinks } from '../spice/componentToSpice';
 
 interface LedEl extends HTMLElement {
   value?: boolean;
@@ -72,8 +74,23 @@ export function mountDigitalGateEngine(): () => void {
   // What each LED was last painted with: a clock repaints every frame, and
   // an LED whose brightness did not move is left alone.
   const painted = new Map<string, number>();
+  // Every gate output as it settled, for the analog engine to start a latch
+  // from if the circuit moves to it (latchHandoff, velxio/velxio-prod#250).
+  const recordOutputs = () => {
+    if (!net?.ok) return;
+    const st = useSimulatorStore.getState();
+    const outputs = new Map<string, 0 | 1>();
+    for (const c of st.components) {
+      for (const gate of logicGateLinks(c.metadataId) ?? []) {
+        const n = net.netOf(c.id, gate.output);
+        if (n !== undefined) outputs.set(`${c.id}:${gate.output}`, net.readNet(n));
+      }
+    }
+    recordGateOutputs(st.hydrationSeq, outputs);
+  };
   const paint = () => {
     if (!net?.ok) return;
+    recordOutputs();
     for (const id of net.ledIds) {
       const el = document.getElementById(id) as LedEl | null;
       if (!el) continue;

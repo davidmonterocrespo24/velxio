@@ -227,7 +227,8 @@ export class NgSpiceNodeAdapter implements SolverPort {
       .split('\n')
       .filter((line) => {
         const l = line.trim().toLowerCase();
-        return !(l.startsWith('.op') || l.startsWith('.tran ') || l.startsWith('.ac '));
+        // `.op` itself, not `.options`: a deck's options stay in the deck.
+        return !(/^\.op\b(?!t)/.test(l) || l.startsWith('.tran ') || l.startsWith('.ac '));
       })
       .join('\n');
     this.module._velxio_fs.writeFile('/circuit.spc', stripped);

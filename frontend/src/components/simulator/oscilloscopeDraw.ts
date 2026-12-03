@@ -397,6 +397,24 @@ function trim(num: string): string {
 }
 
 /** The time ruler: a tick and a time under each of the NUM_DIVS divisions. */
+/** The decimals a step of the 1-2-5 time bases needs to show: 0.001 -> 3. */
+function decimalsFor(step: number): number {
+  return Math.max(0, Math.ceil(-Math.log10(step) - 1e-9));
+}
+
+/**
+ * A division's time on the ruler, with the digits its time base needs: at
+ * 1 ms/div after 44 s every label read "43.9s" (velxio/velxio-prod#273), now
+ * "43.901s", "43.902s". A coarse base keeps one decimal, as before ("9.5s").
+ */
+export function rulerLabel(timeAtDivMs: number, timeDivMs: number): string {
+  const absMs = Math.abs(timeAtDivMs);
+  if (absMs >= 1000) {
+    return `${(timeAtDivMs / 1000).toFixed(Math.max(1, decimalsFor(timeDivMs / 1000)))}s`;
+  }
+  return `${timeAtDivMs.toFixed(Math.max(absMs < 1 ? 2 : 1, decimalsFor(timeDivMs)))}ms`;
+}
+
 export function drawRuler(
   ctx: CanvasRenderingContext2D,
   size: CanvasSize,
@@ -423,14 +441,8 @@ export function drawRuler(
     ctx.lineTo(x, 5);
     ctx.stroke();
 
-    const absMs = Math.abs(timeAtDiv);
-    const label =
-      absMs >= 1000
-        ? `${(timeAtDiv / 1000).toFixed(1)}s`
-        : `${timeAtDiv.toFixed(absMs < 1 ? 2 : 1)}ms`;
-
     if (d < NUM_DIVS) {
-      ctx.fillText(label, x + 2, height - 3);
+      ctx.fillText(rulerLabel(timeAtDiv, timeDivMs), x + 2, height - 3);
     }
   }
 }

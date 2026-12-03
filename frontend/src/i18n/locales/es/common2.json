@@ -283,7 +283,10 @@
       "offsetTitle": "Voltios en el centro de la fila. Un valor escrito aquí fija la escala.",
       "couplingTitle": "Acoplamiento: DC muestra la señal con su polarización, AC resta la media para ver un rizado pequeño sobre una polarización",
       "triggerLevel": "Nivel:",
-      "triggerLevelTitle": "Voltios que debe cruzar el canal analógico de disparo. Vacío: el centro de cada captura."
+      "triggerLevelTitle": "Voltios que debe cruzar el canal analógico de disparo. Vacío: el centro de cada captura.",
+      "circuitNets": "Redes del circuito",
+      "noNetsYet": "Ejecuta el circuito para ver aquí sus redes, o haz clic derecho en un cable y elige \"Add to scope\".",
+      "noChannelsHintCircuit": "Haz clic en \"+ Añadir canal\" para elegir una red del circuito, o haz clic derecho en un cable y elige \"Add to scope\"."
     },
     "componentProps": {
       "close": "Cerrar",

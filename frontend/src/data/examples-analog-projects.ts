@@ -397,6 +397,9 @@ export const analogProjectExamples: ExampleProject[] = [
         [-20, 260],
         [-20, 6],
       ]),
+      // The LM358's own supply (velxio/velxio-prod#252).
+      w('wvp', ['ntc', 'VCC'], ['u1', 'V+'], C_PWR),
+      w('wvm', ['u1', 'V-'], ['ntc', 'GND'], C_GND),
     ],
     tags: [
       'analog',
@@ -492,6 +495,9 @@ void loop() {
         [620, 280],
         [258, 280],
       ]),
+      // The LM358's own supply (velxio/velxio-prod#252).
+      w('wvp', ['arduino-uno', '5V'], ['u1', 'V+'], C_PWR),
+      w('wvm', ['u1', 'V-'], ['arduino-uno', 'GND.3'], C_GND),
     ],
     tags: [
       'analog',

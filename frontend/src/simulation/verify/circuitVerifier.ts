@@ -26,6 +26,7 @@ import { lineGaps } from '../line/requestLine';
 import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
 import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
+import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
 import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
 import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
@@ -489,20 +490,30 @@ export async function verifyCircuit(
     if (!rating) continue;
     const set = wiredPins.get(comp.id);
     if (!set || set.size === 0) continue; // not connected yet — not a mistake
+    // A part the simulation feeds from the rail when its pins are left
+    // unwired works on the canvas: say what it runs from, and that a real
+    // one would not (velxio/velxio-prod#252).
+    const railVolts = input.boards[0]?.vcc ?? 5;
     if (!rating.supplyPins.some((sp) => pinWired(set, sp.name))) {
+      const pin = rating.supplyPins[0]?.name ?? 'VCC';
       warnings.push({
         severity: 'warning',
         code: 'missing-connection',
         componentId: comp.id,
-        message: `${rating.label} ${comp.id} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.`,
+        message: rating.railWhenUnwired
+          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation runs it from the ${formatVolts(railVolts)} ${input.boards.length > 0 ? 'board rail' : 'default rail'}, but a real one would have no supply. Wire ${pin} to the supply it should run from.`
+          : `${rating.label} ${comp.id} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.`,
       });
     }
     if (!rating.gndPins.some((g) => pinWired(set, g))) {
+      const pin = rating.gndPins[0] ?? 'GND';
       warnings.push({
         severity: 'warning',
         code: 'missing-connection',
         componentId: comp.id,
-        message: `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
+        message: rating.railWhenUnwired
+          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation ties it to ground, but a real one would have no return. Wire ${pin} to ground (or to the negative supply).`
+          : `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
       });
     }
   }
@@ -983,7 +994,7 @@ export async function verifyCircuit(
           code: 'voltage-mismatch',
           componentId: comp.id,
           metric: supplyV,
-          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${formatVolts(supplyV)} supply — under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${formatVolts(supplyV)} coil, or feed the coil ${formatVolts(coilV)}.`,
+          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${formatVolts(supplyV)} supply — at or under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${formatVolts(supplyV)} coil, or feed the coil ${formatVolts(coilV)}.`,
         });
       } else if (supplyV > coilV * 1.5) {
         warnings.push({
@@ -1096,7 +1107,7 @@ export async function verifyCircuit(
     // A non-finite source current means ngspice could not find a stable
     // operating point — treat it as a blocking "cannot emulate" fault
     // rather than waving the circuit through as 0 A.
-    if (nonFiniteBranches.has(`v_${src.id}`)) {
+    if (nonFiniteBranches.has(branchKey(`v_${src.id}`))) {
       errors.push({
         severity: 'error',
         code: 'unstable-solve',
@@ -1106,7 +1117,7 @@ export async function verifyCircuit(
       continue;
     }
     const isPsu = src.metadataId === 'power-supply';
-    let i = Math.abs(branchCurrents[`v_${src.id}`] ?? 0);
+    let i = Math.abs(branchCurrents[branchKey(`v_${src.id}`)] ?? 0);
     // Over the window of a moving source: a supply's limiter acts on the
     // current at each instant, so the peak meets it; a short circuit is what
     // flows, its RMS.
@@ -1134,7 +1145,7 @@ export async function verifyCircuit(
       // The rail check gives way off the rails and for a supply that powers a
       // board through its input, so a load that clips the supply still blocks.
       const onRail = isPsu
-        ? supplyOnRailWarning(src, threshold, branchCurrents[`v_${src.id}`] ?? 0, rails, pinNetMap, input)
+        ? supplyOnRailWarning(src, threshold, branchCurrents[branchKey(`v_${src.id}`)] ?? 0, rails, pinNetMap, input)
         : null;
       if (onRail) {
         warnings.push(onRail);
@@ -1172,7 +1183,7 @@ export async function verifyCircuit(
   // that source is the LED forward current.
   const leds = input.components.filter((c) => c.metadataId === 'led');
   for (const led of leds) {
-    if (nonFiniteBranches.has(`v_${led.id}_sense`)) {
+    if (nonFiniteBranches.has(senseBranchKey(led.id))) {
       errors.push({
         severity: 'error',
         code: 'unstable-solve',
@@ -1181,7 +1192,7 @@ export async function verifyCircuit(
       });
       continue;
     }
-    const forward = branchCurrents[`v_${led.id}_sense`] ?? 0;
+    const forward = branchCurrents[senseBranchKey(led.id)] ?? 0;
     const i = Math.abs(forward);
     if (i > config.ledMaxAmps) {
       errors.push({

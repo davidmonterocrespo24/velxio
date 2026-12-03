@@ -66,6 +66,7 @@ import { I2CBusManager, nullI2CMaster } from './I2CBusManager';
 import { boardPinsFromPinManager } from './buses/boardPins';
 import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
 import { ATMEGA328P_TABLE, ATMEGA2560_TABLE } from './buses/boardPinTables/avr';
+import { notePullSeed } from './pullSeeds';
 
 /**
  * AVRSimulator - Emulates Arduino Uno (ATmega328p) using avr8js
@@ -1587,6 +1588,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     pinManager.onPullChange = (pin, pull) => {
       if (pull === 0) return;
       if (pinManager.getOutputPins().has(pin)) return;
+      // The connector's next solve decides a level inside the hysteresis
+      // band from where the pin was, not from this seed (#259).
+      if (pull === 1) notePullSeed(this, pin);
       this.setPinState(pin, pull === 1);
     };
   }

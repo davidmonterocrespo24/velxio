@@ -165,6 +165,12 @@ export interface CircuitMemory {
   /** "componentId:pinName" of a latch gate's output (velxio/velxio-prod#147)
    *  or of the OUT of an op-amp on positive feedback (#134) -> its volts. */
   nodes?: ReadonlyMap<string, number>;
+  /**
+   * The level another engine left on a latch gate's output, 0 or 1, for a
+   * latch `nodes` does not know: the digital gate engine's, when a circuit
+   * it ran moves to ngspice (a voltmeter added, velxio/velxio-prod#250).
+   */
+  handoff?: (key: string) => 0 | 1 | undefined;
 }
 
 /**

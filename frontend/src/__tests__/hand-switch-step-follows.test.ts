@@ -754,8 +754,10 @@ describe('what no hand starts is solved as before', () => {
         expect(p.s.stepWaveforms).toBeUndefined();
       }
       // At its operating point from its first publish on: the 1 GOhm of the
-      // open contact against the pull-downs of the nets behind it.
-      const pulled = (5 * 50e6) / (1e9 + 50e6);
+      // open contact against the one 100 MOhm reference of the group of nets
+      // behind it (one per ungrounded group since velxio/velxio-prod#258; it
+      // was one per net, 50 MOhm here).
+      const pulled = (5 * 100e6) / (1e9 + 100e6);
       for (const p of after.slice(firstNew)) expect(volts(p.s, 'c2:1')).toBeCloseTo(pulled, 3);
     },
   );

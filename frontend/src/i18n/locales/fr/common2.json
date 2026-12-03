@@ -283,7 +283,10 @@
       "offsetTitle": "Tension au centre de la ligne. Une valeur saisie ici fixe l'échelle.",
       "couplingTitle": "Couplage : DC montre le signal avec sa polarisation, AC retire la moyenne pour montrer une petite ondulation sur une polarisation",
       "triggerLevel": "Niveau :",
-      "triggerLevelTitle": "Tension que le canal de déclenchement analogique doit franchir. Vide : le milieu de chaque capture."
+      "triggerLevelTitle": "Tension que le canal de déclenchement analogique doit franchir. Vide : le milieu de chaque capture.",
+      "circuitNets": "Nœuds du circuit",
+      "noNetsYet": "Lancez le circuit pour lister ses nœuds ici, ou faites un clic droit sur un fil et choisissez \"Add to scope\".",
+      "noChannelsHintCircuit": "Cliquez sur \"+ Ajouter un canal\" pour choisir un nœud du circuit, ou faites un clic droit sur un fil et choisissez \"Add to scope\"."
     },
     "componentProps": {
       "close": "Fermer",

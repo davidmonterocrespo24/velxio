@@ -18,6 +18,7 @@ import { CompileProgressCard } from '../components/editor/CompileProgressCard';
 import { SimulatorCanvas } from '../components/simulator/SimulatorCanvas';
 import { SerialMonitor } from '../components/simulator/SerialMonitor';
 import { Oscilloscope } from '../components/simulator/Oscilloscope';
+import { tradeHeight } from '../utils/panelSplit';
 import { AppHeader } from '../components/layout/AppHeader';
 import { triggerSaveAction } from '../lib/proSaveAction';
 import { GitHubStarBanner } from '../components/layout/GitHubStarBanner';
@@ -104,6 +105,11 @@ export const EditorPage: React.FC = () => {
   const compileLogs = useCompileLogsStore((s) => s.logs);
   const setCompileLogs = useCompileLogsStore((s) => s.setLogs);
   const [bottomPanelHeight, setBottomPanelHeight] = useState(BOTTOM_PANEL_DEFAULT);
+  // The serial monitor and the scope under the canvas each keep a height of
+  // their own (velxio/velxio-prod#276): they shared the console's, so the
+  // handle between them grew or shrank both at once.
+  const [serialPanelHeight, setSerialPanelHeight] = useState(BOTTOM_PANEL_DEFAULT);
+  const [scopePanelHeight, setScopePanelHeight] = useState(BOTTOM_PANEL_DEFAULT);
   const [showStarBanner, setShowStarBanner] = useState(false);
   const [starRound, setStarRound] = useState<1 | 2>(1);
 
@@ -424,6 +430,56 @@ export const EditorPage: React.FC = () => {
     },
     [bottomPanelHeight],
   );
+
+  /**
+   * A row-resize drag: `apply` gets how far the pointer moved up since the
+   * press (pixels), with the heights as they were at the press.
+   */
+  const startRowResize = useCallback((e: React.MouseEvent, apply: (up: number) => void) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const onMove = (ev: MouseEvent) => apply(startY - ev.clientY);
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }, []);
+
+  const clampPanel = (h: number) => Math.max(BOTTOM_PANEL_MIN, Math.min(BOTTOM_PANEL_MAX, h));
+
+  // The handle above the serial monitor trades height with the canvas.
+  const handleSerialResizeMouseDown = (e: React.MouseEvent) => {
+    const start = serialPanelHeight;
+    startRowResize(e, (up) => setSerialPanelHeight(clampPanel(start + up)));
+  };
+
+  // The handle above the scope: with the serial monitor open it sits between
+  // the two and moves height from one to the other; alone, it trades with
+  // the canvas.
+  const handleScopeResizeMouseDown = (e: React.MouseEvent) => {
+    const startScope = scopePanelHeight;
+    const startSerial = serialPanelHeight;
+    startRowResize(e, (up) => {
+      if (!serialMonitorOpen) {
+        setScopePanelHeight(clampPanel(startScope + up));
+        return;
+      }
+      const next = tradeHeight(
+        { upper: startSerial, lower: startScope },
+        up,
+        BOTTOM_PANEL_MIN,
+        BOTTOM_PANEL_MAX,
+      );
+      setSerialPanelHeight(next.upper);
+      setScopePanelHeight(next.lower);
+    });
+  };
 
   const handleExplorerResizeMouseDown = useCallback(
     (e: React.MouseEvent) => {
@@ -797,11 +853,12 @@ export const EditorPage: React.FC = () => {
           {serialMonitorOpen && (
             <>
               <div
-                onMouseDown={handleBottomPanelResizeMouseDown}
+                onMouseDown={handleSerialResizeMouseDown}
                 style={resizeHandleStyle}
                 title={t('editor.shell.dragResize')}
+                data-testid="serial-resize-handle"
               />
-              <div style={{ height: bottomPanelHeight, flexShrink: 0 }}>
+              <div style={{ height: serialPanelHeight, flexShrink: 0 }} data-testid="serial-panel">
                 <SerialMonitor />
               </div>
             </>
@@ -809,11 +866,12 @@ export const EditorPage: React.FC = () => {
           {oscilloscopeOpen && (
             <>
               <div
-                onMouseDown={handleBottomPanelResizeMouseDown}
+                onMouseDown={handleScopeResizeMouseDown}
                 style={resizeHandleStyle}
                 title={t('editor.shell.dragResize')}
+                data-testid="scope-resize-handle"
               />
-              <div style={{ height: bottomPanelHeight, flexShrink: 0 }}>
+              <div style={{ height: scopePanelHeight, flexShrink: 0 }} data-testid="scope-panel">
                 <Oscilloscope />
               </div>
             </>

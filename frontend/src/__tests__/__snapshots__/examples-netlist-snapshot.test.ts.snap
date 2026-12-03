@@ -45,8 +45,6 @@ R_ble-r1 n0 n2 220
 V_ble-led1_sense n2 ble-led1_sense_mid DC 0
 D_ble-led1 ble-led1_sense_mid n1 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -64,9 +62,6 @@ V_pblynk-lamp_sense n2 pblynk-lamp_sense_mid DC 0
 D_pblynk-lamp pblynk-lamp_sense_mid n3 LED_RED
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model RELAY_NO_3p3 SW(Vt=1.98 Vh=0.495 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_RED D(Is=1e-20 N=1.7)
@@ -86,9 +81,6 @@ V_fan-lamp_sense n2 fan-lamp_sense_mid DC 0
 D_fan-lamp fan-lamp_sense_mid n3 LED_BLUE
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model RELAY_NO_3p3 SW(Vt=1.98 Vh=0.495 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_BLUE D(Is=1e-28 N=2.0)
@@ -104,10 +96,7 @@ R_clap-r1 n0 n4 220
 V_clap-led1_sense n4 clap-led1_sense_mid DC 0
 D_clap-led1 clap-led1_sense_mid n1 LED_YELLOW
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .op
 .end"
@@ -125,12 +114,6 @@ R_dcm-r3 n2 n6 220
 V_dcm-led3_sense n6 dcm-led3_sense_mid DC 0
 D_dcm-led3 dcm-led3_sense_mid n3 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_BLUE D(Is=1e-28 N=2.0)
@@ -172,13 +155,7 @@ R_ir2-r2 n0 n7 220
 V_ir2-led2_sense n7 ir2-led2_sense_mid DC 0
 D_ir2-led2 ir2-led2_sense_mid n3 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
@@ -197,8 +174,6 @@ R_bleled-r1 n0 n2 220
 V_bleled-led1_sense n2 bleled-led1_sense_mid DC 0
 D_bleled-led1 bleled-led1_sense_mid n1 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -216,7 +191,6 @@ R_irtg-btn1_sw n2 n1 1000000000
 R_irtg-pull1 n0 n2 10000
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -240,8 +214,6 @@ R_flask-r1 n0 n2 220
 V_flask-led1_sense n2 flask-led1_sense_mid DC 0
 D_flask-led1 flask-led1_sense_mid n1 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
 .end"
@@ -301,9 +273,6 @@ V_prelay-lamp_sense n2 prelay-lamp_sense_mid DC 0
 D_prelay-lamp prelay-lamp_sense_mid n1 LED_RED
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model RELAY_NO_3p3 SW(Vt=1.98 Vh=0.495 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_RED D(Is=1e-20 N=1.7)
@@ -398,8 +367,6 @@ R_ota-r1 n0 n2 220
 V_ota-led1_sense n2 ota-led1_sense_mid DC 0
 D_ota-led1 ota-led1_sense_mid n1 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
 .end"
@@ -444,8 +411,6 @@ R_pasync-r1 n0 n2 220
 V_pasync-led1_sense n2 pasync-led1_sense_mid DC 0
 D_pasync-led1 pasync-led1_sense_mid n1 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
 .end"
@@ -659,8 +624,6 @@ R_pws-r1 n0 n2 220
 V_pws-led1_sense n2 pws-led1_sense_mid DC 0
 D_pws-led1 pws-led1_sense_mid n1 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -940,12 +903,14 @@ R_vm_vmR n1 0 10Meg
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-comparator 1`] = `
 "* Velxio circuit
-V_VCC_RAIL vcc_rail 0 DC 5
 V_src n0 0 SIN(2.5 2.5 100)
-V_vref n2 0 DC 2.5
-X_u1 n0 n2 vcc_rail 0 n1 LM358
+V_vref n3 0 DC 2.5
+X_u1 n0 n3 n2 0 n1 LM358
 R_rl n1 0 10000
 R_vm_vmR n1 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n2 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
 R1 1 3 50MEG
@@ -999,11 +964,13 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-follower 1`] = `
 "* Velxio circuit
-V_VCC_RAIL vcc_rail 0 DC 5
 V_src n0 0 SIN(2.5 1 200)
-X_u1 n0 n1 vcc_rail 0 n1 LM358
+X_u1 n0 n1 n2 0 n1 LM358
 R_rl n1 0 1000
 R_vm_vmR n1 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n2 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
 R1 1 3 50MEG
@@ -1057,14 +1024,16 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-integrator 1`] = `
 "* Velxio circuit
-V_VCC_RAIL vcc_rail 0 DC 5
 V_src n2 0 PULSE(1.5 2.5 0 1n 1n 0.002499999 0.005)
 R_rin n2 n1 10000
 C_cf n1 n0 1e-7 IC=0
 R_rfb n1 n0 22000
-X_u1 n3 n1 vcc_rail 0 n0 LM358
-V_vref n3 0 DC 2
+X_u1 n4 n1 n3 0 n0 LM358
+V_vref n4 0 DC 2
 R_vm_vmR n0 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
 R1 1 3 50MEG
@@ -1118,13 +1087,15 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-inverting 1`] = `
 "* Velxio circuit
-V_VCC_RAIL vcc_rail 0 DC 5
 V_src n2 0 SIN(2 0.1 500)
 R_rin n2 n1 1000
 R_rf n1 n0 10000
-X_u1 n3 n1 vcc_rail 0 n0 LM358
-V_vref n3 0 DC 2
+X_u1 n4 n1 n3 0 n0 LM358
+V_vref n4 0 DC 2
 R_vm_vmR n0 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
 R1 1 3 50MEG
@@ -1178,12 +1149,14 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-non-inverting 1`] = `
 "* Velxio circuit
-V_VCC_RAIL vcc_rail 0 DC 5
 V_src n1 0 SIN(0.2 0.1 500)
-X_u1 n1 n0 vcc_rail 0 n2 LM358
+X_u1 n1 n0 n3 0 n2 LM358
 R_rf n2 n0 10000
 R_rg n0 0 1000
 R_vm_vmR n2 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
 R1 1 3 50MEG
@@ -1237,15 +1210,17 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-summing 1`] = `
 "* Velxio circuit
-V_VCC_RAIL vcc_rail 0 DC 5
 V_v1 n2 0 DC 1.5
 V_v2 n3 0 DC 1.7
 R_r1 n2 n0 10000
 R_r2 n3 n0 10000
 R_rf n0 n1 10000
-X_u1 n4 n0 vcc_rail 0 n1 LM358
-V_vref n4 0 DC 2
+X_u1 n5 n0 n4 0 n1 LM358
+V_vref n5 0 DC 2
 R_vm_vmR n1 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n4 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
 R1 1 3 50MEG
@@ -1357,13 +1332,15 @@ R_vm_vmR n0 0 10Meg
 
 exports[`netlist snapshot — analog (30 examples) > an-schmitt-trigger 1`] = `
 "* Velxio circuit
-V_VCC_RAIL vcc_rail 0 DC 5
 V_src n1 0 SIN(2.5 2.5 100)
-V_vref n3 0 DC 2.5
+V_vref n4 0 DC 2.5
 R_r1 n1 n0 10000
-X_u1 n0 n3 vcc_rail 0 n2 LM358
+X_u1 n0 n4 n3 0 n2 LM358
 R_r2 n2 n0 10000
 R_vm_vmR n2 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
 R1 1 3 50MEG
@@ -1504,8 +1481,6 @@ V_bat n0 bat_int DC 9
 R_bat_esr bat_int n2 1.5
 R_r1 n0 n1 20000
 R_r2 n1 n2 10000
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 .op
 .end"
@@ -1526,14 +1501,6 @@ D_led2 led2_sense_mid n4 LED_GREEN
 V_led3_sense n8 led3_sense_mid DC 0
 D_led3 led3_sense_mid n4 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .model LED_GREEN D(Is=1e-22 N=1.9)
@@ -1571,7 +1538,6 @@ R_r1 n0 n2 10000
 C_c1 n2 n1 0.0001 IC=0
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -1591,12 +1557,6 @@ V_q2_b n3 q2_bi DC 0
 Q_q2 q2_ci q2_bi n4 Q2N2222
 X_q2_bv q2_ci n4 BJT_CEO_BV_40
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
 .subckt BJT_CEO_BV_40 hi lo
@@ -1642,12 +1602,6 @@ R_rr n0 n6 220
 R_rg n1 n4 220
 R_rb n2 n3 220
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model LED_RGB_RED D(Is=3.5e-22 N=1.7)
 .model LED_RGB_GREEN D(Is=1e-28 N=2.043)
 .model LED_RGB_BLUE D(Is=1e-28 N=2.043)
@@ -1670,10 +1624,6 @@ R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
@@ -1749,8 +1699,6 @@ R_r1 n0 n2 330
 V_led1_sense n2 led1_sense_mid DC 0
 D_led1 led1_sense_mid n1 LED_RED
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
 .end"
@@ -1780,10 +1728,6 @@ D_rLed rLed_sense_mid n2 LED_RED
 R_rg n1 n3 220
 R_rr n0 n4 220
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
@@ -1841,38 +1785,6 @@ R_r13 n13 n21 220
 R_r14 n14 n22 220
 R_r15 n15 n23 220
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
-R_autopull_n9 n9 0 100Meg
-R_autopull_n10 n10 0 100Meg
-R_autopull_n11 n11 0 100Meg
-R_autopull_n12 n12 0 100Meg
-R_autopull_n13 n13 0 100Meg
-R_autopull_n14 n14 0 100Meg
-R_autopull_n15 n15 0 100Meg
-R_autopull_n16 n16 0 100Meg
-R_autopull_n17 n17 0 100Meg
-R_autopull_n18 n18 0 100Meg
-R_autopull_n19 n19 0 100Meg
-R_autopull_n20 n20 0 100Meg
-R_autopull_n21 n21 0 100Meg
-R_autopull_n22 n22 0 100Meg
-R_autopull_n23 n23 0 100Meg
-R_autopull_n24 n24 0 100Meg
-R_autopull_n25 n25 0 100Meg
-R_autopull_n26 n26 0 100Meg
-R_autopull_n27 n27 0 100Meg
-R_autopull_n28 n28 0 100Meg
-R_autopull_n29 n29 0 100Meg
-R_autopull_n30 n30 0 100Meg
-R_autopull_n31 n31 0 100Meg
-R_autopull_n32 n32 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
 .end"
@@ -1913,10 +1825,6 @@ V_q1_d n2 q1_di DC 0
 M_q1 q1_di n1 n3 M2N7000
 R_rg n1 n3 100000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model LED_WHITE D(Is=1e-28 N=2.0)
 .model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p BV=60 Vds=60 Ron=2 Qg=1.5n)
 .op
@@ -1941,16 +1849,6 @@ D_led3 led3_sense_mid n5 LED_BLUE
 V_led4_sense n10 led4_sense_mid DC 0
 D_led4 led4_sense_mid n5 LED_WHITE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
-R_autopull_n9 n9 0 100Meg
-R_autopull_n10 n10 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .model LED_GREEN D(Is=1e-22 N=1.9)
@@ -1976,8 +1874,6 @@ R_rl n1 n3 220
 V_qled_sense n3 qled_sense_mid DC 0
 D_qled qled_sense_mid n6 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .nodeset V(n1)=0 V(n2)=5
 .op
@@ -2006,11 +1902,6 @@ V_q1_b n4 q1_bi DC 0
 Q_q1 q1_ci q1_bi n3 Q2N2222
 X_q1_bv q1_ci n3 BJT_CEO_BV_40
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
 .subckt BJT_CEO_BV_40 hi lo
@@ -2344,10 +2235,6 @@ R_u1_be u1_base n4 100Meg
 R_u1_leak n3 n4 100Meg
 R_rpull n0 n3 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model DLED_OPTO D(Is=1.3e-13 N=1.8 Rs=1.1)
 .model QOPTO_PT NPN(IS=1e-14 BF=100 RC=50)
 .op
@@ -2361,8 +2248,6 @@ R_r1 n2 n1 10000
 R_r2 n2 n1 10000
 R_r3 n2 n1 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -2387,11 +2272,6 @@ V_q1_b n4 q1_bi DC 0
 Q_q1 q1_ci q1_bi n3 Q2N3906
 X_q1_bv n3 q1_ci BJT_CEO_BV_40
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model Q2N3906 PNP(IS=1E-14 VAF=100 BF=200 IKF=0.4 XTB=1.5 BR=4 CJC=4.5E-12 CJE=10E-12 RB=20 RC=0.1 RE=0.1 TR=250E-9 TF=350E-12 ITF=1 VTF=2 XTF=3)
 .subckt BJT_CEO_BV_40 hi lo
@@ -2432,7 +2312,6 @@ R_r1 n0 n2 10000
 C_c1 n2 n1 0.00001 IC=0
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -2453,12 +2332,6 @@ R_rl n6 n4 220
 V_led1_sense n4 led1_sense_mid DC 0
 D_led1 led1_sense_mid n2 LED_RED
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
 .subckt BJT_CEO_BV_40 hi lo
 D_bv mid hi DBV
@@ -2469,6 +2342,7 @@ D_bk mid lo DBK
 .model RELAY_NO_5 SW(Vt=3 Vh=0.75 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_RED D(Is=1e-20 N=1.7)
+.options method=gear maxord=2
 .op
 .end"
 `;
@@ -2479,8 +2353,6 @@ V_bat n0 bat_int DC 9
 R_bat_esr bat_int n2 1.5
 D_d1 n0 n1 D1N5817
 R_rl n1 n2 1000
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 .model D1N5817 D(Is=31.7u Rs=.051 N=1.373 Cjo=190p M=.3 Eg=.69 Xti=2 Bv=20 Ibv=10m)
 .op
@@ -2492,8 +2364,6 @@ exports[`netlist snapshot — circuits (41 examples) > voltage-divider 1`] = `
 R_r1 n0 n1 10000
 R_r2 n1 n2 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -2505,9 +2375,6 @@ R_r2 n0 n2 10000
 R_r3 n1 n3 11000
 R_r4 n2 n3 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
 .op
 .end"
 `;
@@ -2536,8 +2403,6 @@ V_bat n0 bat_int DC 9
 R_bat_esr bat_int n2 1.5
 R_rs n0 n1 220
 D_z1 n2 n1 D1N4733
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 .model D1N4733 D(Is=50f N=1 Rs=2 Bv=5.002 Ibv=49m)
 .op

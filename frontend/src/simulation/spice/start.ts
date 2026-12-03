@@ -61,7 +61,12 @@ export function createElectricalStorePort(): ElectricalStorePort {
         stepAtS: snapshot.stepAtS,
         scopeWaveforms: snapshot.scopeWaveforms,
         converged: snapshot.warnings.length === 0,
-        error: pickSolverError(snapshot.warnings),
+        // A deck with no part pin on a net has nothing to solve: a project
+        // still loading (its parts arrive before its wires) solved that way
+        // and ngspice's "There are no vectors currently active" showed as
+        // "— solver error" on every meter until the real deck came
+        // (velxio/velxio-prod#270). It is no reading yet, not a fault.
+        error: snapshot.pinNetMap.size === 0 ? null : pickSolverError(snapshot.warnings),
         lastSolveMs: 0,
         submittedNetlist: '',
         sourcedNets: snapshot.sourcedNets,
