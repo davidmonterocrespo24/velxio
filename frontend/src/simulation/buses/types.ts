@@ -633,11 +633,28 @@ export interface SpiPeripheralPort {
   exchange(mosi: number, bits: number): number | null;
 }
 
+/**
+ * The SoC as an I2C SLAVE (target): a master on another board addresses it
+ * through the wires between the two boards' I2C pins (BusRegistry links them).
+ */
+export interface I2cPeripheralPort {
+  /** The board pins of the slave's fixed lines. */
+  pins: { sda: number; scl: number };
+  /** The protocol side, driven by the master's transactions. */
+  target: I2cTarget;
+  /** The 7-bit address the guest answers right now, or null for none. */
+  address(): number | null;
+  /** Told when address() may have changed (the guest wrote its address register). */
+  onAddressChange(listener: (() => void) | null): void;
+}
+
 export interface EngineBinding {
   pins: BoardPins;
   spi: SpiControllerPort[];
   /** SPI slave ports, for a master on another board (optional). */
   spiPeripheral?: SpiPeripheralPort[];
+  /** I2C slave ports, for a master on another board (optional). */
+  i2cPeripheral?: I2cPeripheralPort[];
   /**
    * Every I2C controller of the SoC. Optional only while the engines move
    * over (F5): an engine that leaves it out has no hardware I2C on the fabric,

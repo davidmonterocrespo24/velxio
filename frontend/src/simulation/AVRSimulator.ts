@@ -54,6 +54,8 @@ import type {
   SpiMode,
   SpiPeripheralPort,
   SpiRouting,
+  I2cPeripheralPort,
+  I2cTarget,
   UartConfig,
   UartControllerPort,
   UartRouting,
@@ -1460,6 +1462,150 @@ class AvrSpiPort implements SpiControllerPort {
   }
 }
 
+// TWCR bits and the slave status codes of TWSR (ATmega328P datasheet, 22.7.4).
+const TWCR_TWINT = 0x80;
+const TWCR_TWEA = 0x40;
+const TWCR_TWEN = 0x04;
+const TWS_SR_SLA_ACK = 0x60;
+const TWS_SR_DATA_ACK = 0x80;
+const TWS_SR_STOP = 0xa0;
+const TWS_ST_SLA_ACK = 0xa8;
+const TWS_ST_DATA_ACK = 0xb8;
+const TWS_ST_DATA_NACK = 0xc0;
+
+/**
+ * The ATmega's TWI as an I2C SLAVE, for a master on another board
+ * (BusRegistry.relinkI2cSlaves). avr8js models the master only: the slave
+ * status codes never occur, so here they are raised by hand. Each event of the
+ * master's transaction sets TWDR and TWSR with TWINT, then runs this CPU until
+ * the guest's ISR(TWI_vect) clears TWINT, which is what Wire's slave code does
+ * for every byte. The ACK the master needs is TWEA as the ISR left it, and the
+ * byte it reads is the TWDR the ISR loaded. One object per simulator, pointed
+ * at every new AVRTWI like AvrSpiPort.
+ */
+class AvrTwiSlave implements I2cTarget {
+  readonly mayNak = true;
+  private twi: AVRTWI | null = null;
+  private cpu: CPU | null = null;
+  private cfg: TWIConfig | null = null;
+  private mode: 'idle' | 'rx' | 'tx' = 'idle';
+  private sent = 0;
+  private listener: (() => void) | null = null;
+  /** TWCR writes by the guest that clear TWINT (it answered an event), and the last value. */
+  private answers = 0;
+  private lastTwcr = 0;
+
+  /** Steps this board's CPU until done() or max instructions. */
+  private readonly run: (done: () => boolean, max: number) => void;
+
+  constructor(run: (done: () => boolean, max: number) => void) {
+    this.run = run;
+  }
+
+  attach(twi: AVRTWI, cpu: CPU, cfg: TWIConfig): void {
+    this.twi = twi;
+    this.cpu = cpu;
+    this.cfg = cfg;
+    this.mode = 'idle';
+    this.sent = 0;
+    // avr8js clears TWINT when the TWI interrupt is taken, where the chip
+    // keeps it set until the ISR writes TWCR with TWINT. That write is the
+    // guest's answer, so it is what an event waits for.
+    const twcrHook = cpu.writeHooks[cfg.TWCR];
+    cpu.writeHooks[cfg.TWCR] = (value, oldValue, addr, mask) => {
+      if (value & TWCR_TWINT) {
+        this.answers++;
+        this.lastTwcr = value;
+      }
+      return twcrHook ? twcrHook(value, oldValue, addr, mask) : undefined;
+    };
+    // Wire.begin(address) writes TWAR: the address the bus should route here.
+    cpu.writeHooks[cfg.TWAR] = (value) => {
+      cpu.data[cfg.TWAR] = value;
+      this.listener?.();
+      return true;
+    };
+    this.listener?.();
+  }
+
+  /** The 7-bit address the guest answers now, or null. */
+  address(): number | null {
+    const { cpu, cfg } = this;
+    if (!cpu || !cfg) return null;
+    const a = cpu.data[cfg.TWAR] >> 1;
+    return a === 0 ? null : a;
+  }
+
+  onAddressChange(listener: (() => void) | null): void {
+    this.listener = listener;
+  }
+
+  private enabled(): boolean {
+    const { cpu, cfg } = this;
+    if (!cpu || !cfg) return false;
+    return (cpu.data[cfg.TWCR] & (TWCR_TWEN | TWCR_TWEA)) === (TWCR_TWEN | TWCR_TWEA);
+  }
+
+  /** The ACK the guest's last answer asked for (TWEA in its TWCR write). */
+  private ack(): boolean {
+    return (this.lastTwcr & TWCR_TWEA) !== 0;
+  }
+
+  /** Raise one slave status with TWINT and run the guest until its ISR answers it. */
+  private serve(status: number, data?: number): boolean {
+    const { cpu, cfg, twi } = this;
+    if (!cpu || !cfg || !twi) return false;
+    if (data !== undefined) cpu.data[cfg.TWDR] = data & 0xff;
+    const before = this.answers;
+    (twi as unknown as { updateStatus(value: number): void }).updateStatus(status);
+    this.run(() => this.answers !== before, 200_000);
+    return this.answers !== before;
+  }
+
+  /** Close what the previous transaction left open (a repeated START). */
+  private finish(): void {
+    if (this.mode === 'rx') this.serve(TWS_SR_STOP);
+    else if (this.mode === 'tx' && this.sent > 0) this.serve(TWS_ST_DATA_NACK);
+    this.mode = 'idle';
+    this.sent = 0;
+  }
+
+  start(address: number, read: boolean): boolean {
+    this.finish();
+    if (!this.enabled()) return false;
+    if (read) {
+      // The guest loads its first byte at 0xA8, when the master first reads.
+      this.mode = 'tx';
+      return true;
+    }
+    this.mode = 'rx';
+    return this.serve(TWS_SR_SLA_ACK, (address << 1) & 0xfe) && this.ack();
+  }
+
+  write(byte: number): boolean {
+    if (this.mode !== 'rx') return false;
+    return this.serve(TWS_SR_DATA_ACK, byte) && this.ack();
+  }
+
+  read(): number {
+    const { cpu, cfg } = this;
+    if (this.mode !== 'tx' || !cpu || !cfg) return 0xff;
+    const first = this.sent === 0;
+    this.serve(first ? TWS_ST_SLA_ACK : TWS_ST_DATA_ACK, first ? (cpu.data[cfg.TWAR] & 0xfe) | 1 : undefined);
+    this.sent++;
+    return cpu.data[cfg.TWDR];
+  }
+
+  stop(): void {
+    this.finish();
+  }
+
+  boardReset(): void {
+    this.mode = 'idle';
+    this.sent = 0;
+  }
+}
+
 export class AVRSimulator implements LineCapable, BusCapableSimulator {
   // Digital input pins are driven from the SPICE solve
   // (connectDigitalInputsToMcu) for nets backed by a real source/element, so
@@ -1493,6 +1639,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   /** USART0, the console, as the rest of the app reads it (null until a firmware loads). */
   public usart: AVRUSART | null = null;
   public twi: AVRTWI | null = null;
+  /** This board's TWI as an I2C slave of a master on another board. */
+  private readonly twiSlave: AvrTwiSlave | null;
   // The EEPROM's backing store. The backend (the actual cells) is created once
   // and reused across firmware reloads and resets so written values persist
   // between boots, like real hardware (GitHub issue #203); the peripheral is
@@ -1584,6 +1732,12 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     // The ATtiny85's USI is not an SPI controller avr8js can report frames for
     // (see getBusBinding), so that variant keeps no port.
     this.spiPort = boardVariant === 'tiny85' ? null : new AvrSpiPort();
+    this.twiSlave =
+      boardVariant === 'tiny85'
+        ? null
+        : new AvrTwiSlave((done, max) => {
+            for (let i = 0; i < max && this.cpu && !done(); i++) this.step();
+          });
     // One port per USART of the variant; the ATtiny85 has none (its core's
     // Serial is a software UART on two pins, which the fabric decodes there).
     this.uartPorts = this.usartDefs().map(
@@ -1855,6 +2009,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       // any devices already registered + bridges already installed are
       // preserved across firmware (re)loads.
       this.i2cBus.attachMaster(this.twi);
+      this.twiSlave?.attach(this.twi, cpu, cfg.twi);
 
       this.peripherals = [
         chipFastPwm(new AVRTimer(cpu, cfg.timer0)),
@@ -2561,6 +2716,16 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    * samples. A port fed from those same edges would hand every target each
    * transaction twice.
    */
+  /** The TWI pins of this family as a slave: Uno/Nano A4/A5 (18/19), Mega 20/21. */
+  private i2cSlavePorts(): I2cPeripheralPort[] {
+    const slave = this.twiSlave;
+    if (!slave) return [];
+    const pins = this.boardVariant === 'mega' ? { sda: 20, scl: 21 } : { sda: 18, scl: 19 };
+    return [
+      { pins, target: slave, address: () => slave.address(), onAddressChange: (l) => slave.onAddressChange(l) },
+    ];
+  }
+
   /** The SPI pins of this family as a slave: Uno/Nano 13/11/12/10, Mega 52/51/50/53. */
   private spiSlavePorts(): SpiPeripheralPort[] {
     const port = this.spiPort;
@@ -2578,6 +2743,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
         pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.setPinState(pin, level)),
         spi: this.spiPort ? [this.spiPort] : [],
         spiPeripheral: this.spiSlavePorts(),
+        i2cPeripheral: this.i2cSlavePorts(),
         i2c: this.boardVariant === 'tiny85' ? [] : [this.i2cBus],
         uart: this.uartPorts,
         clock: this.guestClock(),

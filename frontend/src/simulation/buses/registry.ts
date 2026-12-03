@@ -262,6 +262,7 @@ export class BusRegistry {
     this.relinkUart();
     // Nor does one between two boards' SPI pins: see relinkSpiSlaves.
     this.relinkSpiSlaves();
+    this.relinkI2cSlaves();
   }
 
   // ── Board-to-board SPI ────────────────────────────────────────────────────
@@ -339,6 +340,61 @@ export class BusRegistry {
     }
   }
 
+  // ── Board-to-board I2C ────────────────────────────────────────────────────
+
+  /** Slave links currently attached, by owner. */
+  private readonly i2cSlaveLinks = new Map<string, { key: string; handle: BusHandle }>();
+  private relinkingI2cSlaves = false;
+
+  /**
+   * Two boards wired SDA to SDA and SCL to SCL, one of them an I2C slave (an
+   * ATmega after Wire.begin(address)): the slave is a target at that address
+   * on the master's bus, its I2cPeripheralPort serving every transaction. The
+   * address is the guest's to set at run time, so a port reports changes and
+   * the link is placed again under the new address.
+   */
+  private relinkI2cSlaves(): void {
+    if (this.relinkingI2cSlaves) return;
+    this.relinkingI2cSlaves = true;
+    try {
+      const want = new Map<string, { key: string; desc: I2cTargetDescriptor; target: I2cTarget }>();
+      const all = this.resolver.resolveAll?.bind(this.resolver);
+      for (const [slaveId, f] of this.fabrics) {
+        f.i2cPeripherals.forEach((port, index) => {
+          port.onAddressChange(() => this.relinkI2cSlaves());
+          const address = port.address();
+          if (address === null || !all) return;
+          const others = (pin: number) =>
+            all({ kind: 'board', boardId: slaveId, pin }).filter(
+              (r): r is { kind: 'board'; boardId: string; pin: number } =>
+                r.kind === 'board' && r.boardId !== slaveId,
+            );
+          for (const sda of others(port.pins.sda)) {
+            const scl = others(port.pins.scl).find((r) => r.boardId === sda.boardId);
+            if (!scl) continue;
+            const owner = `i2c-slave:${slaveId}:${index}@${sda.boardId}`;
+            want.set(owner, {
+              key: `${address}|${sda.pin}|${scl.pin}`,
+              desc: { owner, pins: { sda, scl }, addresses: [address] },
+              target: port.target,
+            });
+          }
+        });
+      }
+      for (const [owner, link] of this.i2cSlaveLinks) {
+        if (want.get(owner)?.key === link.key) continue;
+        link.handle.dispose();
+        this.i2cSlaveLinks.delete(owner);
+      }
+      for (const [owner, w] of want) {
+        if (this.i2cSlaveLinks.has(owner)) continue;
+        this.i2cSlaveLinks.set(owner, { key: w.key, handle: this.attachI2c(w.desc, w.target) });
+      }
+    } finally {
+      this.relinkingI2cSlaves = false;
+    }
+  }
+
   // ── Boards ────────────────────────────────────────────────────────────────
 
   fabric(boardId: string): BoardBusFabric {
@@ -365,6 +421,7 @@ export class BusRegistry {
           this.rewatch(fab);
           // A board that binds (Run) may be the slave or the master of a link.
           this.relinkSpiSlaves();
+          this.relinkI2cSlaves();
         }),
         f.onReset(() => this.rewatch(fab)),
       ];
