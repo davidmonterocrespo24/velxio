@@ -260,6 +260,83 @@ export class BusRegistry {
     // A wire between two boards' UART pins carries no endpoint, so nothing
     // above notices it: the links are recomputed here as well.
     this.relinkUart();
+    // Nor does one between two boards' SPI pins: see relinkSpiSlaves.
+    this.relinkSpiSlaves();
+  }
+
+  // ── Board-to-board SPI ────────────────────────────────────────────────────
+
+  /** Slave links currently attached, by owner. */
+  private readonly spiSlaveLinks = new Map<string, { key: string; handle: BusHandle }>();
+  private relinkingSpiSlaves = false;
+
+  /**
+   * Two boards wired SPI pin to SPI pin, one of them an SPI slave (an ATmega
+   * with SPE set and MSTR clear): the slave sits on the master's bus as one
+   * more device, whose chip select is the master's pin on the slave's SS net.
+   * Every frame the master clocks while that pin is low reaches the slave's
+   * SpiPeripheralPort, which answers with the byte its guest loaded into SPDR.
+   * Whether a board IS a slave is the guest's choice at run time, so the link
+   * is placed for every bound board with a slave port, and a guest that is not
+   * a slave just leaves MISO released (exchange returns null).
+   */
+  private relinkSpiSlaves(): void {
+    if (this.relinkingSpiSlaves) return;
+    this.relinkingSpiSlaves = true;
+    try {
+      const want = new Map<string, { key: string; desc: SpiDeviceDescriptor; device: SpiDevice }>();
+      const all = this.resolver.resolveAll?.bind(this.resolver);
+      if (all) {
+        for (const [slaveId, f] of this.fabrics) {
+          f.spiPeripherals.forEach((port, index) => {
+            const others = (pin: number) =>
+              all({ kind: 'board', boardId: slaveId, pin }).filter(
+                (r): r is { kind: 'board'; boardId: string; pin: number } =>
+                  r.kind === 'board' && r.boardId !== slaveId,
+              );
+            for (const sck of others(port.pins.sck)) {
+              const on = (pin: number) => others(pin).find((r) => r.boardId === sck.boardId);
+              const mosi = on(port.pins.mosi);
+              const miso = on(port.pins.miso);
+              const cs = on(port.pins.ss);
+              // An ATmega slave listens only while its SS pin is low, and an
+              // unwired SS floats: without that wire there is no link.
+              if (!cs) continue;
+              const owner = `spi-slave:${slaveId}:${index}@${sck.boardId}`;
+              const desc: SpiDeviceDescriptor = {
+                owner,
+                pins: {
+                  sck,
+                  ...(mosi ? { mosi } : {}),
+                  ...(miso ? { miso } : {}),
+                  cs,
+                },
+                // An ATmega slave's SS has no pull of its own: a master that
+                // never drives it never selects it.
+                csWhenFloating: 'deselected',
+              };
+              const key = [sck.pin, mosi?.pin, miso?.pin, cs.pin].join(',');
+              want.set(owner, {
+                key,
+                desc,
+                device: { transfer: (m: number, bits: number) => port.exchange(m, bits) },
+              });
+            }
+          });
+        }
+      }
+      for (const [owner, link] of this.spiSlaveLinks) {
+        if (want.get(owner)?.key === link.key) continue;
+        link.handle.dispose();
+        this.spiSlaveLinks.delete(owner);
+      }
+      for (const [owner, w] of want) {
+        if (this.spiSlaveLinks.has(owner)) continue;
+        this.spiSlaveLinks.set(owner, { key: w.key, handle: this.attachSpi(w.desc, w.device) });
+      }
+    } finally {
+      this.relinkingSpiSlaves = false;
+    }
   }
 
   // ── Boards ────────────────────────────────────────────────────────────────
@@ -284,7 +361,11 @@ export class BusRegistry {
       );
       const fab = f;
       const hooks = [
-        f.onBind(() => this.rewatch(fab)),
+        f.onBind(() => {
+          this.rewatch(fab);
+          // A board that binds (Run) may be the slave or the master of a link.
+          this.relinkSpiSlaves();
+        }),
         f.onReset(() => this.rewatch(fab)),
       ];
       this.fabricHooks.set(boardId, hooks);

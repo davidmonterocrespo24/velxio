@@ -52,6 +52,7 @@ import type {
   SpiControllerConfig,
   SpiControllerPort,
   SpiMode,
+  SpiPeripheralPort,
   SpiRouting,
   UartConfig,
   UartControllerPort,
@@ -1339,6 +1340,7 @@ const UCSRB_UDRIE = 0x20;
 
 // SPCR bits (the same on every ATmega here).
 const SPCR_SPE = 0x40;
+const SPCR_MSTR = 0x10;
 const SPCR_CPOL = 0x08;
 const SPCR_CPHA = 0x04;
 
@@ -1371,6 +1373,7 @@ class AvrSpiPort implements SpiControllerPort {
     this.engine = engine;
     this.cpu = cpu;
     this.spcr = config.SPCR;
+    this.resetSlave();
     engine.onByte = (mosi) => this.frame(engine, cpu, mosi);
   }
 
@@ -1378,6 +1381,16 @@ class AvrSpiPort implements SpiControllerPort {
     // A peripheral of a CPU that has been replaced reaches nobody.
     if (engine !== this.engine) {
       engine.completeTransfer(0xff);
+      return;
+    }
+    // In slave mode (SPE set, MSTR clear) a write to SPDR clocks nothing: it
+    // only loads the shift register with the byte the next frame from a
+    // master will shift out on MISO (ATmega328P datasheet, 19.3.2). avr8js
+    // starts a transfer on every write, so the frame is cancelled here and
+    // the byte waits for slaveExchange().
+    if ((cpu.data[this.spcr] & (SPCR_SPE | SPCR_MSTR)) === SPCR_SPE) {
+      this.slaveTx = mosi & 0xff;
+      engine.reset();
       return;
     }
     // The target answers as the frame starts; the guest sees SPIF and reads
@@ -1393,6 +1406,36 @@ class AvrSpiPort implements SpiControllerPort {
 
   setFrameHandler(handler: ((mosi: number, bits: number) => number) | null): void {
     this.handler = handler;
+  }
+
+  /**
+   * The byte the slave shifts out on the next frame. After a frame the shift
+   * register holds the byte just received, so a slave that writes nothing new
+   * answers with it, as the chip does.
+   */
+  private slaveTx = 0;
+
+  /**
+   * One frame clocked into this ATmega as an SPI SLAVE by a master on another
+   * board (BusRegistry wires the two). Returns the MISO byte, or null while
+   * the guest is not an enabled slave, so the line stays released. The byte
+   * the master sent lands in SPDR with SPIF set, which runs ISR(SPI_STC_vect)
+   * when SPIE is on, exactly as a completed hardware transfer does.
+   */
+  slaveExchange(mosi: number): number | null {
+    const engine = this.engine;
+    const cpu = this.cpu;
+    if (!engine || !cpu) return null;
+    if ((cpu.data[this.spcr] & (SPCR_SPE | SPCR_MSTR)) !== SPCR_SPE) return null;
+    const miso = this.slaveTx;
+    this.slaveTx = mosi & 0xff;
+    engine.completeTransfer(mosi & 0xff);
+    return miso;
+  }
+
+  /** A new CPU (load, reset, Stop) starts with an empty shift register. */
+  resetSlave(): void {
+    this.slaveTx = 0;
   }
 
   config(): SpiControllerConfig {
@@ -2518,11 +2561,23 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    * samples. A port fed from those same edges would hand every target each
    * transaction twice.
    */
+  /** The SPI pins of this family as a slave: Uno/Nano 13/11/12/10, Mega 52/51/50/53. */
+  private spiSlavePorts(): SpiPeripheralPort[] {
+    const port = this.spiPort;
+    if (!port) return [];
+    const pins =
+      this.boardVariant === 'mega'
+        ? { sck: 52, mosi: 51, miso: 50, ss: 53 }
+        : { sck: 13, mosi: 11, miso: 12, ss: 10 };
+    return [{ pins, exchange: (mosi) => port.slaveExchange(mosi) }];
+  }
+
   getBusBinding(): EngineBinding {
     if (!this.busBinding) {
       this.busBinding = {
         pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.setPinState(pin, level)),
         spi: this.spiPort ? [this.spiPort] : [],
+        spiPeripheral: this.spiSlavePorts(),
         i2c: this.boardVariant === 'tiny85' ? [] : [this.i2cBus],
         uart: this.uartPorts,
         clock: this.guestClock(),

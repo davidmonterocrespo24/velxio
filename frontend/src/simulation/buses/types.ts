@@ -619,9 +619,25 @@ export interface BoardPins {
 }
 
 /** Everything an engine adapter hands the fabric for one board. */
+/**
+ * The SoC as an SPI SLAVE: a master on another board clocks frames into it
+ * through the wires between the two boards' SPI pins (BusRegistry links them).
+ */
+export interface SpiPeripheralPort {
+  /** The board pins of the slave's fixed lines. */
+  pins: { sck: number; mosi: number; miso: number; ss: number };
+  /**
+   * One frame clocked in by the master: returns the byte shifted out on MISO,
+   * or null while the guest is not an enabled SPI slave (MISO released).
+   */
+  exchange(mosi: number, bits: number): number | null;
+}
+
 export interface EngineBinding {
   pins: BoardPins;
   spi: SpiControllerPort[];
+  /** SPI slave ports, for a master on another board (optional). */
+  spiPeripheral?: SpiPeripheralPort[];
   /**
    * Every I2C controller of the SoC. Optional only while the engines move
    * over (F5): an engine that leaves it out has no hardware I2C on the fabric,

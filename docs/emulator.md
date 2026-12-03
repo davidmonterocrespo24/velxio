@@ -63,7 +63,7 @@ A speed multiplier (`0.1x` – `10x`) scales the cycles-per-frame budget.
 | Timer0 / Timer1 / Timer2 | `millis()`, `delay()`, PWM via `analogWrite()` (registers polled each frame: OCR0A/B, OCR1AL/BL, OCR2A/B) |
 | USART | Full transmit + receive, auto baud-rate detection from UBRR |
 | ADC | 10-bit, 5 V ref on A0–A5 — voltage is **injected from the live SPICE node**, not from `setAnalog()` calls |
-| SPI | Hardware SPI peripheral (ILI9341, SD card, NeoPixel single-color) |
+| SPI | Hardware SPI peripheral (ILI9341, SD card, NeoPixel single-color); as a slave, clocked by a master on another board (see Multi-board canvases) |
 | I2C (TWI) | Hardware I2C with virtual device bus (DS1307, TMP102, EEPROM, BMP280) |
 
 ### Pin mapping (Uno / Nano)
@@ -187,6 +187,7 @@ Multiple boards can sit on the same canvas, each with its own file group, its ow
 
 - A potentiometer wired to A0 of board A and A1 of board B is the **same** SPICE node — both ADCs read the same voltage.
 - UART TX of board A wired to UART RX of board B forwards bytes through the backend message bus.
+- SPI between two AVR boards: a board whose sketch is an SPI slave (SPE set, MSTR clear) sits on the bus of the board its SCK is wired to, selected by the master's pin on the slave's SS net. Each frame lands in the slave's SPDR with SPIF set (`ISR(SPI_STC_vect)` runs), and the byte the slave loaded into SPDR goes back on MISO. SCK and SS must be wired; without SS the slave hears nothing, as on the bench.
 - Each board's pin state changes feed the same `PinManager`, so a NeoPixel ring wired to two boards reflects whichever wrote last.
 
 Board instance IDs are deterministic — the first board of a kind uses the bare `boardKind` string (e.g. `arduino-uno`) as its ID; subsequent ones get a suffix. Example payloads in `frontend/src/data/examples.ts` (`boards: [...]` field) demonstrate the multi-board format.

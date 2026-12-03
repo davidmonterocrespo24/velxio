@@ -38,6 +38,7 @@ import type {
   I2cControllerPort,
   I2cRouting,
   SpiControllerPort,
+  SpiPeripheralPort,
   SpiRouting,
   UartControllerPort,
   UartEndpoint,
@@ -141,6 +142,11 @@ export class BoardBusFabric {
 
   get bound(): boolean {
     return this.binding !== null;
+  }
+
+  /** The board's SPI slave ports while an engine is bound (BusRegistry.relinkSpiSlaves). */
+  get spiPeripherals(): SpiPeripheralPort[] {
+    return this.binding?.spiPeripheral ?? [];
   }
 
   /** The guest's clock, when the engine offers one (the software UART needs it). */
