@@ -181,6 +181,11 @@ function typoBudget(token: string): number {
   return 0;
 }
 
+/** A word's digits, sorted: "ssd1036" and "ssd1306" share them, "cd4067" and "cd4017" do not. */
+function digitBag(word: string): string {
+  return word.replace(/\D/g, '').split('').sort().join('');
+}
+
 function matchTokenForm(form: string, field: PreparedField): number {
   const { words } = field;
   for (const w of words) if (w === form) return LEVEL_EXACT_WORD;
@@ -189,11 +194,16 @@ function matchTokenForm(form: string, field: PreparedField): number {
 
   const budget = typoBudget(form);
   if (budget === 0) return 0;
+  // A typo in a model number may move its digits ("ssd1036" for "ssd1306") or
+  // touch its letters, but a word with other digits is another chip: "cd4067"
+  // is one edit from "cd4017", a decade counter, and "74hc126" from
+  // "74hc125", whose enable is inverted.
+  const digits = /\d/.test(form) ? digitBag(form) : null;
   let best = 0;
   for (const w of words) {
     if (w.length < 4) continue;
     const d = editDistance(form, w, budget);
-    if (d <= budget) {
+    if (d <= budget && (digits === null || digitBag(w) === digits)) {
       const level = LEVEL_FUZZY - (d - 1) * 0.1;
       if (level > best) best = level;
     }

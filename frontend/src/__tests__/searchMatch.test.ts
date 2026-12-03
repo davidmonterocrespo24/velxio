@@ -234,6 +234,24 @@ describe('filler words and model numbers', () => {
     expect(find('mcp4725')).toEqual(['mcp4725']);
   });
 
+  it('does not take a model number for another one digit away', () => {
+    // Each is one edit from a chip the catalog has, and each is another chip:
+    // a 16-channel mux, a buffer whose enable is active HIGH, a 12-bit ADC.
+    const chips = [
+      { id: 'cd4017', name: 'CD4017 Decade Counter', tags: 'cd4017 4017', keywords: 'counter' },
+      { id: '74hct125', name: '74HCT125 Quad Buffer', tags: '74hct125 74hc125', keywords: 'buffer' },
+      { id: 'ads1115', name: 'ADS1115 ADC', tags: 'ads1115', keywords: 'adc i2c' },
+    ];
+    const findChip = (query: string) => rankBySearch(chips, query, fields).map((p) => p.id);
+    expect(findChip('cd4067')).toEqual([]);
+    expect(findChip('74hc126')).toEqual([]);
+    expect(findChip('ads1015')).toEqual([]);
+    expect(findChip('74hct125')).toEqual(['74hct125']);
+    // A digit fewer is another model too; a letter more is still a typo.
+    expect(findChip('ads115')).toEqual([]);
+    expect(findChip('adss1115')).toEqual(['ads1115']);
+  });
+
   it('still rescues a typo in a whole model number', () => {
     expect(find('ssd1036')).toEqual(['ssd1306']);
     expect(find('bme208')).toEqual(['bme280']);
