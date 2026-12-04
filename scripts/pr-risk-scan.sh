@@ -18,7 +18,8 @@
 #   1  at least one BLOCK finding
 #
 # Set ALLOW_BLOCKS=1 (the workflow does this when a maintainer has applied
-# the `security-reviewed` label) to downgrade every BLOCK to a warning.
+# the `security-reviewed` label) to downgrade every BLOCK to a warning. A HARD
+# finding (compiled firmware, rule 4b) stays a BLOCK whatever the label says.
 #
 # Regex note: patterns are handed to awk as strings, so parentheses and dots
 # are written as [(] and [.] rather than \( and \. to avoid escape warnings.
@@ -71,13 +72,16 @@ awk -F'\t' '$1 !~ /([.]min[.][a-z]+|[.]map|-lock[.]json|[.]lock|[.]snap)$/ &&
 
 say() { printf '%s\n' "$*"; }
 
-# report <BLOCK|WARN> <title> <hits-file> <why>
+# report <HARD|BLOCK|WARN> <title> <hits-file> <why>
+# HARD is a BLOCK the security-reviewed label does not downgrade.
 report() {
   local sev=$1 title=$2 hits=$3 why=$4 count kind
   count=$(wc -l < "$hits")
   [ "$count" -eq 0 ] && return 0
 
-  if [ "$sev" = BLOCK ] && [ "$ALLOW_BLOCKS" != 1 ]; then
+  if [ "$sev" = HARD ]; then
+    blocks=$((blocks + 1)); kind=error; sev=BLOCK
+  elif [ "$sev" = BLOCK ] && [ "$ALLOW_BLOCKS" != 1 ]; then
     blocks=$((blocks + 1)); kind=error
   else
     warns=$((warns + 1)); sev=WARN; kind=warning
@@ -146,6 +150,24 @@ git diff --numstat "$BASE_REF...$HEAD_REF" \
   | awk -F'\t' '$1 == "-" && $2 == "-" { printf "%s\t1\tbinary file added or changed\n", $3 }' > "$WORK/h"
 report BLOCK "Binary file in the diff" "$WORK/h" \
   "Nobody can review a binary by reading it. Ask for the source that produced it, or regenerate it yourself from that source."
+
+# 4b. Compiled firmware and object code, binary or not. Intel HEX (.hex,
+#     .eep) and S-records are TEXT to git, so rule 4 never sees them: PRs
+#     #432 and #433 brought four .hex test fixtures in that way. A compiled
+#     image can hold anything its source does not show, so a contributor PR
+#     carries the source only, and a maintainer builds the image from it.
+#     By extension (any change but a deletion), plus Intel HEX records pasted
+#     into a file of any other name. HARD: the security-reviewed label does
+#     not downgrade it.
+awk -F'\t' '$1 !~ /^D/ && tolower($NF) ~ /[.](hex|ihx|ihex|eep|srec|s19|s28|s37|elf|axf|bin|uf2|img|o|obj|a|lib|so|dylib|dll|exe|msi|wasm|class|jar|pyc)$/ {
+              printf "%s\t1\tcompiled image or object file (%s)\n", $NF, $1 }' \
+  "$NAMES" > "$WORK/h"
+awk -F'\t' 'tolower($1) !~ /[.](hex|ihx|ihex|eep)$/ &&
+            $3 ~ /^:[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]+\r?$/ &&
+            !seen[$1]++ { printf "%s\t%s\tIntel HEX records\n", $1, $2 }' \
+  "$ADDED" >> "$WORK/h"
+report HARD "Compiled firmware or object file in the diff" "$WORK/h" \
+  "A .hex, .bin, .elf, .uf2, .wasm or object file is compiled code: what it does cannot be read from the diff, and it may not match the source next to it. Send the source only; a maintainer builds the image from it. This finding is not lifted by the security-reviewed label."
 
 # 5. Files that run a command on their own, with no human deciding to run
 #    it. This is the widest hole in a PR review: the payload is never in the
