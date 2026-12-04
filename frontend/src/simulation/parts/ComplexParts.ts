@@ -13,6 +13,7 @@ import { attachSpiDevice } from '../buses';
 import type { AnySimulator, PartSimulationLogic } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
 import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts } from './partUtils';
+import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
 import { LOG_SLIDER_STEPS, logSliderToValue } from '../sensorControlConfig';
 import { fontWithCgram } from './lcdCgram';
@@ -204,22 +205,16 @@ PartSimulationRegistry.register('rgb-led', {
  * older position over the newer one: a rising knob read backwards for one
  * sample now and then (14% -> 7% -> 15%, 29% -> 20% -> 30% on an ESP32).
  *
- * So, as the photoresistor module does (velxio/velxio-prod#188), the part
- * writes SIG only while no solve will: before the first solve lands, with no
- * solver, or with the pot not fully wired (SIG alone has no netlist model and
- * solves to nothing). Once a solve drives SIG's net, the circuit owns it, and
- * a turn of the knob only asks for the next solve. Solves run one at a time
- * and land in order, so the reading follows the knob without going back.
+ * So the part writes SIG only while the solve does not: before the first
+ * solve lands, with no solver, with the pot not fully wired (SIG alone has no
+ * netlist model), and on a board or pad the solve feed has no table for. What
+ * the solve fed is read from what its latest pass wrote (solveFedAdcPads.ts),
+ * never inferred from the store: a board the feed skips would otherwise be
+ * left with no writer, the knob frozen at the first solve. Once a solve feeds
+ * the pad, a turn of the knob only asks for the next solve; solves run one at
+ * a time and land in order, so the reading follows the knob without going
+ * back.
  */
-export function solveDrivesPotWiper(componentId: string): boolean {
-  const { pinNetMap, sourcedNets, nodeVoltages } = useElectricalStore.getState();
-  const net = pinNetMap.get(`${componentId}:SIG`);
-  if (net === undefined) return false;
-  // The same gate injectVoltagesIntoADC applies before it writes a pad.
-  if (sourcedNets.size > 0 && !sourcedNets.has(net)) return false;
-  return Number.isFinite(nodeVoltages[net]);
-}
-
 PartSimulationRegistry.register('potentiometer', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pin = getArduinoPinHelper('SIG');
@@ -232,7 +227,7 @@ PartSimulationRegistry.register('potentiometer', {
     const onInput = () => {
       const rawStr = (element as any).value ?? '0';
       const raw = parseInt(rawStr, 10);
-      if (pin !== null && !solveDrivesPotWiper(componentId)) {
+      if (pin !== null && !solveFeedsAdcPad(simulator, pin)) {
         const volts = (raw / 1023.0) * refVoltage;
         setAdcVoltage(simulator, pin, volts);
       }
