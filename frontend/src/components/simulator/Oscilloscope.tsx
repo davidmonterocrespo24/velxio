@@ -19,14 +19,22 @@ import {
   useOscilloscopeStore,
   OSC_V_DIVS,
   displayShiftV,
+  freeRunWindowEndMs,
   type OscChannel,
+  type OscSeed,
   type OscAnalogChannel,
   type OscSample,
   type TriggerMode,
   type TriggerEdge,
 } from '../../store/useOscilloscopeStore';
 import { parseValue } from '../../simulation/spice/valueParser';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
+import {
+  useSimulatorStore,
+  boardScopeClockMs,
+  scopeSeedFor,
+  scopeUndrawnBusSignal,
+} from '../../store/useSimulatorStore';
+import { useElectricalStore } from '../../store/useElectricalStore';
 import { boardDisplayName } from '../../types/board';
 import type { BoardKind } from '../../types/board';
 import { boardPads } from '../../simulation/boardPads';
@@ -39,6 +47,7 @@ import {
   drawRuler,
   formatVoltsPerDiv,
 } from './oscilloscopeDraw';
+import { circuitNetChoices, type NetChoice } from '../../simulation/scopeNetChoices';
 import './Oscilloscope.css';
 
 /** Vertical divisions an analog channel's row spans. */
@@ -96,7 +105,12 @@ const VoltsField: React.FC<{
   );
 };
 
-/** Time/div options shown in the selector */
+/**
+ * Time/div options shown in the selector. Up to 5 s/div, a 50 s screen: a
+ * wait of several seconds fits on one (velxio/velxio-prod#196). A digital
+ * channel keeps its last MAX_SAMPLES edges, about 10 s of a 490 Hz PWM, and
+ * shows "no data" before the oldest one it kept.
+ */
 const TIME_DIV_OPTIONS: { label: string; ms: number }[] = [
   { label: '0.1 ms', ms: 0.1 },
   { label: '0.5 ms', ms: 0.5 },
@@ -106,6 +120,9 @@ const TIME_DIV_OPTIONS: { label: string; ms: number }[] = [
   { label: '50 ms', ms: 50 },
   { label: '100 ms', ms: 100 },
   { label: '500 ms', ms: 500 },
+  { label: '1 s', ms: 1000 },
+  { label: '2 s', ms: 2000 },
+  { label: '5 s', ms: 5000 },
 ];
 
 /**
@@ -162,6 +179,8 @@ interface ChannelCanvasProps {
   /** X fraction (0..1) of the trigger marker, or null when no marker should
    *  be drawn (e.g. auto mode or the trigger event is outside the window). */
   triggerXFrac: number | null;
+  /** What a stretch of the row the scope has no samples for says. */
+  noDataLabel: string;
 }
 
 const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
@@ -170,6 +189,7 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
   windowEndMs,
   windowMs,
   triggerXFrac,
+  noDataLabel,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -182,6 +202,22 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
   const scaleText = isAnalog
     ? `${formatVoltsPerDiv(voltsPerDiv)}/div${channel.coupling === 'ac' ? ' AC' : ''}`
     : null;
+
+  // The row grows with the panel (velxio/velxio-prod#271): a new size is a
+  // repaint even with no new sample, or a stopped scope would show its old
+  // picture stretched to the new box.
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (!r) return;
+      setBox((b) => (b.w === r.width && b.h === r.height ? b : { w: r.width, h: r.height }));
+    });
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, []);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -201,17 +237,21 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
     if (isAnalog) {
       drawAnalogWaveform(
         ctx, size, samples, color, windowEndMs, windowMs,
-        voltsPerDiv, yOffsetV, NUM_V_DIVS, triggerXFrac, shiftV, scaleText,
+        voltsPerDiv, yOffsetV, NUM_V_DIVS, triggerXFrac, shiftV, scaleText, noDataLabel,
       );
     } else {
-      drawWaveform(ctx, size, samples, color, windowEndMs, windowMs, triggerXFrac);
+      drawWaveform(ctx, size, samples, color, windowEndMs, windowMs, triggerXFrac, noDataLabel);
     }
     // `theme` is not read inside the effect — scopeChrome() picks the new
     // values up on its own — but it belongs in the deps so a stopped scope
     // still repaints its grid when the user switches appearance.
+    // `samples.length`: a digital channel's buffer grows in place (the
+    // store appends without copying it), so a new edge is a new length, not
+    // a new array. A Normal trigger holds the window still and must still
+    // draw the edges that arrive in it.
   }, [
-    samples, color, isAnalog, windowEndMs, windowMs, triggerXFrac,
-    voltsPerDiv, yOffsetV, shiftV, scaleText, theme,
+    samples, samples.length, color, isAnalog, windowEndMs, windowMs, triggerXFrac,
+    voltsPerDiv, yOffsetV, shiftV, scaleText, noDataLabel, theme, box,
   ]);
 
   return (
@@ -264,6 +304,8 @@ const RulerCanvas: React.FC<RulerCanvasProps> = ({ windowEndMs, windowMs, timeDi
 
 interface ChannelPickerProps {
   onAdd: (boardId: string, pin: number, pinLabel: string) => void;
+  /** A circuit net, offered when the canvas has no board (#274). */
+  onAddNet: (choice: NetChoice) => void;
   activeChannels: OscChannel[];
   onClose: () => void;
   anchorRect: DOMRect;
@@ -272,13 +314,21 @@ interface ChannelPickerProps {
 
 const ChannelPicker: React.FC<ChannelPickerProps> = ({
   onAdd,
+  onAddNet,
   activeChannels,
   onClose,
   anchorRect,
   dropdownRef,
 }) => {
+  const { t } = useTranslation();
   const boards = useSimulatorStore((s) => s.boards);
   const activeBoardId = useSimulatorStore((s) => s.activeBoardId);
+  const components = useSimulatorStore((s) => s.components);
+  const pinNetMap = useElectricalStore((s) => s.pinNetMap);
+  const netChoices = useMemo(
+    () => (boards.length === 0 ? circuitNetChoices(pinNetMap, components) : []),
+    [boards.length, pinNetMap, components],
+  );
   const [selectedBoardId, setSelectedBoardId] = useState<string>(
     activeBoardId ?? boards[0]?.id ?? '',
   );
@@ -306,6 +356,49 @@ const ChannelPicker: React.FC<ChannelPickerProps> = ({
     bottom: window.innerHeight - anchorRect.top + 4,
     zIndex: 9999,
   };
+
+  if (boards.length === 0) {
+    const shown = new Set(
+      activeChannels.filter((c) => c.kind === 'analog').map((c) => (c as { netName?: string }).netName),
+    );
+    return ReactDOM.createPortal(
+      <div ref={dropdownRef} className="osc-picker-dropdown osc-picker-multiboard" style={style}>
+        <div className="osc-picker-board-label">
+          {t('editor.oscilloscope.circuitNets', 'Circuit nets')}
+        </div>
+        {netChoices.length === 0 ? (
+          <div className="osc-picker-note">
+            {t(
+              'editor.oscilloscope.noNetsYet',
+              'Run the circuit to list its nets here, or right-click a wire and choose "Add to scope".',
+            )}
+          </div>
+        ) : (
+          <div className="osc-picker-pins osc-picker-nets">
+            {netChoices.map((choice) => {
+              const added = shown.has(choice.netName);
+              return (
+                <button
+                  key={choice.netName}
+                  className={`osc-pin-btn${added ? ' osc-pin-btn-active' : ''}`}
+                  onClick={() => {
+                    if (!added) {
+                      onAddNet(choice);
+                      onClose();
+                    }
+                  }}
+                  title={added ? 'Already added' : `Monitor ${choice.netName}: ${choice.title}`}
+                >
+                  {choice.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>,
+      document.body,
+    );
+  }
 
   return ReactDOM.createPortal(
     <div ref={dropdownRef} className="osc-picker-dropdown osc-picker-multiboard" style={style}>
@@ -354,6 +447,60 @@ const ChannelPicker: React.FC<ChannelPickerProps> = ({
   );
 };
 
+/**
+ * A note on a channel whose pin carries a hardware I2C or SPI line its board's
+ * engine does not draw (velxio/velxio-prod#160): the ESP32, STM32 and Pi
+ * engines move no pin for a transfer, so the trace stays flat while the bus
+ * is busy, and a flat SDA must not be read as an idle bus. The AVR and RP2040
+ * draw theirs and get no note.
+ */
+const UndrawnBusNote: React.FC<{ boardId: string; pin: number }> = ({ boardId, pin }) => {
+  const { t } = useTranslation();
+  const hw = scopeUndrawnBusSignal(boardId, pin);
+  if (!hw) return null;
+  const params = {
+    bus: hw.bus.toUpperCase(),
+    controller: hw.controller,
+    signal: hw.signal.toUpperCase(),
+  };
+  const title = hw.assumed
+    ? t(
+        'editor.oscilloscope.hwBusDefaultNotDrawn',
+        "This pin is the board's default {{controller}} {{signal}}. If the sketch uses it for hardware {{bus}} (Wire, SPI), the transfers are not drawn: this board's engine moves no pin for them, so the trace stays flat while the bus is busy. A bit-banged bus does show.",
+        params,
+      )
+    : t(
+        'editor.oscilloscope.hwBusNotDrawn',
+        "{{controller}} {{signal}}: this board's engine moves no pin for a hardware {{bus}} transfer, so the trace stays flat while the bus is busy. A bit-banged bus does show.",
+        params,
+      );
+  return (
+    <span className="osc-channel-hwbus" title={title} aria-label={title}>
+      {params.bus} {params.signal}
+    </span>
+  );
+};
+
+/**
+ * The clock of the running boards whose pins are on the scope, in ms, or null
+ * when none is running or keeps one (boardScopeClockMs). Analog channels are
+ * in the solver's own time and have no board.
+ */
+function scopeClockNow(): number | null {
+  const { channels } = useOscilloscopeStore.getState();
+  const { boards } = useSimulatorStore.getState();
+  let now: number | null = null;
+  const seen = new Set<string>();
+  for (const c of channels) {
+    if (c.kind !== 'digital' || seen.has(c.boardId)) continue;
+    seen.add(c.boardId);
+    if (!boards.find((b) => b.id === c.boardId)?.running) continue;
+    const t = boardScopeClockMs(c.boardId);
+    if (t !== null) now = now === null ? t : Math.max(now, t);
+  }
+  return now;
+}
+
 // ── Main component ─────────────────────────────────────────────────────────
 
 export const Oscilloscope: React.FC = () => {
@@ -366,6 +513,7 @@ export const Oscilloscope: React.FC = () => {
     setCapturing,
     setTimeDivMs,
     addChannel,
+    addNetChannel,
     removeChannel,
     clearSamples,
     triggerMode,
@@ -396,6 +544,7 @@ export const Oscilloscope: React.FC = () => {
 
   // Any board running → oscilloscope can capture
   const anyRunning = useSimulatorStore((s) => s.boards.some((b) => b.running));
+  const boards = useSimulatorStore((s) => s.boards);
 
   const [showPicker, setShowPicker] = useState(false);
   const [pickerAnchor, setPickerAnchor] = useState<DOMRect | null>(null);
@@ -432,10 +581,25 @@ export const Oscilloscope: React.FC = () => {
   // ── Display window ──────────────────────────────────────────────────────
   const [, forceRedraw] = useState(0);
   const rafRef = useRef<number | null>(null);
+  // The clock of the running boards whose pins are on the scope, read once a
+  // frame while it captures: the free-running window's right edge
+  // (freeRunWindowEndMs). It stays where it was while the capture is paused
+  // or every board is stopped, so a paused screen holds still.
+  const [clockMs, setClockMs] = useState<number | null>(null);
+  // A scope emptied for another circuit (a project, an example, a new
+  // starter) forgets the clock of the run before it. Adjusted while
+  // rendering, as React's docs do for state that follows a prop.
+  const empty = channels.length === 0;
+  const [wasEmpty, setWasEmpty] = useState(empty);
+  if (empty !== wasEmpty) {
+    setWasEmpty(empty);
+    if (empty) setClockMs(null);
+  }
 
   useEffect(() => {
     if (anyRunning && capturing) {
       const tick = () => {
+        setClockMs(scopeClockNow());
         forceRedraw((n) => n + 1);
         rafRef.current = requestAnimationFrame(tick);
       };
@@ -449,22 +613,17 @@ export const Oscilloscope: React.FC = () => {
   const windowMs = NUM_DIVS * timeDivMs;
 
   // ── Window positioning ─────────────────────────────────────────────────
-  // Auto mode: window's right edge tracks the most recent sample across
-  // all channels (free-running).  Normal / single mode with a latched
-  // trigger: pin the window around the trigger event so it lands at
-  // `triggerPosition * windowMs` from the left.  Normal / single mode
-  // with NO trigger yet: fall back to free-running so the user can still
-  // see what's happening while waiting for the first edge.
+  // Auto mode: the window's right edge tracks the boards' clock, and the
+  // most recent sample where none keeps one (free-running).  Normal / single
+  // mode with a latched trigger: pin the window around the trigger event so
+  // it lands at `triggerPosition * windowMs` from the left.  Normal / single
+  // mode with NO trigger yet: fall back to free-running so the user can
+  // still see what's happening while waiting for the first edge.
   let windowEndMs = 0;
   if (triggerMode !== 'auto' && triggeredAtMs !== null) {
     windowEndMs = triggeredAtMs + (1 - triggerPosition) * windowMs;
   } else {
-    for (const ch of channels) {
-      const buf = samples[ch.id] ?? [];
-      if (buf.length > 0) {
-        windowEndMs = Math.max(windowEndMs, buf[buf.length - 1].timeMs);
-      }
-    }
+    windowEndMs = freeRunWindowEndMs(channels, samples, clockMs, windowMs);
   }
   windowEndMs = Math.max(windowEndMs, windowMs);
 
@@ -486,10 +645,22 @@ export const Oscilloscope: React.FC = () => {
       // probe uses (probeResolve's vccOf).
       const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
       const amplitudeV = board ? boardPinGroupFor(board.boardKind).vcc : undefined;
-      addChannel(boardId, pin, pinLabel, amplitudeV);
+      // On a running board the channel starts from the level the pin has
+      // now; before it, the row says "no data" (velxio/velxio-prod#196).
+      addChannel(boardId, pin, pinLabel, amplitudeV, scopeSeedFor(boardId, pin));
     },
     [addChannel],
   );
+
+  /** Clear, with each digital channel of a running board restarting from the
+   *  level its pin has now (as a channel added then does). */
+  const handleClear = useCallback(() => {
+    const seeds: Record<string, OscSeed | null> = {};
+    for (const c of useOscilloscopeStore.getState().channels) {
+      if (c.kind === 'digital') seeds[c.id] = scopeSeedFor(c.boardId, c.pin);
+    }
+    clearSamples(seeds);
+  }, [clearSamples]);
 
   /** What to show in the channel's source column: the board for a GPIO
    *  channel, a net marker for an analog one. */
@@ -535,6 +706,7 @@ export const Oscilloscope: React.FC = () => {
         {showPicker && pickerAnchor && (
           <ChannelPicker
             onAdd={handleAddChannel}
+            onAddNet={(choice) => addNetChannel(choice.netName, choice.label, choice.probe)}
             activeChannels={channels}
             onClose={() => {
               setShowPicker(false);
@@ -719,7 +891,7 @@ export const Oscilloscope: React.FC = () => {
         {/* Clear */}
         <button
           className="osc-btn osc-btn-danger"
-          onClick={clearSamples}
+          onClick={handleClear}
           title={t('editor.oscilloscope.clearTitle')}
         >
           {t('editor.oscilloscope.clear')}
@@ -730,7 +902,14 @@ export const Oscilloscope: React.FC = () => {
       {channels.length === 0 ? (
         <div className="osc-empty">
           <span>{t('editor.oscilloscope.noChannels')}</span>
-          <span style={{ color: 'var(--wb-9)' }}>{t('editor.oscilloscope.noChannelsHint')}</span>
+          <span style={{ color: 'var(--wb-9)' }}>
+            {boards.length === 0
+              ? t(
+                  'editor.oscilloscope.noChannelsHintCircuit',
+                  'Click "+ Add Channel" to pick a net of the circuit, or right-click a wire and choose "Add to scope".',
+                )
+              : t('editor.oscilloscope.noChannelsHint')}
+          </span>
         </div>
       ) : (
         <>
@@ -755,6 +934,7 @@ export const Oscilloscope: React.FC = () => {
                   >
                     {ch.label}
                   </span>
+                  {ch.kind === 'digital' && <UndrawnBusNote boardId={ch.boardId} pin={ch.pin} />}
                   <button
                     className="osc-channel-remove"
                     onClick={() => removeChannel(ch.id)}
@@ -770,6 +950,7 @@ export const Oscilloscope: React.FC = () => {
                   windowEndMs={windowEndMs}
                   windowMs={windowMs}
                   triggerXFrac={triggerXFrac}
+                  noDataLabel={t('editor.oscilloscope.noData', 'no data')}
                 />
               </div>
             ))}

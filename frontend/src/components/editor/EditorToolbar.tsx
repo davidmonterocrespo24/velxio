@@ -17,7 +17,7 @@ import { CircuitVerificationModal } from '../simulator/CircuitVerificationModal'
 import type { BoardKind, LanguageMode } from '../../types/board';
 import { BOARD_KIND_FQBN, BOARD_SUPPORTS_ESPIDF, BOARD_SUPPORTS_MICROPYTHON, fqbnForLanguage, isKnownBoardKind, isPiBoardKind, boardDisplayName } from '../../types/board';
 import { compileCode } from '../../services/compilation';
-import { compileOptionsForBoard } from '../../utils/boardCompile';
+import { compileOptionsForBoard, isCompiledProgramStale } from '../../utils/boardCompile';
 import {
   compileRom,
   isChipProgramFile,
@@ -683,25 +683,40 @@ export const EditorToolbar = ({
       if (result.success) {
         const program = result.hex_content ?? result.binary_content ?? null;
         if (program && activeBoardId) {
-          compileBoardProgram(activeBoardId, program, { uf2: result.uf2_content ?? null });
-          if (result.has_wifi !== undefined) {
-            updateBoard(activeBoardId, { hasWifi: result.has_wifi });
-          }
           // P2.4 auto-migration: a green build reports the libraries it
           // really used; fold single-candidate ones into this board's
           // declared manifest so the NEXT compile runs scoped instead of
           // scan-all (the mode where unrelated libraries could leak in).
-          const mergedLibs = mergeSuggestedLibraries(
-            activeBoard?.libraries,
-            result.manifest_suggested_libraries,
-          );
+          const liveBoard = useSimulatorStore.getState().boards.find((board) => board.id === activeBoardId);
+          const mergedLibs = liveBoard && liveBoard.libraries === activeBoard?.libraries
+            ? mergeSuggestedLibraries(activeBoard?.libraries, result.manifest_suggested_libraries)
+            : null;
+          compileBoardProgram(activeBoardId, program, {
+            wifiRewritten: result.wifi_rewritten,
+            buildSettings: activeBoard && {
+              boardOptions: activeBoard.boardOptions,
+              libraries: mergedLibs ?? activeBoard.libraries,
+              spiffsFiles: activeBoard.spiffsFiles,
+            },
+            // The sources as they were sent: code typed while the build ran
+            // is not in it, so the build is stale against it.
+            sourceFiles: activeBoard?.activeFileGroupId ? groupFiles : undefined,
+          });
+          if (result.has_wifi !== undefined) {
+            updateBoard(activeBoardId, { hasWifi: result.has_wifi });
+          }
           if (mergedLibs) {
             updateBoard(activeBoardId, { libraries: mergedLibs });
             console.log('[manifest] auto-declared from build:', mergedLibs);
           }
         }
         setMessage({ type: 'success', text: 'Compiled successfully' });
-        markCompiled();
+        // Code typed while it built is not in this build: leave the flag up
+        // so the next Run builds again, as the Flash dialog does.
+        const built = activeBoardId
+          ? useSimulatorStore.getState().boards.find((b) => b.id === activeBoardId)
+          : undefined;
+        if (!built || !isCompiledProgramStale(built)) markCompiled();
         setMissingLibHint(false);
         if (progressBoardId) compileProgress.finish(progressBoardId, 'success');
       } else {
@@ -855,6 +870,10 @@ export const EditorToolbar = ({
         }
         setCompiling(false);
         // Force the chip parts to re-attach with their freshly compiled WASM.
+        useSimulatorStore.getState().restartParts();
+      } else if (useSimulatorStore.getState().burntComponents.size > 0) {
+        // A fresh Run re-arms the parts a fault destroyed, as Reset does on a
+        // board: a canvas with no board has no Reset (velxio/velxio-prod#257).
         useSimulatorStore.getState().restartParts();
       }
       setElectricalPaused(false);
@@ -1256,7 +1275,11 @@ export const EditorToolbar = ({
         if (result.success) {
           const program = result.hex_content ?? result.binary_content ?? null;
           if (program) {
-            compileBoardProgram(board.id, program, { uf2: result.uf2_content ?? null });
+            compileBoardProgram(board.id, program, {
+              wifiRewritten: result.wifi_rewritten,
+              buildSettings: board,
+              sourceFiles: groupFiles,
+            });
             if (result.has_wifi !== undefined) {
               updateBoard(board.id, { hasWifi: result.has_wifi });
             }
@@ -1289,7 +1312,10 @@ export const EditorToolbar = ({
       type: failed > 0 ? 'error' : 'success',
       message: `Done — ${doneParts.join('; ')}`,
     });
-    if (failed === 0) markCompiled();
+    // As in handleCompile: code typed while the boards built keeps the flag up.
+    if (failed === 0 && !useSimulatorStore.getState().boards.some(isCompiledProgramStale)) {
+      markCompiled();
+    }
     setCompileAllRunning(false);
     return { ok, failed };
   };

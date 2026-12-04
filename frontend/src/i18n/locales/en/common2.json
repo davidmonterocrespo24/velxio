@@ -13,7 +13,11 @@
         "runMicropython": "Run MicroPython",
         "run": "Run (auto-compiles if needed)",
         "runActiveOnly": "Run only {{name}}",
-        "options": "Run options"
+        "options": "Run options",
+        "verifying": "Checking circuit...",
+        "emptyCircuit": "Add a board or component to run",
+        "digitalRunning": "Digital simulation running",
+        "resumeDigital": "Resume digital simulation"
       },
       "stop": "Stop",
       "reset": "Reset",
@@ -200,7 +204,8 @@
         "rotate": "Rotate (R)",
         "copy": "Copy board (Ctrl+C)",
         "paste": "Paste (Ctrl+V)"
-      }
+      },
+      "circuitCanvas": "Circuit canvas"
     },
     "componentPicker": {
       "title": "Add Component",
@@ -275,6 +280,9 @@
       "noChannelsHint": "Click \"+ Add Channel\" to monitor a pin.",
       "removeChannel": "Remove {{label}}",
       "probeLost": "The probed point is no longer in the circuit",
+      "noData": "no data",
+      "hwBusNotDrawn": "{{controller}} {{signal}}: this board's engine moves no pin for a hardware {{bus}} transfer, so the trace stays flat while the bus is busy. A bit-banged bus does show.",
+      "hwBusDefaultNotDrawn": "This pin is the board's default {{controller}} {{signal}}. If the sketch uses it for hardware {{bus}} (Wire, SPI), the transfers are not drawn: this board's engine moves no pin for them, so the trace stays flat while the bus is busy. A bit-banged bus does show.",
       "voltsDiv": "V/div:",
       "vChannelTitle": "Analog channel the V/div, offset and coupling controls set",
       "voltsDivTitle": "Volts per division. Auto fits each capture; a value fixes the scale.",
@@ -283,7 +291,10 @@
       "offsetTitle": "Volts at the centre of the row. A value typed here fixes the scale.",
       "couplingTitle": "Coupling: DC shows the signal with its bias, AC takes the mean away to show a small ripple on a bias",
       "triggerLevel": "Level:",
-      "triggerLevelTitle": "Volts the analog trigger channel must cross. Empty: the middle of each capture."
+      "triggerLevelTitle": "Volts the analog trigger channel must cross. Empty: the middle of each capture.",
+      "circuitNets": "Circuit nets",
+      "noNetsYet": "Run the circuit to list its nets here, or right-click a wire and choose \"Add to scope\".",
+      "noChannelsHintCircuit": "Click \"+ Add Channel\" to pick a net of the circuit, or right-click a wire and choose \"Add to scope\"."
     },
     "componentProps": {
       "close": "Close",
@@ -472,7 +483,12 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "Cut",
+      "copy": "Copy",
+      "paste": "Paste",
+      "find": "Find",
+      "replace": "Replace"
     },
     "inspector": {
       "propertiesTab": "Properties",
@@ -501,28 +517,34 @@
       "compileFlash": "Compile & flash",
       "connectFlash": "Connect & flash",
       "connectCompileFlash": "Connect, compile & flash",
+      "noBuild": "This board has no compiled program yet — it will be compiled first, then flashed. Compiler output shows in the console below.",
+      "staleBuild": "The code changed since the last compile. The sketch will be recompiled before flashing so the board gets what you see in the editor.",
       "webIntro": "Flash over USB, right from the browser.",
+      "webHint": "Plug the board in via USB and click the button — your browser will ask which serial port to use. Close any other program using the port (serial monitors, IDEs) first.",
       "mpyTwoSteps": "This MicroPython project flashes in two steps: the MicroPython firmware is installed first if the board does not have it (about a minute), then your .py files are uploaded and the board reboots into main.py.",
       "mpyUnavailable": "MicroPython projects cannot be flashed to a real board from here.",
       "compiling": "Compiling the sketch...",
+      "compilingHint": "Flashing starts automatically when the build succeeds.",
       "flashingOn": "Flashing on {{port}}...",
       "success": "Flashed successfully in {{seconds}}s",
       "compileFailed": "Compilation failed — fix the errors below and try again. {{error}}",
+      "sourcesChanged": "The sketch changed during compilation, so that build is out of date. Recompile to flash the current code.",
       "noOutput": "(no output yet)",
       "dontUnplug": "Don't unplug the board while flashing.",
       "startOver": "Start over",
       "pickAnotherPort": "Pick another port",
       "retry": "Retry",
+      "retryCompile": "Recompile & flash",
       "cancel": "Cancel",
       "hide": "Hide",
       "paidOnlyTitle": "Flashing real boards is part of the paid Velxio Desktop license",
       "paidOnlyBody": "Uploading a sketch to a real USB-attached board is available with a Personal, Commercial or Enterprise license. The simulator itself stays free.",
       "seePlans": "See plans",
       "log": {
-        "compilingRevision": "Building for {{revision}} (flash only; the simulator keeps its own build)...",
         "compiling": "Compiling the sketch before flashing...",
         "recompiling": "Code changed since the last build — recompiling before flashing...",
-        "compiled": "Build OK in {{seconds}}s. Starting flash..."
+        "compiled": "Build OK in {{seconds}}s. Starting flash...",
+        "compilingRevision": "Building for {{revision}} (flash only; the simulator keeps its own build)..."
       },
       "downloadUf2": "Download .uf2",
       "downloadUf2Hint": "Prefer to copy the file yourself? Save the .uf2 and drop it on the board's USB drive (RPI-RP2 or RP2350).",
@@ -542,11 +564,39 @@
       "revision": "Real board revision",
       "saveToDrive": "Copy to the board's drive",
       "savedToDrive": "Copied {{file}} onto {{drive}}. The board reboots into your sketch.",
-      "noBuild": "This board has no compiled program yet — it will be compiled first, then flashed. Compiler output shows in the console below.",
-      "staleBuild": "The code changed since the last compile. The sketch will be recompiled before flashing so the board gets what you see in the editor.",
-      "webHint": "Plug the board in via USB and click the button — your browser will ask which serial port to use. Close any other program using the port (serial monitors, IDEs) first.",
-      "compilingHint": "Flashing starts automatically when the build succeeds.",
-      "retryCompile": "Recompile & flash"
+      "settings": {
+        "title": "Board settings",
+        "sourceProject": "Saved with this project",
+        "sourceDefaults": "Defaults for this board",
+        "change": "Change",
+        "changeLabel": "Change the board settings",
+        "flashValue": "{{size}}, {{mode}} at {{freq}} MHz",
+        "psramNone": "None",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "Suggested settings for your board",
+        "suggestionAgent": "The agent suggests these settings for your board",
+        "useSuggestion": "Use these",
+        "keepCurrent": "Keep current",
+        "rebuild": "Settings saved. The program is rebuilt with them before it is flashed.",
+        "erase": "Erase the whole flash first",
+        "eraseHint": "Also deletes what the board kept: saved WiFi, files and preferences. Adds up to a minute.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partitions",
+          "flashSize": "Flash size",
+          "flashMode": "Flash mode",
+          "flashFreqMHz": "Flash speed",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} for the program",
+          "appOta": "{{size}} for the program, with OTA updates",
+          "files": "{{size}} {{type}} for files",
+          "noFiles": "no space for files"
+        }
+      }
     }
   },
   "about": {

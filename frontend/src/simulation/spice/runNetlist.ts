@@ -56,7 +56,7 @@ function detectAnalysis(netlist: string):
   | { kind: 'ac'; sweep: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number } {
   for (const line of netlist.split('\n')) {
     const trimmed = line.trim().toLowerCase();
-    if (trimmed.startsWith('.op')) return { kind: 'op' };
+    if (/^\.op\b(?!t)/.test(trimmed)) return { kind: 'op' };
     if (trimmed.startsWith('.tran ')) {
       const parts = trimmed.split(/\s+/);
       // `.tran tstep tstop [tstart]`: a deck that settles first stores from tstart.

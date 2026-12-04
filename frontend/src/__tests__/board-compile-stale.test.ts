@@ -30,4 +30,27 @@ describe('fingerprintSources (stale-build detection for Flash)', () => {
       ),
     ).not.toBe(base);
   });
+
+  it('changes when a library is pinned to another version or SPIFFS bytes change', () => {
+    const files = [{ name: 'sketch.ino', content: 'void setup(){}' }];
+    const settings = {
+      ...board,
+      libraries: ['Servo@1.0.0'],
+      spiffsFiles: [{ name: 'data.txt', contentB64: 'YQ==', size: 1 }],
+    };
+    const compiled = fingerprintSources(settings, files);
+    expect(fingerprintSources({ ...settings, libraries: ['Servo@1.1.0'] }, files)).not.toBe(compiled);
+    const spiffsFiles = [{ ...settings.spiffsFiles[0], contentB64: 'Yg==' }];
+    expect(fingerprintSources({ ...settings, spiffsFiles }, files)).not.toBe(compiled);
+    expect(fingerprintSources({ ...settings, spiffsFiles: [...settings.spiffsFiles] }, files)).toBe(compiled);
+  });
+
+  it('tells a board without a manifest from one with an empty manifest, and keeps the old fingerprint without one', () => {
+    const files = [{ name: 'sketch.ino', content: 'void setup(){}' }];
+    const none = fingerprintSources(board, files);
+    expect(fingerprintSources({ ...board, libraries: undefined }, files)).toBe(none);
+    expect(fingerprintSources({ ...board, libraries: null as never }, files)).toBe(none);
+    // [] builds scoped to no library, null scan-all (services/compilation manifestFieldFor).
+    expect(fingerprintSources({ ...board, libraries: [] }, files)).not.toBe(none);
+  });
 });

@@ -29,6 +29,8 @@ import type { ThemeMode } from '../../lib/theme';
 import { LOCALES, LOCALE_META, type Locale } from '../../i18n/config';
 import { getLocaleFromPath, switchLocale } from '../../i18n/path';
 import {
+  getEditingPane,
+  setEditingPane,
   hasEditorCommand,
   runEditorCommand,
   subscribeEditorCommands,
@@ -51,6 +53,9 @@ type Item =
        *  one of Sign in / My projects is meaningful at a time. A greyed-out
        *  "My projects" would read as a broken feature in both. */
       optional?: boolean;
+      /** Acts on the code editor: disabled in the Circuit-only view, where
+       *  the editor is hidden and the command would change nothing visible. */
+      code?: boolean;
     }
   | { kind: 'link'; href: string; label: string }
   | { kind: 'separator' };
@@ -68,7 +73,7 @@ const SITE = import.meta.env.VITE_PRO_BUILD ? '' : 'https://velxio.dev';
 
 export const EditorMenuBar: React.FC = () => {
   const { t } = useTranslation();
-  const [open, setOpen] = useState<'file' | 'edit' | 'view' | 'account' | 'help' | null>(null);
+  const [open, setOpen] = useState<'file' | 'edit' | 'view' | 'run' | 'account' | 'help' | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Re-render when owners (un)register their commands.
@@ -93,6 +98,20 @@ export const EditorMenuBar: React.FC = () => {
   const redo = useSimulatorStore((s) => s.redo);
   const history = useSimulatorStore((s) => s.history);
   const historyIndex = useSimulatorStore((s) => s.historyIndex);
+
+  const codeHistory = viewMode === 'code' || (viewMode === 'both' && getEditingPane() === 'code');
+
+  // A circuit edit made from outside the canvas (the Add button and the
+  // component picker, the agent) never focuses it, yet it is the latest
+  // edit: Edit > Undo has to undo it, not the code typed before. A new
+  // history entry replaces the array; undo and redo only move the index.
+  useEffect(
+    () =>
+      useSimulatorStore.subscribe((s, prev) => {
+        if (s.history !== prev.history && s.history.length > 0) setEditingPane('circuit');
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -204,22 +223,32 @@ export const EditorMenuBar: React.FC = () => {
   // in the View menu, like the desktop app.
   const editItems: Item[] = [
     { kind: 'separator' },
+    { kind: 'command', id: 'edit.cut', label: t('editor.menu.cut', 'Cut'), shortcut: 'Ctrl+X', code: true },
+    { kind: 'command', id: 'edit.copy', label: t('editor.menu.copy', 'Copy'), shortcut: 'Ctrl+C', code: true },
+    { kind: 'command', id: 'edit.paste', label: t('editor.menu.paste', 'Paste'), shortcut: 'Ctrl+V', code: true },
+    { kind: 'separator' },
+    { kind: 'command', id: 'edit.find', label: t('editor.menu.find', 'Find'), shortcut: 'Ctrl+F', code: true },
+    { kind: 'command', id: 'edit.replace', label: t('editor.menu.replace', 'Replace'), shortcut: 'Ctrl+H', code: true },
+    { kind: 'separator' },
     {
       kind: 'command',
       id: 'edit.formatDocument',
       label: t('editor.menu.formatDocument', 'Format document'),
       shortcut: 'Shift+Alt+F',
+      code: true,
     },
   ];
 
   // File Explorer is rendered as a checkmarked row in the View block below
   // (it reads the store), not as a plain command here.
-  const viewItems: Item[] = [
+  const runItems: Item[] = [
     { kind: 'command', id: 'sim.compile', label: t('editor.menu.compile', 'Compile'), shortcut: 'Ctrl+B' },
     { kind: 'command', id: 'sim.run', label: t('editor.menu.run', 'Run') },
     { kind: 'command', id: 'sim.stop', label: t('editor.toolbar.stop', 'Stop') },
     { kind: 'command', id: 'sim.resetBoard', label: t('editor.toolbar.reset', 'Reset') },
-    { kind: 'separator' },
+  ];
+
+  const viewItems: Item[] = [
     { kind: 'command', id: 'view.toggleConsole', label: t('editor.menu.toggleConsole', 'Output Console') },
     { kind: 'separator' },
     { kind: 'command', id: 'view.reset', label: t('editor.menu.centerView', 'Center canvas view') },
@@ -258,7 +287,7 @@ export const EditorMenuBar: React.FC = () => {
       key={item.id}
       role="menuitem"
       className="emb-item"
-      disabled={!hasEditorCommand(item.id)}
+      disabled={!hasEditorCommand(item.id) || (item.code && viewMode === 'circuit')}
       onClick={() => {
         setOpen(null);
         runEditorCommand(item.id);
@@ -272,7 +301,7 @@ export const EditorMenuBar: React.FC = () => {
     </button>
   );
 
-  const menu = (which: 'file' | 'edit' | 'view' | 'account' | 'help', label: string, items: Item[]): React.ReactNode => (
+  const menu = (which: 'file' | 'edit' | 'view' | 'run' | 'account' | 'help', label: string, items: Item[]): React.ReactNode => (
     <div className="emb-root" key={which}>
       <button
         className={`emb-trigger${open === which ? ' emb-trigger-open' : ''}`}
@@ -425,10 +454,11 @@ export const EditorMenuBar: React.FC = () => {
               <button
                 role="menuitem"
                 className="emb-item"
-                disabled={historyIndex < 0}
+                disabled={codeHistory ? !hasEditorCommand('edit.undo') : historyIndex < 0}
                 onClick={() => {
                   setOpen(null);
-                  undo();
+                  if (codeHistory) runEditorCommand('edit.undo');
+                  else undo();
                 }}
               >
                 <span>{t('editor.menu.undo', 'Undo')}</span>
@@ -437,10 +467,11 @@ export const EditorMenuBar: React.FC = () => {
               <button
                 role="menuitem"
                 className="emb-item"
-                disabled={historyIndex >= history.length - 1}
+                disabled={codeHistory ? !hasEditorCommand('edit.redo') : historyIndex >= history.length - 1}
                 onClick={() => {
                   setOpen(null);
-                  redo();
+                  if (codeHistory) runEditorCommand('edit.redo');
+                  else redo();
                 }}
               >
                 <span>{t('editor.menu.redo', 'Redo')}</span>
@@ -472,6 +503,7 @@ export const EditorMenuBar: React.FC = () => {
       {menu('file', t('editor.menu.file', 'File'), fileItems)}
       {menu('edit', t('editor.menu.edit', 'Edit'), editItems)}
       {menu('view', t('editor.menu.view', 'View'), viewItems)}
+      {menu('run', t('editor.menu.run', 'Run'), runItems)}
       {menu('account', t('editor.menu.account', 'Account'), [])}
       {menu('help', t('editor.menu.help', 'Help'), helpItems)}
     </div>

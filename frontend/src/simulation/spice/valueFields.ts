@@ -19,9 +19,16 @@
  * in one place and not the other fails there (value-fields.test.ts).
  */
 import { PASSIVE_PRESETS } from './componentToSpice';
-import { parseValue, formatQuantity } from './valueParser';
+import { parseValue, parseRatio, formatQuantity, formatRatio, type ValueParse } from './valueParser';
 
-export type ValueUnit = 'Ω' | 'F' | 'H' | 'V' | 'A' | 'Hz';
+/**
+ * A field's unit. 'ratio' is a dimensionless share (a converter's
+ * efficiency): its text is a fraction ("0.85") or a percentage ("85%"), from
+ * 0 to 1 (parseRatio), and it reads out as a percentage. A mapper reads such
+ * a field through readValueField, which knows the unit; parseValueWithUnits
+ * would take "85%" for no value at all.
+ */
+export type ValueUnit = 'Ω' | 'F' | 'H' | 'V' | 'A' | 'Hz' | 'ratio';
 
 export interface ValueField {
   /** The component property that holds the text. */
@@ -116,9 +123,28 @@ const ALIASES: Readonly<Record<string, string>> = {
   'photoresistor-sensor': 'photoresistor',
 };
 
+// Overlay seam: a private build registers the number fields of a part it
+// ships outside the OSS tree, next to the SPICE mapper it registers for the
+// same id (componentToSpice, registerSpiceMapper), with the fallbacks that
+// mapper uses. Every reader above then agrees with its netlist: the circuit
+// check's invalid-value, the inspector's readout, readValueField. Empty in a
+// pure OSS build, and consulted after FIELDS so an OSS part keeps its own.
+const registeredFields: Record<string, readonly ValueField[]> = {};
+
+/**
+ * Declare the number fields of a part a private build ships (see the note
+ * above), each as a row of FIELDS is. Registering the same id again replaces
+ * its fields.
+ */
+export function registerValueFields(metadataId: string, fields: readonly ValueField[]): void {
+  registeredFields[metadataId] = [...fields];
+}
+
 /** The number fields of a part (none for a part the simulator reads no number from). */
 export function valueFieldsOf(metadataId: string): readonly ValueField[] {
-  return FIELDS[metadataId] ?? FIELDS[ALIASES[metadataId] ?? ''] ?? [];
+  return (
+    FIELDS[metadataId] ?? FIELDS[ALIASES[metadataId] ?? ''] ?? registeredFields[metadataId] ?? []
+  );
 }
 
 /** One number field of a part, or undefined if that property is not one. */
@@ -131,13 +157,26 @@ interface PartLike {
   properties: Record<string, unknown>;
 }
 
+/** A field's text read for its unit: a ratio by parseRatio, any other unit by
+ *  the shared parser. */
+export function parseFieldValue(unit: ValueUnit, raw: unknown): ValueParse {
+  return unit === 'ratio' ? parseRatio(raw) : parseValue(raw);
+}
+
+/** A field's number as a person reads it: "4.7 kΩ", "85 %". */
+export function formatFieldValue(value: number, unit: ValueUnit): string {
+  return unit === 'ratio' ? formatRatio(value) : formatQuantity(value, unit);
+}
+
 /**
  * The number the netlist uses for a field: its text read by the shared
- * parser, or the field's fallback when it is missing or unreadable.
+ * parser (parseFieldValue, for the field's unit), or the field's fallback
+ * when it is missing or unreadable.
  */
 export function readValueField(comp: PartLike, prop: string): number {
   const f = valueFieldOf(comp.metadataId, prop);
-  const parsed = parseValue(comp.properties[prop]);
+  const raw = comp.properties[prop];
+  const parsed = f ? parseFieldValue(f.unit, raw) : parseValue(raw);
   if (parsed.ok) return parsed.value;
   return f ? f.fallback : NaN;
 }
@@ -153,7 +192,7 @@ export function readValueField(comp: PartLike, prop: string): number {
 export function elementValueOf(metadataId: string, prop: string, raw: unknown): unknown {
   const f = valueFieldOf(metadataId, prop);
   if (!f?.drawn) return raw;
-  const parsed = parseValue(raw);
+  const parsed = parseFieldValue(f.unit, raw);
   return String(parsed.ok ? parsed.value : f.fallback);
 }
 
@@ -195,7 +234,7 @@ export function unreadableValues(comp: PartLike): UnreadableValue[] {
     if (!fieldIsRead(comp, f)) continue;
     const raw = comp.properties[f.prop];
     if (raw === undefined || raw === null) continue;
-    const parsed = parseValue(raw);
+    const parsed = parseFieldValue(f.unit, raw);
     if (!parsed.ok) out.push({ field: f, raw, why: parsed.message, empty: parsed.reason === 'empty' });
   }
   return out;
@@ -207,12 +246,12 @@ export type ValueReadout =
   | { ok: false; comma: boolean; fallback: string; why: string };
 
 export function readoutOf(field: ValueField, raw: unknown): ValueReadout {
-  const parsed = parseValue(raw);
-  if (parsed.ok) return { ok: true, text: formatQuantity(parsed.value, field.unit) };
+  const parsed = parseFieldValue(field.unit, raw);
+  if (parsed.ok) return { ok: true, text: formatFieldValue(parsed.value, field.unit) };
   return {
     ok: false,
     comma: parsed.reason === 'comma',
-    fallback: formatQuantity(field.fallback, field.unit),
+    fallback: formatFieldValue(field.fallback, field.unit),
     why: parsed.message,
   };
 }

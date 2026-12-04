@@ -168,6 +168,122 @@ export function implicitBoardOptions(kind: BoardKind): Partial<ESP32BoardOptions
   return opts;
 }
 
+/**
+ * What the server builds with for a key the request leaves out: its own
+ * defaults (backend espidf_compiler._DEFAULT_OPTIONS). They differ from the
+ * modal's DEFAULT_ESP32_OPTIONS in one key: the partition scheme is Huge APP
+ * there, Minimal SPIFFS here. A board that saved no options builds with
+ * Huge APP, whatever the modal used to show.
+ */
+export const BUILD_DEFAULT_ESP32_OPTIONS: ESP32BoardOptions = {
+  ...DEFAULT_ESP32_OPTIONS,
+  partitionScheme: 'huge_app',
+};
+
+/**
+ * The options a build of this board really uses, put together the way the
+ * compile path and the server do it:
+ *
+ *  1. the board's saved options or, when it saved none, the ones its module
+ *     declares (implicitBoardOptions); never both (services/compilation.ts);
+ *  2. over the server's defaults (BUILD_DEFAULT_ESP32_OPTIONS);
+ *  3. then the server's per-chip rules (_normalize_options): no PSRAM on the
+ *     C3, C6 and C5, PSRAM on by default on the P4, the CPU at most 160 MHz
+ *     on the C3 and C6, octal PSRAM only on the S3.
+ *
+ * What the flash dialog shows and the Board Options modal opens with, so
+ * neither says something the build will not do.
+ */
+export function effectiveBoardOptions(
+  kind: BoardKind,
+  saved: Partial<ESP32BoardOptions> | null | undefined,
+): ESP32BoardOptions {
+  const declared = saved ?? implicitBoardOptions(kind) ?? {};
+  const opts: ESP32BoardOptions = { ...BUILD_DEFAULT_ESP32_OPTIONS, ...declared };
+  const chip = esp32ChipOf(kind);
+  if (chip === 'esp32-c3' || chip === 'esp32-c6' || chip === 'esp32-c5') opts.psram = 'disabled';
+  if (chip === 'esp32-p4' && !('psram' in declared)) opts.psram = 'enabled';
+  if ((chip === 'esp32-c3' || chip === 'esp32-c6') && opts.cpuFreqMHz > 160) opts.cpuFreqMHz = 160;
+  if (opts.psram === 'opi' && chip !== 'esp32-s3') opts.psram = 'enabled';
+  return opts;
+}
+
+/**
+ * Options someone proposes for a board (the agent, from the module the user
+ * named), kept to what this board's build can really take: unknown keys and
+ * values are dropped, and each value is what effectiveBoardOptions makes of
+ * it (PSRAM dropped where the build turns it off, a C5 included; octal
+ * becomes quad off the S3; the CPU at most 160 MHz on a C3 or C6). A
+ * proposal therefore never says something the build will not do. Only the
+ * build settings a module dictates are accepted; the debug level, the cores
+ * and the erase flag stay the user's.
+ */
+export function sanitizeSuggestedOptions(
+  kind: BoardKind,
+  raw: unknown,
+): Partial<ESP32BoardOptions> {
+  if (!raw || typeof raw !== 'object' || !isEsp32Family(kind)) return {};
+  const src = raw as Record<string, unknown>;
+  const out: Partial<ESP32BoardOptions> = {};
+  const pick = <K extends keyof ESP32BoardOptions>(key: K, allowed: readonly ESP32BoardOptions[K][]) => {
+    const v = src[key];
+    const hit = allowed.find((a) => String(a) === String(v));
+    if (hit !== undefined) out[key] = hit;
+  };
+  pick('flashSize', FLASH_SIZE_OPTIONS.map((o) => o.value));
+  pick('flashMode', FLASH_MODE_OPTIONS.map((o) => o.value));
+  pick('flashFreqMHz', FLASH_FREQ_OPTIONS.map((o) => o.value));
+  pick('cpuFreqMHz', CPU_FREQ_OPTIONS.map((o) => o.value));
+  pick('partitionScheme', Object.keys(PARTITION_SCHEME_LABELS) as ESP32PartitionScheme[]);
+  pick('psram', ['disabled', 'enabled', 'opi'] as ESP32PsramMode[]);
+  if (out.psram && !boardSupportsPsram(kind)) delete out.psram;
+  // What the build makes of the proposal, key by key.
+  const built = effectiveBoardOptions(kind, out as ESP32BoardOptions);
+  if (out.psram !== undefined && built.psram !== out.psram) {
+    if (built.psram === 'disabled') delete out.psram;
+    else out.psram = built.psram;
+  }
+  if (out.cpuFreqMHz !== undefined && built.cpuFreqMHz !== out.cpuFreqMHz) {
+    out.cpuFreqMHz = built.cpuFreqMHz;
+  }
+  return out;
+}
+
+/**
+ * What each scheme really lays out, read from the partition tables the
+ * server builds (backend espidf_compiler._PARTITION_CSVS), for summaries
+ * (the flash dialog): the space for one program, whether there is a second
+ * one for OTA updates, and the file system. The dropdown labels above are
+ * the Arduino IDE's names and round differently (Huge APP's file system is
+ * 896 KB, not 1 MB).
+ */
+export interface PartitionLayout {
+  appBytes: number;
+  ota: boolean;
+  fsBytes: number;
+  fsType: 'SPIFFS' | 'FATFS' | null;
+}
+
+export const PARTITION_SCHEME_LAYOUT: Record<ESP32PartitionScheme, PartitionLayout> = {
+  default: { appBytes: 0x140000, ota: true, fsBytes: 0x150000, fsType: 'SPIFFS' },
+  defaults_ffat: { appBytes: 0x140000, ota: true, fsBytes: 0x150000, fsType: 'FATFS' },
+  min_spiffs: { appBytes: 0x1e0000, ota: true, fsBytes: 0x20000, fsType: 'SPIFFS' },
+  min_ffat: { appBytes: 0x1e0000, ota: true, fsBytes: 0x20000, fsType: 'FATFS' },
+  no_ota: { appBytes: 0x200000, ota: false, fsBytes: 0x1e0000, fsType: 'SPIFFS' },
+  no_fs: { appBytes: 0x1f0000, ota: true, fsBytes: 0, fsType: null },
+  huge_app: { appBytes: 0x300000, ota: false, fsBytes: 0xe0000, fsType: 'SPIFFS' },
+  large_spiffs: { appBytes: 0x1e0000, ota: false, fsBytes: 0x200000, fsType: 'SPIFFS' },
+  rainmaker: { appBytes: 0x1e0000, ota: true, fsBytes: 0, fsType: null },
+};
+
+/** "3 MB", "1.88 MB", "896 KB": sizes for people, two decimals at most. */
+export function formatFlashBytes(bytes: number): string {
+  if (bytes >= 0x100000) {
+    return `${Number((bytes / 0x100000).toFixed(2))} MB`;
+  }
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
 // Human-readable label for a partition scheme. Used in the modal dropdown
 // so users see "min_spiffs - 1.9MB APP / 190KB SPIFFS (OTA)" instead of
 // the bare key.

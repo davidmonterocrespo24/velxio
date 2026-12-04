@@ -115,18 +115,23 @@ describe('LM358 without a board (#126)', () => {
       const r = await runNetlist(netlist);
       const vout = settled(r.vec(`v(${pinNetMap.get('u1:OUT')})`) as number[]);
       expect(Math.min(...vout)).toBeLessThan(0.1);
-      // An LM358 on 5 V tops out about 1.5 V under V+ (TI SLOS068, VOH).
+      // The model on 5 V tops out about 1 V under V+, 3.96 V into this
+      // 10 kOhm load (lm358Subckt.ts); TI guarantees no lower than
+      // V+ - 1.5 V into 2 kOhm (SLOS068, VOH).
       expect(Math.max(...vout)).toBeGreaterThan(3.2);
       expect(Math.max(...vout)).toBeLessThan(4.2);
     },
   );
 
-  it.each(OPAMP_EXAMPLES)('%s runs its LM358 from a steady 5 V rail', { timeout: 60_000 }, async (id) => {
+  // The seven examples now wire V+ to a 5 V bench supply of their own, as a
+  // real LM358 needs (velxio/velxio-prod#252): the same 5 V the rail gave.
+  it.each(OPAMP_EXAMPLES)('%s runs its LM358 from a steady 5 V supply on V+', { timeout: 60_000 }, async (id) => {
     const input = exampleToBuildNetlistInput(example(id));
-    const { netlist } = buildNetlist(input);
+    const { netlist, pinNetMap } = buildNetlist(input);
+    expect(netlist).not.toMatch(/vcc_rail/);
     const r = await runNetlist(netlist);
-    const rail = r.vec('v(vcc_rail)') as number[];
-    expect(Math.min(...rail)).toBeCloseTo(5, 6);
-    expect(Math.max(...rail)).toBeCloseTo(5, 6);
+    const vplus = r.vec(`v(${pinNetMap.get('u1:V+')})`) as number[];
+    expect(Math.min(...vplus)).toBeCloseTo(5, 3);
+    expect(Math.max(...vplus)).toBeCloseTo(5, 3);
   });
 });

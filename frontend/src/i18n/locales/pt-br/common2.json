@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "Adicionar uma placa para executar",
         "runMicropython": "Executar MicroPython",
-        "run": "Executar (compila automaticamente se necessário)"
+        "run": "Executar (compila automaticamente se necessário)",
+        "runActiveOnly": "Executar apenas {{name}}",
+        "options": "Opções de execução",
+        "verifying": "Verificando o circuito…",
+        "emptyCircuit": "Adicione uma placa ou um componente para executar",
+        "digitalRunning": "Simulação digital em execução",
+        "resumeDigital": "Retomar simulação digital"
       },
       "stop": "Parar",
       "reset": "Resetar",
@@ -195,7 +201,8 @@
         "rotate": "Girar (R)",
         "copy": "Copiar placa (Ctrl+C)",
         "paste": "Colar (Ctrl+V)"
-      }
+      },
+      "circuitCanvas": "Área do circuito"
     },
     "componentPicker": {
       "title": "Adicionar Componente",
@@ -266,6 +273,9 @@
       "noChannelsHint": "Clique em \"+ Adicionar Canal\" para monitorar um pino.",
       "removeChannel": "Remover {{label}}",
       "probeLost": "O ponto medido não está mais no circuito",
+      "noData": "sem dados",
+      "hwBusNotDrawn": "{{controller}} {{signal}}: o motor desta placa não move nenhum pino em uma transferência {{bus}} por hardware, então o traço fica plano mesmo com o barramento ocupado. Um barramento por software (bit-bang) aparece.",
+      "hwBusDefaultNotDrawn": "Este pino é o {{controller}} {{signal}} padrão da placa. Se o sketch o usar para {{bus}} por hardware (Wire, SPI), as transferências não são desenhadas: o motor desta placa não move nenhum pino nelas, então o traço fica plano mesmo com o barramento ocupado. Um barramento por software (bit-bang) aparece.",
       "voltsDiv": "V/div:",
       "vChannelTitle": "Canal analógico ajustado por V/div, offset e acoplamento",
       "voltsDivTitle": "Volts por divisão. Auto ajusta cada captura; um valor fixa a escala.",
@@ -274,7 +284,10 @@
       "offsetTitle": "Tensão no centro da linha. Um valor digitado aqui fixa a escala.",
       "couplingTitle": "Acoplamento: DC mostra o sinal com sua polarização, AC tira a média para mostrar um pequeno ripple sobre uma polarização",
       "triggerLevel": "Nível:",
-      "triggerLevelTitle": "Tensão que o canal de disparo analógico deve cruzar. Vazio: o meio de cada captura."
+      "triggerLevelTitle": "Tensão que o canal de disparo analógico deve cruzar. Vazio: o meio de cada captura.",
+      "circuitNets": "Nós do circuito",
+      "noNetsYet": "Execute o circuito para listar seus nós aqui, ou clique com o botão direito em um fio e escolha \"Add to scope\".",
+      "noChannelsHintCircuit": "Clique em \"+ Adicionar Canal\" para escolher um nó do circuito, ou clique com o botão direito em um fio e escolha \"Add to scope\"."
     },
     "componentProps": {
       "close": "Fechar",
@@ -435,7 +448,12 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "Recortar",
+      "copy": "Copiar",
+      "paste": "Colar",
+      "find": "Localizar",
+      "replace": "Substituir"
     },
     "inspector": {
       "propertiesTab": "Propriedades",
@@ -475,6 +493,7 @@
       "flashingOn": "Gravando em {{port}}...",
       "success": "Gravado com sucesso em {{seconds}} s",
       "compileFailed": "A compilação falhou: corrija os erros abaixo e tente de novo. {{error}}",
+      "sourcesChanged": "O sketch mudou durante a compilação, então essa compilação está desatualizada. Recompile para gravar o código atual.",
       "noOutput": "(ainda sem saída)",
       "dontUnplug": "Não desconecte a placa durante a gravação.",
       "startOver": "Recomeçar",
@@ -509,7 +528,40 @@
       },
       "revision": "Revisao da placa real",
       "saveToDrive": "Copiar para a unidade da placa",
-      "savedToDrive": "{{file}} copiado para {{drive}}. A placa reinicia com o seu sketch."
+      "savedToDrive": "{{file}} copiado para {{drive}}. A placa reinicia com o seu sketch.",
+      "settings": {
+        "title": "Configurações da placa",
+        "sourceProject": "Salvas com este projeto",
+        "sourceDefaults": "Padrão desta placa",
+        "change": "Alterar",
+        "changeLabel": "Alterar as configurações da placa",
+        "flashValue": "{{size}}, {{mode}} a {{freq}} MHz",
+        "psramNone": "Sem PSRAM",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "Configurações sugeridas para sua placa",
+        "suggestionAgent": "O agente sugere estas configurações para sua placa",
+        "useSuggestion": "Usar estas",
+        "keepCurrent": "Manter as atuais",
+        "rebuild": "Configurações salvas. O programa é recompilado com elas antes de ser gravado.",
+        "erase": "Apagar toda a flash antes",
+        "eraseHint": "Também apaga o que a placa guardou: Wi-Fi salvo, arquivos e preferências. Leva até um minuto a mais.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partições",
+          "flashSize": "Tamanho da flash",
+          "flashMode": "Modo da flash",
+          "flashFreqMHz": "Velocidade da flash",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} para o programa",
+          "appOta": "{{size}} para o programa, com atualização OTA",
+          "files": "{{size}} {{type}} para arquivos",
+          "noFiles": "sem espaço para arquivos"
+        }
+      }
     }
   },
   "about": {

@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "実行するボードを追加",
         "runMicropython": "MicroPythonを実行",
-        "run": "実行 (必要に応じて自動コンパイル)"
+        "run": "実行 (必要に応じて自動コンパイル)",
+        "runActiveOnly": "{{name}} のみ実行",
+        "options": "実行オプション",
+        "verifying": "回路を確認中…",
+        "emptyCircuit": "実行するにはボードまたは部品を追加してください",
+        "digitalRunning": "デジタルシミュレーション実行中",
+        "resumeDigital": "デジタルシミュレーションを再開"
       },
       "stop": "停止",
       "reset": "リセット",
@@ -195,7 +201,8 @@
         "rotate": "回転 (R)",
         "copy": "ボードをコピー (Ctrl+C)",
         "paste": "貼り付け (Ctrl+V)"
-      }
+      },
+      "circuitCanvas": "回路キャンバス"
     },
     "componentPicker": {
       "title": "コンポーネントを追加",
@@ -266,6 +273,9 @@
       "noChannelsHint": "\"+ チャンネル追加\" をクリックしてピンを監視します。",
       "removeChannel": "{{label}} を削除",
       "probeLost": "測定点は回路にもうありません",
+      "noData": "データなし",
+      "hwBusNotDrawn": "{{controller}} {{signal}}：このボードのエンジンはハードウェア{{bus}}の転送でピンを動かさないため、バスが動作中でも波形は平らなままです。ソフトウェア（ビットバング）のバスは表示されます。",
+      "hwBusDefaultNotDrawn": "このピンはボードのデフォルトの{{controller}} {{signal}}です。スケッチがハードウェア{{bus}}（Wire、SPI）に使う場合、転送は描画されません：このボードのエンジンは転送中にピンを動かさないため、バスが動作中でも波形は平らなままです。ソフトウェア（ビットバング）のバスは表示されます。",
       "voltsDiv": "V/div:",
       "vChannelTitle": "V/div・オフセット・結合を設定するアナログチャンネル",
       "voltsDivTitle": "1目盛りあたりの電圧。Autoは各キャプチャに合わせ、値を選ぶとスケールを固定します。",
@@ -274,7 +284,10 @@
       "offsetTitle": "行の中央の電圧。ここに値を入力するとスケールを固定します。",
       "couplingTitle": "結合: DCはバイアスを含めて表示し、ACは平均を除いてバイアス上の小さなリップルを表示します",
       "triggerLevel": "レベル:",
-      "triggerLevelTitle": "アナログトリガーチャンネルが横切る電圧。空欄: 各キャプチャの中央。"
+      "triggerLevelTitle": "アナログトリガーチャンネルが横切る電圧。空欄: 各キャプチャの中央。",
+      "circuitNets": "回路のネット",
+      "noNetsYet": "回路を実行するとここにネットが表示されます。または配線を右クリックして \"Add to scope\" を選びます。",
+      "noChannelsHintCircuit": "\"+ チャンネル追加\" をクリックして回路のネットを選ぶか、配線を右クリックして \"Add to scope\" を選びます。"
     },
     "componentProps": {
       "close": "閉じる",
@@ -435,7 +448,12 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "切り取り",
+      "copy": "コピー",
+      "paste": "貼り付け",
+      "find": "検索",
+      "replace": "置換"
     },
     "inspector": {
       "propertiesTab": "プロパティ",
@@ -475,6 +493,7 @@
       "flashingOn": "{{port}} に書き込み中...",
       "success": "{{seconds}} 秒で書き込み完了",
       "compileFailed": "コンパイルに失敗しました。下のエラーを修正して再試行してください。{{error}}",
+      "sourcesChanged": "コンパイル中にスケッチが変更されたため、このビルドは古くなっています。再コンパイルして現在のコードを書き込んでください。",
       "noOutput": "(まだ出力なし)",
       "dontUnplug": "書き込み中はボードを抜かないでください。",
       "startOver": "最初から",
@@ -509,7 +528,40 @@
       },
       "revision": "実機のリビジョン",
       "saveToDrive": "ボードのドライブにコピー",
-      "savedToDrive": "{{file}} を {{drive}} にコピーしました。ボードはスケッチで再起動します。"
+      "savedToDrive": "{{file}} を {{drive}} にコピーしました。ボードはスケッチで再起動します。",
+      "settings": {
+        "title": "ボードの設定",
+        "sourceProject": "このプロジェクトに保存済み",
+        "sourceDefaults": "このボードの既定値",
+        "change": "変更",
+        "changeLabel": "ボードの設定を変更",
+        "flashValue": "{{size}}、{{mode}} {{freq}} MHz",
+        "psramNone": "なし",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "お使いのボードに推奨される設定",
+        "suggestionAgent": "エージェントがお使いのボードにこの設定を提案しています",
+        "useSuggestion": "この設定を使う",
+        "keepCurrent": "現在の設定のまま",
+        "rebuild": "設定を保存しました。書き込みの前に、この設定でプログラムを再コンパイルします。",
+        "erase": "先にフラッシュ全体を消去する",
+        "eraseHint": "ボードに保存されている WiFi、ファイル、設定も消去されます。最大で 1 分ほど長くかかります。",
+        "key": {
+          "flash": "フラッシュ",
+          "psram": "PSRAM",
+          "partitionScheme": "パーティション",
+          "flashSize": "フラッシュ容量",
+          "flashMode": "フラッシュモード",
+          "flashFreqMHz": "フラッシュ速度",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "プログラム用 {{size}}",
+          "appOta": "プログラム用 {{size}}（OTA 更新あり）",
+          "files": "ファイル用 {{size}} {{type}}",
+          "noFiles": "ファイル用の領域なし"
+        }
+      }
     }
   },
   "about": {

@@ -400,7 +400,7 @@ Suggestions, bug reports, and pull requests are welcome at [github.com/davidmont
 
 If you'd like to support the project financially, see the [Support the Project](#support-the-project) section above or sponsor directly at [github.com/sponsors/davidmonterocrespo24](https://github.com/sponsors/davidmonterocrespo24).
 
-> **Note:** All contributors must sign a Contributor License Agreement (CLA) so that the dual-licensing model remains valid. A CLA check runs automatically on pull requests.
+> **Note:** All contributors must sign the [Contributor License Agreement](CLA.md) (CLA) so that the dual-licensing model remains valid. A CLA check runs automatically on pull requests: sign once by commenting `I have read the CLA Document and I hereby sign the CLA` on your pull request.
 
 ## License
 

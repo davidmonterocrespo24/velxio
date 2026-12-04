@@ -13,6 +13,7 @@ import { attachSpiDevice } from '../buses';
 import type { AnySimulator, PartSimulationLogic } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
 import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts } from './partUtils';
+import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
 import { LOG_SLIDER_STEPS, logSliderToValue } from '../sensorControlConfig';
 import { fontWithCgram } from './lcdCgram';
@@ -193,6 +194,27 @@ PartSimulationRegistry.register('rgb-led', {
 
 // ─── Potentiometer (rotary) ──────────────────────────────────────────────────
 
+/**
+ * The knob's wiper reaches the ADC through one writer at a time.
+ *
+ * Wired to VCC and GND, the potentiometer is a divider in the netlist
+ * (componentToSpice), and every solve writes SIG's volts into the ADC
+ * (connectAnalogInputsToMcu). The part also wrote raw / 1023 * Vref there on
+ * each input. A solve reports the knob where it was when the solve began, so
+ * while the knob turned, a solve that landed after the next input wrote the
+ * older position over the newer one: a rising knob read backwards for one
+ * sample now and then (14% -> 7% -> 15%, 29% -> 20% -> 30% on an ESP32).
+ *
+ * So the part writes SIG only while the solve does not: before the first
+ * solve lands, with no solver, with the pot not fully wired (SIG alone has no
+ * netlist model), and on a board or pad the solve feed has no table for. What
+ * the solve fed is read from what its latest pass wrote (solveFedAdcPads.ts),
+ * never inferred from the store: a board the feed skips would otherwise be
+ * left with no writer, the knob frozen at the first solve. Once a solve feeds
+ * the pad, a turn of the knob only asks for the next solve; solves run one at
+ * a time and land in order, so the reading follows the knob without going
+ * back.
+ */
 PartSimulationRegistry.register('potentiometer', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pin = getArduinoPinHelper('SIG');
@@ -205,7 +227,7 @@ PartSimulationRegistry.register('potentiometer', {
     const onInput = () => {
       const rawStr = (element as any).value ?? '0';
       const raw = parseInt(rawStr, 10);
-      if (pin !== null) {
+      if (pin !== null && !solveFeedsAdcPad(simulator, pin)) {
         const volts = (raw / 1023.0) * refVoltage;
         setAdcVoltage(simulator, pin, volts);
       }
@@ -477,6 +499,60 @@ PartSimulationRegistry.register('analog-joystick', {
 
 // ─── Servo ───────────────────────────────────────────────────────────────────
 
+/** A simulator's `onPinChangeWithTime` sink: every pin edge with its time. */
+type PinTimeSink = (pin: number, state: boolean, timeMs: number) => void;
+
+interface PinTimeTap {
+  /** The parts listening (one per servo on the board). */
+  listeners: Set<PinTimeSink>;
+  /** The sink that was there before (the oscilloscope's), still called first. */
+  prev: PinTimeSink | null;
+  /** What the simulator's slot holds while any part listens. */
+  dispatch: PinTimeSink;
+}
+
+const pinTimeTaps = new WeakMap<RP2040Simulator, PinTimeTap>();
+
+/**
+ * Listen to every pin edge of an RP2040 with its time, beside whatever else
+ * does. The simulator has one `onPinChangeWithTime` slot, which the store
+ * fills with the oscilloscope's sink; each servo used to overwrite it, so with
+ * two servos on a Pico only the last one attached moved, the scope went blind
+ * while a servo was on the canvas, and detaching any servo nulled the slot,
+ * stopping the other servo and the scope for good. One dispatcher per
+ * simulator now fans each edge out to the sink that was there and to every
+ * listener; the last listener to leave puts the old sink back. Returns the
+ * unsubscribe.
+ */
+function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () => void {
+  let tap = pinTimeTaps.get(sim);
+  if (!tap) {
+    const t: PinTimeTap = {
+      listeners: new Set(),
+      prev: null,
+      dispatch: (pin, state, timeMs) => {
+        t.prev?.(pin, state, timeMs);
+        for (const l of [...t.listeners]) l(pin, state, timeMs);
+      },
+    };
+    pinTimeTaps.set(sim, (tap = t));
+  }
+  const t = tap;
+  if (sim.onPinChangeWithTime !== t.dispatch) {
+    // First listener, or the slot was filled again since (a new scope sink):
+    // keep what is there and call it first.
+    t.prev = sim.onPinChangeWithTime;
+    sim.onPinChangeWithTime = t.dispatch;
+  }
+  t.listeners.add(listener);
+  return () => {
+    t.listeners.delete(listener);
+    if (t.listeners.size === 0 && sim.onPinChangeWithTime === t.dispatch) {
+      sim.onPinChangeWithTime = t.prev;
+    }
+  };
+}
+
 /**
  * Servo motor — measures actual PWM pulse width from pin state changes.
  *
@@ -508,7 +584,8 @@ PartSimulationRegistry.register('servo', {
     // ── RP2040 path: measure GPIO pulse timing via onPinChangeWithTime ───────
     // Arduino-Pico Servo library uses PIO (not hardware PWM) — PIO toggles GPIO
     // directly, which fires gpio.addListener → onPinChangeWithTime with the
-    // accurate simulation time from SimulationClock.nanosCounter.
+    // accurate simulation time from SimulationClock.nanosCounter. Shared with
+    // the scope and the other servos (tapPinChangeWithTime).
     if (avrSimulator instanceof RP2040Simulator && pinSIG !== null) {
       let riseTimeMs = -1;
 
@@ -519,7 +596,7 @@ PartSimulationRegistry.register('servo', {
       let observedMin = Infinity;
       const EXPECTED_SPREAD = MAX_PULSE_US - MIN_PULSE_US; // 1856
 
-      avrSimulator.onPinChangeWithTime = (pin, state, timeMs) => {
+      return tapPinChangeWithTime(avrSimulator, (pin, state, timeMs) => {
         if (pin !== pinSIG) return;
         if (state) {
           riseTimeMs = timeMs;
@@ -546,11 +623,7 @@ PartSimulationRegistry.register('servo', {
             }
           }
         }
-      };
-
-      return () => {
-        avrSimulator.onPinChangeWithTime = null;
-      };
+      });
     }
 
     // ── ESP32 path: subscribe to LEDC PWM duty updates via PinManager ──

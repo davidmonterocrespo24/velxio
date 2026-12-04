@@ -36,6 +36,12 @@ export interface WebFlashRequest {
   fqbn?: string;
   /** The board's compiled program: base64 of the merged flash image. */
   binaryBase64: string;
+  /**
+   * Erase the whole flash chip before writing (ESP32): what the board kept
+   * (saved WiFi, files, preferences) goes too. A flasher that cannot do it
+   * ignores it; the dialog only offers it where one can.
+   */
+  eraseAll?: boolean;
   onProgress: (p: WebFlashProgress) => void;
   /** Aborting disconnects the transport; the chip stays recoverable. */
   signal: AbortSignal;

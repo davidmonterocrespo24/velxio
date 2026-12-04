@@ -50,7 +50,8 @@ function padNames(kind: BoardKind): string[] {
   let tag: string;
   if (kind === 'arduino-uno' || kind === 'arduino-nano' || kind === 'arduino-mega')
     tag = `wokwi-${kind}`;
-  else if (kind === 'raspberry-pi-pico' || kind === 'pi-pico-w') tag = 'velxio-pi-pico-w';
+  else if (kind === 'raspberry-pi-pico') tag = 'velxio-pi-pico';
+  else if (kind === 'pi-pico-w') tag = 'velxio-pi-pico-w';
   else if (kind === 'attiny85') tag = 'velxio-attiny85';
   else if (kind.startsWith('stm32-')) tag = `velxio-${kind}`;
   else tag = 'velxio-esp32';

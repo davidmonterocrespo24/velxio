@@ -49,6 +49,7 @@ import {
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { setAdcVoltage } from '../parts/partUtils';
 import { isPartOwnedPin } from '../partPinOwnership';
+import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
 import type { BoardKind } from '../../types/board';
 import { interpolateAt } from './waveformStats';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
@@ -297,6 +298,9 @@ export function connectAnalogInputsToMcu(): () => void {
       const sim = getBoardSimulator(board.id);
       if (!sim) continue;
       const vMax = board.boardKind.startsWith('esp32') ? 3.3 : 5.0;
+      // The pads this pass writes: a part that writes the same pad steps back
+      // while the solve feeds it (solveFedAdcPads.ts).
+      const fed = new Set<number>();
       for (const { pinName, channel } of adcPins) {
         const netName = pinNetMap.get(`${board.id}:${pinName}`);
         if (!netName) continue;
@@ -319,8 +323,9 @@ export function connectAnalogInputsToMcu(): () => void {
         if (gpioPin < 0) continue;
         // A part drives this channel itself — leave it alone (see above).
         if (isPartOwnedPin(board.id, gpioPin)) continue;
-        setAdcVoltage(sim, gpioPin, clamped);
+        if (setAdcVoltage(sim, gpioPin, clamped)) fed.add(gpioPin);
       }
+      recordSolveFedPads(sim, fed);
       // The external reference: the solved voltage on AREF, when it is wired.
       const refPad = ADC_REFERENCE_PAD[board.boardKind];
       const refNet = refPad ? pinNetMap.get(`${board.id}:${refPad}`) : undefined;
@@ -644,6 +649,7 @@ export function connectAnalogInputsToMcu(): () => void {
   return () => {
     unsubResult();
     unsubBoards();
+    forgetSolveFedPads();
     if (oneShotTimer !== null) clearInterval(oneShotTimer);
     oneShotTimer = null;
   };
