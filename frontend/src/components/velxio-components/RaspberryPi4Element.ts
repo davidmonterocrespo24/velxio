@@ -14,6 +14,7 @@
  */
 
 import pi4img from '../../assets/raspberry-pi-4-board.png';
+import { buildPi40PinHeader } from './pi40PinHeader';
 
 // Native size of the cropped, transparent board PNG, and on-canvas render size.
 const NATIVE_W = 925;
@@ -22,35 +23,14 @@ const DISPLAY_W = 330;
 const SCALE = DISPLAY_W / NATIVE_W;
 const DISPLAY_H = Math.round(NATIVE_H * SCALE);
 
-// GPIO 40-pin header calibration, in native cropped-PNG pixels.
+// GPIO 40-pin header calibration, in native cropped-PNG pixels: the centre
+// of column 1 (pin 1 / pin 2), the pitch, and the two rows. The edge row is
+// the even pins (5V, 5V, GND...), the inner row the odd ones (3V3, GPIO2...):
+// see pi40PinHeader.ts.
 const HDR_X0 = 108;
 const HDR_STEP = 25.8;
-const HDR_Y_TOP = 26;
-const HDR_Y_BOT = 51;
-
-// Standard Raspberry Pi 40-pin header pin-name map (physical pin -> name).
-const PI_PIN_NAMES: Record<number, string> = {
-  1: '3V3', 2: '5V',
-  3: 'GPIO2', 4: '5V',
-  5: 'GPIO3', 6: 'GND',
-  7: 'GPIO4', 8: 'GPIO14',
-  9: 'GND', 10: 'GPIO15',
-  11: 'GPIO17', 12: 'GPIO18',
-  13: 'GPIO27', 14: 'GND',
-  15: 'GPIO22', 16: 'GPIO23',
-  17: '3V3', 18: 'GPIO24',
-  19: 'GPIO10', 20: 'GND',
-  21: 'GPIO9', 22: 'GPIO25',
-  23: 'GPIO11', 24: 'GPIO8',
-  25: 'GND', 26: 'GPIO7',
-  27: 'ID_SD', 28: 'ID_SC',
-  29: 'GPIO5', 30: 'GND',
-  31: 'GPIO6', 32: 'GPIO12',
-  33: 'GPIO13', 34: 'GND',
-  35: 'GPIO19', 36: 'GPIO16',
-  37: 'GPIO26', 38: 'GPIO20',
-  39: 'GND', 40: 'GPIO21',
-};
+const HDR_Y_EDGE = 26;
+const HDR_Y_INNER = 51;
 
 class RaspberryPi4Element extends HTMLElement {
   constructor() {
@@ -64,29 +44,15 @@ class RaspberryPi4Element extends HTMLElement {
 
   /**
    * Pin tip coordinates in CSS pixels relative to the element's top-left,
-   * calibrated to the GPIO header in the board photo. Odd pins (1,3,5…) on
-   * the top row, even pins (2,4,6…) on the bottom row, pin 1 left-most.
+   * calibrated to the GPIO header in the board photo.
    */
   get pinInfo() {
-    const pins: { name: string; x: number; y: number; signals: string[] }[] = [];
-    for (let col = 0; col < 20; col++) {
-      const oddPin = col * 2 + 1; // top row
-      const evenPin = col * 2 + 2; // bottom row
-      const px = (HDR_X0 + col * HDR_STEP) * SCALE;
-      pins.push({
-        name: PI_PIN_NAMES[oddPin] ?? `P${oddPin}`,
-        x: px,
-        y: HDR_Y_TOP * SCALE,
-        signals: [],
-      });
-      pins.push({
-        name: PI_PIN_NAMES[evenPin] ?? `P${evenPin}`,
-        x: px,
-        y: HDR_Y_BOT * SCALE,
-        signals: [],
-      });
-    }
-    return pins;
+    return buildPi40PinHeader({
+      xStart: HDR_X0 * SCALE,
+      xStep: HDR_STEP * SCALE,
+      yEdge: HDR_Y_EDGE * SCALE,
+      yInner: HDR_Y_INNER * SCALE,
+    });
   }
 
   render() {

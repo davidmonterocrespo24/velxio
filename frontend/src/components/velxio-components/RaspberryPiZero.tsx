@@ -20,8 +20,10 @@ const SVG_W = 650;      // 65 mm
 const SVG_VB_H = 314;   // 30 mm of PCB + the connector overhang at the bottom
 const HDR_X0 = 82;
 const HDR_STEP = 25.4;
-const HDR_Y_TOP = 31;
-const HDR_Y_BOT = 56.4;
+// The header row along the board edge (even pins) and the one toward the
+// middle (odd pins, pin 1 = 3V3): see pi40PinHeader.ts.
+const HDR_Y_EDGE = 31;
+const HDR_Y_INNER = 56.4;
 
 // 65 mm next to the Pi 3's 85 mm at 320 px: 320 * 65 / 85 ~ 245. Round to 250
 // so the Zero reads as the small board it is when both sit on one canvas.
@@ -47,8 +49,8 @@ export const RaspberryPiZero = ({
       (imgRef.current as unknown as { pinInfo: unknown }).pinInfo = buildPi40PinHeader({
         xStart: HDR_X0 * SCALE,
         xStep: HDR_STEP * SCALE,
-        yTop: HDR_Y_TOP * SCALE,
-        yBot: HDR_Y_BOT * SCALE,
+        yEdge: HDR_Y_EDGE * SCALE,
+        yInner: HDR_Y_INNER * SCALE,
       });
     }
   }, []);
