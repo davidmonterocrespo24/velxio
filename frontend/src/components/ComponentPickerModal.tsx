@@ -69,7 +69,7 @@ import raspberryPi4Png from '../assets/raspberry-pi-4-board.png';
 import raspberryPi5Png from '../assets/raspberry-pi-5-board.png';
 import { Attiny85 } from './velxio-components/Attiny85';
 import './velxio-components/Esp32Element'; // registers velxio-esp32
-import './velxio-components/PiPicoWElement'; // registers velxio-pi-pico-w
+import './velxio-components/PiPicoWElement'; // registers velxio-pi-pico and velxio-pi-pico-w
 import './velxio-components/Stm32BluePillElement'; // registers velxio-stm32-bluepill
 import './velxio-components/Ssd1306I2cElement'; // registers velxio-ssd1306-i2c-4pin
 // Register every wokwi tag that the picker might try to instantiate as a
@@ -1164,7 +1164,7 @@ const BOARD_TAG: Partial<Record<BoardKind, string>> = {
   'arduino-uno': 'wokwi-arduino-uno',
   'arduino-nano': 'wokwi-arduino-nano',
   'arduino-mega': 'wokwi-arduino-mega',
-  'raspberry-pi-pico': 'wokwi-nano-rp2040-connect',
+  'raspberry-pi-pico': 'velxio-pi-pico',
   'pi-pico-w': 'velxio-pi-pico-w',
   esp32: 'velxio-esp32',
   'esp32-devkit-c-v4': 'velxio-esp32',

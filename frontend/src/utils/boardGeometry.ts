@@ -26,8 +26,8 @@ export const BOARD_SIZE: Record<string, { w: number; h: number }> = {
   'arduino-nano': { w: 170, h: 67 }, // 44.9mm  × 17.8mm
   'arduino-mega': { w: 388, h: 192 }, // 102.66mm × 50.80mm
   // Pi Pico physical board is 51mm × 21mm vertical-narrow. The render
-  // uses velxio's <velxio-pi-pico-w>, same Web Component as 'pi-pico-w'
-  // because the Pico and Pico W are pin-compatible. Used to render the
+  // uses velxio's <velxio-pi-pico>, the Pico W's element with the Pico's
+  // picture: the two boards are pin-compatible. Used to render the
   // wokwi-nano-rp2040-connect (168×68) — that was a completely different
   // board with D2-D13 pin labels, so wires in pico examples that
   // referenced GP10/GP18/etc. landed at (0,0). The render now matches

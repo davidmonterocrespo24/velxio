@@ -53,7 +53,7 @@ describe('analogExamples — shape', () => {
       'wokwi-nano-rp',
       'velxio-esp32',
       'velxio-raspberry-',
-      'velxio-pi-pico-w',
+      'velxio-pi-pico', // and velxio-pi-pico-w
     ];
     for (const ex of analogExamples) {
       const boards = ex.components.filter((c) => BOARD_PREFIXES.some((p) => c.type.startsWith(p)));

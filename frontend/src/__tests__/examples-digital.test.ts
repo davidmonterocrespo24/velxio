@@ -61,7 +61,7 @@ describe('digitalExamples — shape', () => {
       'wokwi-nano-rp',
       'velxio-esp32',
       'velxio-raspberry-',
-      'velxio-pi-pico-w',
+      'velxio-pi-pico', // and velxio-pi-pico-w
       'wokwi-attiny',
     ];
     for (const ex of digitalExamples) {
