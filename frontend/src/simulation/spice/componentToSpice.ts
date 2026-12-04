@@ -17,6 +17,7 @@ import { parseValueWithUnits } from './valueParser';
 import { isAuxRailNet } from './boardPinGroups';
 import { LM358_SUBCKT } from './models/lm358Subckt';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
+import { chipBackedPart, chipPinPad } from '../customChips/chipBackedParts';
 import { HC14_VT_NEG_FRACTION, HC14_VT_POS_FRACTION } from '../LogicFamilies';
 import {
   LDR_MODULE_DO_OFF_OHMS,
@@ -594,29 +595,52 @@ function mosfetEmission(
   };
 }
 
+/**
+ * A chip's driven outputs as SPICE sources: a DC voltage source for every pin
+ * the chip's WASM is currently driving as an output (recorded in
+ * customChips/chipPinDrives, by chip pin name). This makes the chip a
+ * first-class SPICE source on its nets, so LEDs, resistors and analog parts
+ * wired straight to a chip output pin are driven by the engine — exactly like
+ * a board GPIO. Chip pins wired to a real board pin resolve to that board's
+ * source instead and aren't recorded here. `padOf` names the component pad a
+ * chip pin is: the same name on a custom chip, the part's own name on a
+ * chip-backed part (customChips/chipBackedParts).
+ */
+export function chipDriveEmission(
+  comp: ComponentForSpice,
+  netLookup: NetLookup,
+  padOf: (pin: string) => string,
+): SpiceEmission | null {
+  const driven = getChipDrivenPins(comp.id);
+  if (driven.length === 0) return null;
+  const cid = String(comp.id).replace(/[^A-Za-z0-9_]/g, '_');
+  const cards: string[] = [];
+  for (const { pin, voltage } of driven) {
+    const net = netLookup(padOf(pin));
+    // Never stamp a chip source onto a rail — it would fight the rail's own
+    // ideal source (aux rails included).
+    if (!net || net === '0' || net === 'vcc_rail' || isAuxRailNet(net)) continue;
+    const pid = String(pin).replace(/[^A-Za-z0-9_]/g, '_');
+    cards.push(`V_${cid}_${pid} ${net} 0 DC ${voltage}`);
+  }
+  if (cards.length === 0) return null;
+  return { cards, modelsUsed: new Set() };
+}
+
+/**
+ * The mapper of a chip-backed part: its chip's outputs, on the pads they
+ * are. Consulted after the static and the registered mappers, so a part
+ * that maps itself keeps its own cards (and adds these with chipDriveEmission).
+ */
+function chipBackedMapper(metadataId: string): Mapper | undefined {
+  const spec = chipBackedPart(metadataId);
+  if (!spec) return undefined;
+  return (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => chipPinPad(spec, pin));
+}
+
 const MAPPERS: Record<string, Mapper> = {
-  // Custom chip — emit a DC voltage source for every pin the chip's WASM is
-  // currently driving as an output (recorded in customChips/chipPinDrives).
-  // This makes the chip a first-class SPICE source on its nets, so LEDs,
-  // resistors and analog parts wired straight to a chip output pin are driven
-  // by the engine — exactly like a board GPIO. Chip pins wired to a real board
-  // pin resolve to that board's source instead and aren't recorded here.
-  'custom-chip': (comp, netLookup) => {
-    const driven = getChipDrivenPins(comp.id);
-    if (driven.length === 0) return null;
-    const cid = String(comp.id).replace(/[^A-Za-z0-9_]/g, '_');
-    const cards: string[] = [];
-    for (const { pin, voltage } of driven) {
-      const net = netLookup(pin);
-      // Never stamp a chip source onto a rail — it would fight the rail's own
-      // ideal source (aux rails included).
-      if (!net || net === '0' || net === 'vcc_rail' || isAuxRailNet(net)) continue;
-      const pid = String(pin).replace(/[^A-Za-z0-9_]/g, '_');
-      cards.push(`V_${cid}_${pid} ${net} 0 DC ${voltage}`);
-    }
-    if (cards.length === 0) return null;
-    return { cards, modelsUsed: new Set() };
-  },
+  // Custom chip: its pins are its pads.
+  'custom-chip': (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => pin),
 
   // Passive — Velxio existing parts
   resistor: (comp, netLookup) => {
@@ -2090,7 +2114,8 @@ export function componentToSpice(
   netLookup: NetLookup,
   ctx: MapperContext,
 ): SpiceEmission | null {
-  const mapper = MAPPERS[comp.metadataId] ?? proMappers[comp.metadataId];
+  const mapper =
+    MAPPERS[comp.metadataId] ?? proMappers[comp.metadataId] ?? chipBackedMapper(comp.metadataId);
   if (!mapper) return null;
   return mapper(comp, netLookup, ctx);
 }
@@ -2116,12 +2141,37 @@ for (const [variant, base] of Object.entries(MAPPER_ALIASES)) {
  */
 const HAND_SWITCHES: ReadonlySet<string> = new Set(['pushbutton', 'pushbutton-6mm', 'slide-switch']);
 
-/** True for a part whose contacts a person works by hand (HAND_SWITCHES). */
-export function isHandSwitch(metadataId: string): boolean {
-  return HAND_SWITCHES.has(metadataId);
+// Overlay seam: a private build registers a part it ships outside the OSS tree
+// whose contacts a person works on the canvas (a latching button, a rotary
+// selector), as with registerSpiceMapper. Its mapper's cards are then the
+// hand contacts of the deck (NetlistBuilder, handContacts) and a canvas with
+// it is told how long a press settles (storeAdapter, switchSettleS). Only the
+// contacts belong in such a mapper's cards: every card it emits is taken for
+// one a press changes. Empty in a pure OSS build.
+const registeredHandSwitches = new Set<string>();
+
+export function registerHandSwitch(metadataId: string): void {
+  registeredHandSwitches.add(metadataId);
 }
 
-/** True if we have a mapping for this metadataId. */
+/** True for a part whose contacts a person works by hand (HAND_SWITCHES). */
+export function isHandSwitch(metadataId: string): boolean {
+  return HAND_SWITCHES.has(metadataId) || registeredHandSwitches.has(metadataId);
+}
+
+/**
+ * True if we have a mapping for this metadataId.
+ *
+ * A chip-backed part (customChips/chipBackedParts) is left out on purpose,
+ * though componentToSpice maps it (chipBackedMapper). The readers of this are
+ * partPinOwnership (a mapped part claims none of the board pins it drives)
+ * and the canvas's pin echo. A chip output wired straight to a board pin is
+ * driven through setPinState, with no source in the netlist (only an output
+ * on a synthetic pin is one, see chipDriveEmission): counted as mapped, the
+ * part would stop claiming that pin, and the solve's threshold of the net
+ * could override the chip's level. The custom chip is in MAPPERS, so it
+ * counts as mapped and claims nothing.
+ */
 export function isSpiceMapped(metadataId: string): boolean {
   return metadataId in MAPPERS || metadataId in proMappers;
 }

@@ -120,7 +120,7 @@ function wireGroups(input: BuildNetlistInput): (key: string) => string {
 }
 
 /** The pins wires reference, per component or board id. */
-function wiredPins(input: BuildNetlistInput): Map<string, Set<string>> {
+export function wiredPinsByPart(input: BuildNetlistInput): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const wire of input.wires) {
     for (const end of [wire.start, wire.end]) {
@@ -155,7 +155,7 @@ export async function gpioOverVoltages(
     .filter((x): x is { board: Board; limit: GpioInputLimit } => x.limit !== null);
   if (limited.length === 0) return [];
 
-  const wired = wiredPins(input);
+  const wired = wiredPinsByPart(input);
   const group = wireGroups(input);
   const found = new Map<string, GpioOverVoltage>();
 
