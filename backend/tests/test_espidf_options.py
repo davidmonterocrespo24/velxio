@@ -275,6 +275,93 @@ def test_find_filesystem_partition_prefers_spiffs(compiler: ESPIDFCompiler) -> N
     assert fs['offset'] == 0x290000
 
 
+# ── A partitions.csv among the project files (issue #437) ─────────────────
+
+_USER_TABLE = (
+    '# Name,   Type, SubType, Offset,  Size\n'
+    'nvs,      data, nvs,     ,        20K\n'
+    'otadata,  data, ota,     0xe000,  0x2000\n'
+    'app0,     app,  ota_0,   0x10000, 3584K   # one big app\n'
+    'storage,  data, spiffs,  ,        0x70000\n'
+)
+
+
+def _sketch_with(table: str) -> list[dict]:
+    return [
+        {'name': 'sketch.ino', 'content': 'void setup(){}\nvoid loop(){}\n'},
+        {'name': 'partitions.csv', 'content': table},
+    ]
+
+
+def test_user_partitions_csv_wins_over_the_scheme(compiler: ESPIDFCompiler) -> None:
+    options = compiler._normalize_options({'partitionScheme': 'default'}, idf_target='esp32')
+    notes: list[str] = []
+    csv = compiler._partition_csv_for(_sketch_with(_USER_TABLE), options, notes.append)
+    assert csv != compiler._render_partition_csv('default')
+    entries = {e['name']: e for e in compiler._parse_partition_csv(csv)}
+    assert list(entries) == ['nvs', 'otadata', 'app0', 'storage']
+    # Suffixes and empty offsets resolved: the rest of the build reads hex.
+    assert entries['nvs']['offset'] == 0x9000 and entries['nvs']['size'] == 0x5000
+    assert entries['app0']['offset'] == 0x10000 and entries['app0']['size'] == 0x380000
+    assert entries['storage']['offset'] == 0x390000
+    # The uploaded files go where the user's table has its file system.
+    fs = compiler._find_filesystem_partition(csv)
+    assert fs is not None and fs['name'] == 'storage' and fs['size'] == 0x70000
+    assert any('partitions.csv' in n for n in notes)
+
+
+def test_no_user_partitions_csv_keeps_the_scheme_table(compiler: ESPIDFCompiler) -> None:
+    options = compiler._normalize_options({'partitionScheme': 'no_ota'}, idf_target='esp32')
+    files = [{'name': 'sketch.ino', 'content': ''}, {'name': 'data/partitions.csv', 'content': _USER_TABLE}]
+    assert compiler._partition_csv_for(files, options) == compiler._render_partition_csv('no_ota')
+    assert compiler._partition_csv_for(None, options) == compiler._render_partition_csv('no_ota')
+
+
+@pytest.mark.parametrize('table, why', [
+    ('', 'no app partition'),
+    ('this is not a table\n', 'expected name'),
+    ('nvs, data, nvs, 0x9000, 0x5000\n', 'no app partition'),
+    # Past the end of a 4 MB flash.
+    ('app0, app, ota_0, 0x10000, 0x400000\n', 'flash size'),
+    # Overlaps the partition before it.
+    ('nvs, data, nvs, 0x9000, 0x8000\napp0, app, ota_0, 0x10000, 0x100000\n', 'overlaps'),
+    # Over the partition table itself.
+    ('boot, data, nvs, 0x8000, 0x1000\napp0, app, ota_0, 0x10000, 0x100000\n', 'overlaps'),
+    # The simulator reads the app at 0x10000.
+    ('nvs, data, nvs, 0x9000, 0x10000\napp0, app, factory, 0x20000, 0x100000\n', '0x10000'),
+    ('app0, app, ota_0, 0x10000, lots\n', 'size'),
+    ('app0, app, ota_0, 0x10000, 0x100000, $(reboot)\n', 'flag'),
+    ('app 0; rm, app, ota_0, 0x10000, 0x100000\n', 'name'),
+    ('app0, bootloader, primary, 0x10000, 0x100000\n', 'type'),
+])
+def test_invalid_user_partitions_csv_falls_back_to_the_scheme(
+    compiler: ESPIDFCompiler, table: str, why: str,
+) -> None:
+    options = compiler._normalize_options({'partitionScheme': 'min_spiffs'}, idf_target='esp32')
+    notes: list[str] = []
+    csv = compiler._partition_csv_for(_sketch_with(table), options, notes.append)
+    assert csv == compiler._render_partition_csv('min_spiffs')
+    assert len(notes) == 1 and 'not used' in notes[0] and why in notes[0], notes
+
+
+def test_user_partitions_csv_is_checked_against_the_selected_flash_size(
+    compiler: ESPIDFCompiler,
+) -> None:
+    table = 'app0, app, ota_0, 0x10000, 0x600000\n'
+    small = compiler._normalize_options({'flashSize': '4MB'}, idf_target='esp32')
+    large = compiler._normalize_options({'flashSize': '8MB'}, idf_target='esp32')
+    assert compiler._partition_csv_for(_sketch_with(table), small) == compiler._render_partition_csv('huge_app')
+    assert '0x600000' in compiler._partition_csv_for(_sketch_with(table), large)
+
+
+def test_user_partitions_csv_is_not_copied_among_the_sources(tmp_path) -> None:
+    from app.services import espidf_compiler as mod
+
+    files = _sketch_with(_USER_TABLE) + [{'name': 'pins.h', 'content': '#define LED 2\n'}]
+    assert mod._write_arduino_user_files(tmp_path, files, None) is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['pins.h']
+
+
 # ── ESP32-C6 target support ───────────────────────────────────────────────
 
 

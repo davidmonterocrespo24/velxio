@@ -38,6 +38,12 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
 from app.core.hooks import materialize_library_scope, scope_retry_allowed
+from app.services.partition_table import (
+    USER_PARTITIONS_NAME,
+    find_user_partition_csv,
+    parse_user_partition_csv,
+    render_partition_csv,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +187,10 @@ def _write_arduino_user_files(
         if name.endswith('.ino'):
             continue
         if f is entry_file and name.endswith(_COMPILED_SUFFIXES):
+            continue
+        if name == USER_PARTITIONS_NAME:
+            # The project's partition table belongs at the project root
+            # (_partition_csv_for), not among the sources.
             continue
         target = _user_main_name(name)
         if target is None:
@@ -6486,6 +6496,47 @@ class ESPIDFCompiler:
             csv = self._PARTITION_CSVS['huge_app']
         return csv
 
+    def _partition_csv_for(
+        self,
+        files: list[dict] | None,
+        board_options: dict,
+        progress_callback: Optional[Callable[[str], None]] = None,
+    ) -> str:
+        """The partition table this build uses (issue #437).
+
+        A partitions.csv among the project files wins over the Partition
+        Scheme option, as it does in the Arduino IDE, when it parses, holds
+        an app partition and fits the selected flash size
+        (partition_table.parse_user_partition_csv). It is written back in
+        canonical form, never as the request sent it. A table that fails the
+        check is not used: the build says why and takes the scheme's.
+        """
+        generated = self._render_partition_csv(board_options['partitionScheme'])
+        user_csv = find_user_partition_csv(files)
+        if user_csv is None:
+            return generated
+
+        def note(text: str) -> None:
+            logger.info(f'[espidf] {text}')
+            if progress_callback is not None:
+                try:
+                    progress_callback(f'[velxio] {text}\n')
+                except Exception:
+                    pass
+
+        flash_bytes = self._FLASH_SIZE_BYTES.get(
+            board_options.get('flashSize'), 4 * 1024 * 1024,
+        )
+        entries, reason = parse_user_partition_csv(user_csv, flash_bytes)
+        if entries is None:
+            note(
+                f'partitions.csv is not used ({reason}); building with the '
+                f'{board_options["partitionScheme"]} partition scheme'
+            )
+            return generated
+        note('using the partitions.csv of the project instead of the partition scheme')
+        return render_partition_csv(entries)
+
     @staticmethod
     def _parse_partition_csv(csv_text: str) -> list[dict]:
         """Parse a partition table CSV into a list of dicts. Handles the
@@ -7340,8 +7391,9 @@ class ESPIDFCompiler:
         if prev_board_cmake != board_cmake:
             board_cmake_path.write_text(board_cmake, encoding='utf-8')
 
-        # Generate partitions.csv per the selected scheme.
-        partition_csv = self._render_partition_csv(board_options['partitionScheme'])
+        # partitions.csv: the project's own when it has a usable one, else
+        # the table of the selected scheme.
+        partition_csv = self._partition_csv_for(files, board_options, progress_callback)
         _write_if_changed(project_dir / 'partitions.csv', partition_csv)
 
         # The sketch: every .ino tab as one text (see _ino_sketch).
@@ -7425,6 +7477,8 @@ class ESPIDFCompiler:
                 name = PurePosixPath(str(f.get('name') or '').replace('\\', '/')).name
                 if not name:
                     continue
+                if str(f.get('name') or '') == USER_PARTITIONS_NAME:
+                    continue  # the partition table: see _partition_csv_for
                 content = f.get('content', '')
                 if has_wifi and normalize_wifi:
                     normalized = self._normalize_wifi_for_qemu_idf(content, wifi_replaced)
