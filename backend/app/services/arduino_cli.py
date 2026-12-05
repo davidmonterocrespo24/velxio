@@ -7,6 +7,7 @@ import hashlib
 import shutil
 import re
 import os
+import time
 from pathlib import Path
 
 from app.core.hooks import materialize_library_scope, scope_retry_allowed
@@ -309,6 +310,12 @@ _FQBN_BOARD_OK = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+")
 # {fqbn without options: {menu id: the values the board offers}}. Only a
 # successful answer is kept, so a core installed later is asked about again.
 _BOARD_MENUS: dict[str, dict[str, frozenset[str]]] = {}
+# A board that could not be asked is not asked again for a while: the lookup
+# runs before every ESP32 build and may take its whole timeout to fail.
+# {fqbn without options: time.monotonic() of the failure}.
+_BOARD_MENUS_FAILED: dict[str, float] = {}
+_BOARD_MENUS_RETRY_SECONDS = 60.0
+_BOARD_MENUS_TIMEOUT_SECONDS = 30
 
 
 def _option_text(value) -> str | None:
@@ -334,6 +341,9 @@ def esp32_fqbn_with_options(
     boards drop menus freely (the ESP32-C3 has no LoopCore or EventsCore and
     no 240 MHz; a XIAO ESP32S3 has none of the 4 MB partition schemes).
     Whatever is not offered is left to the board's own default.
+
+    The flash mode is the exception: one the board does not offer becomes
+    DIO when the board has it, since the emulator's flash model needs DIO.
 
     `menus` None means the board could not be asked. The build then runs as
     it did before the options were read: the FQBN plus FlashMode=dio.
@@ -363,10 +373,14 @@ def esp32_fqbn_with_options(
             chosen = None
             if key in opts:
                 chosen = values.get(_option_text(opts[key]) or "")
-                if chosen is None and key == "flashMode":
-                    chosen = "dio"
             elif key in _ESP32_OPTION_DEFAULTS:
                 chosen = values[_ESP32_OPTION_DEFAULTS[key]]
+            if key == "flashMode" and chosen not in offered:
+                # No such mode in the menu table or on this board (an S3
+                # offers qio120 and opi, some boards no qio): never the
+                # board's own default, which may be QIO. The emulator's
+                # flash needs DIO.
+                chosen = "dio"
             if chosen is not None and chosen in offered:
                 added[menu_id] = chosen
 
@@ -666,17 +680,22 @@ class ArduinoCLIService:
         """The menus this board offers and their values, from
         `arduino-cli board details`, or None when it cannot be asked (core
         not installed, an FQBN it does not know, output that is not the JSON
-        expected). Asked once per board."""
+        expected). Asked once per board; a board that could not be asked
+        is asked again after a minute, not on every build."""
         base = ":".join(fqbn.split(":")[:3])
         if not _FQBN_BOARD_OK.fullmatch(base):
             return None
         cached = _BOARD_MENUS.get(base)
         if cached is not None:
             return cached
+        failed_at = _BOARD_MENUS_FAILED.get(base)
+        if failed_at is not None and time.monotonic() - failed_at < _BOARD_MENUS_RETRY_SECONDS:
+            return None
+        _BOARD_MENUS_FAILED[base] = time.monotonic()
         try:
             result = subprocess.run(
                 [self.cli_path, "board", "details", "-b", base, "--format", "json"],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, timeout=_BOARD_MENUS_TIMEOUT_SECONDS,
             )
             if result.returncode != 0:
                 return None
@@ -694,6 +713,7 @@ class ArduinoCLIService:
             print(f"[ESP32] board details failed for {base}: {exc}")
             return None
         _BOARD_MENUS[base] = menus
+        _BOARD_MENUS_FAILED.pop(base, None)
         return menus
 
     def _is_stm32_board(self, fqbn: str) -> bool:
@@ -1019,6 +1039,19 @@ class ArduinoCLIService:
 
                         if target_file:
                             raw_bytes = target_file.read_bytes()
+                            if target_file == merged_file:
+                                # The whole flash is mostly erased space after
+                                # the program: 16 MB of it is 21 MB of base64
+                                # in the response (issue #101). Sent without
+                                # that padding, as the ESP-IDF service does;
+                                # whoever loads it pads it back
+                                # (esp32_flash_image.pad_to_flash_size). The
+                                # cut is never inside the program, even when
+                                # its own last bytes are 0xFF.
+                                keep = len(raw_bytes.rstrip(b'\xff'))
+                                if bin_file.exists():
+                                    keep = max(keep, 0x10000 + bin_file.stat().st_size)
+                                raw_bytes = raw_bytes[:keep]
                             binary_b64 = base64.b64encode(raw_bytes).decode('ascii')
                             print(f"[ESP32] Binary file: {target_file.name}, size: {len(raw_bytes)} bytes")
                             print("=== ESP32 Compilation successful ===\n")

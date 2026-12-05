@@ -14,13 +14,19 @@ table: "Huge APP" or "No OTA" selected, and still "Maximum is 1310720 bytes".
 * The values are words from a fixed table; the request only selects among
   them.
 * A board that cannot be asked builds as it did before: FlashMode=dio alone.
+* A board that could not be asked is not asked again on every build.
+* A flash mode the board does not offer becomes DIO, never the board's own
+  default: the emulator's flash needs DIO.
 * A partitions.csv among the files sets the size limit when it is usable and
   is taken out of the sketch when it is not.
+* The flash image goes back without its trailing erased space, whatever the
+  flash size (issue #101).
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import subprocess
 import unittest
@@ -210,6 +216,19 @@ class FqbnTranslation(unittest.TestCase):
         fqbn, _ = esp32_fqbn_with_options("esp32:esp32:esp32", {"flashMode": "qout"}, ESP32)
         self.assertEqual(_options_of(fqbn)["FlashMode"], "dio")
 
+    def test_a_flash_mode_the_board_does_not_offer_becomes_dio(self):
+        no_qio = {**ESP32, "FlashMode": frozenset({"dio", "opi", "qio120"})}
+        for options in ({"flashMode": "qio"}, {"flashMode": "dio"}, {}, None):
+            fqbn, _ = esp32_fqbn_with_options("esp32:esp32:someboard", options, no_qio)
+            self.assertEqual(_options_of(fqbn)["FlashMode"], "dio", options)
+        # Offered: the user's choice stands.
+        fqbn, _ = esp32_fqbn_with_options("esp32:esp32:esp32", {"flashMode": "qio"}, ESP32)
+        self.assertEqual(_options_of(fqbn)["FlashMode"], "qio")
+        # A board with neither gets no FlashMode at all, not an unknown value.
+        only_opi = {**ESP32, "FlashMode": frozenset({"opi"})}
+        fqbn, _ = esp32_fqbn_with_options("esp32:esp32:someboard", {"flashMode": "qio"}, only_opi)
+        self.assertNotIn("FlashMode", _options_of(fqbn))
+
 
 def _details(menus: dict[str, frozenset[str]]) -> str:
     return json.dumps({
@@ -245,8 +264,10 @@ class CompileCommand(unittest.TestCase):
         self.calls: list[list[str]] = []
         self.details: dict[str, _Result] = {}
         self.sketch_tables: list[str | None] = []
-        cli_module._BOARD_MENUS.clear()
-        self.addCleanup(cli_module._BOARD_MENUS.clear)
+        self.outputs: dict[str, bytes] = {}
+        for cache in (cli_module._BOARD_MENUS, cli_module._BOARD_MENUS_FAILED):
+            cache.clear()
+            self.addCleanup(cache.clear)
 
         def fake_run(argv, *a, **kw):
             argv = list(argv)
@@ -256,7 +277,12 @@ class CompileCommand(unittest.TestCase):
             if argv[1] == "compile":
                 table = Path(argv[-1]) / "partitions.csv"
                 self.sketch_tables.append(table.read_text() if table.exists() else None)
-                return _Result(1, "", "stop here")
+                if not self.outputs:
+                    return _Result(1, "", "stop here")
+                out = Path(argv[argv.index("--output-dir") + 1])
+                for name, data in self.outputs.items():
+                    (out / name).write_bytes(data)
+                return _Result(0, "built", "")
             return _Result(0, "{}", "")
 
         patcher = mock.patch.object(subprocess, "run", side_effect=fake_run)
@@ -293,17 +319,62 @@ class CompileCommand(unittest.TestCase):
         self._compile("esp32:esp32:esp32", UI_OPTIONS)
         self.assertEqual([c for c in self.calls if c[1] == "board"], [])
 
-    def test_a_failed_lookup_builds_with_the_bare_fqbn_and_is_asked_again(self):
-        argv, _ = self._compile("esp32:esp32:esp32", UI_OPTIONS)
-        self.assertEqual(self._fqbn(argv), "esp32:esp32:esp32:FlashMode=dio")
-        self.calls.clear()
-        self.details["esp32:esp32:esp32"] = _Result(0, "not json")
-        argv, _ = self._compile("esp32:esp32:esp32", UI_OPTIONS)
-        self.assertEqual(self._fqbn(argv), "esp32:esp32:esp32:FlashMode=dio")
-        self.calls.clear()
+    def _asked(self):
+        return [c for c in self.calls if c[1] == "board"]
+
+    def _a_minute_later(self):
+        for base in cli_module._BOARD_MENUS_FAILED:
+            cli_module._BOARD_MENUS_FAILED[base] -= cli_module._BOARD_MENUS_RETRY_SECONDS + 1
+
+    def test_a_failed_lookup_builds_with_the_bare_fqbn(self):
+        for answer in (None, _Result(0, "not json"), _Result(0, "[]")):
+            self.calls.clear()
+            cli_module._BOARD_MENUS_FAILED.clear()
+            if answer is not None:
+                self.details["esp32:esp32:esp32"] = answer
+            argv, _ = self._compile("esp32:esp32:esp32", UI_OPTIONS)
+            self.assertEqual(self._fqbn(argv), "esp32:esp32:esp32:FlashMode=dio")
+            self.assertEqual(len(self._asked()), 1)
+
+    def test_a_board_that_could_not_be_asked_is_not_asked_on_every_build(self):
+        self._compile("esp32:esp32:esp32", UI_OPTIONS)
+        self.assertEqual(len(self._asked()), 1)
+        # The core is there now, but the minute has not passed.
         self.details["esp32:esp32:esp32"] = _Result(0, _details(ESP32))
+        for _ in range(3):
+            self.calls.clear()
+            argv, _ = self._compile("esp32:esp32:esp32", UI_OPTIONS)
+            self.assertEqual(self._asked(), [])
+            self.assertEqual(self._fqbn(argv), "esp32:esp32:esp32:FlashMode=dio")
+        # Another board is asked about on its own.
+        self.calls.clear()
+        self._compile("esp32:esp32:esp32c3", UI_OPTIONS)
+        self.assertEqual(len(self._asked()), 1)
+
+        self._a_minute_later()
+        self.calls.clear()
         argv, _ = self._compile("esp32:esp32:esp32", UI_OPTIONS)
+        self.assertEqual(len(self._asked()), 1)
         self.assertEqual(_options_of(self._fqbn(argv))["PartitionScheme"], "no_ota")
+        self.assertNotIn("esp32:esp32:esp32", cli_module._BOARD_MENUS_FAILED)
+
+    def test_a_lookup_that_times_out_is_a_failed_lookup(self):
+        self.details["esp32:esp32:esp32"] = _Result(0, _details(ESP32))
+        real = subprocess.run
+
+        def slow(argv, *a, **kw):
+            if list(argv)[1:3] == ["board", "details"]:
+                self.assertLessEqual(kw.get("timeout", 999), 30)
+                self.calls.append(list(argv))
+                raise subprocess.TimeoutExpired(argv, kw["timeout"])
+            return real(argv, *a, **kw)
+
+        with mock.patch.object(subprocess, "run", side_effect=slow):
+            for _ in range(2):
+                argv, _ = self._compile("esp32:esp32:esp32", UI_OPTIONS)
+                self.assertEqual(self._fqbn(argv), "esp32:esp32:esp32:FlashMode=dio")
+                self.calls[:] = [c for c in self.calls if c[1] != "compile"]
+        self.assertEqual(len(self._asked()), 1)
 
     def test_other_families_are_not_asked_and_get_no_options(self):
         argv, _ = self._compile("arduino:avr:uno", UI_OPTIONS)
@@ -330,6 +401,50 @@ class CompileCommand(unittest.TestCase):
         self.assertFalse([a for a in argv if a.startswith("upload.maximum_size")])
         self.assertEqual(self.sketch_tables, [None])
         self.assertIn("partitions.csv is not used", result["stdout"])
+
+    # ── the image that goes back ─────────────────────────────────────────
+
+    APP = b"\xe9" + b"A" * 4999 + b"\xff\xff"   # its own last bytes are 0xFF
+    PARTS = {
+        "sketch.ino.bin": APP,
+        "sketch.ino.bootloader.bin": b"B" * 3000,
+        "sketch.ino.partitions.bin": b"P" * 3072,
+    }
+
+    def _image(self, options, outputs=None):
+        self.details["esp32:esp32:esp32"] = _Result(0, _details(ESP32))
+        self.outputs = dict(outputs or self.PARTS)
+        _, result = self._compile("esp32:esp32:esp32", options)
+        self.assertTrue(result["success"], result)
+        return base64.b64decode(result["binary_content"])
+
+    def test_the_image_goes_back_without_its_erased_tail_whatever_the_flash_size(self):
+        from app.services.esp32_flash_image import pad_to_flash_size
+
+        for flash, megabytes in (("4MB", 4), ("8MB", 8), ("16MB", 16)):
+            self.calls.clear()
+            image = self._image({**UI_OPTIONS, "flashSize": flash})
+            # Up to the end of the program and not one byte of it less.
+            self.assertEqual(len(image), 0x10000 + len(self.APP), flash)
+            self.assertEqual(image[0x1000:0x1000 + 3000], b"B" * 3000)
+            self.assertEqual(image[0x8000:0x8000 + 3072], b"P" * 3072)
+            self.assertEqual(image[0x10000:], self.APP)
+            # Padded back, everything after it is erased flash.
+            padded = pad_to_flash_size(image)
+            if megabytes == 4:
+                self.assertEqual(len(padded), 4 * 1024 * 1024)
+            self.assertEqual(set(padded[len(image):]), {0xFF})
+
+    def test_an_image_the_core_merged_itself_is_cut_the_same_way(self):
+        full = bytearray(b"\xff" * (16 * 1024 * 1024))
+        full[0x1000:0x1000 + 3000] = b"B" * 3000
+        full[0x8000:0x8000 + 3072] = b"P" * 3072
+        full[0x10000:0x10000 + len(self.APP)] = self.APP
+        image = self._image(
+            {**UI_OPTIONS, "flashSize": "16MB"},
+            {**self.PARTS, "sketch.ino.merged.bin": bytes(full)},
+        )
+        self.assertEqual(image, bytes(full[:0x10000 + len(self.APP)]))
 
 
 if __name__ == "__main__":
