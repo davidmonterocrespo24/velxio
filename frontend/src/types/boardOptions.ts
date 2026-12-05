@@ -132,9 +132,37 @@ export function boardSupportsOpiPsram(kind: BoardKind): boolean {
   return ESP32_S3_KINDS.has(kind) || proEsp32Family(kind) === 'esp32-s3';
 }
 
+/**
+ * The fastest clock the chip runs at, in MHz. The RISC-V C3 and C6 stop at
+ * 160; the Arduino IDE's CPU Frequency menu for them starts there, and the
+ * server builds them at 160 whatever it is sent (_normalize_options).
+ */
+export function maxCpuFreqMHz(kind: BoardKind): ESP32CpuFreq {
+  const chip = esp32ChipOf(kind);
+  return chip === 'esp32-c3' || chip === 'esp32-c6' ? 160 : 240;
+}
+
+/** The CPU frequencies to offer for this board: the chip's own, no faster. */
+export function cpuFreqOptionsFor(kind: BoardKind): { value: ESP32CpuFreq; label: string }[] {
+  const max = maxCpuFreqMHz(kind);
+  return CPU_FREQ_OPTIONS.filter((o) => o.value <= max);
+}
+
+/**
+ * Whether the chip has two cores, so "Events Run On" and "Arduino Runs On"
+ * mean something. The classic ESP32, the S3 and the P4 do; the C3, C6 and C5
+ * have one core and the Arduino IDE shows them no such menu.
+ */
+export function boardHasCoreSelection(kind: BoardKind): boolean {
+  const chip = esp32ChipOf(kind);
+  return chip === 'esp32' || chip === 'esp32-s3' || chip === 'esp32-p4';
+}
+
 export function getDefaultOptionsForKind(kind: BoardKind): ESP32BoardOptions {
   if (!isEsp32Family(kind)) return { ...DEFAULT_ESP32_OPTIONS };
   const defaults = { ...DEFAULT_ESP32_OPTIONS, ...boardBornOptions(kind) };
+  // No 240 MHz on a C3 or C6: the default must be a value their list holds.
+  if (defaults.cpuFreqMHz > maxCpuFreqMHz(kind)) defaults.cpuFreqMHz = maxCpuFreqMHz(kind);
   // C3 has no PSRAM controller — clear the field so a stale 'enabled'
   // value from an upgraded project doesn't reach the backend.
   if (ESP32_C3_KINDS.has(kind) || !boardSupportsPsram(kind)) defaults.psram = 'disabled';
@@ -203,7 +231,7 @@ export function effectiveBoardOptions(
   const chip = esp32ChipOf(kind);
   if (chip === 'esp32-c3' || chip === 'esp32-c6' || chip === 'esp32-c5') opts.psram = 'disabled';
   if (chip === 'esp32-p4' && !('psram' in declared)) opts.psram = 'enabled';
-  if ((chip === 'esp32-c3' || chip === 'esp32-c6') && opts.cpuFreqMHz > 160) opts.cpuFreqMHz = 160;
+  if (opts.cpuFreqMHz > maxCpuFreqMHz(kind)) opts.cpuFreqMHz = maxCpuFreqMHz(kind);
   if (opts.psram === 'opi' && chip !== 'esp32-s3') opts.psram = 'enabled';
   return opts;
 }

@@ -9,15 +9,16 @@ import type {
 } from '../../types/boardOptions';
 import {
   CORE_SELECT_OPTIONS,
-  CPU_FREQ_OPTIONS,
   DEBUG_LEVEL_OPTIONS,
   FLASH_FREQ_OPTIONS,
   FLASH_MODE_OPTIONS,
   FLASH_SIZE_OPTIONS,
   PARTITION_SCHEME_FS_SIZE,
   PARTITION_SCHEME_LABELS,
+  boardHasCoreSelection,
   boardSupportsOpiPsram,
   boardSupportsPsram,
+  cpuFreqOptionsFor,
   effectiveBoardOptions,
 } from '../../types/boardOptions';
 import { showConfirmDialog, useMessageDialogStore } from '../../store/useMessageDialogStore';
@@ -133,6 +134,9 @@ export const BoardOptionsModal = ({
 
   const showPsram = boardSupportsPsram(boardKind);
   const showOpi = boardSupportsOpiPsram(boardKind);
+  // Per chip, as in the Arduino IDE: a C3 or C6 has no 240 MHz and one core.
+  const cpuFreqOptions = cpuFreqOptionsFor(boardKind);
+  const showCores = boardHasCoreSelection(boardKind);
 
   const fsCapacity = PARTITION_SCHEME_FS_SIZE[draft.partitionScheme] ?? 0;
   const totalUploaded = spiffsFiles.reduce((sum, f) => sum + f.size, 0);
@@ -290,7 +294,7 @@ export const BoardOptionsModal = ({
                         })
                       }
                     >
-                      {CPU_FREQ_OPTIONS.map((o) => (
+                      {cpuFreqOptions.map((o) => (
                         <option key={o.value} value={o.value}>
                           {o.label}
                         </option>
@@ -394,50 +398,52 @@ export const BoardOptionsModal = ({
                 </div>
               </section>
 
-              <section className="bom-section">
-                <h4 className="bom-section-title">Concurrency</h4>
-                <div className="bom-row">
-                  <label className="bom-label">Events Run On</label>
-                  <div className="bom-control">
-                    <select
-                      className="bom-select"
-                      value={draft.eventsRunOnCore}
-                      onChange={(e) =>
-                        update({ eventsRunOnCore: Number(e.target.value) as ESP32CoreSelect })
-                      }
-                    >
-                      {CORE_SELECT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+              {showCores && (
+                <section className="bom-section">
+                  <h4 className="bom-section-title">Concurrency</h4>
+                  <div className="bom-row">
+                    <label className="bom-label">Events Run On</label>
+                    <div className="bom-control">
+                      <select
+                        className="bom-select"
+                        value={draft.eventsRunOnCore}
+                        onChange={(e) =>
+                          update({ eventsRunOnCore: Number(e.target.value) as ESP32CoreSelect })
+                        }
+                      >
+                        {CORE_SELECT_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                </div>
-                <div className="bom-row">
-                  <label className="bom-label">Arduino Runs On</label>
-                  <div className="bom-control">
-                    <select
-                      className="bom-select"
-                      value={draft.arduinoRunsOnCore}
-                      onChange={(e) =>
-                        update({ arduinoRunsOnCore: Number(e.target.value) as ESP32CoreSelect })
-                      }
-                    >
-                      {CORE_SELECT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                    {sameCore && (
-                      <span className="bom-badge bom-badge-warn">
-                        Both on same core
-                      </span>
-                    )}
+                  <div className="bom-row">
+                    <label className="bom-label">Arduino Runs On</label>
+                    <div className="bom-control">
+                      <select
+                        className="bom-select"
+                        value={draft.arduinoRunsOnCore}
+                        onChange={(e) =>
+                          update({ arduinoRunsOnCore: Number(e.target.value) as ESP32CoreSelect })
+                        }
+                      >
+                        {CORE_SELECT_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      {sameCore && (
+                        <span className="bom-badge bom-badge-warn">
+                          Both on same core
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </section>
+                </section>
+              )}
 
               <section className="bom-section">
                 <h4 className="bom-section-title">Tools</h4>
