@@ -33,7 +33,7 @@ function detectAnalysis(netlist: string):
   const lines = netlist.split('\n');
   for (const line of lines) {
     const trimmed = line.trim().toLowerCase();
-    if (trimmed.startsWith('.op')) return { kind: 'op' };
+    if (/^\.op\b(?!t)/.test(trimmed)) return { kind: 'op' };
     if (trimmed.startsWith('.tran ')) {
       const parts = trimmed.split(/\s+/);
       // `.tran tstep tstop [tstart]`: a deck that settles first stores from tstart.

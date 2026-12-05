@@ -54,7 +54,7 @@ const ELEMENT: Record<string, { tag: string; attrs?: Record<string, string> }> =
   },
   'arduino-nano-esp32': { tag: 'velxio-esp32', attrs: { 'board-kind': 'arduino-nano-esp32' } },
   'arduino-nano': { tag: 'wokwi-arduino-nano' },
-  'raspberry-pi-pico': { tag: 'velxio-pi-pico-w' },
+  'raspberry-pi-pico': { tag: 'velxio-pi-pico' },
   'pi-pico-w': { tag: 'velxio-pi-pico-w' },
   'stm32-bluepill': { tag: 'velxio-stm32-bluepill' },
   'stm32-bluepill-f103cb': { tag: 'velxio-stm32-bluepill-f103cb' },

@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "Ajouter une carte à exécuter",
         "runMicropython": "Exécuter MicroPython",
-        "run": "Exécuter (auto-compilation si nécessaire)"
+        "run": "Exécuter (auto-compilation si nécessaire)",
+        "runActiveOnly": "Exécuter uniquement {{name}}",
+        "options": "Options d’exécution",
+        "verifying": "Vérification du circuit…",
+        "emptyCircuit": "Ajoutez une carte ou un composant pour lancer la simulation",
+        "digitalRunning": "Simulation numérique en cours",
+        "resumeDigital": "Reprendre la simulation numérique"
       },
       "stop": "Arrêter",
       "reset": "Réinitialiser",
@@ -48,7 +54,8 @@
         "title": "Flasher sur une vraie carte via USB",
         "pick": "Quelle carte flasher ?",
         "active": "active"
-      }
+      },
+      "dismissError": "Fermer l’erreur"
     },
     "fileExplorer": {
       "workspace": "ESPACE DE TRAVAIL",
@@ -194,7 +201,8 @@
         "rotate": "Pivoter (R)",
         "copy": "Copier la carte (Ctrl+C)",
         "paste": "Coller (Ctrl+V)"
-      }
+      },
+      "circuitCanvas": "Zone du circuit"
     },
     "componentPicker": {
       "title": "Ajouter un composant",
@@ -265,6 +273,9 @@
       "noChannelsHint": "Cliquez sur \"+ Ajouter un canal\" pour surveiller une broche.",
       "removeChannel": "Supprimer {{label}}",
       "probeLost": "Le point mesuré n'est plus dans le circuit",
+      "noData": "pas de données",
+      "hwBusNotDrawn": "{{controller}} {{signal}} : le moteur de cette carte ne bouge aucune broche pendant un transfert {{bus}} matériel, la trace reste donc plate même quand le bus est occupé. Un bus logiciel (bit-bang) s'affiche.",
+      "hwBusDefaultNotDrawn": "Cette broche est le {{controller}} {{signal}} par défaut de la carte. Si le sketch l'utilise pour le {{bus}} matériel (Wire, SPI), les transferts ne sont pas tracés : le moteur de cette carte ne bouge aucune broche pendant ceux-ci, la trace reste donc plate même quand le bus est occupé. Un bus logiciel (bit-bang) s'affiche.",
       "voltsDiv": "V/div :",
       "vChannelTitle": "Canal analogique réglé par V/div, décalage et couplage",
       "voltsDivTitle": "Volts par division. Auto ajuste chaque capture ; une valeur fixe l'échelle.",
@@ -273,7 +284,10 @@
       "offsetTitle": "Tension au centre de la ligne. Une valeur saisie ici fixe l'échelle.",
       "couplingTitle": "Couplage : DC montre le signal avec sa polarisation, AC retire la moyenne pour montrer une petite ondulation sur une polarisation",
       "triggerLevel": "Niveau :",
-      "triggerLevelTitle": "Tension que le canal de déclenchement analogique doit franchir. Vide : le milieu de chaque capture."
+      "triggerLevelTitle": "Tension que le canal de déclenchement analogique doit franchir. Vide : le milieu de chaque capture.",
+      "circuitNets": "Nœuds du circuit",
+      "noNetsYet": "Lancez le circuit pour lister ses nœuds ici, ou faites un clic droit sur un fil et choisissez \"Add to scope\".",
+      "noChannelsHintCircuit": "Cliquez sur \"+ Ajouter un canal\" pour choisir un nœud du circuit, ou faites un clic droit sur un fil et choisissez \"Add to scope\"."
     },
     "componentProps": {
       "close": "Fermer",
@@ -477,7 +491,12 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "Couper",
+      "copy": "Copier",
+      "paste": "Coller",
+      "find": "Rechercher",
+      "replace": "Remplacer"
     },
     "inspector": {
       "propertiesTab": "Propriétés",
@@ -517,6 +536,7 @@
       "flashingOn": "Flash sur {{port}}...",
       "success": "Flash réussi en {{seconds}} s",
       "compileFailed": "La compilation a échoué : corrigez les erreurs ci-dessous et réessayez. {{error}}",
+      "sourcesChanged": "Le sketch a changé pendant la compilation : ce build est donc périmé. Recompilez pour flasher le code actuel.",
       "noOutput": "(pas encore de sortie)",
       "dontUnplug": "Ne débranchez pas la carte pendant le flash.",
       "startOver": "Recommencer",
@@ -551,7 +571,40 @@
       },
       "revision": "Revision de la carte reelle",
       "saveToDrive": "Copier sur le lecteur de la carte",
-      "savedToDrive": "{{file}} copie sur {{drive}}. La carte redemarre avec votre sketch."
+      "savedToDrive": "{{file}} copie sur {{drive}}. La carte redemarre avec votre sketch.",
+      "settings": {
+        "title": "Réglages de la carte",
+        "sourceProject": "Enregistrés avec ce projet",
+        "sourceDefaults": "Réglages par défaut de cette carte",
+        "change": "Modifier",
+        "changeLabel": "Modifier les réglages de la carte",
+        "flashValue": "{{size}}, {{mode}} à {{freq}} MHz",
+        "psramNone": "Aucune",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octale (OPI)",
+        "suggestion": "Réglages suggérés pour votre carte",
+        "suggestionAgent": "L'agent suggère ces réglages pour votre carte",
+        "useSuggestion": "Utiliser ceux-ci",
+        "keepCurrent": "Garder les actuels",
+        "rebuild": "Réglages enregistrés. Le programme est recompilé avec eux avant d'être flashé.",
+        "erase": "Effacer toute la flash d'abord",
+        "eraseHint": "Efface aussi ce que la carte a gardé : WiFi enregistré, fichiers et préférences. Jusqu'à une minute de plus.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partitions",
+          "flashSize": "Taille de la flash",
+          "flashMode": "Mode de la flash",
+          "flashFreqMHz": "Vitesse de la flash",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} pour le programme",
+          "appOta": "{{size}} pour le programme, avec mises à jour OTA",
+          "files": "{{size}} {{type}} pour les fichiers",
+          "noFiles": "pas d'espace pour les fichiers"
+        }
+      }
     }
   },
   "about": {

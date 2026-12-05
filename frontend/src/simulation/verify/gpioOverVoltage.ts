@@ -84,6 +84,11 @@ export function gpioInputLimit(board: Board): GpioInputLimit | null {
 }
 
 const volts = (v: number) => `${v.toFixed(1)} V`;
+/** A reading next to its limit: one decimal, two when one decimal would print
+ *  the limit itself ("at 3.61 V", not "at 3.6 V — above the 3.6 V";
+ *  velxio/velxio-prod#261). */
+const voltsAgainst = (v: number, limit: number) =>
+  v.toFixed(1) === limit.toFixed(1) ? `${v.toFixed(2)} V` : volts(v);
 /** An ESP32's pad by its GPIO number, any other board's by its pin name. */
 const padName = (board: Board, pin: string) =>
   esp32ChipOf((board.boardKind ?? '') as BoardKind) ? (/^\d+$/.test(pin) ? `GPIO${pin}` : pin) : `pin ${pin}`;
@@ -115,7 +120,7 @@ function wireGroups(input: BuildNetlistInput): (key: string) => string {
 }
 
 /** The pins wires reference, per component or board id. */
-function wiredPins(input: BuildNetlistInput): Map<string, Set<string>> {
+export function wiredPinsByPart(input: BuildNetlistInput): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const wire of input.wires) {
     for (const end of [wire.start, wire.end]) {
@@ -150,7 +155,7 @@ export async function gpioOverVoltages(
     .filter((x): x is { board: Board; limit: GpioInputLimit } => x.limit !== null);
   if (limited.length === 0) return [];
 
-  const wired = wiredPins(input);
+  const wired = wiredPinsByPart(input);
   const group = wireGroups(input);
   const found = new Map<string, GpioOverVoltage>();
 
@@ -206,8 +211,8 @@ export async function gpioOverVoltages(
         pinName: pin,
         volts: worst.volts,
         message: worst.link
-          ? `${limit.label} ${board.id}'s ${pad} is wired to ${worst.what}: when that pin drives HIGH it puts ${volts(worst.volts)} on ${pad}, above the ${volts(limit.volts)} an ${limit.label} pin takes (${limit.rule}). Put a level shifter or a divider (for example 1 kΩ over 2 kΩ) between them.`
-          : `${limit.label} ${board.id}'s ${pad} is wired to ${worst.what} (${volts(worst.volts)}) — above the ${volts(limit.volts)} an ${limit.label} pin takes (${limit.rule}). Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or a voltage divider.`,
+          ? `${limit.label} ${board.id}'s ${pad} is wired to ${worst.what}: when that pin drives HIGH it puts ${voltsAgainst(worst.volts, limit.volts)} on ${pad}, above the ${volts(limit.volts)} an ${limit.label} pin takes (${limit.rule}). Put a level shifter or a divider (for example 1 kΩ over 2 kΩ) between them.`
+          : `${limit.label} ${board.id}'s ${pad} is wired to ${worst.what} (${voltsAgainst(worst.volts, limit.volts)}) — above the ${volts(limit.volts)} an ${limit.label} pin takes (${limit.rule}). Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or a voltage divider.`,
       });
     }
   }
@@ -245,11 +250,49 @@ export async function gpioOverVoltages(
             boardId: board.id,
             pinName: pin,
             volts: v,
-            message: `The circuit holds ${limit.label} ${board.id}'s ${pad} at ${volts(v)} — above the ${volts(limit.volts)} an ${limit.label} pin takes (${limit.rule}). Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or a voltage divider.`,
+            message: `The circuit holds ${limit.label} ${board.id}'s ${pad} at ${voltsAgainst(v, limit.volts)} — above the ${volts(limit.volts)} an ${limit.label} pin takes (${limit.rule}). Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or a voltage divider.`,
           });
         }
       }
     }
   }
   return [...found.values()];
+}
+
+/**
+ * The GPIOs a published solve holds above what their pads take, while the
+ * simulation runs (velxio/velxio-prod#261). The check before Run sees the
+ * canvas as it stands; a potentiometer turned up during the run, or a supply
+ * raised, reached the pad unwarned. The run's monitor (parts/runtimeBurnout)
+ * feeds it each solve, as it does pinCurrentFindings. A pad the sketch drives
+ * sits at its own level in that solve, so only what the circuit forces on an
+ * input shows.
+ */
+export function solvedGpioOverVoltages(
+  boards: ReadonlyArray<{ id: string; boardKind: string }>,
+  nodeVoltages: Readonly<Record<string, number>>,
+  pinNetMap: ReadonlyMap<string, string>,
+): GpioOverVoltage[] {
+  const out: GpioOverVoltage[] = [];
+  for (const b of boards) {
+    const board = { id: b.id, boardKind: b.boardKind, vcc: boardPinGroupFor(b.boardKind).vcc, pins: {} } as Board;
+    const limit = gpioInputLimit(board);
+    if (!limit) continue;
+    const prefix = `${board.id}:`;
+    for (const [key, net] of pinNetMap) {
+      if (!key.startsWith(prefix) || net === '0') continue;
+      const pin = key.slice(prefix.length);
+      if (!isGpio(board, pin)) continue;
+      const v = nodeVoltages[net];
+      if (v === undefined || !Number.isFinite(v) || v <= limit.volts + 0.01) continue;
+      const pad = padName(board, pin);
+      out.push({
+        boardId: board.id,
+        pinName: pin,
+        volts: v,
+        message: `The circuit holds ${limit.label} ${board.id}'s ${pad} at ${voltsAgainst(v, limit.volts)} — above the ${volts(limit.volts)} an ${limit.label} pin takes (${limit.rule}). Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or a voltage divider.`,
+      });
+    }
+  }
+  return out;
 }

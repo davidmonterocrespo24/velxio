@@ -71,6 +71,7 @@ import { elementValueOf, fieldIsRead, valueFieldOf, readoutOf } from '../../simu
 // dialog file can eventually retire without orphaning them.
 import './ComponentPropertyDialog.css';
 import './PartInspectorDialog.css';
+import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
 
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
@@ -712,22 +713,28 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
               {/* Editable properties (select / text / number) */}
               {editableProps.map((prop: any) => {
                 const current = String(componentProperties[prop.name] ?? prop.defaultValue ?? '');
+                const { label, help } = propertyLabel(prop);
                 if (prop.control === 'select' && prop.options) {
                   return (
-                    <div key={prop.name} className="pid-row">
-                      <label className="pid-row-label">{prop.description || prop.name}</label>
-                      <DropdownSelect
-                        className="pid-select"
-                        value={current}
-                        disabled={readOnly}
-                        onValueChange={(value) => onPropertyChange?.(componentId, prop.name, value)}
-                      >
-                        {prop.options.map((opt: string) => (
-                          <option key={opt} value={opt}>
-                            {opt.toUpperCase()}
-                          </option>
-                        ))}
-                      </DropdownSelect>
+                    <div key={prop.name} className="pid-row-group">
+                      <div className="pid-row">
+                        <label className="pid-row-label" title={help ?? label}>
+                          {label}
+                        </label>
+                        <DropdownSelect
+                          className="pid-select"
+                          value={current}
+                          disabled={readOnly}
+                          onValueChange={(value) => onPropertyChange?.(componentId, prop.name, value)}
+                        >
+                          {selectOptions(prop.options, current).map((opt: string) => (
+                            <option key={opt} value={opt}>
+                              {optionLabel(opt)}
+                            </option>
+                          ))}
+                        </DropdownSelect>
+                      </div>
+                      {help && <div className="pid-row-help">{help}</div>}
                     </div>
                   );
                 }
@@ -747,7 +754,9 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                 return (
                   <div key={prop.name} className="pid-row-group">
                     <div className="pid-row">
-                      <label className="pid-row-label">{prop.description || prop.name}</label>
+                      <label className="pid-row-label" title={help ?? label}>
+                        {label}
+                      </label>
                       <input
                         type={prop.control === 'number' ? 'number' : 'text'}
                         className={`pid-input${readout && !readout.ok ? ' pid-input--invalid' : ''}`}
@@ -774,6 +783,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                           {readout.fallback}
                         </div>
                       ))}
+                    {help && <div className="pid-row-help">{help}</div>}
                   </div>
                 );
               })}

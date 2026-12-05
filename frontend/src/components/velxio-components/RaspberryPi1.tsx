@@ -18,8 +18,10 @@ const SVG_VB_W = 884;   // 85 mm of PCB + the USB/Ethernet overhang on the right
 const SVG_VB_H = 578;   // 56 mm of PCB + the connector overhang at the bottom
 const HDR_X0 = 72;
 const HDR_STEP = 25.4;
-const HDR_Y_TOP = 42;
-const HDR_Y_BOT = 67.4;
+// The header row along the board edge (even pins) and the one toward the
+// middle (odd pins, pin 1 = 3V3): see pi40PinHeader.ts.
+const HDR_Y_EDGE = 42;
+const HDR_Y_INNER = 67.4;
 
 const DISPLAY_W = 330;
 const SCALE = DISPLAY_W / SVG_VB_W;
@@ -39,8 +41,8 @@ export const RaspberryPi1 = ({ id = 'raspberry-pi-1', x = 0, y = 0 }: Props) => 
       (imgRef.current as unknown as { pinInfo: unknown }).pinInfo = buildPi40PinHeader({
         xStart: HDR_X0 * SCALE,
         xStep: HDR_STEP * SCALE,
-        yTop: HDR_Y_TOP * SCALE,
-        yBot: HDR_Y_BOT * SCALE,
+        yEdge: HDR_Y_EDGE * SCALE,
+        yInner: HDR_Y_INNER * SCALE,
       });
     }
   }, []);

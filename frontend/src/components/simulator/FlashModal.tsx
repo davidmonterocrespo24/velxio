@@ -34,7 +34,7 @@
  */
 
 import { DropdownSelect } from '../ui/DropdownSelect';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BoardInstance } from '../../store/useSimulatorStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
@@ -54,11 +54,18 @@ import {
 } from '../../lib/proWebFlash';
 import { openExternal } from '../../desktop/tauriBridge';
 import { useEditorStore } from '../../store/useEditorStore';
+import { useMessageDialogStore } from '../../store/useMessageDialogStore';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useProjectStore } from '../../store/useProjectStore';
+import { boardDisplayName } from '../../types/board';
+import type { ESP32BoardOptions } from '../../types/boardOptions';
+import { isEsp32Family } from '../../types/boardOptions';
+import { FlashBoardSettings } from './FlashBoardSettings';
 import {
   compileBoardForFlash,
   currentSourceFingerprint,
   isCompiledProgramStale,
+  needsHardwareBuild,
 } from '../../utils/boardCompile';
 import {
   canSaveToDrive,
@@ -72,7 +79,17 @@ interface Props {
   board: BoardInstance;
   fqbn: string;
   onClose: () => void;
+  /** Build settings proposed by whoever opened the dialog (the agent's card,
+   *  from the module the user named). Shown for the user to accept; never
+   *  applied on their own. */
+  suggestedOptions?: Partial<ESP32BoardOptions> | null;
+  /** Who opened the dialog with them ('agent', ...). */
+  suggestionSource?: string;
 }
+
+/** The dialog's layer, and the Board Options dialog it opens above it. */
+const FLASH_Z = 9600;
+const OPTIONS_Z = FLASH_Z + 100;
 
 type ModalState =
   | { kind: 'loading-ports' }
@@ -97,7 +114,13 @@ type ModalState =
 /** Progress of the optional "reboot into bootloader" step. */
 type BootStatus = { phase: 'idle' | 'busy' | 'done' | 'failed'; message?: string };
 
-export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
+export const FlashModal = ({
+  board: boardProp,
+  fqbn,
+  onClose,
+  suggestedOptions = null,
+  suggestionSource,
+}: Props) => {
   const { t } = useTranslation();
   // Read the board LIVE from the store: a compile inside this dialog updates
   // compiledProgram / compiledSourceHash and the prop would go stale.
@@ -114,7 +137,7 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
   const isMpy = board.languageMode === 'micropython';
   const mpyWebOk = isMpy && !isTauri() && webFlashMpyAvailable(board.boardKind);
   // RP2040 / RP2350: picotool and the BOOTSEL drive take a .uf2, not the
-  // raw .bin the emulator runs, so the flash needs `compiledUf2`.
+  // raw .bin the emulator runs.
   const usesUf2 = fqbnUsesUf2(fqbn);
   // Hardware revisions of this kind (a Unicorn with a Pico W vs a Pico 2 W
   // aboard). The first one is what the simulator runs; picking another
@@ -127,9 +150,27 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
   const hwFqbn = activeRevision?.fqbn ?? fqbn;
   const isAltRevision = hwFqbn !== fqbn;
   const hwUsesUf2 = fqbnUsesUf2(hwFqbn);
-  // The alternate-revision build lives here, not in the store: the emulator
-  // must never pick up an RP2040 image for a board it runs as RP2350.
-  const altBuildRef = useRef<{ fqbn: string; hash: string; program: string; uf2: string | null } | null>(null);
+  // The flash builds an image of its own when the simulator's is not what
+  // this board should run: another chip (a revision), or a build that only
+  // serves the simulator (needsHardwareBuild: an RP2040's Serial on UART0,
+  // an ESP32 Arduino sketch's loop() that sleeps a tick per pass, an ESP32's
+  // WiFi credentials swapped for the simulated network). Everyone else is
+  // flashed with the program the simulator runs. Asked of the board
+  // as it is NOW: a compile inside the dialog can be what tells.
+  const ownBuildFor = useCallback(
+    (b: BoardInstance) => isAltRevision || needsHardwareBuild(b, hwFqbn),
+    [isAltRevision, hwFqbn],
+  );
+  const needsOwnBuild = ownBuildFor(board);
+  // That build lives here, not in the store: the emulator must never pick
+  // up an RP2040 image for a board it runs as RP2350, firmware whose serial
+  // monitor it cannot see, nor one that joins a network it does not beacon.
+  const ownBuildRef = useRef<{ fqbn: string; hash: string; program: string; uf2: string | null } | null>(null);
+  // What ownBuildRef holds, for the render (labels and notices).
+  const [ownBuildKey, setOwnBuildKey] = useState<string | null>(null);
+  const ownBuildReady =
+    ownBuildKey !== null && ownBuildKey === `${hwFqbn}\n${currentSourceFingerprint(board)}`;
+  const buildStatus = buildStatusOf(board, needsOwnBuild, ownBuildReady);
   const pickRevision = useCallback(
     (id: string) => {
       setRevisionId(id);
@@ -144,6 +185,20 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
   const [bootStatus, setBootStatus] = useState<BootStatus>({ phase: 'idle' });
   // Abort handle for an in-flight web flash (closing the modal cancels).
   const abortRef = useRef<AbortController | null>(null);
+  // ESP32 build settings (flash, PSRAM, partitions) are shown and changed
+  // here; MicroPython boards flash a prebuilt firmware they do not apply to.
+  const showSettings = isEsp32Family(board.boardKind) && !isMpy;
+  // Erasing the whole chip first is the Web Serial ESP32 flasher's to do.
+  // Per flash: it starts from the board's own "Erase flash on upload".
+  const canErase = showSettings && isWebMode;
+  const [eraseAll, setEraseAll] = useState<boolean>(
+    () => board.boardOptions?.eraseFlashOnUpload === true,
+  );
+  // The settings box unmounts while the dialog compiles and flashes; what
+  // it must remember across that lives here: the proposal the user
+  // answered, and whether the settings were changed from this dialog.
+  const [answeredSuggestion, setAnsweredSuggestion] = useState<Partial<ESP32BoardOptions> | null>(null);
+  const [settingsChanged, setSettingsChanged] = useState(false);
 
   // ── Initial state: enumerate ports (desktop) or arm the web flow ──
   useEffect(() => {
@@ -188,19 +243,14 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
   const ensureProgram = useCallback(
     async (port: string | null): Promise<string | null> => {
       const live = useSimulatorStore.getState().boards.find((b) => b.id === board.id) ?? board;
-      if (isAltRevision) {
-        // Another chip than the simulator's: a build of its own, reused
-        // while the sources and the revision stay the same.
-        const alt = altBuildRef.current;
-        const hash = currentSourceFingerprint(live);
-        if (alt && alt.fqbn === hwFqbn && alt.hash === hash) return alt.program;
-      } else if (
-        live.compiledProgram &&
-        !isCompiledProgramStale(live) &&
-        (!usesUf2 || live.compiledUf2)
-      ) {
-        // A fresh build is reusable unless this board needs the .uf2 and
-        // the build predates it (older server): then rebuild to get one.
+      let ownBuild = ownBuildFor(live);
+      if (ownBuild) {
+        // Reused while the sources and the revision stay the same.
+        const own = ownBuildRef.current;
+        if (own && own.fqbn === hwFqbn && own.hash === currentSourceFingerprint(live)) {
+          return own.program;
+        }
+      } else if (live.compiledProgram && !isCompiledProgramStale(live)) {
         return live.compiledProgram;
       }
       logRef.current = [];
@@ -209,59 +259,76 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
         logRef.current = [...logRef.current, line];
         setState((prev) => (prev.kind === 'compiling' ? { ...prev, log: logRef.current } : prev));
       };
-      push(
-        isAltRevision
-          ? t('editor.flash.log.compilingRevision', { revision: activeRevision?.label ?? hwFqbn })
-          : live.compiledProgram
-            ? t('editor.flash.log.recompiling')
-            : t('editor.flash.log.compiling'),
-      );
-      const outcome = await compileBoardForFlash(
-        live,
-        push,
-        isAltRevision ? { fqbn: hwFqbn, record: false } : {},
-      );
-      if (!outcome.ok) {
-        setState({
-          kind: 'error',
-          port,
-          message: t('editor.flash.compileFailed', { error: outcome.error }),
-          log: [...logRef.current],
-          stage: 'compile',
-        });
-        return null;
+      const build = async (own: boolean) => {
+        push(
+          own
+            ? t('editor.flash.log.compilingRevision', {
+                revision: activeRevision?.label ?? boardDisplayName(live) ?? live.boardKind,
+              })
+            : live.compiledProgram
+              ? t('editor.flash.log.recompiling')
+              : t('editor.flash.log.compiling'),
+        );
+        const outcome = await compileBoardForFlash(
+          live,
+          push,
+          own ? { fqbn: hwFqbn, record: false, forHardware: true } : {},
+        );
+        if (!outcome.ok) {
+          setState({
+            kind: 'error',
+            port,
+            message: outcome.sourcesChanged
+              ? t('editor.flash.sourcesChanged')
+              : t('editor.flash.compileFailed', { error: outcome.error }),
+            log: [...logRef.current],
+            stage: 'compile',
+          });
+          return null;
+        }
+        push(t('editor.flash.log.compiled', { seconds: (outcome.elapsedMs / 1000).toFixed(1) }));
+        return outcome;
+      };
+      if (!ownBuild) {
+        // The simulator's build, recorded on the board as the toolbar's is.
+        const outcome = await build(false);
+        if (!outcome) return null;
+        // An ESP32 whose WiFi credentials the server rewrote for the
+        // simulated network: that image is not for the board, which gets
+        // its own below. Any other build is the one to flash.
+        if (!outcome.wifiRewritten) return outcome.program;
+        ownBuild = true;
       }
-      push(t('editor.flash.log.compiled', { seconds: (outcome.elapsedMs / 1000).toFixed(1) }));
-      if (isAltRevision) {
-        altBuildRef.current = {
-          fqbn: hwFqbn,
-          hash: currentSourceFingerprint(live),
-          program: outcome.program,
-          uf2: outcome.uf2,
-        };
-      }
+      // The fingerprint of what THIS build is made from, taken as it starts
+      // (compileBoardForFlash reads the sources before its first await): a
+      // build of the simulator's may have come first, and the code can have
+      // changed while it ran.
+      const hash = currentSourceFingerprint(live);
+      const outcome = await build(true);
+      if (!outcome) return null;
+      ownBuildRef.current = { fqbn: hwFqbn, hash, program: outcome.program, uf2: outcome.uf2 };
+      setOwnBuildKey(`${hwFqbn}\n${hash}`);
       return outcome.program;
     },
-    [board, t, usesUf2, isAltRevision, hwFqbn, activeRevision],
+    [board, t, ownBuildFor, hwFqbn, activeRevision],
   );
 
   /**
    * The bytes real hardware takes: the .uf2 for RP2 boards (null when the
-   * build has none), the program itself for everyone else. An alternate
-   * revision's build comes from the dialog's own copy.
+   * build has none), the program itself for everyone else. A build of the
+   * flash's own comes from the dialog's copy.
    */
   const hardwareProgram = useCallback(
     (program: string): string | null => {
-      if (isAltRevision) {
-        const alt = altBuildRef.current;
-        if (!alt) return null;
-        return hwUsesUf2 ? alt.uf2 : alt.program;
-      }
-      if (!usesUf2) return program;
-      const live = useSimulatorStore.getState().boards.find((b) => b.id === board.id);
-      return live?.compiledUf2 ?? null;
+      // The board as the store holds it: ensureProgram may just have learnt
+      // that its program is the simulator's alone.
+      const live = useSimulatorStore.getState().boards.find((b) => b.id === board.id) ?? board;
+      if (!ownBuildFor(live)) return program;
+      const own = ownBuildRef.current;
+      if (!own) return null;
+      return hwUsesUf2 ? own.uf2 : own.program;
     },
-    [board.id, usesUf2, isAltRevision, hwUsesUf2],
+    [board, ownBuildFor, hwUsesUf2],
   );
 
   const refreshPorts = useCallback(async () => {
@@ -491,6 +558,7 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
               boardKind: board.boardKind,
               fqbn: hwFqbn,
               binaryBase64: (program && hardwareProgram(program)) ?? program ?? '',
+              eraseAll: canErase && eraseAll,
               signal: ctrl.signal,
               onProgress,
             });
@@ -513,35 +581,78 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
     } finally {
       abortRef.current = null;
     }
-  }, [board.id, board.boardKind, board.activeFileGroupId, isMpy, ensureProgram, hardwareProgram, hwFqbn]);
+  }, [board.id, board.boardKind, board.activeFileGroupId, isMpy, ensureProgram, hardwareProgram, hwFqbn, canErase, eraseAll]);
 
   const handleClose = useCallback(() => {
     abortRef.current?.abort();
     onClose();
   }, [onClose]);
 
+  // Unmounted any other way (the canvas opened it for another board, the
+  // board was removed): a flash in flight must not go on without a dialog.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  // Escape closes the dialog, except while it compiles or writes: a stray
+  // key must not abort a flash half way.
+  const busy = state.kind === 'compiling' || state.kind === 'flashing';
+  useEffect(() => {
+    if (busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      // A message dialog above this one handles its own Escape.
+      if (e.key === 'Escape' && !useMessageDialogStore.getState().open) handleClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, handleClose]);
+
   // ── Render ──────────────────────────────────────────────────────
-  const boardLabel = board.boardKind;
+  // The board's name as the canvas shows it ("ESP32-S3 DevKit", or what the
+  // user called it), not its internal kind ("esp32-s3").
+  const boardLabel = boardDisplayName(board) ?? board.boardKind;
   // Entitlement (desktop: paid license only — see lib/proWebFlash.ts).
   const flashAllowed = hardwareFlashAllowed();
+  const settings: ReactNode = showSettings ? (
+    <FlashBoardSettings
+      board={board}
+      canErase={canErase}
+      eraseAll={eraseAll}
+      onEraseChange={setEraseAll}
+      suggestion={suggestedOptions}
+      suggestionSource={suggestionSource}
+      answered={answeredSuggestion}
+      onAnswer={setAnsweredSuggestion}
+      changed={settingsChanged}
+      onChanged={() => setSettingsChanged(true)}
+      optionsZIndex={OPTIONS_Z}
+    />
+  ) : null;
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(panelRef);
 
   return (
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby={`flash-title-${board.id}`}
       style={{
         position: 'fixed',
         inset: 0,
         background: 'var(--color-bg-overlay)',
         backdropFilter: 'blur(4px)',
-        zIndex: 9600,
+        zIndex: FLASH_Z,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         style={{
+          outline: 'none',
+          // The settings box, a proposal and the notices can outgrow a
+          // short window: the panel scrolls instead of hiding its button.
+          overflowY: 'auto',
           width: 560,
           maxWidth: 'calc(100vw - 32px)',
           maxHeight: 'calc(100vh - 64px)',
@@ -558,7 +669,7 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
+          <h2 id={`flash-title-${board.id}`} style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
             {t('editor.flash.title', { board: boardLabel })}
           </h2>
           <button
@@ -602,7 +713,9 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
 
         {flashAllowed && state.kind === 'picking' && (
           <PickerView
-            board={board}
+            status={buildStatus}
+            settings={settings}
+            settingsChanged={settingsChanged}
             ports={state.ports}
             selected={state.selectedPath}
             onSelect={(p) => setState({ ...state, selectedPath: p })}
@@ -614,6 +727,9 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
         {flashAllowed && state.kind === 'web-ready' && (
           <WebReadyView
             board={board}
+            status={buildStatus}
+            settings={settings}
+            settingsChanged={settingsChanged}
             mpyWebOk={mpyWebOk}
             onFlash={() => void doWebFlash()}
             bootloader={bootloaderHint}
@@ -626,7 +742,7 @@ export const FlashModal = ({ board: boardProp, fqbn, onClose }: Props) => {
 
         {flashAllowed && state.kind === 'download-only' && (
           <DownloadOnlyView
-            board={board}
+            status={buildStatus}
             downloaded={state.downloaded}
             drive={state.drive}
             onDownload={() => void doDownload()}
@@ -733,7 +849,7 @@ const BootloaderPanel = ({ hint, status, onEnter }: BootloaderPanelProps) => {
 // ── Download-only subview (RP2 boards on a browser without a flasher) ──
 
 interface DownloadOnlyProps {
-  board: BoardInstance;
+  status: BuildStatus;
   downloaded?: string;
   /** Drive name when the file went straight onto the BOOTSEL drive. */
   drive?: string;
@@ -742,9 +858,8 @@ interface DownloadOnlyProps {
   onSaveToDrive?: () => void;
 }
 
-const DownloadOnlyView = ({ board, downloaded, drive, onDownload, onSaveToDrive }: DownloadOnlyProps) => {
+const DownloadOnlyView = ({ status, downloaded, drive, onDownload, onSaveToDrive }: DownloadOnlyProps) => {
   const { t } = useTranslation();
-  const status = buildStatusOf(board);
   return (
     <div>
       <div style={{ ...insetBoxStyle, padding: 16, marginBottom: 12 }}>
@@ -819,7 +934,11 @@ const PaidGateView = ({ onClose }: { onClose: () => void }) => {
 // ── Picker subview ──────────────────────────────────────────────────
 
 interface PickerProps {
-  board: BoardInstance;
+  status: BuildStatus;
+  /** The ESP32 build settings box, or null. */
+  settings: ReactNode;
+  /** The settings were changed from this dialog (the box says it rebuilds). */
+  settingsChanged: boolean;
   ports: SerialPortInfo[];
   selected: string | null;
   onSelect: (path: string) => void;
@@ -830,19 +949,29 @@ interface PickerProps {
 /**
  * Build status for the notices + button label: 'fresh' (flash as is),
  * 'stale' (code changed since the build: warn + rebuild), 'none' (compile
- * first). MicroPython never compiles.
+ * first), 'own' (the simulator's build is current, the board's own is yet to
+ * be built: compile first, nothing to warn of). MicroPython never compiles.
  */
-type BuildStatus = 'fresh' | 'stale' | 'none' | 'mpy';
+type BuildStatus = 'fresh' | 'stale' | 'none' | 'own' | 'mpy';
 
-function buildStatusOf(board: BoardInstance): BuildStatus {
+function buildStatusOf(
+  board: BoardInstance,
+  needsOwnBuild: boolean,
+  ownBuildReady: boolean,
+): BuildStatus {
   if (board.languageMode === 'micropython') return 'mpy';
+  if (needsOwnBuild && ownBuildReady) return 'fresh';
   if (!board.compiledProgram) return 'none';
-  return isCompiledProgramStale(board) ? 'stale' : 'fresh';
+  if (isCompiledProgramStale(board)) return 'stale';
+  return needsOwnBuild ? 'own' : 'fresh';
 }
 
-const BuildNotice = ({ status }: { status: BuildStatus }) => {
+const BuildNotice = ({ status, settingsChanged = false }: { status: BuildStatus; settingsChanged?: boolean }) => {
   const { t } = useTranslation();
-  if (status === 'fresh' || status === 'mpy') return null;
+  if (status === 'fresh' || status === 'own' || status === 'mpy') return null;
+  // Stale because the settings changed here: the settings box already says
+  // the program is rebuilt with them ("the code changed" would be wrong).
+  if (status === 'stale' && settingsChanged) return null;
   return (
     <div
       style={{
@@ -861,15 +990,14 @@ const BuildNotice = ({ status }: { status: BuildStatus }) => {
 };
 
 const flashButtonLabel = (t: (k: string) => string, status: BuildStatus, web: boolean) => {
-  if (status === 'none' || status === 'stale') {
+  if (status === 'none' || status === 'stale' || status === 'own') {
     return web ? t('editor.flash.connectCompileFlash') : t('editor.flash.compileFlash');
   }
   return web ? t('editor.flash.connectFlash') : t('editor.flash.flash');
 };
 
-const PickerView = ({ board, ports, selected, onSelect, onRefresh, onFlash }: PickerProps) => {
+const PickerView = ({ status, settings, settingsChanged, ports, selected, onSelect, onRefresh, onFlash }: PickerProps) => {
   const { t } = useTranslation();
-  const status = buildStatusOf(board);
 
   if (ports.length === 0) {
     return (
@@ -912,7 +1040,9 @@ const PickerView = ({ board, ports, selected, onSelect, onRefresh, onFlash }: Pi
         ))}
       </DropdownSelect>
 
-      <BuildNotice status={status} />
+      {settings && <div style={{ marginTop: 12 }}>{settings}</div>}
+
+      <BuildNotice status={status} settingsChanged={settingsChanged} />
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 }}>
         <button type="button" onClick={onRefresh} style={secondaryBtnStyle}>
@@ -935,6 +1065,11 @@ const PickerView = ({ board, ports, selected, onSelect, onRefresh, onFlash }: Pi
 
 interface WebReadyProps {
   board: BoardInstance;
+  status: BuildStatus;
+  /** The ESP32 build settings box, or null. */
+  settings: ReactNode;
+  /** The settings were changed from this dialog (the box says it rebuilds). */
+  settingsChanged: boolean;
   /** MicroPython path available (overlay implements firmware+upload). */
   mpyWebOk: boolean;
   onFlash: () => void;
@@ -950,6 +1085,9 @@ interface WebReadyProps {
 
 const WebReadyView = ({
   board,
+  status,
+  settings,
+  settingsChanged,
   mpyWebOk,
   onFlash,
   bootloader,
@@ -963,7 +1101,6 @@ const WebReadyView = ({
   // a flash image — they flash only via the overlay's MicroPython path
   // (firmware install + raw-REPL file upload), which needs no compile.
   const isMpy = board.languageMode === 'micropython';
-  const status = buildStatusOf(board);
   const canFlash = isMpy ? mpyWebOk : true;
   return (
     <div>
@@ -987,6 +1124,8 @@ const WebReadyView = ({
         <BootloaderPanel hint={bootloader} status={bootStatus} onEnter={onEnterBootloader} />
       )}
 
+      {settings}
+
       {downloaded && (
         <div style={{ padding: 10, background: 'var(--color-feedback-success-soft)', color: 'var(--color-feedback-success)', borderRadius: 4, fontSize: 12, marginBottom: 12 }}>
           {drive
@@ -996,7 +1135,7 @@ const WebReadyView = ({
       )}
 
       <div style={{ marginBottom: 12 }}>
-        <BuildNotice status={status} />
+        <BuildNotice status={status} settingsChanged={settingsChanged} />
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

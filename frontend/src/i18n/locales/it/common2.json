@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "Aggiungi una scheda da eseguire",
         "runMicropython": "Esegui MicroPython",
-        "run": "Esegui (auto-compila se necessario)"
+        "run": "Esegui (auto-compila se necessario)",
+        "runActiveOnly": "Esegui solo {{name}}",
+        "options": "Opzioni di esecuzione",
+        "verifying": "Verifica del circuito…",
+        "emptyCircuit": "Aggiungi una scheda o un componente per eseguire",
+        "digitalRunning": "Simulazione digitale in corso",
+        "resumeDigital": "Riprendi simulazione digitale"
       },
       "stop": "Ferma",
       "reset": "Ripristina",
@@ -48,7 +54,8 @@
         "title": "Programma una scheda reale via USB",
         "pick": "Quale scheda programmare?",
         "active": "attiva"
-      }
+      },
+      "dismissError": "Chiudi errore"
     },
     "fileExplorer": {
       "workspace": "WORKSPACE",
@@ -194,7 +201,8 @@
         "rotate": "Ruota (R)",
         "copy": "Copia scheda (Ctrl+C)",
         "paste": "Incolla (Ctrl+V)"
-      }
+      },
+      "circuitCanvas": "Area del circuito"
     },
     "componentPicker": {
       "title": "Aggiungi componente",
@@ -265,6 +273,9 @@
       "noChannelsHint": "Clicca \"+ Aggiungi canale\" per monitorare un pin.",
       "removeChannel": "Rimuovi {{label}}",
       "probeLost": "Il punto misurato non è più nel circuito",
+      "noData": "nessun dato",
+      "hwBusNotDrawn": "{{controller}} {{signal}}: il motore di questa scheda non muove alcun pin durante un trasferimento {{bus}} hardware, quindi la traccia resta piatta anche con il bus occupato. Un bus software (bit-bang) invece si vede.",
+      "hwBusDefaultNotDrawn": "Questo pin è il {{controller}} {{signal}} predefinito della scheda. Se lo sketch lo usa per il {{bus}} hardware (Wire, SPI), i trasferimenti non vengono disegnati: il motore di questa scheda non muove alcun pin durante questi, quindi la traccia resta piatta anche con il bus occupato. Un bus software (bit-bang) invece si vede.",
       "voltsDiv": "V/div:",
       "vChannelTitle": "Canale analogico regolato da V/div, offset e accoppiamento",
       "voltsDivTitle": "Volt per divisione. Auto adatta ogni acquisizione; un valore fissa la scala.",
@@ -273,7 +284,10 @@
       "offsetTitle": "Tensione al centro della riga. Un valore scritto qui fissa la scala.",
       "couplingTitle": "Accoppiamento: DC mostra il segnale con la sua polarizzazione, AC toglie la media per mostrare un piccolo ripple su una polarizzazione",
       "triggerLevel": "Livello:",
-      "triggerLevelTitle": "Tensione che il canale di trigger analogico deve attraversare. Vuoto: il centro di ogni acquisizione."
+      "triggerLevelTitle": "Tensione che il canale di trigger analogico deve attraversare. Vuoto: il centro di ogni acquisizione.",
+      "circuitNets": "Nodi del circuito",
+      "noNetsYet": "Avvia il circuito per elencare qui i suoi nodi, oppure fai clic destro su un filo e scegli \"Add to scope\".",
+      "noChannelsHintCircuit": "Clicca \"+ Aggiungi canale\" per scegliere un nodo del circuito, oppure fai clic destro su un filo e scegli \"Add to scope\"."
     },
     "componentProps": {
       "close": "Chiudi",
@@ -477,7 +491,12 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "Taglia",
+      "copy": "Copia",
+      "paste": "Incolla",
+      "find": "Trova",
+      "replace": "Sostituisci"
     },
     "inspector": {
       "propertiesTab": "Proprietà",
@@ -517,6 +536,7 @@
       "flashingOn": "Flash su {{port}}...",
       "success": "Flash completato in {{seconds}} s",
       "compileFailed": "Compilazione fallita: correggi gli errori qui sotto e riprova. {{error}}",
+      "sourcesChanged": "Lo sketch è cambiato durante la compilazione, quindi quella build non è aggiornata. Ricompila per caricare il codice attuale.",
       "noOutput": "(ancora nessun output)",
       "dontUnplug": "Non scollegare la scheda durante il flash.",
       "startOver": "Ricomincia",
@@ -551,7 +571,40 @@
       },
       "revision": "Revisione della scheda reale",
       "saveToDrive": "Copia sull'unita della scheda",
-      "savedToDrive": "{{file}} copiato su {{drive}}. La scheda si riavvia con il tuo sketch."
+      "savedToDrive": "{{file}} copiato su {{drive}}. La scheda si riavvia con il tuo sketch.",
+      "settings": {
+        "title": "Impostazioni della scheda",
+        "sourceProject": "Salvate con questo progetto",
+        "sourceDefaults": "Predefinite di questa scheda",
+        "change": "Cambia",
+        "changeLabel": "Cambia le impostazioni della scheda",
+        "flashValue": "{{size}}, {{mode}} a {{freq}} MHz",
+        "psramNone": "Nessuna",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Ottale (OPI)",
+        "suggestion": "Impostazioni consigliate per la tua scheda",
+        "suggestionAgent": "L'agente consiglia queste impostazioni per la tua scheda",
+        "useSuggestion": "Usa queste",
+        "keepCurrent": "Mantieni le attuali",
+        "rebuild": "Impostazioni salvate. Il programma viene ricompilato con queste prima di essere caricato.",
+        "erase": "Cancella prima tutta la flash",
+        "eraseHint": "Cancella anche ciò che la scheda ha salvato: WiFi, file e preferenze. Fino a un minuto in più.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partizioni",
+          "flashSize": "Dimensione della flash",
+          "flashMode": "Modalità della flash",
+          "flashFreqMHz": "Velocità della flash",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} per il programma",
+          "appOta": "{{size}} per il programma, con aggiornamenti OTA",
+          "files": "{{size}} {{type}} per i file",
+          "noFiles": "nessuno spazio per i file"
+        }
+      }
     }
   },
   "about": {

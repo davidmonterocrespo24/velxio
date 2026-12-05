@@ -104,6 +104,10 @@ function mosP(id: string, x: number, y: number) {
 function opamp(id: string, x: number, y: number) {
   return { type: 'wokwi-opamp-lm358', id, x, y, properties: {} };
 }
+/** A 5 V bench supply: the LM358's own V+ (velxio/velxio-prod#252). */
+function supply5v(id: string, x: number, y: number) {
+  return { type: 'wokwi-power-supply', id, x, y, properties: { mode: 'dc', voltage: 5, currentLimit: 1 } };
+}
 function vmeter(id: string, x: number, y: number) {
   return { type: 'velxio-instr-voltmeter', id, x, y, properties: {} };
 }
@@ -710,7 +714,7 @@ export const analogExamples: ExampleProject[] = [
   analog(
     'an-opamp-inverting',
     'Op-Amp Inverting Amplifier',
-    'Gain = −Rf/Rin = −10 (Rf = 10 k, Rin = 1 k), around the 2.0 V reference on IN+: a 0.1 V sine on 2.0 V comes out inverted, 1 V peak, between 1.0 and 3.0 V. On 5 V the LM358 swings from about 0 V to 3.5 V, so the reference sits low enough for the swing to fit.',
+    'Gain = −Rf/Rin = −10 (Rf = 10 k, Rin = 1 k), around the 2.0 V reference on IN+: a 0.1 V sine on 2.0 V comes out inverted, 1 V peak, between 1.0 and 3.0 V. On 5 V the LM358\'s output swings from about 0 V to about 4 V (it stops about 1 V below V+), so the reference sits low enough for the swing to fit.',
     'intermediate',
     [
       sigGen('src', 60, 200, { waveform: 'sine', frequency: 500, amplitude: 0.1, offset: 2 }),
@@ -719,6 +723,7 @@ export const analogExamples: ExampleProject[] = [
       opamp('u1', 400, 180),
       sigGen('vref', 60, 360, { waveform: 'dc', offset: 2, amplitude: 0, frequency: 1 }),
       vmeter('vm', 580, 180),
+      supply5v('vcc', 600, 0),
     ],
     [
       w('w1', ['src', 'SIG'], ['rin', '1'], C_SIG),
@@ -729,13 +734,17 @@ export const analogExamples: ExampleProject[] = [
       w('w6', ['vref', 'GND'], ['src', 'GND'], C_GND),
       w('w7', ['u1', 'OUT'], ['vm', 'V+'], C_OUT),
       w('w8', ['src', 'GND'], ['vm', 'V-'], C_GND),
+      // The LM358's own supply, 5 V (velxio/velxio-prod#252).
+      w('wvp', ['vcc', 'SIG'], ['u1', 'V+'], C_PWR),
+      w('wvg', ['vcc', 'GND'], ['src', 'GND'], C_GND),
+      w('wvm', ['u1', 'V-'], ['src', 'GND'], C_GND),
     ],
   ),
 
   analog(
     'an-opamp-non-inverting',
     'Op-Amp Non-Inverting Amplifier',
-    'Gain = 1 + Rf/Rg = +11 (Rf = 10 k, Rg = 1 k to ground), in phase. It multiplies the whole input, its DC included: a 0.1 V sine on 0.2 V comes out between 1.1 and 3.3 V. On 5 V the LM358 tops out near 3.5 V, so the input carries little DC (2.5 V would ask for 27.5 V).',
+    'Gain = 1 + Rf/Rg = +11 (Rf = 10 k, Rg = 1 k to ground), in phase. It multiplies the whole input, its DC included: a 0.1 V sine on 0.2 V comes out between 1.1 and 3.3 V. On 5 V the LM358 tops out near 4 V, so the input carries little DC (2.5 V would ask for 27.5 V).',
     'intermediate',
     [
       sigGen('src', 60, 180, { waveform: 'sine', frequency: 500, amplitude: 0.1, offset: 0.2 }),
@@ -743,6 +752,7 @@ export const analogExamples: ExampleProject[] = [
       res('rf', 460, 80, '10000'),
       res('rg', 460, 280, '1000'),
       vmeter('vm', 600, 180),
+      supply5v('vcc', 620, 0),
     ],
     [
       w('w1', ['src', 'SIG'], ['u1', 'IN+'], C_SIG),
@@ -752,19 +762,24 @@ export const analogExamples: ExampleProject[] = [
       w('w5', ['rg', '2'], ['src', 'GND'], C_GND),
       w('w6', ['u1', 'OUT'], ['vm', 'V+'], C_OUT),
       w('w7', ['src', 'GND'], ['vm', 'V-'], C_GND),
+      // The LM358's own supply, 5 V (velxio/velxio-prod#252).
+      w('wvp', ['vcc', 'SIG'], ['u1', 'V+'], C_PWR),
+      w('wvg', ['vcc', 'GND'], ['src', 'GND'], C_GND),
+      w('wvm', ['u1', 'V-'], ['src', 'GND'], C_GND),
     ],
   ),
 
   analog(
     'an-opamp-follower',
     'Op-Amp Voltage Follower',
-    'Unity-gain buffer: output tracks the non-inverting input exactly. Infinite input impedance, near-zero output impedance.',
+    'Unity-gain buffer: the output follows the non-inverting input to within the LM358\'s 2 mV offset, here 1.5 to 3.5 V, and holds it into the 1 kΩ load. The input draws only the op-amp\'s bias current, about 50 nA: a very high input impedance, and a very low output one. On 5 V it follows from about 0 V up to about 3.8 V, where its output stops into this load.',
     'beginner',
     [
       sigGen('src', 60, 180, { waveform: 'sine', frequency: 200, amplitude: 1, offset: 2.5 }),
       opamp('u1', 280, 180),
       res('rl', 460, 260, '1000'),
       vmeter('vm', 600, 180),
+      supply5v('vcc', 620, 0),
     ],
     [
       w('w1', ['src', 'SIG'], ['u1', 'IN+'], C_SIG),
@@ -773,6 +788,10 @@ export const analogExamples: ExampleProject[] = [
       w('w4', ['rl', '2'], ['src', 'GND'], C_GND),
       w('w5', ['u1', 'OUT'], ['vm', 'V+'], C_OUT),
       w('w6', ['src', 'GND'], ['vm', 'V-'], C_GND),
+      // The LM358's own supply, 5 V (velxio/velxio-prod#252).
+      w('wvp', ['vcc', 'SIG'], ['u1', 'V+'], C_PWR),
+      w('wvg', ['vcc', 'GND'], ['src', 'GND'], C_GND),
+      w('wvm', ['u1', 'V-'], ['src', 'GND'], C_GND),
     ],
   ),
 
@@ -790,6 +809,7 @@ export const analogExamples: ExampleProject[] = [
       opamp('u1', 420, 160),
       sigGen('vref', 60, 400, { waveform: 'dc', offset: 2, amplitude: 0, frequency: 1 }),
       vmeter('vm', 600, 180),
+      supply5v('vcc', 620, -20),
     ],
     [
       w('w1', ['v1', 'SIG'], ['r1', '1'], C_SIG),
@@ -803,6 +823,10 @@ export const analogExamples: ExampleProject[] = [
       w('w9', ['v2', 'GND'], ['vref', 'GND'], C_GND),
       w('w10', ['u1', 'OUT'], ['vm', 'V+'], C_OUT),
       w('w11', ['v1', 'GND'], ['vm', 'V-'], C_GND),
+      // The LM358's own supply, 5 V (velxio/velxio-prod#252).
+      w('wvp', ['vcc', 'SIG'], ['u1', 'V+'], C_PWR),
+      w('wvg', ['vcc', 'GND'], ['v1', 'GND'], C_GND),
+      w('wvm', ['u1', 'V-'], ['v1', 'GND'], C_GND),
     ],
   ),
 
@@ -819,6 +843,7 @@ export const analogExamples: ExampleProject[] = [
       opamp('u1', 400, 180),
       sigGen('vref', 60, 360, { waveform: 'dc', offset: 2, amplitude: 0, frequency: 1 }),
       vmeter('vm', 580, 180),
+      supply5v('vcc', 600, -60),
     ],
     [
       w('w1', ['src', 'SIG'], ['rin', '1'], C_SIG),
@@ -831,6 +856,10 @@ export const analogExamples: ExampleProject[] = [
       w('w8', ['src', 'GND'], ['vm', 'V-'], C_GND),
       w('w9', ['u1', 'IN-'], ['rfb', '1'], C_SIG),
       w('w10', ['rfb', '2'], ['u1', 'OUT'], C_OUT),
+      // The LM358's own supply, 5 V (velxio/velxio-prod#252).
+      w('wvp', ['vcc', 'SIG'], ['u1', 'V+'], C_PWR),
+      w('wvg', ['vcc', 'GND'], ['src', 'GND'], C_GND),
+      w('wvm', ['u1', 'V-'], ['src', 'GND'], C_GND),
     ],
   ),
 
@@ -845,6 +874,7 @@ export const analogExamples: ExampleProject[] = [
       opamp('u1', 280, 200),
       res('rl', 460, 260, '10000'),
       vmeter('vm', 600, 200),
+      supply5v('vcc', 620, 20),
     ],
     [
       w('w1', ['src', 'SIG'], ['u1', 'IN+'], C_SIG),
@@ -854,6 +884,10 @@ export const analogExamples: ExampleProject[] = [
       w('w5', ['vref', 'GND'], ['src', 'GND'], C_GND),
       w('w6', ['u1', 'OUT'], ['vm', 'V+'], C_OUT),
       w('w7', ['src', 'GND'], ['vm', 'V-'], C_GND),
+      // The LM358's own supply, 5 V (velxio/velxio-prod#252).
+      w('wvp', ['vcc', 'SIG'], ['u1', 'V+'], C_PWR),
+      w('wvg', ['vcc', 'GND'], ['src', 'GND'], C_GND),
+      w('wvm', ['u1', 'V-'], ['src', 'GND'], C_GND),
     ],
   ),
 
@@ -869,6 +903,7 @@ export const analogExamples: ExampleProject[] = [
       opamp('u1', 360, 180),
       res('r2', 520, 100, '10000'),
       vmeter('vm', 620, 220),
+      supply5v('vcc', 700, 0),
     ],
     [
       w('w1', ['src', 'SIG'], ['r1', '1'], C_SIG),
@@ -879,6 +914,10 @@ export const analogExamples: ExampleProject[] = [
       w('w6', ['vref', 'GND'], ['src', 'GND'], C_GND),
       w('w7', ['u1', 'OUT'], ['vm', 'V+'], C_OUT),
       w('w8', ['src', 'GND'], ['vm', 'V-'], C_GND),
+      // The LM358's own supply, 5 V (velxio/velxio-prod#252).
+      w('wvp', ['vcc', 'SIG'], ['u1', 'V+'], C_PWR),
+      w('wvg', ['vcc', 'GND'], ['src', 'GND'], C_GND),
+      w('wvm', ['u1', 'V-'], ['src', 'GND'], C_GND),
     ],
   ),
 ];

@@ -1,0 +1,55 @@
+# Contributor License Agreement check for pull requests.
+#
+# Velxio is dual-licensed (AGPLv3 and a commercial license, see README), so a
+# contribution has to come with the right to license it both ways. CLA.md is
+# that grant. A contributor signs once by commenting on any of their pull
+# requests with:
+#   I have read the CLA Document and I hereby sign the CLA
+# The signature is recorded in signatures/version1/cla.json on the
+# cla-signatures branch, which keeps the bot's commits off master.
+#
+# Why this workflow uses pull_request_target when PR Guard forbids it: the
+# check has to comment on, and set a status on, a fork's pull request. The
+# read-only token of `pull_request` cannot do either. This is safe ONLY
+# because the workflow never checks out or runs the pull request's code: the
+# action reads the PR's committers and posts comments through the API. Keep
+# it that way: no actions/checkout, no `run:` steps, and no other action in
+# this file. The action is pinned to a commit, as PR Guard requires.
+
+name: CLA
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  actions: write
+  contents: write # commits the signature file on the cla-signatures branch
+  pull-requests: write
+  statuses: write
+
+jobs:
+  cla:
+    name: CLA signed
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+       (github.event.comment.body == 'recheck' ||
+        github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
+    steps:
+      - name: CLA Assistant Lite
+        # contributor-assistant/github-action v2.6.1
+        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/davidmonterocrespo24/velxio/blob/master/CLA.md
+          path-to-signatures: signatures/version1/cla.json
+          branch: cla-signatures
+          allowlist: davidmonterocrespo24,*[bot]
+          # Merged pull requests stay open to comments, so a contributor whose
+          # pull request was merged before this check existed can still sign.
+          lock-pullrequest-aftermerge: false

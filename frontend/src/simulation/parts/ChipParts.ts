@@ -2,44 +2,14 @@
  * ChipParts.ts — Simulation logic for complex IC chips
  *
  * Implements:
- *  - 74HC595 8-bit Serial-to-Parallel Shift Register
- *  - wokwi-7segment display (driven by 74HC595 outputs)
+ *  - 74HC595 8-bit Serial-to-Parallel Shift Register (a chip-backed part)
+ *  - wokwi-7segment display (direct drive, or any chip output on its pins),
+ *    common cathode (lit on HIGH) or common anode (lit on LOW)
  */
 
 import { PartSimulationRegistry } from './PartSimulationRegistry';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-/**
- * Given a 74HC595 component ID and a pin name (e.g. 'Q0'), find the DOM element
- * of whatever component is connected on the other side of that wire, plus the
- * pin name on that component.
- */
-function getConnectedToPin(
-  componentId: string,
-  pinName: string,
-): { element: HTMLElement; pinName: string } | null {
-  const { wires } = useSimulatorStore.getState();
-  for (const wire of wires) {
-    let otherCompId: string | null = null;
-    let otherPin: string | null = null;
-
-    if (wire.start.componentId === componentId && wire.start.pinName === pinName) {
-      otherCompId = wire.end.componentId;
-      otherPin = wire.end.pinName;
-    } else if (wire.end.componentId === componentId && wire.end.pinName === pinName) {
-      otherCompId = wire.start.componentId;
-      otherPin = wire.start.pinName;
-    }
-
-    if (otherCompId && otherPin) {
-      const el = document.getElementById(otherCompId);
-      if (el) return { element: el as HTMLElement, pinName: otherPin };
-    }
-  }
-  return null;
-}
+import { registerChipBackedPart } from './CustomChipPart';
+import { CHIP_MODEL_WASM_B64 } from './chipModels/chipModelBytes.generated';
 
 /**
  * Per-element multiplexing state for 7-segment displays.
@@ -152,6 +122,32 @@ function flush7SegValues(element: HTMLElement) {
   }, SEVEN_SEG_FLUSH_GAP_MS - (now - s.lastFlushMs));
 }
 
+/**
+ * Whether the display is common anode (its `common` property): the common
+ * pins go to the supply and a segment lights while its pin is LOW, which is
+ * what an active-low driver puts out (a 74LS47, a GPIO sinking the segment).
+ * Anything else is common cathode, the default and every project saved before
+ * the property: a segment lights while its pin is HIGH.
+ *
+ * The digit-select pins keep their rule in both modes (HIGH = enabled): a
+ * common anode's digit is lit while its common pin is at the supply.
+ */
+function isCommonAnode(element: HTMLElement): boolean {
+  const common = String((element as unknown as { common?: unknown }).common ?? 'cathode');
+  return common.trim().toLowerCase() === 'anode';
+}
+
+/**
+ * Whether a segment pin at `level` lights its segment on this display. A
+ * level the resolver cannot call (FLOATING, CONFLICT) lights nothing in
+ * either mode, so a segment left unwired on a common anode stays dark.
+ */
+export function segmentLit(element: HTMLElement, level: boolean | string): boolean {
+  const high = level === true || level === 'HIGH';
+  const low = level === false || level === 'LOW';
+  return isCommonAnode(element) ? low : high;
+}
+
 function handle7SegSegment(element: HTMLElement, segIdx: number, state: boolean) {
   const s = get7SegState(element);
   s.segments[segIdx] = state ? 1 : 0;
@@ -183,176 +179,35 @@ function handle7SegDigit(element: HTMLElement, digitIdx: number, state: boolean)
   }
 }
 
-/** Legacy entry point — direct segment write with no multiplex awareness.
- *  Kept for the chained-via-74HC595 path which still uses the old API. */
-function set7SegPin(element: HTMLElement, pinName: string, state: boolean) {
-  const idx = SEGMENT_INDEX[pinName.toUpperCase()];
-  if (idx === undefined) return;
-  // Force the legacy single-digit assumption: enable digit 0 so the segment
-  // write actually surfaces. Multi-digit displays driven via 74HC595 would
-  // need their own dedicated wiring; that path doesn't exist in the wild.
-  const s = get7SegState(element);
-  s.digitEnabled[0] = true;
-  handle7SegSegment(element, idx, state);
-}
-
 // ─── 74HC595 simulation ───────────────────────────────────────────────────────
+//
+// The 74HC595 runs the gallery's sn74hc595 chip model (MIT, exact to the
+// datasheet: SRCLK edges and hardware-SPI bytes, the cascade output QH' moved
+// on the falling edge, OE high releasing Q0-Q7, SRCLR clearing the shift
+// register) on the custom chip host, so its outputs move nets like any chip
+// output: an LED behind a resistor, a 7-segment segment and the next chip's
+// DS all follow them. The element keeps its own pin names (DS, SHCP, STCP,
+// MR, Q7S), which saved projects use; the chip calls them SER, SRCLK, RCLK,
+// SRCLR and QH. What stood here poked the DOM of a wokwi-led or
+// wokwi-7segment wired straight to a Q pin and moved no net: no LED behind a
+// resistor, no cascade, and OE high left the outputs as they were.
 
-PartSimulationRegistry.register('74hc595', {
-  attachEvents: (element, simulator, getArduinoPinHelper, _componentId, getPinResolver) => {
-    const pinManager = (simulator as any).pinManager;
-    if (!pinManager) return () => {};
+const SN74HC595_OUTPUTS = ['Q0', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7'];
 
-    // Internal state
-    let shiftReg = 0; // 8-bit shift register
-    let storageReg = 0; // 8-bit storage register (output)
-    let oeActive = false; // output enable (active low)
-    let mrActive = true; // master reset (active low — HIGH = not reset)
-
-    let prevShcp = false;
-    let prevStcp = false;
-
-    // Phase 5 migration: prefer PinResolver subscriptions so the 595's
-    // five control pins (DS / SHCP / STCP / MR / OE) work correctly
-    // even when driven through an active device (BJT, level shifter).
-    // The rising-edge detection on SHCP / STCP still works — resolver
-    // onChange only fires on real transitions, so `state === 'HIGH'`
-    // is the rising edge.  Output side stays untouched (still pushes
-    // visual state via the wokwi DOM elements + downstream parts).
-    const useResolver = typeof getPinResolver === 'function';
-
-    type PinSub = {
-      getInitialHigh(): boolean;
-      onHighLow(cb: (high: boolean) => void): () => void;
-    };
-
-    function pinSub(name: string): PinSub | null {
-      if (useResolver) {
-        const r = getPinResolver!(name);
-        if (!r) return null;
-        return {
-          getInitialHigh: () => r.getCurrentState() === 'HIGH',
-          onHighLow: (cb) => r.onChange((state) => cb(state === 'HIGH')),
-        };
-      }
-      const pin = getArduinoPinHelper(name);
-      if (pin === null) return null;
-      return {
-        getInitialHigh: () => false,
-        onHighLow: (cb) =>
-          pinManager.onPinChange(pin, (_: number, s: boolean) => cb(s)),
-      };
-    }
-
-    const subDS = pinSub('DS');
-    const subSHCP = pinSub('SHCP');
-    const subSTCP = pinSub('STCP');
-    const subMR = pinSub('MR');
-    const subOE = pinSub('OE');
-
-    const unsubscribers: (() => void)[] = [];
-
-    // Helper: propagate current storage reg outputs to connected components
-    const propagateOutputs = () => {
-      if (!oeActive) return; // outputs disabled (OE high = disabled)
-      const compId = element.id;
-
-      // Q0-Q7 maps to bits 0-7 of storageReg
-      const outputPins = ['Q0', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7'];
-      for (let i = 0; i < 8; i++) {
-        const state = ((storageReg >> i) & 1) === 1;
-        const connected = getConnectedToPin(compId, outputPins[i]);
-        if (connected) {
-          // Update 7-segment or LED or any other component
-          const tagName = connected.element.tagName.toLowerCase();
-          if (tagName === 'wokwi-7segment') {
-            set7SegPin(connected.element, connected.pinName, state);
-          } else if (tagName === 'wokwi-led') {
-            (connected.element as any).value = state ? 1 : 0;
-          }
-          // Update 74HC595 chained via Q7S
-          if (tagName === 'velxio-74hc595' && outputPins[i] === 'Q7S') {
-            // Q7S is serial out — drives DS of next chip (handled via wire logic)
-          }
-        }
-      }
-
-      // Update this element's visual (Q0-Q7 output dots)
-      const el = element as any;
-      el.values = outputPins.map((_, i) => (storageReg >> i) & 1);
-
-      // Also propagate Q7S (serial output = bit 7 of shift register, not storage)
-      const q7sConn = getConnectedToPin(element.id, 'Q7S');
-      if (q7sConn) {
-        // Q7S is used to chain to the DS pin of next 74HC595 — this is handled
-        // by the DS monitoring of the downstream chip
-      }
-    };
-
-    // OE (active low — LOW enables outputs)
-    if (subOE) {
-      oeActive = !subOE.getInitialHigh(); // OE high at start = disabled
-      unsubscribers.push(
-        subOE.onHighLow((high) => {
-          oeActive = !high; // OE low = active
-          propagateOutputs();
-        }),
-      );
-    } else {
-      oeActive = true; // assume OE tied to GND (always enabled)
-    }
-
-    // MR (active low — LOW resets shift register)
-    if (subMR) {
-      mrActive = subMR.getInitialHigh();
-      unsubscribers.push(
-        subMR.onHighLow((high) => {
-          mrActive = high;
-          if (!mrActive) shiftReg = 0;
-        }),
-      );
-    } else {
-      mrActive = true; // assume MR tied high
-    }
-
-    // DS — latched on SHCP rising edge; just track current value
-    let dsState = false;
-    if (subDS) {
-      dsState = subDS.getInitialHigh();
-      unsubscribers.push(subDS.onHighLow((high) => (dsState = high)));
-    }
-
-    // SHCP — rising edge shifts DS into shift register
-    if (subSHCP) {
-      prevShcp = subSHCP.getInitialHigh();
-      unsubscribers.push(
-        subSHCP.onHighLow((high) => {
-          if (high && !prevShcp && mrActive) {
-            shiftReg = ((shiftReg << 1) | (dsState ? 1 : 0)) & 0xff;
-          }
-          prevShcp = high;
-        }),
-      );
-    }
-
-    // STCP — rising edge latches shift register to storage register
-    if (subSTCP) {
-      prevStcp = subSTCP.getInitialHigh();
-      unsubscribers.push(
-        subSTCP.onHighLow((high) => {
-          if (high && !prevStcp) {
-            storageReg = shiftReg;
-            propagateOutputs();
-          }
-          prevStcp = high;
-        }),
-      );
-    }
-
-    // Initial state propagation
-    propagateOutputs();
-
-    return () => unsubscribers.forEach((u) => u());
+registerChipBackedPart('74hc595', {
+  wasmBase64: CHIP_MODEL_WASM_B64.sn74hc595,
+  // sn74hc595.chip.json
+  pins: ['SER', 'SRCLK', 'RCLK', 'SRCLR', 'OE', 'QH', ...SN74HC595_OUTPUTS, 'GND', 'VCC'],
+  pinRename: { SER: 'DS', SRCLK: 'SHCP', RCLK: 'STCP', SRCLR: 'MR', QH: 'Q7S' },
+  outputs: [...SN74HC595_OUTPUTS, 'Q7S'],
+  // The element's state dots (IC74HC595.ts `values`, Q0..Q7).
+  onOutput: (element, pad, high) => {
+    const i = SN74HC595_OUTPUTS.indexOf(pad);
+    if (i < 0) return;
+    const el = element as unknown as { values?: unknown };
+    const values = Array.isArray(el.values) && el.values.length === 8 ? [...el.values] : [0, 0, 0, 0, 0, 0, 0, 0];
+    values[i] = high ? 1 : 0;
+    el.values = values;
   },
 });
 
@@ -375,18 +230,39 @@ PartSimulationRegistry.register('7segment', {
     const useResolver = typeof getPinResolver === 'function';
 
     // Figure out which digit-select pins this display exposes and subscribe
-    // to whichever ones are actually wired. Polarity: HIGH = digit enabled.
+    // to whichever ones something DRIVES. Polarity: HIGH = digit enabled.
+    //
+    // A select pin the trace answers with no driver for is skipped before a
+    // resolver is built for it: null (nothing wired) or a negative number (a
+    // supply rail, GND or VCC alike). DynamicComponent hands a resolver for
+    // every pin, wired or not, and that resolver reads such a pin FLOATING or
+    // LOW, which disabled the digit: a single display driven by a 74HC595
+    // (or any part other than a board) stayed dark with its COM on GND or
+    // left open, and so did a common anode with its COM on the 5 V rail. A
+    // pin tied to a rail keeps its digit lit (the common is connected); a
+    // display with no driven select pin at all lights every digit (below).
     const digitPinNames: string[] = s.digits === 1
       ? ['COM.1', 'COM.2']                                       // 1-digit: both COM pins map to digit 0
       : Array.from({ length: s.digits }, (_, i) => `DIG${i + 1}`); // 2/3/4-digit: DIG1..DIGn
     let digitPinsWired = 0;
+    const driven = new Set<number>();
+    const railTied = new Set<number>();
     for (let d = 0; d < digitPinNames.length; d++) {
       const pinName = digitPinNames[d];
       const digitIdx = s.digits === 1 ? 0 : d;
+      const traced = getArduinoPinHelper(pinName);
+      if (traced === null) continue; // open: no driver
+      if (traced < 0) {
+        // On a supply rail: always enabled, nothing to follow.
+        digitPinsWired++;
+        railTied.add(digitIdx);
+        continue;
+      }
       if (useResolver) {
         const resolver = getPinResolver!(pinName);
         if (!resolver) continue;
         digitPinsWired++;
+        driven.add(digitIdx);
         // Seed initial state — important when the wire is already
         // settled at sim start (e.g. examples that hard-wire a COM to GND).
         handle7SegDigit(element, digitIdx, resolver.getCurrentState() === 'HIGH');
@@ -396,33 +272,39 @@ PartSimulationRegistry.register('7segment', {
           }),
         );
       } else {
-        const pin = getArduinoPinHelper(pinName);
-        if (pin === null) continue;
         digitPinsWired++;
+        driven.add(digitIdx);
         unsubscribers.push(
-          pinManager.onPinChange(pin, (_: number, state: boolean) => {
+          pinManager.onPinChange(traced, (_: number, state: boolean) => {
             handle7SegDigit(element, digitIdx, state);
           }),
         );
       }
     }
-    // No digit-select pin wired → direct drive (common cathode tied to GND,
-    // or a single display being lit unconditionally). Enable every digit
-    // so segment writes propagate immediately.
+    // A digit whose common is on a rail and that nothing else selects is lit
+    // for good. One a driven pin also selects follows that pin.
+    for (const d of railTied) {
+      if (!driven.has(d)) s.digitEnabled[d] = true;
+    }
+    // No digit-select pin driven or tied → direct drive (a common left open,
+    // or a single display being lit unconditionally). Enable every digit so
+    // segment writes propagate immediately.
     if (digitPinsWired === 0) {
       for (let d = 0; d < s.digits; d++) s.digitEnabled[d] = true;
     }
 
-    // Subscribe to A-G + DP segment pins.
+    // Subscribe to A-G + DP segment pins. Lit on HIGH, or on LOW for a
+    // common anode (segmentLit), read at every edge so a change of the
+    // property takes effect at the next one.
     for (let i = 0; i < SEGMENT_NAMES.length; i++) {
       const seg = SEGMENT_NAMES[i];
       if (useResolver) {
         const resolver = getPinResolver!(seg);
         if (!resolver) continue;
-        handle7SegSegment(element, i, resolver.getCurrentState() === 'HIGH');
+        handle7SegSegment(element, i, segmentLit(element, resolver.getCurrentState()));
         unsubscribers.push(
           resolver.onChange((state) => {
-            handle7SegSegment(element, i, state === 'HIGH');
+            handle7SegSegment(element, i, segmentLit(element, state));
           }),
         );
       } else {
@@ -430,7 +312,7 @@ PartSimulationRegistry.register('7segment', {
         if (arduinoPin === null) continue;
         unsubscribers.push(
           pinManager.onPinChange(arduinoPin, (_: number, state: boolean) => {
-            handle7SegSegment(element, i, state);
+            handle7SegSegment(element, i, segmentLit(element, state));
           }),
         );
       }
@@ -439,7 +321,8 @@ PartSimulationRegistry.register('7segment', {
     // CLN (colon, clock-style displays): drives the element's colonValue.
     // Also flip `colon` on so the two dots render at all — wokwi-7segment
     // hides them unless clock mode is enabled, and a wired CLN pin is the
-    // clearest signal the user wants a clock face.
+    // clearest signal the user wants a clock face. The colon dots share the
+    // display's common, so they light on the same level as a segment.
     {
       const setColon = (state: boolean) => {
         const el = element as unknown as { colon: boolean; colonValue: boolean };
@@ -449,14 +332,16 @@ PartSimulationRegistry.register('7segment', {
       if (useResolver) {
         const resolver = getPinResolver!('CLN');
         if (resolver) {
-          setColon(resolver.getCurrentState() === 'HIGH');
-          unsubscribers.push(resolver.onChange((state) => setColon(state === 'HIGH')));
+          setColon(segmentLit(element, resolver.getCurrentState()));
+          unsubscribers.push(resolver.onChange((state) => setColon(segmentLit(element, state))));
         }
       } else {
         const arduinoPin = getArduinoPinHelper('CLN');
         if (arduinoPin !== null) {
           unsubscribers.push(
-            pinManager.onPinChange(arduinoPin, (_: number, state: boolean) => setColon(state)),
+            pinManager.onPinChange(arduinoPin, (_: number, state: boolean) =>
+              setColon(segmentLit(element, state)),
+            ),
           );
         }
       }
@@ -474,7 +359,7 @@ PartSimulationRegistry.register('7segment', {
       // to legacy direct-drive: ensure digit 0 is enabled.
       const s = get7SegState(element);
       if (!s.digitEnabled.some(Boolean)) s.digitEnabled[0] = true;
-      handle7SegSegment(element, segIdx, state);
+      handle7SegSegment(element, segIdx, segmentLit(element, state));
       return;
     }
     if (upper === 'COM.1' || upper === 'COM.2') {
@@ -484,7 +369,7 @@ PartSimulationRegistry.register('7segment', {
     if (upper === 'CLN') {
       const el = element as unknown as { colon: boolean; colonValue: boolean };
       el.colon = true;
-      el.colonValue = state;
+      el.colonValue = segmentLit(element, state);
       return;
     }
     const dm = upper.match(/^DIG(\d+)$/);

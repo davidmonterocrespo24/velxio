@@ -17,6 +17,7 @@ import { UnionFind } from './unionFind';
 import { auxRailNetName, isAuxRailNet } from './boardPinGroups';
 import { GROUND_PIN_RE, VCC_PIN_RE } from './NetlistBuilder';
 import { subtract, readSpan, spanStats, type SpanStats } from './waveformStats';
+import { senseBranchKey } from './branchKey';
 
 export type ProbeKind = 'voltmeter' | 'ammeter' | 'multimeter';
 
@@ -325,7 +326,7 @@ export function readAmmeter(
   solve: ElectricalSolveResult,
   timeWaveforms?: TimeWaveforms,
 ): ProbeReading {
-  const key = `v_${comp.id}_sense`;
+  const key = senseBranchKey(comp.id);
   const i = solve.branchCurrents[key];
   if (i == null || !Number.isFinite(i)) {
     // Same rule as the voltmeter: a missing branch after a solver error is

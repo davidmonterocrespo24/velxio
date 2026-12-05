@@ -18,7 +18,7 @@ import { RaspberryPi4 } from '../velxio-components/RaspberryPi4';
 import { RaspberryPi5 } from '../velxio-components/RaspberryPi5';
 import { Esp32 } from '../velxio-components/Esp32';
 import { Attiny85 } from '../velxio-components/Attiny85';
-import { PiPicoW } from '../velxio-components/PiPicoW';
+import { PiPico, PiPicoW } from '../velxio-components/PiPicoW';
 import {
   Stm32BluePill,
   Stm32BlackPill,
@@ -152,10 +152,12 @@ export const BoardOnCanvas = ({
       // 'raspberry-pi-pico' used to render <NanoRP2040> (a wokwi-nano-
       // rp2040-connect element with D2-D13 pin labels). That was a
       // misnaming bug — the Nano RP2040 Connect is a different board.
-      // Use the same Pico Web Component as 'pi-pico-w' so the pins are
-      // labeled GP0..GP28, 3V3, VBUS, etc. — matching the FQBN
-      // (rp2040:rp2040:rpipico) and every Pi-Pico sketch's #defines.
+      // The Pico and the Pico W share one pin table (GP0..GP28, 3V3, VBUS,
+      // matching rp2040:rp2040:rpipico and every Pico sketch's #defines),
+      // and each draws as itself: the Pico W's wireless module is not on a
+      // plain Pico (issue #429).
       case 'raspberry-pi-pico':
+        return <PiPico id={id} x={x} y={y} />;
       case 'pi-pico-w':
         return <PiPicoW id={id} x={x} y={y} />;
       // Each Pi draws as itself. Zero/1/2 used to borrow the Pi 3's picture

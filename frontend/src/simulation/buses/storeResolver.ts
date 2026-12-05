@@ -39,7 +39,20 @@ function padEndpoints(
   return out;
 }
 
-export function createStoreNetResolver(getState: () => TraceState): NetResolver {
+export function createStoreNetResolver(readState: () => TraceState): NetResolver {
+  // A store that does not list its parts or wires yet (a canvas still
+  // loading) is an empty circuit, not a crash: since boards can link SPI and
+  // I2C to each other, every netlist change walks the circuit, and the walk
+  // iterated `components` before anything had set it.
+  const getState = (): TraceState => {
+    const s = readState();
+    if (Array.isArray(s.components) && Array.isArray(s.wires)) return s;
+    return {
+      ...s,
+      components: Array.isArray(s.components) ? s.components : [],
+      wires: Array.isArray(s.wires) ? s.wires : [],
+    };
+  };
   return {
     resolve(ref: PinRef): ResolvedPin {
       if (ref.kind === 'board') return { kind: 'board', boardId: ref.boardId, pin: ref.pin };

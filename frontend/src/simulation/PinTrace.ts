@@ -260,23 +260,60 @@ function wiresAtPin(wires: TraceState['wires'], componentId: string, pinName: st
  * actually in it; and the shared pad NAME is the contract that makes the two
  * grids one net — which is exactly why a socket's pinInfo uses the board's own
  * names. Returns null for anything that is not a seated socket pad.
+ *
+ * Seated on THIS component: with two sockets on the canvas, a board in one is
+ * not in the other. Asked of every component, a XIAO plugged into a Round
+ * Display also joined every pad of a reSpeaker Lite wired beside it.
  */
 function traceThroughSocket(
   state: TraceState,
   componentId: string,
   pinName: string,
 ): { pin: number; boardId: string } | null {
-  if (typeof document === 'undefined') return null;
+  for (const b of boardsSeatedOn(state, componentId)) {
+    const pin = boardPinToNumber(b.boardKind, pinName);
+    if (pin !== null) return { pin, boardId: b.id };
+  }
+  return null;
+}
+
+/** The boards seated on component `componentId`, when it is a socket. */
+function boardsSeatedOn(
+  state: Pick<TraceState, 'components' | 'boards'>,
+  componentId: string,
+): Array<TraceState['boards'][number]> {
+  if (typeof document === 'undefined') return [];
   const el = document.getElementById(componentId) as
     | (HTMLElement & { boardSocket?: { anchorPin: string; accepts: string[] } })
     | null;
   const sock = el?.boardSocket;
-  if (!sock || !Array.isArray(sock.accepts)) return null;
-  for (const b of state.boards) {
-    if (!sock.accepts.some((prefix) => b.boardKind.startsWith(prefix))) continue;
-    if (!isBoardSeated(b.id, b.boardKind, b.x, b.y, state.components)) continue;
-    const pin = boardPinToNumber(b.boardKind, pinName);
-    if (pin !== null) return { pin, boardId: b.id };
+  if (!sock || !Array.isArray(sock.accepts)) return [];
+  const self = state.components.filter((c) => c.id === componentId);
+  return state.boards.filter(
+    (b) =>
+      sock.accepts.some((prefix) => b.boardKind.startsWith(prefix)) &&
+      isBoardSeated(b.id, b.boardKind, b.x, b.y, self),
+  );
+}
+
+/**
+ * The id of a board seated on socket `componentId` with a pad named `pinName`
+ * there, or null: the board's pad sits on the socket's, so the two are one
+ * net with no wire drawn. A pad counts when the board's element lists it
+ * (pinInfo) or its pin map knows it, a supply or ground pad included (where
+ * traceThroughSocket, which looks for the pin a part reads, also answers but
+ * as a rail). The circuit check asks this to know a socket pad is not left
+ * open (circuitVerifier, pinReachesAnotherPart).
+ */
+export function boardSeatedOnSocketPad(
+  state: Pick<TraceState, 'components' | 'boards'>,
+  componentId: string,
+  pinName: string,
+): string | null {
+  for (const b of boardsSeatedOn(state, componentId)) {
+    const pads = (document.getElementById(b.id) as (HTMLElement & { pinInfo?: Array<{ name: string }> }) | null)
+      ?.pinInfo;
+    if (pads?.some((p) => p.name === pinName) || boardPinToNumber(b.boardKind, pinName) !== null) return b.id;
   }
   return null;
 }

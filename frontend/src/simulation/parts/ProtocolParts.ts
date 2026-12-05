@@ -20,7 +20,11 @@
  *   is left in this file drives pins from host time and is fine with that.
  */
 
-import { PartSimulationRegistry, type AnySimulator } from './PartSimulationRegistry';
+import {
+  PartSimulationRegistry,
+  type AnySimulator,
+  type PartSimulationLogic,
+} from './PartSimulationRegistry';
 import { attachSpiDevice, busRegistry, type SpiDevice } from '../buses';
 import { setBoardPinDrive, type BoardPinHost } from '../customChips/busNets';
 import { HIGHZ_DRIVE, Strength, type Drive } from '../customChips/busLogic';
@@ -64,6 +68,81 @@ import {
 import { useSimulatorStore, registerSdImageReader } from '../../store/useSimulatorStore';
 
 // ─── SSD1306 OLED ────────────────────────────────────────────────────────────
+
+/**
+ * The glass of an SSD1306 module: the part of the controller's 128 x 64
+ * array that a panel shows. Small modules cut a window out of it, and the
+ * driver for each one writes into that window (U8g2's display info for the
+ * panel): 128x32 shows columns 0-127 on 32 rows, 72x40 columns 28-99 on 40
+ * rows (multiplex ratio 0x27), 64x48 columns 32-95 on 48 rows (0x2F).
+ *
+ * The glass rows are wired to COM0 and up, so a panel shows the rows the
+ * multiplex ratio scans (0xA8), and a sketch written for a bigger panel shows
+ * on it the part of its picture the real module shows: a 128x64 driver on the
+ * 64x48 glass shows its columns 32-95 and rows 16-63.
+ */
+export interface SSD1306Glass {
+  /** Glass width, in pixels. */
+  columns: number;
+  /** Glass height, in pixels: the COM lines it is wired to, from COM0. */
+  rows: number;
+  /** The column address of the glass's left edge, in the orientation every
+   *  driver's init selects (segment re-map, 0xA1). */
+  columnOrigin: number;
+  /** Rows the multiplex ratio leaves unscanned stay dark. Default true. */
+  honoursMux?: boolean;
+}
+
+/**
+ * The 128x64 module's glass, as the ssd1306 parts have always drawn it:
+ * every row, whatever the multiplex ratio, so a sketch written for a 128x32
+ * panel keeps drawing in the top half of it.
+ */
+export const SSD1306_GLASS_128X64: Readonly<SSD1306Glass> = Object.freeze({
+  columns: 128,
+  rows: 64,
+  columnOrigin: 0,
+  honoursMux: false,
+});
+
+/** A glass the controller can drive: whole pixels, inside its 128 x 64. */
+export function ssd1306GlassOf(glass: SSD1306Glass): Required<SSD1306Glass> {
+  const columns = Math.min(128, Math.max(1, Math.round(glass.columns)));
+  const rows = Math.min(64, Math.max(1, Math.round(glass.rows)));
+  const columnOrigin = Math.min(128 - columns, Math.max(0, Math.round(glass.columnOrigin)));
+  return { columns, rows, columnOrigin, honoursMux: glass.honoursMux ?? true };
+}
+
+/** The scan registers that decide which RAM row a COM line shows. */
+export interface SSD1306Scan {
+  /** Rows scanned: the multiplex ratio plus one (0xA8), 16 to 64. */
+  muxRows: number;
+  /** 0xC8: scan from COM[N-1] to COM0. */
+  comRemap: boolean;
+  /** 0xD3, 0 to 63. */
+  displayOffset: number;
+  /** 0x40-0x7F, 0 to 63. */
+  startLine: number;
+}
+
+/**
+ * The RAM row a glass row shows, or null when no row is scanned onto it.
+ *
+ * Glass row y is driven by COM(rows - 1 - y). With N rows scanned, COM c
+ * shows display row (c + offset) mod 64 scanning up (0xC0) and
+ * (N - 1 - c + offset) mod 64 scanning down (0xC8); a display row of N or
+ * more is never scanned, and the COM line stays dark. Display row r reads
+ * RAM row (r + start line) mod 64 (datasheet section 10.1, Tables 10-1 and
+ * 10-2). With N = 64 and 64 rows this is the mapping the 128x64 panel always
+ * had.
+ */
+export function ssd1306RamRowOf(y: number, rows: number, scan: SSD1306Scan): number | null {
+  const n = scan.muxRows;
+  const com = rows - 1 - y;
+  const displayRow = ((scan.comRemap ? n - 1 - com : com) + scan.displayOffset) & 63;
+  if (displayRow >= n) return null;
+  return (displayRow + scan.startLine) & 63;
+}
 
 /**
  * SSD1306Core — shared GDDRAM buffer, command decoder, and rendering logic.
@@ -122,6 +201,11 @@ class SSD1306Core {
   private comRemap = false;
   private displayOffset = 0;
   private startLine = 0;
+  /** Multiplex ratio (0xA8): rows scanned minus one. Reset 63. */
+  private mux = 63;
+
+  /** The module's glass (SSD1306Glass); set by the part that attaches. */
+  glass: Required<SSD1306Glass> = ssd1306GlassOf(SSD1306_GLASS_128X64);
 
   // Multi-byte command accumulation
   private cmdBuf: number[] = [];
@@ -211,6 +295,10 @@ class SSD1306Core {
       case 0xd3:
         this.displayOffset = p1 & 0x3f;
         break;
+      case 0xa8:
+        // 16MUX to 64MUX; 0 to 14 are invalid entries (datasheet 10.1.11).
+        if ((p1 & 0x3f) >= 15) this.mux = p1 & 0x3f;
+        break;
       case 0xa0:
       case 0xa1:
         this.segRemap = cmd === 0xa1;
@@ -298,25 +386,27 @@ class SSD1306Core {
    * Push what the glass shows to the wokwi-ssd1306 web component.
    *
    * wokwi-ssd1306 API:
-   *   - `element.imageData` — a 128×64 ImageData (RGBA, 4 bytes/pixel)
+   *   - `element.imageData` — an ImageData the size of the glass (128×64 on
+   *     the 0.96 inch module; RGBA, 4 bytes/pixel)
    *   - `element.redraw()` — flushes imageData to the internal canvas
    *
-   * Glass row y is driven by COM(63-y), so the scan direction every driver
-   * selects (0xC8) shows RAM row y there. A COM pin shows display row
-   * (i + offset) mod 64 when scanning up and (63 - i + offset) mod 64 when
-   * scanning down, and display row r reads RAM row (r + start line) mod 64
-   * (datasheet Tables 10-1 and 10-2). Display off leaves the segments at VSS:
-   * a dark panel over an intact RAM (10.1.12). Entire display on lights every
-   * pixel whatever the RAM holds (10.1.9); inverse lights the zeros (10.1.10).
+   * Glass row y shows the RAM row ssd1306RamRowOf gives, so the scan
+   * direction every driver selects (0xC8) shows RAM row y there, and a row
+   * the multiplex ratio does not scan is dark (on a glass that honours it).
+   * Glass column x shows RAM column x + columnOrigin. Display off leaves the
+   * segments at VSS: a dark panel over an intact RAM (10.1.12). Entire display
+   * on lights every pixel whatever the RAM holds (10.1.9); inverse lights the
+   * zeros (10.1.10).
    */
   syncElement(element: HTMLElement): void {
     const el = element as any;
     if (!el) return;
 
+    const { columns, rows, columnOrigin, honoursMux } = this.glass;
     let imgData: ImageData | undefined = el.imageData;
-    if (!imgData || imgData.width !== 128 || imgData.height !== 64) {
+    if (!imgData || imgData.width !== columns || imgData.height !== rows) {
       try {
-        imgData = new ImageData(128, 64);
+        imgData = new ImageData(columns, rows);
       } catch {
         return;
       }
@@ -328,16 +418,23 @@ class SSD1306Core {
     const g = Math.round(230 * level);
     const b = Math.round(255 * level);
     const flip = this.inverse ? 1 : 0;
+    const scan: SSD1306Scan = {
+      muxRows: honoursMux ? this.mux + 1 : 64,
+      comRemap: this.comRemap,
+      displayOffset: this.displayOffset,
+      startLine: this.startLine,
+    };
 
-    for (let y = 0; y < 64; y++) {
-      const com = 63 - y;
-      const displayRow = ((this.comRemap ? 63 - com : com) + this.displayOffset) & 63;
-      const ramRow = (displayRow + this.startLine) & 63;
-      const base = (ramRow >> 3) * 128;
-      const bit = ramRow & 7;
-      for (let x = 0; x < 128; x++) {
-        const lit = this.displayOn && (this.entireOn || (((this.buffer[base + x] >> bit) & 1) ^ flip) === 1);
-        const idx = (y * 128 + x) * 4;
+    for (let y = 0; y < rows; y++) {
+      const ramRow = ssd1306RamRowOf(y, rows, scan);
+      const base = ((ramRow ?? 0) >> 3) * 128 + columnOrigin;
+      const bit = (ramRow ?? 0) & 7;
+      for (let x = 0; x < columns; x++) {
+        const lit =
+          this.displayOn &&
+          ramRow !== null &&
+          (this.entireOn || (((this.buffer[base + x] >> bit) & 1) ^ flip) === 1);
+        const idx = (y * columns + x) * 4;
         px[idx] = lit ? r : 0; // R
         px[idx + 1] = lit ? g : 0; // G
         px[idx + 2] = lit ? b : 0; // B
@@ -360,13 +457,14 @@ class SSD1306Core {
  */
 const panels = new WeakMap<object, SSD1306Core>();
 
-function coreFor(element: HTMLElement): SSD1306Core {
+function coreFor(element: HTMLElement, glass: SSD1306Glass): SSD1306Core {
   let core = panels.get(element);
   if (!core) {
     core = new SSD1306Core();
     panels.set(element, core);
   }
   core.resetCommand();
+  core.glass = ssd1306GlassOf(glass);
   return core;
 }
 
@@ -396,10 +494,10 @@ class VirtualSSD1306 implements I2CDevice {
   private dirty = false;
   private rafId: number | null = null;
 
-  constructor(address: number, element: HTMLElement) {
+  constructor(address: number, element: HTMLElement, glass: SSD1306Glass = SSD1306_GLASS_128X64) {
     this.address = address;
     this.element = element;
-    this.core = coreFor(element);
+    this.core = coreFor(element, glass);
   }
 
   /** Expose core buffer for tests. */
@@ -479,10 +577,11 @@ function attachSSD1306SPI(
   element: HTMLElement,
   simulator: any,
   getPin: (name: string) => number | null,
-  componentId?: string,
+  componentId: string | undefined,
+  glass: SSD1306Glass,
 ): () => void {
   const pinManager = simulator?.pinManager;
-  const core = coreFor(element);
+  const core = coreFor(element, glass);
   let dcState = false;
   const unsubs: (() => void)[] = [];
 
@@ -560,7 +659,7 @@ function attachSSD1306SPI(
 
 /**
  * Internal: SSD1306 attach logic, parameterised over the wire protocol.
- * Called by the single `ssd1306` entry once the protocol has been resolved
+ * Called by ssd1306PartLogic once the protocol has been resolved
  * (auto-detected from the wiring, or read from an explicit `protocol` property).
  */
 function attachSSD1306(
@@ -573,11 +672,12 @@ function attachSSD1306(
   /** The 8-pin module's I2C mode uses D1 (DATA) as SDA and D0 (CLK) as SCL;
    *  the 4-pin module names them. */
   i2cPins: { scl: string; sda: string } = { scl: 'CLK', sda: 'DATA' },
+  glass: SSD1306Glass = SSD1306_GLASS_128X64,
 ): () => void {
   if (protocol === 'spi') {
-    return attachSSD1306SPI(element, simulator, getPin, componentId);
+    return attachSSD1306SPI(element, simulator, getPin, componentId, glass);
   }
-  const device = new VirtualSSD1306(i2cAddr, element);
+  const device = new VirtualSSD1306(i2cAddr, element, glass);
   // A QEMU board's worker only ACKs and echoes the writes, and this copy
   // draws from them.
   const part = attachI2cPart({
@@ -616,6 +716,48 @@ function detectSSD1306Protocol(getPin: (n: string) => number | null): 'i2c' | 's
   return getPin('CS') !== null ? 'spi' : 'i2c';
 }
 
+/** How a part built on the SSD1306 core is wired and what glass it has. */
+export interface SSD1306PartOptions {
+  /** Absent: the part's `protocol` property, else the wiring (CS wired: SPI). */
+  protocol?: 'i2c' | 'spi';
+  /** The pins its I2C mode uses. Default the 8-pin module's: SCL on CLK
+   *  (D0), SDA on DATA (D1). */
+  i2cPins?: { scl: string; sda: string };
+  /** Default SSD1306_GLASS_128X64. */
+  glass?: SSD1306Glass;
+}
+
+/**
+ * The simulation of a part built on the SSD1306 core: the I2C address from
+ * its `i2cAddress` property (0x3C by default), the protocol and the pins as
+ * `options` say, and the panel drawn on its glass. The ssd1306 parts below
+ * are two of them; an overlay registers its own modules the same way
+ * (PartSimulationRegistry.register(id, ssd1306PartLogic({ glass }))), with
+ * an element that takes an ImageData the size of its glass.
+ */
+export function ssd1306PartLogic(options: SSD1306PartOptions = {}): PartSimulationLogic {
+  return {
+    attachEvents: (element, simulator, getPin, componentId) => {
+      const { components } = useSimulatorStore.getState();
+      const comp = components.find((c) => c.id === componentId);
+      const i2cAddr = parseI2cAddress(comp?.properties?.i2cAddress, 0x3c);
+      const explicit = options.protocol ?? comp?.properties?.protocol;
+      const protocol: 'i2c' | 'spi' =
+        explicit === 'i2c' || explicit === 'spi' ? explicit : detectSSD1306Protocol(getPin);
+      return attachSSD1306(
+        element,
+        simulator,
+        getPin,
+        protocol,
+        i2cAddr,
+        componentId,
+        options.i2cPins,
+        options.glass,
+      );
+    },
+  };
+}
+
 /**
  * SSD1306 OLED — a single component that works on every board with an I2C or
  * SPI bus (AVR, RP2040, ESP32, STM32).  New projects just wire it up and the
@@ -625,34 +767,17 @@ function detectSSD1306Protocol(getPin: (n: string) => number | null): 'i2c' | 's
  * preserved exactly).  Consolidates the old three picker entries into one
  * (issues #101 / #215).
  */
-PartSimulationRegistry.register('ssd1306', {
-  attachEvents: (element, simulator, getPin, componentId) => {
-    const { components } = useSimulatorStore.getState();
-    const comp = components.find((c) => c.id === componentId);
-    const i2cAddr = parseI2cAddress(comp?.properties?.i2cAddress, 0x3c);
-    const explicit = comp?.properties?.protocol;
-    const protocol: 'i2c' | 'spi' =
-      explicit === 'i2c' || explicit === 'spi' ? explicit : detectSSD1306Protocol(getPin);
-    return attachSSD1306(element, simulator, getPin, protocol, i2cAddr, componentId);
-  },
-});
+PartSimulationRegistry.register('ssd1306', ssd1306PartLogic());
 
 /**
  * SSD1306 OLED (I2C, 4-pin) — the cheap `velxio-ssd1306-i2c` module (GND/VCC/
  * SCL/SDA). Same display core as the 8-pin part but I2C-only by construction,
  * so there's no protocol to detect. Issue #215.
  */
-PartSimulationRegistry.register('ssd1306-i2c-4pin', {
-  attachEvents: (element, simulator, getPin, componentId) => {
-    const { components } = useSimulatorStore.getState();
-    const comp = components.find((c) => c.id === componentId);
-    const i2cAddr = parseI2cAddress(comp?.properties?.i2cAddress, 0x3c);
-    return attachSSD1306(element, simulator, getPin, 'i2c', i2cAddr, componentId, {
-      scl: 'SCL',
-      sda: 'SDA',
-    });
-  },
-});
+PartSimulationRegistry.register(
+  'ssd1306-i2c-4pin',
+  ssd1306PartLogic({ protocol: 'i2c', i2cPins: { scl: 'SCL', sda: 'SDA' } }),
+);
 
 // ─── DS1307 RTC ──────────────────────────────────────────────────────────────
 

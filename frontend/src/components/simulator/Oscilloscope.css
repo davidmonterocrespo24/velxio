@@ -220,6 +220,10 @@
 /* ── Waveform area ── */
 .osc-waveforms {
   flex: 1;
+  /* The rows share the panel's height (velxio/velxio-prod#271): each grows
+     from 60 px, and past what fits they keep 60 px and scroll. */
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--wb-0);
@@ -243,7 +247,8 @@
   display: flex;
   align-items: stretch;
   border-bottom: 1px solid var(--wb-1);
-  height: 60px;
+  flex: 1 0 60px;
+  min-height: 60px;
 }
 
 .osc-channel-label {
@@ -271,6 +276,20 @@
 .osc-channel-name {
   font-size: 11px;
   font-weight: 700;
+}
+
+/* A hardware I2C or SPI line the board's engine does not draw
+   (velxio/velxio-prod#160): the reason is in the title. */
+.osc-channel-hwbus {
+  font-size: 8px;
+  line-height: 1.2;
+  padding: 0 3px;
+  margin-top: 1px;
+  border-radius: 3px;
+  border: 1px solid var(--color-feedback-warning);
+  color: var(--color-feedback-warning);
+  white-space: nowrap;
+  cursor: help;
 }
 
 /* The probed pin left the circuit: the row stays, blank, until it is back. */
@@ -377,4 +396,16 @@
 @keyframes osc-pulse-armed {
   0%, 100% { opacity: 0.6; }
   50%      { opacity: 1; }
+}
+
+/* No board: the circuit's nets, named by their pins (#274). Wider cells. */
+.osc-picker-nets {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.osc-picker-note {
+  color: var(--wb-10);
+  font-size: 11px;
+  padding: 6px 4px;
+  max-width: 260px;
 }

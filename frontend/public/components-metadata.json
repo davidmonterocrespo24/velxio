@@ -107,7 +107,14 @@
       "tagName": "wokwi-bjt-2n2222",
       "name": "2N2222 (NPN BJT)",
       "category": "analog",
-      "description": "General-purpose NPN bipolar transistor. The go-to part for low-power switching and small-signal amplification."
+      "description": "General-purpose NPN bipolar transistor. The go-to part for low-power switching and small-signal amplification.",
+      "ratings": {
+        "kind": "npn",
+        "vMax": 40,
+        "iMax": 0.6,
+        "pMax": 0.625,
+        "source": "onsemi P2N2222A/D, Rev. 7 (January 2013), Maximum Ratings: VCEO 40 Vdc; IC 600 mAdc continuous; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
       "thumbnail": "",
@@ -119,14 +126,33 @@
         "2n3055",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "bjt-2n3055",
       "tagName": "wokwi-bjt-2n3055",
       "name": "2N3055 (NPN Power BJT)",
       "category": "analog",
-      "description": "Power NPN bipolar transistor. 15A / 60V / 115W TO-3 package. Classic audio amp output stage."
+      "description": "Power NPN bipolar transistor. 15A / 60V / 115W TO-3 package. Classic audio amp output stage.",
+      "ratings": {
+        "kind": "npn",
+        "vMax": 60,
+        "iMax": 15,
+        "pMax": 6,
+        "pMaxHeatsink": 115,
+        "source": "onsemi 2N3055/D, Rev. 7 (October 2024), Maximum Ratings: VCEO 60 Vdc; IC 15 Adc continuous. PD in free air from TT Electronics 2N3055, Issue 3: 6 W at TA = 25 °C (RθJA 29.17 °C/W); onsemi rates only 115 W at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
       "thumbnail": "",
@@ -144,7 +170,14 @@
       "tagName": "wokwi-bjt-2n3906",
       "name": "2N3906 (PNP BJT)",
       "category": "analog",
-      "description": "General-purpose PNP bipolar transistor. Complement of the 2N3904/2N2222."
+      "description": "General-purpose PNP bipolar transistor. Complement of the 2N3904/2N2222.",
+      "ratings": {
+        "kind": "pnp",
+        "vMax": 40,
+        "iMax": 0.2,
+        "pMax": 0.625,
+        "source": "onsemi 2N3906/D, Rev. 4 (February 2010), Maximum Ratings: VCEO 40 Vdc; IC 200 mAdc continuous; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
       "thumbnail": "",
@@ -164,7 +197,15 @@
       "tagName": "wokwi-mosfet-2n7000",
       "name": "2N7000 (N-MOSFET)",
       "category": "analog",
-      "description": "Small-signal N-channel MOSFET, 60 V / 200 mA. VGS(th) 0.8-3 V, RDS(on) 1.8 Ω typ at VGS 4.5 V. Switches LEDs, buzzers and small relays from a 5 V pin; from a 3.3 V pin it is only partly on (about 4 Ω, 0.2 A at most)."
+      "description": "Small-signal N-channel MOSFET, 60 V / 200 mA. VGS(th) 0.8-3 V, RDS(on) 1.8 Ω typ at VGS 4.5 V. Switches LEDs, buzzers and small relays from a 5 V pin; from a 3.3 V pin it is only partly on (about 4 Ω, 0.2 A at most).",
+      "ratings": {
+        "kind": "nmos",
+        "vMax": 60,
+        "iMax": 0.2,
+        "iPulse": 0.5,
+        "pMax": 0.4,
+        "source": "onsemi NDS7002A/D (2N7000, 2N7002, NDS7002A), Rev. 11 (March 2025), Absolute Maximum Ratings: VDSS 60 V; ID 200 mA continuous, 500 mA pulsed; PD 400 mW at TA = 25 °C (RθJA 312.5 °C/W)."
+      }
     },
     {
       "thumbnail": "",
@@ -294,7 +335,14 @@
       "tagName": "wokwi-bjt-bc547",
       "name": "BC547 (NPN BJT)",
       "category": "analog",
-      "description": "Small-signal NPN bipolar transistor, European equivalent of 2N3904. High gain (~400)."
+      "description": "Small-signal NPN bipolar transistor, European equivalent of 2N3904. High gain (~400).",
+      "ratings": {
+        "kind": "npn",
+        "vMax": 45,
+        "iMax": 0.1,
+        "pMax": 0.625,
+        "source": "onsemi BC546/D (BC546B, BC547A/B/C, BC548B/C), Rev. 8 (August 2021), Maximum Ratings: VCEO 45 Vdc (BC547); IC 100 mAdc continuous; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
       "thumbnail": "",
@@ -312,7 +360,15 @@
       "tagName": "wokwi-bjt-bc557",
       "name": "BC557 (PNP BJT)",
       "category": "analog",
-      "description": "Small-signal PNP bipolar transistor. Complement of the BC547."
+      "description": "Small-signal PNP bipolar transistor. Complement of the BC547.",
+      "ratings": {
+        "kind": "pnp",
+        "vMax": 45,
+        "iMax": 0.1,
+        "iPulse": 0.2,
+        "pMax": 0.625,
+        "source": "onsemi BC556B/D (BC556B, BC557A/B/C, BC558B), Rev. 3 (March 2007), Maximum Ratings: VCEO -45 Vdc (BC557); IC -100 mAdc continuous, ICM -200 mA peak; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
       "thumbnail": "",
@@ -360,14 +416,34 @@
         "logic-level",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "mosfet-fqp27p06",
       "tagName": "wokwi-mosfet-fqp27p06",
       "name": "FQP27P06 (P-MOSFET)",
       "category": "analog",
-      "description": "P-channel power MOSFET, -60 V / -27 A, R_DS(on) 0.055 Ω typ at VGS -10 V. VGS(th) -2 to -4 V: a 5 V gate swing turns it well on (about 0.1 Ω), 3.3 V barely. High-side load switching."
+      "description": "P-channel power MOSFET, -60 V / -27 A, R_DS(on) 0.055 Ω typ at VGS -10 V. VGS(th) -2 to -4 V: a 5 V gate swing turns it well on (about 0.1 Ω), 3.3 V barely. High-side load switching.",
+      "ratings": {
+        "kind": "pmos",
+        "vMax": 60,
+        "iMax": 27,
+        "iPulse": 108,
+        "pMax": 2.4,
+        "pMaxHeatsink": 120,
+        "source": "onsemi FQP27P06/D, Rev. 4 (October 2024), Absolute Maximum Ratings: VDSS -60 V; ID -27 A continuous at TC = 25 °C, IDM -108 A pulsed. PD in free air: (TJ 175 °C - TA 25 °C) / RθJA 62.5 °C/W = 2.4 W; its 120 W is at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
       "thumbnail": "",
@@ -385,7 +461,7 @@
       "tagName": "wokwi-opamp-ideal",
       "name": "Ideal Op-Amp",
       "category": "analog",
-      "description": "Idealized operational amplifier. Infinite gain, infinite input impedance, no saturation. Use for textbook circuits where real-chip limitations are irrelevant."
+      "description": "Idealized operational amplifier: a gain of 10^6 (very high, not infinite), infinite input impedance, no supply and no saturation. Use for textbook circuits where real-chip limitations are irrelevant."
     },
     {
       "thumbnail": "",
@@ -398,14 +474,34 @@
         "irf540",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "mosfet-irf540",
       "tagName": "wokwi-mosfet-irf540",
       "name": "IRF540 (N-MOSFET Power)",
       "category": "analog",
-      "description": "Power N-channel MOSFET, 100 V / 28 A, R_DS(on) ≤ 77 mΩ at VGS 10 V. VGS(th) 2-4 V: it needs about 10 V on the gate to turn fully on; from a 5 V pin it carries a couple of amps at about 0.3 Ω, and 3.3 V leaves it off. Classic motor / solenoid driver."
+      "description": "Power N-channel MOSFET, 100 V / 28 A, R_DS(on) ≤ 77 mΩ at VGS 10 V. VGS(th) 2-4 V: it needs about 10 V on the gate to turn fully on; from a 5 V pin it carries a couple of amps at about 0.3 Ω, and 3.3 V leaves it off. Classic motor / solenoid driver.",
+      "ratings": {
+        "kind": "nmos",
+        "vMax": 100,
+        "iMax": 28,
+        "iPulse": 110,
+        "pMax": 2.4,
+        "pMaxHeatsink": 150,
+        "source": "Vishay IRF540 (document 91021), Rev. C (02-Aug-2021), Absolute Maximum Ratings: VDS 100 V; ID 28 A continuous at TC = 25 °C, IDM 110 A pulsed. PD in free air: (TJ 175 °C - TA 25 °C) / RthJA 62 °C/W = 2.4 W; its 150 W is at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
       "thumbnail": "",
@@ -417,14 +513,34 @@
         "irf9540",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "mosfet-irf9540",
       "tagName": "wokwi-mosfet-irf9540",
       "name": "IRF9540 (P-MOSFET)",
       "category": "analog",
-      "description": "Power P-channel MOSFET. Used for high-side load switching with logic input."
+      "description": "Power P-channel MOSFET. Used for high-side load switching with logic input.",
+      "ratings": {
+        "kind": "pmos",
+        "vMax": 100,
+        "iMax": 19,
+        "iPulse": 72,
+        "pMax": 2.4,
+        "pMaxHeatsink": 150,
+        "source": "Vishay IRF9540 (document 91078), Rev. B (21-Mar-11), Absolute Maximum Ratings: VDS -100 V; ID -19 A continuous at TC = 25 °C, IDM -72 A pulsed. PD in free air: (TJ 175 °C - TA 25 °C) / RthJA 62 °C/W = 2.4 W; its 150 W is at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
       "thumbnail": "",
@@ -461,7 +577,7 @@
       "tagName": "wokwi-opamp-lm324",
       "name": "LM324 (Quad Op-Amp)",
       "category": "analog",
-      "description": "Quad single-supply op-amp (one channel per part), electrically like the LM358. Power it through V+ and V-: the output swings from V- to about 1.5 V below V+. Unwired, it runs from the board's logic rail and ground."
+      "description": "Quad single-supply op-amp (one channel per part), the LM358's quad sibling: it runs the same model and swings like it, from near V- to about 1 V below V+ at light load. Power it through V+ and V-. Unwired, it runs from the board's logic rail and ground."
     },
     {
       "thumbnail": "",
@@ -479,7 +595,7 @@
       "tagName": "wokwi-opamp-lm358",
       "name": "LM358 (Dual Op-Amp)",
       "category": "analog",
-      "description": "Dual single-supply op-amp (one channel per part). Power it through V+ and V-: the output swings from near V- to about 1.5 V below V+, so a 15 V supply gives 0..13.5 V. V+ and V- left unwired run it from the board's logic rail and ground (3.3 V on an ESP32: the output stops near 2 V)."
+      "description": "Dual single-supply op-amp (one channel per part). Power it through V+ and V-: the output swings from near V- to about 1 V below V+ at light load, so a 15 V supply gives 0..14 V (a real LM358 is only guaranteed to reach V+ - 1.5 V, and takes inputs only up to there). V+ and V- left unwired run it from the board's logic rail and ground (3.3 V on an ESP32: the output stops near 2.3 V)."
     },
     {
       "thumbnail": "",
@@ -540,14 +656,16 @@
             "dc",
             "ac"
           ],
-          "description": "DC for fixed rails, AC for sine waveform output"
+          "description": "DC for fixed rails, AC for sine waveform output",
+          "label": "Mode"
         },
         {
           "name": "voltage",
           "type": "number",
           "defaultValue": 5,
           "control": "text",
-          "description": "Output voltage in V (DC mode) or peak amplitude (AC mode)"
+          "description": "Output voltage in V (DC mode) or peak amplitude (AC mode)",
+          "label": "Voltage (V)"
         },
         {
           "name": "frequency",
@@ -561,7 +679,8 @@
           "type": "number",
           "defaultValue": 1,
           "control": "text",
-          "description": "Current limit in A. Below it the supply holds its voltage; at it the supply holds the current and its voltage drops. The circuit check reports a load at the limit."
+          "description": "Current limit in A. Below it the supply holds its voltage; at it the supply holds the current and its voltage drops. The circuit check reports a load at the limit.",
+          "label": "Current limit (A)"
         }
       ],
       "defaultValues": {
@@ -1189,7 +1308,8 @@
           "type": "string",
           "defaultValue": "0x27",
           "control": "text",
-          "description": "I2C address of the PCF8574 backpack (typical: 0x27 or 0x3F)"
+          "description": "I2C address of the PCF8574 backpack (typical: 0x27 or 0x3F)",
+          "label": "I2C address"
         },
         {
           "name": "background",
@@ -1530,14 +1650,16 @@
             "12",
             "24"
           ],
-          "description": "Nominal coil voltage (V). Contacts pull in at 75% of it"
+          "description": "Nominal coil voltage (V). Contacts pull in at 75% of it",
+          "label": "Coil voltage (V)"
         },
         {
           "name": "coil_resistance",
           "type": "number",
           "defaultValue": 70,
           "control": "text",
-          "description": "Coil resistance (Ω). Sets the coil current (coil voltage / R)"
+          "description": "Coil resistance (Ω). Sets the coil current (coil voltage / R)",
+          "label": "Coil resistance (Ω)"
         },
         {
           "name": "include_flyback",
@@ -1968,6 +2090,30 @@
       "name": "74HC32 (Quad 2-input OR)",
       "category": "logic",
       "description": "Four 2-input OR gates in one 14-pin DIP package."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "74hc595",
+        "595",
+        "shift register",
+        "serial to parallel",
+        "sipo",
+        "output expander",
+        "shiftout",
+        "ic",
+        "74hc",
+        "dip16",
+        "logic"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 16,
+      "id": "74hc595",
+      "tagName": "velxio-74hc595",
+      "name": "74HC595 Shift Register",
+      "category": "logic",
+      "description": "8-bit serial-in, parallel-out shift register with output latches (SN74HC595), for driving 8 LEDs or a 7-segment display from 3 pins. shiftOut() or SPI clocks bits in on SHCP with the data on DS; a rising edge on STCP copies them to Q0-Q7. Q7S is the serial out: wire it to the next chip's DS to chain several. OE high turns Q0-Q7 off (wire it to GND to keep them on); MR low clears the register (wire it to VCC). Power from VCC and GND."
     },
     {
       "thumbnail": "",
@@ -2558,6 +2704,18 @@
             0
           ],
           "control": "range"
+        },
+        {
+          "name": "common",
+          "type": "string",
+          "defaultValue": "cathode",
+          "control": "select",
+          "options": [
+            "cathode",
+            "anode"
+          ],
+          "description": "Which end of the segment LEDs the common pins are. cathode: a segment lights while its pin is HIGH. anode: the common pins go to the supply and a segment lights while its pin is LOW, as a 74LS47 or a pin that sinks it drives one.",
+          "label": "Common pin"
         }
       ],
       "defaultValues": {
@@ -2577,7 +2735,8 @@
           0,
           0,
           0
-        ]
+        ],
+        "common": "cathode"
       },
       "pinCount": 47,
       "tags": [
@@ -2689,7 +2848,8 @@
           "type": "number",
           "defaultValue": 25,
           "control": "number",
-          "description": "On-chip temperature sensor (°C), readable at registers 0x11/0x12"
+          "description": "On-chip temperature sensor (°C), readable at registers 0x11/0x12",
+          "label": "Temperature (°C)"
         }
       ],
       "defaultValues": {
@@ -3362,7 +3522,8 @@
             "cathode",
             "anode"
           ],
-          "description": "Which end of the three LEDs COM is. auto reads the wiring: COM on a supply rail is a common anode, anywhere else (ground) a common cathode."
+          "description": "Which end of the three LEDs COM is. auto reads the wiring: COM on a supply rail is a common anode, anywhere else (ground) a common cathode.",
+          "label": "Common pin"
         }
       ],
       "defaultValues": {
@@ -4089,7 +4250,8 @@
           "type": "string",
           "defaultValue": "",
           "control": "text",
-          "description": "Leave empty to hear every IR emitter. Set a name to hear only emitters carrying the same one."
+          "description": "Leave empty to hear every IR emitter. Set a name to hear only emitters carrying the same one.",
+          "label": "Channel"
         }
       ],
       "defaultValues": {
@@ -4131,7 +4293,8 @@
           "type": "string",
           "defaultValue": "",
           "control": "text",
-          "description": "Leave empty to transmit into the room. Set a name to reach only receivers carrying the same one."
+          "description": "Leave empty to transmit into the room. Set a name to reach only receivers carrying the same one.",
+          "label": "Channel"
         }
       ],
       "defaultValues": {
@@ -4193,7 +4356,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4232,7 +4397,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4272,7 +4439,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4312,7 +4481,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4352,7 +4523,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4392,7 +4565,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4432,7 +4607,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4472,7 +4649,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4512,7 +4691,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4552,7 +4733,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4592,7 +4775,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4632,7 +4817,9 @@
             "0.5",
             "1",
             "2",
-            "5"
+            "5",
+            "10",
+            "25"
           ],
           "description": "Power rating (W)"
         }
@@ -4668,7 +4855,8 @@
             "0x76",
             "0x77"
           ],
-          "description": "I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second BMP280 on the bus the other one."
+          "description": "I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second BMP280 on the bus the other one.",
+          "label": "I2C address"
         }
       ],
       "defaultValues": {
@@ -4825,6 +5013,7 @@
       "tagName": "wokwi-ntc-temperature-sensor",
       "name": "NTC Temperature Sensor",
       "category": "sensors",
+      "description": "NTC thermistor module: the NTC from OUT to GND under a fixed pull-up from VCC, so OUT = VCC x R_ntc / (R_ntc + pull-up) and falls as it warms. R_ntc = R0 x exp(beta x (1/T - 1/298.15 K)). Set the temperature in the sensor panel.",
       "thumbnail": "",
       "properties": [
         {
@@ -4841,7 +5030,8 @@
           "defaultValue": 3950,
           "control": "number",
           "min": 1,
-          "description": "NTC beta constant, K (3950 is the common 10k module)"
+          "description": "NTC beta constant, K (3950 is the common 10k module)",
+          "label": "Beta (K)"
         },
         {
           "name": "pullup",
@@ -4849,7 +5039,8 @@
           "defaultValue": 10000,
           "control": "number",
           "min": 1,
-          "description": "The module's fixed resistor from VCC to OUT, ohm"
+          "description": "The module's fixed resistor from VCC to OUT, ohm",
+          "label": "Fixed resistor (Ω)"
         }
       ],
       "defaultValues": {
@@ -4864,8 +5055,7 @@
         "ntc",
         "temperature",
         "sensor"
-      ],
-      "description": "NTC thermistor module: the NTC from OUT to GND under a fixed pull-up from VCC, so OUT = VCC x R_ntc / (R_ntc + pull-up) and falls as it warms. R_ntc = R0 x exp(beta x (1/T - 1/298.15 K)). Set the temperature in the sensor panel."
+      ]
     },
     {
       "thumbnail": "",
@@ -4922,7 +5112,8 @@
           "defaultValue": 15,
           "control": "number",
           "min": 0.1,
-          "description": "LDR resistance at 10 lux, kOhm (GL5528: 10-20; Wokwi default: 50)"
+          "description": "LDR resistance at 10 lux, kOhm (GL5528: 10-20; Wokwi default: 50)",
+          "label": "RL10 (kΩ)"
         },
         {
           "name": "gamma",
@@ -4930,7 +5121,8 @@
           "defaultValue": 0.6,
           "control": "number",
           "min": 0.1,
-          "description": "LDR slope: log(R) per log(lux) (GL5528: 0.6; Wokwi default: 0.7)"
+          "description": "LDR slope: log(R) per log(lux) (GL5528: 0.6; Wokwi default: 0.7)",
+          "label": "Gamma"
         },
         {
           "name": "threshold",
@@ -4938,7 +5130,8 @@
           "defaultValue": 2.5,
           "control": "number",
           "min": 0,
-          "description": "Digital output threshold, V: DO is HIGH while AO is above it, in the dark (Wokwi default: 2.5)"
+          "description": "Digital output threshold, V: DO is HIGH while AO is above it, in the dark (Wokwi default: 2.5)",
+          "label": "DO threshold (V)"
         }
       ],
       "defaultValues": {

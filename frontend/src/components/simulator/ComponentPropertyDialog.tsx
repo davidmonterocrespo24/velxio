@@ -19,6 +19,7 @@ import {
   formatKeyLabel,
 } from '../../utils/keyButtonBindings';
 import './ComponentPropertyDialog.css';
+import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
 
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
@@ -264,18 +265,21 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
             .filter((p: any) => isEditable(p))
             .map((prop: any) => {
               const current = String(componentProperties[prop.name] ?? prop.defaultValue ?? '');
+              const { label, help } = propertyLabel(prop);
               if (prop.control === 'select' && prop.options) {
                 return (
                   <div key={prop.name} className="property-edit-row">
-                    <label className="property-edit-label">{prop.description || prop.name}</label>
+                    <label className="property-edit-label" title={help ?? label}>
+                      {label}
+                    </label>
                     <DropdownSelect
                       className="property-edit-select"
                       value={current}
                       onValueChange={(value) => onPropertyChange?.(componentId, prop.name, value)}
                     >
-                      {prop.options.map((opt: string) => (
+                      {selectOptions(prop.options, current).map((opt: string) => (
                         <option key={opt} value={opt}>
-                          {opt.toUpperCase()}
+                          {optionLabel(opt)}
                         </option>
                       ))}
                     </DropdownSelect>
@@ -284,7 +288,9 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
               }
               return (
                 <div key={prop.name} className="property-edit-row">
-                  <label className="property-edit-label">{prop.description || prop.name}</label>
+                  <label className="property-edit-label" title={help ?? label}>
+                    {label}
+                  </label>
                   <input
                     type={prop.control === 'number' ? 'number' : 'text'}
                     className="property-edit-input"

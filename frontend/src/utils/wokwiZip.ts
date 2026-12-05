@@ -91,7 +91,7 @@ const WOKWI_NATIVE_BOARDS: Record<string, { type: string; id: string }> = {
   'arduino-uno': { type: 'wokwi-arduino-uno', id: 'uno' },
   'arduino-nano': { type: 'wokwi-arduino-nano', id: 'nano' },
   'arduino-mega': { type: 'wokwi-arduino-mega', id: 'mega' },
-  // Velxio draws its Pico with wokwi-nano-rp2040-connect, but the type written
+  // Velxio draws its Pico with its own <velxio-pi-pico>, but the type written
   // here has always been wokwi-raspberry-pi-pico. Kept verbatim so zips
   // exported before this change still import.
   'raspberry-pi-pico': { type: 'wokwi-raspberry-pi-pico', id: 'pico' },

@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   initialConditionCommands,
+  tranCommand,
   type SolverPort,
   type SolveAnalysis,
   type SolveResult,
@@ -226,7 +227,8 @@ export class NgSpiceNodeAdapter implements SolverPort {
       .split('\n')
       .filter((line) => {
         const l = line.trim().toLowerCase();
-        return !(l.startsWith('.op') || l.startsWith('.tran ') || l.startsWith('.ac '));
+        // `.op` itself, not `.options`: a deck's options stay in the deck.
+        return !(/^\.op\b(?!t)/.test(l) || l.startsWith('.tran ') || l.startsWith('.ac '));
       })
       .join('\n');
     this.module._velxio_fs.writeFile('/circuit.spc', stripped);
@@ -254,7 +256,7 @@ export class NgSpiceNodeAdapter implements SolverPort {
       switch (analysis.kind) {
         case 'op': return 'op';
         case 'tran':
-          return `tran ${analysis.step} ${analysis.stop}${analysis.start ? ` ${analysis.start}` : ''}${analysis.uic ? ' uic' : ''}`;
+          return tranCommand(analysis);
         case 'ac': return `ac ${analysis.sweep} ${analysis.points} ${analysis.fstart} ${analysis.fstop}`;
       }
     })();

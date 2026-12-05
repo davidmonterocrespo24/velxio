@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "Board zum Ausführen hinzufügen",
         "runMicropython": "MicroPython ausführen",
-        "run": "Ausführen (automatisch kompilieren falls nötig)"
+        "run": "Ausführen (automatisch kompilieren falls nötig)",
+        "runActiveOnly": "Nur {{name}} starten",
+        "options": "Ausführungsoptionen",
+        "verifying": "Schaltung wird geprüft…",
+        "emptyCircuit": "Füge zum Starten ein Board oder Bauteil hinzu",
+        "digitalRunning": "Digitalsimulation läuft",
+        "resumeDigital": "Digitalsimulation fortsetzen"
       },
       "stop": "Stopp",
       "reset": "Zurücksetzen",
@@ -48,7 +54,8 @@
         "title": "Auf ein echtes Board per USB flashen",
         "pick": "Welches Board flashen?",
         "active": "aktiv"
-      }
+      },
+      "dismissError": "Fehler schließen"
     },
     "fileExplorer": {
       "workspace": "ARBEITSBEREICH",
@@ -194,7 +201,8 @@
         "rotate": "Drehen (R)",
         "copy": "Board kopieren (Strg+C)",
         "paste": "Einfügen (Strg+V)"
-      }
+      },
+      "circuitCanvas": "Schaltungsfläche"
     },
     "componentPicker": {
       "title": "Komponente hinzufügen",
@@ -265,6 +273,9 @@
       "noChannelsHint": "Klicken Sie auf „+ Kanal hinzufügen“, um einen Pin zu überwachen.",
       "removeChannel": "{{label}} entfernen",
       "probeLost": "Der gemessene Punkt ist nicht mehr in der Schaltung",
+      "noData": "keine Daten",
+      "hwBusNotDrawn": "{{controller}} {{signal}}: Die Engine dieses Boards bewegt bei einer Hardware-{{bus}}-Übertragung keinen Pin, daher bleibt die Kurve flach, auch wenn der Bus belegt ist. Ein per Software (Bit-Banging) erzeugter Bus wird angezeigt.",
+      "hwBusDefaultNotDrawn": "Dieser Pin ist der Standard-{{controller}}-{{signal}} des Boards. Nutzt der Sketch ihn für Hardware-{{bus}} (Wire, SPI), werden die Übertragungen nicht gezeichnet: Die Engine dieses Boards bewegt dabei keinen Pin, daher bleibt die Kurve flach, auch wenn der Bus belegt ist. Ein per Software (Bit-Banging) erzeugter Bus wird angezeigt.",
       "voltsDiv": "V/Teil:",
       "vChannelTitle": "Analogkanal, auf den V/Teil, Offset und Kopplung wirken",
       "voltsDivTitle": "Volt pro Teilung. Auto passt jede Aufnahme an; ein Wert legt die Skala fest.",
@@ -273,7 +284,10 @@
       "offsetTitle": "Spannung in der Mitte der Zeile. Ein hier eingegebener Wert legt die Skala fest.",
       "couplingTitle": "Kopplung: DC zeigt das Signal mit seiner Vorspannung, AC zieht den Mittelwert ab, um eine kleine Welligkeit auf einer Vorspannung zu zeigen",
       "triggerLevel": "Pegel:",
-      "triggerLevelTitle": "Spannung, die der analoge Triggerkanal kreuzen muss. Leer: die Mitte jeder Aufnahme."
+      "triggerLevelTitle": "Spannung, die der analoge Triggerkanal kreuzen muss. Leer: die Mitte jeder Aufnahme.",
+      "circuitNets": "Netze der Schaltung",
+      "noNetsYet": "Starten Sie die Schaltung, um ihre Netze hier aufzulisten, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“.",
+      "noChannelsHintCircuit": "Klicken Sie auf „+ Kanal hinzufügen“, um ein Netz der Schaltung zu wählen, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“."
     },
     "componentProps": {
       "close": "Schließen",
@@ -477,7 +491,12 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "Ausschneiden",
+      "copy": "Kopieren",
+      "paste": "Einfügen",
+      "find": "Suchen",
+      "replace": "Ersetzen"
     },
     "inspector": {
       "propertiesTab": "Eigenschaften",
@@ -517,6 +536,7 @@
       "flashingOn": "Flashe auf {{port}}...",
       "success": "Erfolgreich geflasht in {{seconds}} s",
       "compileFailed": "Kompilierung fehlgeschlagen: Fehler unten beheben und erneut versuchen. {{error}}",
+      "sourcesChanged": "Der Sketch hat sich während des Kompilierens geändert, dieser Build ist also veraltet. Kompiliere neu, um den aktuellen Code zu flashen.",
       "noOutput": "(noch keine Ausgabe)",
       "dontUnplug": "Board während des Flashens nicht abziehen.",
       "startOver": "Neu anfangen",
@@ -551,7 +571,40 @@
       },
       "revision": "Revision des echten Boards",
       "saveToDrive": "Auf das Laufwerk des Boards kopieren",
-      "savedToDrive": "{{file}} nach {{drive}} kopiert. Das Board startet mit deinem Sketch neu."
+      "savedToDrive": "{{file}} nach {{drive}} kopiert. Das Board startet mit deinem Sketch neu.",
+      "settings": {
+        "title": "Board-Einstellungen",
+        "sourceProject": "Mit diesem Projekt gespeichert",
+        "sourceDefaults": "Standardwerte dieses Boards",
+        "change": "Ändern",
+        "changeLabel": "Board-Einstellungen ändern",
+        "flashValue": "{{size}}, {{mode}} mit {{freq}} MHz",
+        "psramNone": "Kein PSRAM",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Oktal (OPI)",
+        "suggestion": "Vorgeschlagene Einstellungen für dein Board",
+        "suggestionAgent": "Der Agent schlägt diese Einstellungen für dein Board vor",
+        "useSuggestion": "Diese verwenden",
+        "keepCurrent": "Aktuelle behalten",
+        "rebuild": "Einstellungen gespeichert. Das Programm wird damit neu kompiliert, bevor es geflasht wird.",
+        "erase": "Zuerst den ganzen Flash löschen",
+        "eraseHint": "Löscht auch, was das Board gespeichert hat: WLAN-Daten, Dateien und Einstellungen. Dauert bis zu einer Minute länger.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partitionen",
+          "flashSize": "Flash-Größe",
+          "flashMode": "Flash-Modus",
+          "flashFreqMHz": "Flash-Takt",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} für das Programm",
+          "appOta": "{{size}} für das Programm, mit OTA-Updates",
+          "files": "{{size}} {{type}} für Dateien",
+          "noFiles": "kein Platz für Dateien"
+        }
+      }
     }
   },
   "about": {

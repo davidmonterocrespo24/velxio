@@ -36,7 +36,7 @@ import { blockedByBoardGate, reportBoardRunRefused } from '../lib/proBoardGate';
 import { getSerialTxInterceptor } from '../lib/proHardwareSerial';
 import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../utils/boardGeometry';
 import { calculatePinPosition } from '../utils/pinPositionCalculator';
-import { useOscilloscopeStore } from './useOscilloscopeStore';
+import { useOscilloscopeStore, type OscRun, type OscSample } from './useOscilloscopeStore';
 import { RaspberryPi3Bridge } from '../simulation/RaspberryPi3Bridge';
 import { PiBridgeShim } from '../simulation/PiBridgeShim';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
@@ -45,7 +45,12 @@ import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
 import { Stm32Bridge, stm32PinNameToLinear } from '../simulation/Stm32Bridge';
 import { STM32_LED } from '../components/velxio-components/Stm32BluePillElement';
 import { useEditorStore } from './useEditorStore';
-import { fingerprintSources } from '../utils/sourceFingerprint';
+import { useProjectStore } from './useProjectStore';
+import {
+  fingerprintSources,
+  type BoardBuildSettings,
+  type FingerprintFile,
+} from '../utils/sourceFingerprint';
 import { useVfsStore } from './useVfsStore';
 import { b64ToBytes, buildProjectSdImage, decodeSdFiles, bytesToB64 } from '../utils/sdCardFiles';
 import {
@@ -105,11 +110,13 @@ import {
 import { SINGLE_WIRE_SENSOR_MODELS } from '../simulation/sensorModels';
 import type { LineSupport } from '../simulation/line/LineHost';
 import { traceBoardGpio } from '../simulation/PinTrace';
+import { isChipPart } from '../simulation/customChips/chipBackedParts';
 import {
   attachSpiDevice,
   busRegistry,
   createStoreNetResolver,
   RemoteSpiLane,
+  type HardwareBusSignal,
 } from '../simulation/buses';
 import { RemoteI2cLane } from '../simulation/buses/remoteI2c';
 import { RemoteUartLane } from '../simulation/buses/remoteUart';
@@ -245,6 +252,12 @@ export class Esp32BridgeShim {
   /** Levels the circuit applies; the engine only reports the ones it drives. */
   private externalScope = new ExternalPinScopeFeed(() => performance.now());
   private bridge: Esp32Bridge;
+
+  /** The clock this board's scope samples are stamped on: the page's own,
+   *  as the bridge stamps its edges (see boardScopeClockMs). */
+  scopeClockMs(): number {
+    return performance.now();
+  }
 
   /**
    * Canvas parts waiting for a decoded WS2812 frame, keyed by their DIN pin.
@@ -1154,6 +1167,11 @@ class Stm32BridgeShim {
   private bridge: Stm32Bridge;
   private _i2cTransactionListeners = new I2cEchoListeners();
 
+  /** The clock this board's scope samples are stamped on (see boardScopeClockMs). */
+  scopeClockMs(): number {
+    return performance.now();
+  }
+
   /** The board's SPI lane: the STM32 runs in a backend QEMU worker, so its
    *  controller port is fed by the worker's batches and its responders travel
    *  there as a bus map (project board-buses-2026-09, F4). */
@@ -1450,6 +1468,48 @@ const stm32BridgeMap = new Map<string, Stm32Bridge>();
 export const getBoardSimulator = (id: string) => simulatorMap.get(id);
 export const getBoardPinManager = (id: string) => pinManagerMap.get(id);
 export const getBoardBridge = (id: string) => bridgeMap.get(id);
+
+/**
+ * The clock a board's oscilloscope samples are stamped on, in ms: the guest's
+ * cycle counter for an engine in the tab, the page's clock for a bridge that
+ * stamps the edges it is sent. null for an engine that keeps none. The scope
+ * scrolls on it while it free-runs, so a wait with no edge still moves the
+ * trace (velxio/velxio-prod#196).
+ */
+export function boardScopeClockMs(id: string): number | null {
+  const sim = simulatorMap.get(id) as { scopeClockMs?: () => number } | undefined;
+  const t = sim?.scopeClockMs?.();
+  return typeof t === 'number' && Number.isFinite(t) ? t : null;
+}
+
+/**
+ * The hardware I2C or SPI line on a board pin that the scope does NOT draw,
+ * for the note on its channel (velxio/velxio-prod#160): the AVR and RP2040
+ * engines draw their transfers (simulation/busScope.ts); the others move no
+ * pin for one, and the trace stays flat while the bus is busy. null when the
+ * pin carries no such line, or the engine draws it.
+ */
+export function scopeUndrawnBusSignal(boardId: string, pin: number): HardwareBusSignal | null {
+  const sim = simulatorMap.get(boardId) as { scopeDrawsHardwareBuses?: boolean } | undefined;
+  if (sim?.scopeDrawsHardwareBuses) return null;
+  return busRegistry.hardwareSignalOf(boardId, pin);
+}
+
+/**
+ * Where a scope channel on `pin` of a RUNNING board starts: the level the pin
+ * has now, at the board's clock. The channel then knows its level from that
+ * moment and shows "no data" before it, where it used to draw LOW until the
+ * first edge (velxio/velxio-prod#196). null for a board that is not running
+ * (every pad starts the run LOW) or keeps no clock.
+ */
+export function scopeSeedFor(boardId: string, pin: number): { timeMs: number; state: boolean } | null {
+  const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
+  if (!board?.running) return null;
+  const timeMs = boardScopeClockMs(boardId);
+  const pm = pinManagerMap.get(boardId);
+  if (timeMs === null || !pm) return null;
+  return { timeMs, state: pm.getPinState(pin) };
+}
 
 /** Upload a QEMU-Linux board's editor file group into the guest home and run
  * its script (guestHome/autoRun overridable per overlay board). Used by the
@@ -1793,10 +1853,20 @@ interface SimulatorState {
   setBoardPosition: (pos: { x: number; y: number }, boardId?: string) => void;
   setActiveBoardId: (boardId: string) => void;
   /**
-   * Record a board's build. `extras.uf2` is the RP2 hardware-flash artifact
-   * (see BoardInstance.compiledUf2); omitted/null for every other family.
+   * Record a board's build: what its simulator runs. `extras` is what is
+   * known of it: what the compile said (BoardInstance.wifiRewritten), and
+   * what it was built from, fingerprinted to detect a stale build. A build
+   * made from sources read before it ran passes `sourceFiles` (and the
+   * settings in `buildSettings`), so code typed while it compiled makes it
+   * stale; without them the live sources and settings stand in. `sourceHash`
+   * carries a fingerprint already taken (the same build, into another runtime).
    */
-  compileBoardProgram: (boardId: string, program: string, extras?: { uf2?: string | null }) => void;
+  compileBoardProgram: (boardId: string, program: string, extras?: {
+    wifiRewritten?: boolean;
+    buildSettings?: BoardBuildSettings;
+    sourceFiles?: readonly FingerprintFile[];
+    sourceHash?: string | null;
+  }) => void;
   loadMicroPythonProgram: (
     boardId: string,
     files: Array<{ name: string; content: string }>,
@@ -2200,15 +2270,39 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // timestamp costs something (the in-browser engines read
     // performance.now() per edge, a few hundred ns in some browsers, times
     // millions of edges on a bit-banged bus) asks first; the answer is the
-    // same test the feed runs, so skipping it drops nothing.
+    // same test the feed runs, so skipping it drops nothing. The bus
+    // synthesizers ask on every Wire or SPI step (simulation/busScope.ts),
+    // so the board's watched pins are kept as a set, rebuilt when the
+    // channel list changes.
+    let seenChannels: unknown = null;
+    let watched = new Set<number>();
     const wants = (pin: number): boolean => {
       const { channels } = useOscilloscopeStore.getState();
-      for (const ch of channels) {
-        if (ch.kind === 'digital' && ch.boardId === boardId && ch.pin === pin) return true;
+      if (channels !== seenChannels) {
+        seenChannels = channels;
+        watched = new Set();
+        for (const ch of channels) {
+          if (ch.kind === 'digital' && ch.boardId === boardId) watched.add(ch.pin);
+        }
       }
-      return false;
+      return watched.has(pin);
     };
-    return Object.assign(feed, { wants });
+    // Many samples in one store update, a run per pin: the shape a
+    // synthesized Wire or SPI transfer comes in (simulation/busScope.ts,
+    // velxio/velxio-prod#160).
+    const runs = (pinRuns: readonly { pin: number; samples: readonly OscSample[] }[]) => {
+      const { channels, pushSampleRuns } = useOscilloscopeStore.getState();
+      const out: OscRun[] = [];
+      for (const r of pinRuns) {
+        for (const ch of channels) {
+          if (ch.kind === 'digital' && ch.boardId === boardId && ch.pin === r.pin) {
+            out.push({ channelId: ch.id, samples: r.samples });
+          }
+        }
+      }
+      if (out.length > 0) pushSampleRuns(out);
+    };
+    return Object.assign(feed, { wants, runs });
   }
 
   // Create + fully wire the simulation bridge and shim for an ESP32-family
@@ -2515,8 +2609,14 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         esp32BridgeEpoch: s.esp32BridgeEpoch + 1,
       }));
       // A build that finished while the board waited goes into the new runtime.
-      const program = get().boards.find((b) => b.id === id)?.compiledProgram;
-      if (program) get().compileBoardProgram(id, program);
+      const built = get().boards.find((b) => b.id === id);
+      if (built?.compiledProgram) {
+        // Keep the build metadata when attaching the same program to a new runtime.
+        get().compileBoardProgram(id, built.compiledProgram, {
+          wifiRewritten: built.wifiRewritten,
+          sourceHash: built.compiledSourceHash,
+        });
+      }
     }
   }
 
@@ -3729,6 +3829,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         setActiveBoardId,
         recalculateAllWirePositions,
       } = get();
+      // Another workspace: a build still running for the old one must not
+      // be recorded on these boards (utils/boardCompile compileBoardForFlash).
+      useProjectStore.getState().bumpWorkspaceVersion();
       // Tear down current state
       if (get().running) stopSimulation();
       const oldIds = get().boards.map((b) => b.id);
@@ -3866,7 +3969,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       useEditorStore.getState().setActiveGroup(board.activeFileGroupId);
     },
 
-    compileBoardProgram: (boardId: string, program: string, extras?: { uf2?: string | null }) => {
+    compileBoardProgram: (boardId, program, extras) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) {
         console.warn(`[compileBoardProgram] board not found: ${boardId}`);
@@ -3927,17 +4030,25 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
       // Remember what this program was built from, so the Flash dialog can
       // tell a fresh build from one the user has edited past.
-      const compiledSourceHash = fingerprintSources(
-        board,
-        useEditorStore.getState().getGroupFiles(board.activeFileGroupId),
+      const settings = extras?.buildSettings ?? board;
+      const compiledSourceHash = extras?.sourceHash !== undefined ? extras.sourceHash : fingerprintSources(
+        {
+          languageMode: board.languageMode,
+          boardOptions: settings.boardOptions,
+          libraries: settings.libraries,
+          spiffsFiles: settings.spiffsFiles,
+        },
+        extras?.sourceFiles ?? useEditorStore.getState().getGroupFiles(board.activeFileGroupId),
       );
-      // The .uf2 rides along for RP2 boards (hardware flash); everything
-      // else leaves it null so a stale one never outlives its build.
-      const compiledUf2 = extras?.uf2 ?? null;
       set((s) => {
         const boards = s.boards.map((b) =>
           b.id === boardId
-            ? { ...b, compiledProgram: program, compiledSourceHash, compiledUf2 }
+            ? {
+                ...b,
+                compiledProgram: program,
+                compiledSourceHash,
+                wifiRewritten: extras?.wifiRewritten,
+              }
             : b,
         );
         const isActive = s.activeBoardId === boardId;
@@ -4224,7 +4335,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
       set((s) => {
         const boards = s.boards.map((b) =>
-          b.id === boardId ? { ...b, compiledProgram: 'micropython-loaded', compiledUf2: null } : b,
+          b.id === boardId ? { ...b, compiledProgram: 'micropython-loaded' } : b,
         );
         const isActive = s.activeBoardId === boardId;
         return {
@@ -4259,8 +4370,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
                 ...b,
                 languageMode: mode,
                 compiledProgram: null,
-                compiledUf2: null,
                 hasWifi: undefined,
+                wifiRewritten: undefined,
               }
             : b,
         ),
@@ -4841,7 +4952,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
                   ...b,
                   boardKind: type as BoardKind,
                   compiledProgram: null,
-                  compiledUf2: null,
+                  wifiRewritten: undefined,
                   serialOutput: '',
                   serialBaudRate: 0,
                   serialLink: undefined,
@@ -4885,7 +4996,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
                   ...b,
                   boardKind: type as BoardKind,
                   compiledProgram: null,
-                  compiledUf2: null,
+                  wifiRewritten: undefined,
                   serialOutput: '',
                   serialBaudRate: 0,
                   serialLink: undefined,
@@ -5189,6 +5300,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       set((state) => ({
         components: state.components.filter((c) => c.id !== id),
         wires: state.wires.filter((w) => w.start.componentId !== id && w.end.componentId !== id),
+        // A part placed later under the same id is a new one, not a burnt one.
+        ...(state.burntComponents.has(id)
+          ? { burntComponents: new Set([...state.burntComponents].filter((b) => b !== id)) }
+          : {}),
         ...(seated.length > 0
           ? {
               boards: state.boards.map((b) =>
@@ -5376,6 +5491,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         history: [],
         historyIndex: -1,
         hydrationSeq: state.hydrationSeq + 1,
+        // Parts burnt on the canvas going away stay there: the set is by id,
+        // and the next project's R1 or D1 would be born open and charred
+        // until a page reload (velxio/velxio-prod#257). hexEpoch re-arms the
+        // parts that latch a burnout of their own (the LED), as a Reset does.
+        ...(state.burntComponents.size > 0
+          ? { burntComponents: new Set<string>(), hexEpoch: state.hexEpoch + 1 }
+          : {}),
         ...(state.boards.some((b) => b.seatedOn && !breadboards.has(b.seatedOn))
           ? {
               boards: state.boards.map((b) =>
@@ -5790,9 +5912,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         for (let i = 0; i < updatedWires.length; i++) {
           const wire = updatedWires[i];
           if (!wire.autoRouted || wire.bb || !pinned.has(wire.id) || kept.has(wire.id)) continue;
-          const rects = rectsById
-            .filter((r) => r.id !== wire.start.componentId && r.id !== wire.end.componentId)
-            .map((r) => r.rect);
+          // The parts at the wire's own ends are obstacles too: the router
+          // carves an exit from the pin through its box and keeps the rest
+          // of the body blocked. Left out, routes ran along a resistor over
+          // its bands and across a meter's face (velxio/velxio-prod#268).
+          const rects = rectsById.map((r) => r.rect);
           const routed = routeAroundObstacles(
             { x: wire.start.x, y: wire.start.y },
             { x: wire.end.x, y: wire.end.y },
@@ -6320,13 +6444,15 @@ export function commitSensorProjectValue(componentId: string, controlKey: string
  * replayed the full set, which is what this now does on every Run. The
  * panel's cache is not touched, so its first open still replays the full
  * project set. A replay, so nothing the part mirrors back is taken for a live
- * edit. Custom chips are left alone: they read properties.attrs themselves,
- * once their module loads, and their attribute defaults come from chip.json.
+ * edit. Chip parts are left alone (a custom chip, or a catalog part that runs
+ * a chip model, see customChips/chipBackedParts): they read properties.attrs
+ * themselves, once their module loads, and their attribute defaults come from
+ * chip.json or the part's registration.
  */
 export function replayProjectSensorValuesOnAttach(componentId: string): void {
   if (!getSensorUpdate(componentId)) return;
   const comp = useSimulatorStore.getState().components.find((c) => c.id === componentId);
-  if (!comp || comp.metadataId === 'custom-chip') return;
+  if (!comp || isChipPart(comp.metadataId)) return;
   const def = getSensorControlForComponent(comp);
   if (!def) return;
   const all = projectSensorValues(comp, def);

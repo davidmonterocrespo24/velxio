@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "添加要运行的板",
         "runMicropython": "运行 MicroPython",
-        "run": "运行 (如需则自动编译)"
+        "run": "运行 (如需则自动编译)",
+        "runActiveOnly": "仅运行 {{name}}",
+        "options": "运行选项",
+        "verifying": "正在检查电路…",
+        "emptyCircuit": "添加开发板或元件后即可运行",
+        "digitalRunning": "数字仿真正运行",
+        "resumeDigital": "继续数字仿真"
       },
       "stop": "停止",
       "reset": "重置",
@@ -48,7 +54,8 @@
         "title": "通过 USB 烧录到真实开发板",
         "pick": "烧录哪块开发板？",
         "active": "当前"
-      }
+      },
+      "dismissError": "关闭错误提示"
     },
     "fileExplorer": {
       "workspace": "工作区",
@@ -194,7 +201,8 @@
         "rotate": "旋转 (R)",
         "copy": "复制开发板 (Ctrl+C)",
         "paste": "粘贴 (Ctrl+V)"
-      }
+      },
+      "circuitCanvas": "电路画布"
     },
     "componentPicker": {
       "title": "添加元件",
@@ -265,6 +273,9 @@
       "noChannelsHint": "点击“+ 添加通道”以监视引脚。",
       "removeChannel": "移除 {{label}}",
       "probeLost": "探测点已不在电路中",
+      "noData": "无数据",
+      "hwBusNotDrawn": "{{controller}} {{signal}}：此开发板的引擎在硬件 {{bus}} 传输时不改变任何引脚，因此即使总线繁忙，波形也保持平坦。软件模拟（bit-bang）的总线会显示。",
+      "hwBusDefaultNotDrawn": "此引脚是开发板默认的 {{controller}} {{signal}}。如果程序将其用于硬件 {{bus}}（Wire、SPI），传输不会被绘制：此开发板的引擎在传输时不改变任何引脚，因此即使总线繁忙，波形也保持平坦。软件模拟（bit-bang）的总线会显示。",
       "voltsDiv": "V/格:",
       "vChannelTitle": "V/格、偏移和耦合所设置的模拟通道",
       "voltsDivTitle": "每格电压。自动会适配每次采集；选择数值则固定刻度。",
@@ -273,7 +284,10 @@
       "offsetTitle": "该行中心的电压。在此输入数值会固定刻度。",
       "couplingTitle": "耦合：DC 显示带偏置的信号，AC 去掉平均值以显示偏置上的小纹波",
       "triggerLevel": "电平:",
-      "triggerLevelTitle": "模拟触发通道必须穿越的电压。留空：每次采集的中间值。"
+      "triggerLevelTitle": "模拟触发通道必须穿越的电压。留空：每次采集的中间值。",
+      "circuitNets": "电路网络",
+      "noNetsYet": "运行电路后可在此列出其网络，或右键单击导线并选择“Add to scope”。",
+      "noChannelsHintCircuit": "点击“+ 添加通道”选择电路中的网络，或右键单击导线并选择“Add to scope”。"
     },
     "componentProps": {
       "close": "关闭",
@@ -477,7 +491,12 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "剪切",
+      "copy": "复制",
+      "paste": "粘贴",
+      "find": "查找",
+      "replace": "替换"
     },
     "inspector": {
       "propertiesTab": "属性",
@@ -517,6 +536,7 @@
       "flashingOn": "正在通过 {{port}} 烧录...",
       "success": "烧录成功，用时 {{seconds}} 秒",
       "compileFailed": "编译失败：请修正下方错误后重试。{{error}}",
+      "sourcesChanged": "编译期间代码有改动，这次编译的结果已过期。请重新编译，烧录当前的代码。",
       "noOutput": "（暂无输出）",
       "dontUnplug": "烧录时不要拔掉开发板。",
       "startOver": "重新开始",
@@ -551,7 +571,40 @@
       },
       "revision": "实际开发板版本",
       "saveToDrive": "复制到开发板驱动器",
-      "savedToDrive": "已将 {{file}} 复制到 {{drive}}。开发板会重启并运行你的程序。"
+      "savedToDrive": "已将 {{file}} 复制到 {{drive}}。开发板会重启并运行你的程序。",
+      "settings": {
+        "title": "开发板设置",
+        "sourceProject": "已随此项目保存",
+        "sourceDefaults": "此开发板的默认值",
+        "change": "更改",
+        "changeLabel": "更改开发板设置",
+        "flashValue": "{{size}}，{{mode}}，{{freq}} MHz",
+        "psramNone": "无",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octal (OPI)",
+        "suggestion": "为你的开发板建议的设置",
+        "suggestionAgent": "智能体为你的开发板建议以下设置",
+        "useSuggestion": "使用这些",
+        "keepCurrent": "保留当前设置",
+        "rebuild": "设置已保存。烧录前会用这些设置重新编译程序。",
+        "erase": "先擦除整个 Flash",
+        "eraseHint": "也会删除开发板保存的内容：WiFi、文件和偏好设置。最多多花一分钟。",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "分区",
+          "flashSize": "Flash 容量",
+          "flashMode": "Flash 模式",
+          "flashFreqMHz": "Flash 速度",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "程序 {{size}}",
+          "appOta": "程序 {{size}}（支持 OTA 更新）",
+          "files": "文件 {{size}} {{type}}",
+          "noFiles": "无文件空间"
+        }
+      }
     }
   },
   "about": {

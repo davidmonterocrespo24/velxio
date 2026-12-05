@@ -93,6 +93,19 @@ describe('parseSearchQuery', () => {
     const gates = parseSearchQuery('and')!;
     expect(gates.tokens[0].required).toBe(true);
   });
+  it('treats "module" and "breakout" as filler, but not "board" or "shield"', () => {
+    const required = (query: string) => parseSearchQuery(query)!.tokens.map((t) => t.required);
+    expect(required('oled module')).toEqual([true, false]);
+    expect(required('sensor modules')).toEqual([true, false]);
+    expect(required('pressure breakout')).toEqual([true, false]);
+    expect(required('modulo rele')).toEqual([false, true]);
+    expect(required('relais modul')).toEqual([true, false]);
+    // A whole query of filler is still searched as typed.
+    expect(required('module')).toEqual([true]);
+    // These name a real kind of part: relaxing them floods the result.
+    expect(required('grove shield')).toEqual([true, true]);
+    expect(required('dev board')).toEqual([true, true]);
+  });
   it('expands a token through the synonym table, itself first', () => {
     expect(expandSearchToken('temperatura')[0]).toBe('temperatura');
     expect(expandSearchToken('temperatura')).toContain('temperature');
@@ -174,6 +187,78 @@ describe('rankBySearch', () => {
     const direct = scoreSearch(parsed, fields(CATALOGUE.find((p) => p.id === 'pushbutton')!));
     expect(direct).toBeGreaterThan(0);
     expect(scoreSearch(parsed, fields(CATALOGUE.find((p) => p.id === 'led')!))).toBe(0);
+  });
+});
+
+describe('filler words and model numbers', () => {
+  // None of these parts says "module" or "breakout" anywhere except the one
+  // that is literally named so.
+  const PARTS: Part[] = [
+    {
+      id: 'ssd1306',
+      name: 'SSD1306 OLED',
+      tags: 'ssd1306 oled',
+      keywords: 'oled display screen i2c 128x64',
+    },
+    { id: 'relay', name: 'Relay', tags: 'relay', keywords: 'relay switch coil' },
+    {
+      id: 'relay-module',
+      name: 'Relay Module',
+      tags: 'relay module',
+      keywords: 'relay switch optocoupler',
+    },
+    { id: 'bme280', name: 'BME280', tags: 'bme280', keywords: 'temperature pressure i2c' },
+    { id: 'mcp4725', name: 'MCP4725 DAC', tags: 'mcp4725 dac', keywords: 'dac analog output i2c' },
+  ];
+  const find = (query: string) => rankBySearch(PARTS, query, fields).map((p) => p.id);
+
+  it('does not fail a query on "module" or "breakout"', () => {
+    expect(find('oled module')).toEqual(['ssd1306']);
+    expect(find('oled modules')).toEqual(['ssd1306']);
+    expect(find('bme280 breakout')).toEqual(['bme280']);
+    expect(find('modulo oled')).toEqual(['ssd1306']);
+    expect(find('modul oled')).toEqual(['ssd1306']);
+  });
+
+  it('still scores the filler word where a part does carry it', () => {
+    expect(find('relay module')).toEqual(['relay-module', 'relay']);
+    expect(find('modulo rele')).toEqual(['relay-module', 'relay']);
+    expect(find('module')).toEqual(['relay-module']);
+  });
+
+  it('does not take a model number for a typo in the first digits of another', () => {
+    // "mcp42" is one edit from "mcp47", the start of "mcp4725": another chip.
+    expect(find('mcp42')).toEqual([]);
+    // A real prefix of the model number still finds it.
+    expect(find('mcp47')).toEqual(['mcp4725']);
+    expect(find('mcp4725')).toEqual(['mcp4725']);
+  });
+
+  it('does not take a model number for another one digit away', () => {
+    // Each is one edit from a chip the catalog has, and each is another chip:
+    // a 16-channel mux, a buffer whose enable is active HIGH, a 12-bit ADC.
+    const chips = [
+      { id: 'cd4017', name: 'CD4017 Decade Counter', tags: 'cd4017 4017', keywords: 'counter' },
+      { id: '74hct125', name: '74HCT125 Quad Buffer', tags: '74hct125 74hc125', keywords: 'buffer' },
+      { id: 'ads1115', name: 'ADS1115 ADC', tags: 'ads1115', keywords: 'adc i2c' },
+    ];
+    const findChip = (query: string) => rankBySearch(chips, query, fields).map((p) => p.id);
+    expect(findChip('cd4067')).toEqual([]);
+    expect(findChip('74hc126')).toEqual([]);
+    expect(findChip('ads1015')).toEqual([]);
+    expect(findChip('74hct125')).toEqual(['74hct125']);
+    // A digit fewer is another model too; a letter more is still a typo.
+    expect(findChip('ads115')).toEqual([]);
+    expect(findChip('adss1115')).toEqual(['ads1115']);
+  });
+
+  it('still rescues a typo in a whole model number', () => {
+    expect(find('ssd1036')).toEqual(['ssd1306']);
+    expect(find('bme208')).toEqual(['bme280']);
+  });
+
+  it('still forgives a typo in the first letters of a word without digits', () => {
+    expect(ids('potenz')).toEqual(['potentiometer']);
   });
 });
 
