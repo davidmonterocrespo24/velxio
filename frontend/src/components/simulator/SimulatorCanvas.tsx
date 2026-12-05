@@ -112,6 +112,7 @@ import { SelectionActionBar } from './SelectionActionBar';
 import { WireModeBanner } from './WireModeBanner';
 import { PinPickerDialog } from './PinPickerDialog';
 import { useButtonKeyBindings } from '../../hooks/useButtonKeyBindings';
+import { isTypingTarget } from '../../utils/isTypingTarget';
 import './SimulatorCanvas.css';
 
 /** World-units of tolerance for alignment snap (scales with zoom). */
@@ -1889,13 +1890,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // Skip when the user is typing in an input/textarea/contenteditable —
       // otherwise Backspace inside the AI chat (or any future text field)
       // would also delete the selected component.
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) {
-          return;
-        }
-      }
+      if (isTypingTarget(e.target)) return;
       // Canvas edit keys act on what was explicitly selected: the selected
       // component, else the selected board (selectedBoardId — a board the user
       // clicked, never merely the active one). R turns it, Ctrl+C copies it,
@@ -2793,13 +2788,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // contenteditable — otherwise Backspace in a text field (e.g. the AI chat)
       // would delete the selected wire, and the color-shortcut keys below would
       // hijack normal typing.
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) {
-          return;
-        }
-      }
+      if (isTypingTarget(e.target)) return;
       // Delete / Backspace → remove selected wire (recorded for undo).
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedWireId) {
         recordRemoveWire(selectedWireId);
