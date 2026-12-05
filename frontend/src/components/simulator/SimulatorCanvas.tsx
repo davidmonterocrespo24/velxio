@@ -113,6 +113,7 @@ import { WireModeBanner } from './WireModeBanner';
 import { PinPickerDialog } from './PinPickerDialog';
 import { useButtonKeyBindings } from '../../hooks/useButtonKeyBindings';
 import { isTypingTarget } from '../../utils/isTypingTarget';
+import { boardLooksSelected, type CanvasSelection } from '../../utils/boardSelectionLook';
 import './SimulatorCanvas.css';
 
 /** World-units of tolerance for alignment snap (scales with zoom). */
@@ -525,6 +526,13 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   useEffect(() => {
     if (selectedComponentId || selectedWireId) setSelectedBoardId(null);
   }, [selectedComponentId, selectedWireId]);
+  // What decides which board wears the ring and the dock's edit row (#438).
+  const canvasSelection: CanvasSelection = {
+    activeBoardId,
+    selectedBoardId: boards.some((b) => b.id === selectedBoardId) ? selectedBoardId : null,
+    selectedComponentId,
+    selectedWireId,
+  };
 
   // Hover tracking — drives the conditional pin overlay so the canvas isn't
   // permanently covered in pin chips. Pins show for the hovered/selected
@@ -3739,7 +3747,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             {/* All boards on canvas */}
             {boards.map((board) => {
               const isHovered = hoveredBoardId === board.id;
-              const isActive = board.id === activeBoardId;
+              const isActive = boardLooksSelected(board.id, canvasSelection);
               const dialogOpen =
                 showPropertyDialog ||
                 customChipComponentId !== null ||
@@ -3794,7 +3802,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             {/* Per-board control rows (BoardDock): above components and wires
                 so nothing placed under a board can cover them. Edit actions
                 belong to the selected (active) board only: tied to hover they
-                vanished the moment the pointer left the board for them. */}
+                vanished the moment the pointer left the board for them. A
+                selected part or wire takes them away (boardSelectionLook). */}
             <div className="board-docks-layer">
               {boards.map((board) => (
                 <BoardDock
@@ -3802,7 +3811,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   board={board}
                   zoom={zoom}
                   running={interactionRunning}
-                  showEdit={!wireInProgress && board.id === activeBoardId}
+                  showEdit={!wireInProgress && boardLooksSelected(board.id, canvasSelection)}
                   onOpenInspector={(x, y) => setBoardContextMenu({ boardId: board.id, x, y })}
                   onRotate={() => rotateBoard(board.id)}
                   onCopy={() => copyBoard(board.id)}
