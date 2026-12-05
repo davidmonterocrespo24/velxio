@@ -7,7 +7,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { boardLooksSelected, type CanvasSelection } from '../utils/boardSelectionLook';
+import {
+  boardLooksSelected,
+  liveCanvasSelection,
+  type CanvasSelection,
+} from '../utils/boardSelectionLook';
 
 const sel = (over: Partial<CanvasSelection>): CanvasSelection => ({
   activeBoardId: 'b1',
@@ -38,6 +42,32 @@ describe('boardLooksSelected', () => {
   });
 });
 
+describe('liveCanvasSelection', () => {
+  const on = {
+    boards: [{ id: 'b1' }],
+    components: [{ id: 'led1' }],
+    wires: [{ id: 'w1' }],
+  };
+
+  it('keeps ids that still name something on the canvas', () => {
+    const s = sel({ selectedComponentId: 'led1' });
+    expect(liveCanvasSelection(s, on)).toEqual(s);
+  });
+
+  it('gives the board its look back when the selected part is gone (undo of its add)', () => {
+    const s = liveCanvasSelection(sel({ selectedComponentId: 'led9' }), on);
+    expect(s.selectedComponentId).toBeNull();
+    expect(boardLooksSelected('b1', s)).toBe(true);
+  });
+
+  it('drops a removed wire and a removed board', () => {
+    const s = liveCanvasSelection(sel({ selectedWireId: 'w9', selectedBoardId: 'b9' }), on);
+    expect(s.selectedWireId).toBeNull();
+    expect(s.selectedBoardId).toBeNull();
+    expect(boardLooksSelected('b1', s)).toBe(true);
+  });
+});
+
 describe('SimulatorCanvas', () => {
   it('drives the board ring and the dock edit row from the same rule', () => {
     const src = readFileSync(
@@ -47,5 +77,6 @@ describe('SimulatorCanvas', () => {
     expect(src).toMatch(/const isActive = boardLooksSelected\(board\.id, canvasSelection\)/);
     expect(src).toMatch(/showEdit=\{!wireInProgress && boardLooksSelected\(board\.id, canvasSelection\)\}/);
     expect(src).not.toMatch(/showEdit=\{!wireInProgress && board\.id === activeBoardId\}/);
+    expect(src).toMatch(/const canvasSelection = liveCanvasSelection\(/);
   });
 });

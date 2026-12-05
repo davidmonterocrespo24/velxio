@@ -24,3 +24,27 @@ export function boardLooksSelected(boardId: string, sel: CanvasSelection): boole
   if (sel.selectedComponentId || sel.selectedWireId) return false;
   return boardId === sel.activeBoardId;
 }
+
+interface HasId {
+  id: string;
+}
+
+/**
+ * The selection as the canvas holds it, with every id that no longer names
+ * something on the canvas dropped. A part can leave without the canvas
+ * clearing its selection (undo of its add, the agent removing it): left
+ * as it was, that stale id would keep every board from looking selected.
+ */
+export function liveCanvasSelection(
+  sel: CanvasSelection,
+  on: { boards: readonly HasId[]; components: readonly HasId[]; wires: readonly HasId[] },
+): CanvasSelection {
+  const live = (id: string | null, list: readonly HasId[]) =>
+    id !== null && list.some((x) => x.id === id) ? id : null;
+  return {
+    activeBoardId: sel.activeBoardId,
+    selectedBoardId: live(sel.selectedBoardId, on.boards),
+    selectedComponentId: live(sel.selectedComponentId, on.components),
+    selectedWireId: live(sel.selectedWireId, on.wires),
+  };
+}

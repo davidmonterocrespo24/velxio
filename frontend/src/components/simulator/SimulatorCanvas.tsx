@@ -113,7 +113,7 @@ import { WireModeBanner } from './WireModeBanner';
 import { PinPickerDialog } from './PinPickerDialog';
 import { useButtonKeyBindings } from '../../hooks/useButtonKeyBindings';
 import { isTypingTarget } from '../../utils/isTypingTarget';
-import { boardLooksSelected, type CanvasSelection } from '../../utils/boardSelectionLook';
+import { boardLooksSelected, liveCanvasSelection } from '../../utils/boardSelectionLook';
 import './SimulatorCanvas.css';
 
 /** World-units of tolerance for alignment snap (scales with zoom). */
@@ -527,12 +527,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     if (selectedComponentId || selectedWireId) setSelectedBoardId(null);
   }, [selectedComponentId, selectedWireId]);
   // What decides which board wears the ring and the dock's edit row (#438).
-  const canvasSelection: CanvasSelection = {
-    activeBoardId,
-    selectedBoardId: boards.some((b) => b.id === selectedBoardId) ? selectedBoardId : null,
-    selectedComponentId,
-    selectedWireId,
-  };
+  const canvasSelection = liveCanvasSelection(
+    { activeBoardId, selectedBoardId, selectedComponentId, selectedWireId },
+    { boards, components, wires },
+  );
 
   // Hover tracking — drives the conditional pin overlay so the canvas isn't
   // permanently covered in pin chips. Pins show for the hovered/selected
