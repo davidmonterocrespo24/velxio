@@ -13,12 +13,18 @@ What a table must be to be used:
   means "right after the previous partition" (gen_esp32part's rules);
 - partitions are in ascending order, do not overlap, start at or after
   0x9000 (the table itself sits at 0x8000) and end inside the flash;
+- types and subtypes are the ones gen_esp32part knows (below), at most one
+  otadata partition and exactly 0x2000 of it, a writable nvs of 0x3000 or
+  more, no read-only otadata or coredump;
 - there is at least one app partition, and the one the bootloader starts
   (factory, else ota_0, else the first) sits at 0x10000: the flash image the
   simulator loads is read from there.
 
 Anything else is refused with a reason, and the caller builds with the table
-of the selected scheme.
+of the selected scheme. The check is at least as strict as gen_esp32part's
+own (the tool both build paths hand the table to): a table accepted here
+must never be the reason a build fails there, because a failure that deep
+reads as a build-system fault, not as the user's file.
 """
 
 from __future__ import annotations
@@ -34,12 +40,38 @@ _FIRST_OFFSET = 0x9000
 _SECTOR = 0x1000
 _APP_ALIGN = 0x10000
 _MAX_TEXT = 64 * 1024
-_MAX_ENTRIES = 95  # what a 3 KB table holds
+_MAX_ENTRIES = 94  # what the 3 KB table holds beside its MD5 entry
+_OTADATA_SIZE = 0x2000
+_NVS_RW_MIN_SIZE = 0x3000
 
 _NAME_RE = re.compile(r'[A-Za-z0-9_.-]{1,16}')
-_WORD_RE = re.compile(r'[A-Za-z0-9_]{1,24}')
 _NUMBER_RE = re.compile(r'(0[xX][0-9A-Fa-f]{1,8}|[0-9]{1,10})([kKmM]?)')
 _FLAGS = {'encrypted', 'readonly'}
+
+# The subtypes gen_esp32part knows by name, with their numbers (a table may
+# use either). An app is factory, test or one of the 16 OTA slots; anything
+# else the bootloader would not start. The TEE subtypes of recent ESP-IDF
+# are left out: older copies of the tool do not know them.
+_APP_SUBTYPES: dict[str, int] = {
+    'factory': 0x00,
+    'test': 0x20,
+    **{f'ota_{n}': 0x10 + n for n in range(16)},
+}
+_DATA_SUBTYPES: dict[str, int] = {
+    'ota': 0x00,
+    'phy': 0x01,
+    'nvs': 0x02,
+    'coredump': 0x03,
+    'nvs_keys': 0x04,
+    'efuse': 0x05,
+    'undefined': 0x06,
+    'esphttpd': 0x80,
+    'fat': 0x81,
+    'spiffs': 0x82,
+    'littlefs': 0x83,
+}
+_APP_SUBTYPE_NAMES = {v: k for k, v in _APP_SUBTYPES.items()}
+_DATA_SUBTYPE_NAMES = {v: k for k, v in _DATA_SUBTYPES.items()}
 
 
 def _number(text: str) -> int | None:
@@ -53,6 +85,49 @@ def _number(text: str) -> int | None:
     elif suffix in ('m', 'M'):
         value *= 1024 * 1024
     return value
+
+
+def _plain_number(text: str) -> int | None:
+    """A number with no K/M suffix (a type or a subtype)."""
+    return None if text[-1:] in ('k', 'K', 'm', 'M') else _number(text)
+
+
+def _type(text: str) -> str | None:
+    """'app', 'data' or a custom type as '0xNN' (0x40 to 0xFE); None for
+    anything else, the bootloader and partition_table types included."""
+    word = text.lower()
+    if word in ('app', 'data'):
+        return word
+    value = _plain_number(text) if text else None
+    if value == 0:
+        return 'app'
+    if value == 1:
+        return 'data'
+    if value is not None and 0x40 <= value <= 0xFE:
+        return f'0x{value:02X}'
+    return None
+
+
+def _subtype(ptype: str, text: str) -> str | None:
+    """The subtype by its name when it has one, as '0xNN' otherwise; None
+    for one gen_esp32part would refuse (or, for an app, one that is not a
+    program slot)."""
+    word = text.lower()
+    value = _plain_number(text) if text else None
+    if ptype == 'app':
+        if word in _APP_SUBTYPES:
+            return word
+        return _APP_SUBTYPE_NAMES.get(value) if value is not None else None
+    if ptype == 'data':
+        if not text:
+            return 'undefined'
+        if word in _DATA_SUBTYPES:
+            return word
+    if value is None or not 0 <= value <= 0xFF:
+        return None
+    if ptype == 'data' and value in _DATA_SUBTYPE_NAMES:
+        return _DATA_SUBTYPE_NAMES[value]
+    return f'0x{value:02X}'
 
 
 def _align(value: int, to: int) -> int:
@@ -93,21 +168,33 @@ def parse_user_partition_csv(
             cols.append('')
         if len(cols) != 6:
             return None, f'line {number}: expected name, type, subtype, offset, size[, flags]'
-        name, ptype, subtype, offset_text, size_text, flags_text = cols
+        name, type_text, subtype_text, offset_text, size_text, flags_text = cols
         if not _NAME_RE.fullmatch(name):
             return None, f'line {number}: unusable partition name'
         if name in names:
             return None, f'line {number}: the name {name} is used twice'
-        if ptype not in ('app', 'data') and not _is_custom_type(ptype):
+        ptype = _type(type_text)
+        if ptype is None:
             return None, f'line {number}: type must be app, data or 0x40 to 0xFE'
-        if not _WORD_RE.fullmatch(subtype):
-            return None, f'line {number}: unusable subtype'
-        flags = [f for f in flags_text.split(':') if f]
+        subtype = _subtype(ptype, subtype_text)
+        if subtype is None:
+            return None, f'line {number}: unknown subtype for a partition of type {ptype}'
+        flags = sorted({f for f in flags_text.split(':') if f})
         if any(f not in _FLAGS for f in flags):
             return None, f'line {number}: unknown flag'
         size = _number(size_text)
         if size is None or size <= 0 or size % _SECTOR:
             return None, f'line {number}: the size must be a multiple of 4 KB'
+        if ptype == 'data':
+            if subtype == 'ota':
+                if any(e['type'] == 'data' and e['subtype'] == 'ota' for e in entries):
+                    return None, f'line {number}: only one otadata partition is allowed'
+                if size != _OTADATA_SIZE:
+                    return None, f'line {number}: the otadata partition must be 0x2000 in size'
+            if subtype in ('ota', 'coredump') and 'readonly' in flags:
+                return None, f'line {number}: {name} cannot be read-only'
+            if subtype == 'nvs' and size < _NVS_RW_MIN_SIZE and 'readonly' not in flags:
+                return None, f'line {number}: an nvs partition needs at least 0x3000'
         align = _APP_ALIGN if ptype == 'app' else _SECTOR
         if offset_text:
             offset = _number(offset_text)
@@ -149,11 +236,6 @@ def parse_user_partition_csv(
             f'(it starts at 0x{boot["offset"]:X})'
         )
     return entries, None
-
-
-def _is_custom_type(text: str) -> bool:
-    value = _number(text)
-    return value is not None and text[-1:] not in 'kKmM' and 0x40 <= value <= 0xFE
 
 
 def boot_app_partition(entries: list[dict]) -> dict | None:

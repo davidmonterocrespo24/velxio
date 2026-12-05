@@ -6524,10 +6524,7 @@ class ESPIDFCompiler:
                 except Exception:
                     pass
 
-        flash_bytes = self._FLASH_SIZE_BYTES.get(
-            board_options.get('flashSize'), 4 * 1024 * 1024,
-        )
-        entries, reason = parse_user_partition_csv(user_csv, flash_bytes)
+        entries, reason = self._user_partition_entries(files, board_options)
         if entries is None:
             note(
                 f'partitions.csv is not used ({reason}); building with the '
@@ -6536,6 +6533,39 @@ class ESPIDFCompiler:
             return generated
         note('using the partitions.csv of the project instead of the partition scheme')
         return render_partition_csv(entries)
+
+    def _user_partition_entries(
+        self, files: list[dict] | None, board_options: dict,
+    ) -> tuple[list[dict] | None, str | None]:
+        """The project's own partition table checked against the selected
+        flash size: (entries, None) when the build uses it, (None, reason)
+        when it does not, (None, None) when the project has none."""
+        user_csv = find_user_partition_csv(files)
+        if user_csv is None:
+            return None, None
+        flash_bytes = self._FLASH_SIZE_BYTES.get(
+            board_options.get('flashSize'), 4 * 1024 * 1024,
+        )
+        return parse_user_partition_csv(user_csv, flash_bytes)
+
+    def _user_partition_token(
+        self, files: list[dict] | None, board_options: dict,
+    ) -> str:
+        """What a project's own partition table adds to the build-dir hash.
+
+        partitions.csv is a configure input: writing another table into a
+        shared variant dir re-runs cmake for that build and again for the
+        next ordinary build there. A build with its own table therefore gets
+        its own variant, named after the canonical table, so two projects
+        with the same layout share it however their files are spelled.
+
+        Empty when the build uses the scheme's table (no file, or one that
+        is refused), on purpose: every existing variant keeps its hash.
+        """
+        entries, _ = self._user_partition_entries(files, board_options)
+        if entries is None:
+            return ''
+        return hashlib.sha256(render_partition_csv(entries).encode()).hexdigest()[:12]
 
     @staticmethod
     def _parse_partition_csv(csv_text: str) -> list[dict]:
@@ -6962,6 +6992,9 @@ class ESPIDFCompiler:
             str(f.get('content', '')) for f in files
             if str(f.get('name', '')).endswith(('.ino', '.cpp', '.c', '.h', '.hpp'))
         ))
+        # A project that brings its own partition table builds in its own
+        # variant (see _user_partition_token). Empty for every other build.
+        _partition_token = self._user_partition_token(files, normalized_opts)
 
         # Per-compile mode decision (see _use_idf5). Decided HERE — not in
         # _compile_in_dir — because it picks the IDF major, which everything
@@ -7036,6 +7069,7 @@ class ESPIDFCompiler:
                     + f'|libroots:{int(_PER_LIB_ROOTS)}'
                     + _lang_token
                     + (f'|c:{_components_token}' if _components_token else '')
+                    + (f'|p:{_partition_token}' if _partition_token else '')
                 ).encode()
             ).hexdigest()[:12]
             try:
