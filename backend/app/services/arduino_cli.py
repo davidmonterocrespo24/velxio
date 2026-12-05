@@ -1,3 +1,4 @@
+import json
 import subprocess
 import tempfile
 import asyncio
@@ -9,6 +10,12 @@ import os
 from pathlib import Path
 
 from app.core.hooks import materialize_library_scope, scope_retry_allowed
+from app.services.partition_table import (
+    USER_PARTITIONS_NAME,
+    parse_user_partition_csv,
+    render_partition_csv,
+    smallest_app_size,
+)
 
 
 # A preprocessor "fatal error: Foo.h: No such file or directory" — the signature
@@ -242,6 +249,129 @@ def _extra_core_for_fqbn(fqbn: str) -> dict | None:
         if entry["match"] in fqbn:
             return {"core_id": core_id, **entry}
     return None
+
+
+# ── ESP32 board options as arduino-cli menu options (issue #437) ────────────
+#
+# The Board Options dialog speaks in the UI's keys (frontend
+# types/boardOptions.ts). The ESP-IDF service turns them into sdkconfig; a
+# server without that toolchain builds ESP32 sketches here, where the same
+# choices are the menu options of the FQBN ("esp32:esp32:esp32:Menu=value,
+# Menu=value"). Until this table existed the options were dropped and every
+# build used the board's default 1.2 MB partition table.
+#
+# UI key -> (menu id, {UI value as text: menu value}). Both sides are fixed
+# words: nothing from the request is ever copied into the FQBN, it only
+# selects among these. A UI value with no entry has no menu equivalent in
+# arduino-esp32's boards.txt (the min_ffat and large_spiffs tables, the
+# qout / dout flash modes) and selects nothing.
+_ESP32_MENU_OPTIONS: dict[str, tuple[str, dict[str, str]]] = {
+    "partitionScheme": ("PartitionScheme", {
+        "default": "default",
+        "defaults_ffat": "defaultffat",
+        "min_spiffs": "min_spiffs",
+        "no_ota": "no_ota",
+        "no_fs": "no_fs",
+        "huge_app": "huge_app",
+        "rainmaker": "rainmaker",
+    }),
+    "cpuFreqMHz": ("CPUFreq", {v: v for v in ("240", "160", "80", "40", "20", "10")}),
+    "flashMode": ("FlashMode", {"qio": "qio", "dio": "dio"}),
+    "flashSize": ("FlashSize", {"4MB": "4M", "8MB": "8M", "16MB": "16M"}),
+    "flashFreqMHz": ("FlashFreq", {"80": "80", "40": "40"}),
+    "psram": ("PSRAM", {"disabled": "disabled", "enabled": "enabled", "opi": "opi"}),
+    "coreDebugLevel": ("DebugLevel", {
+        v: v for v in ("none", "error", "warn", "info", "debug", "verbose")
+    }),
+    "arduinoRunsOnCore": ("LoopCore", {"0": "0", "1": "1"}),
+    "eventsRunOnCore": ("EventsCore", {"0": "0", "1": "1"}),
+}
+
+# What a build uses for a key the request leaves out. The partition scheme is
+# the ESP-IDF service's default (espidf_compiler._DEFAULT_OPTIONS), so a
+# sketch has the same room whichever service builds it. DIO is what the
+# emulator's flash model needs; it was already forced before the options were
+# read, and it also stands in for a flash mode the menu does not have.
+_ESP32_OPTION_DEFAULTS: dict[str, str] = {
+    "partitionScheme": "huge_app",
+    "flashMode": "dio",
+}
+
+_ESP32_FLASH_BYTES: dict[str, int] = {
+    "4M": 4 * 1024 * 1024,
+    "8M": 8 * 1024 * 1024,
+    "16M": 16 * 1024 * 1024,
+}
+
+_FQBN_BOARD_OK = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+")
+
+# `board details` answers per board FQBN, kept for the life of the process:
+# {fqbn without options: {menu id: the values the board offers}}. Only a
+# successful answer is kept, so a core installed later is asked about again.
+_BOARD_MENUS: dict[str, dict[str, frozenset[str]]] = {}
+
+
+def _option_text(value) -> str | None:
+    """A board option value as text, or None for what is not a plain word
+    or number (the options are client JSON)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (str, int)):
+        return str(value)
+    return None
+
+
+def esp32_fqbn_with_options(
+    fqbn: str,
+    board_options: dict | None,
+    menus: dict[str, frozenset[str]] | None,
+) -> tuple[str, dict[str, str]]:
+    """The FQBN an ESP32 build is run with, and the menu options it added.
+
+    `menus` is what the board offers (ArduinoCLIService._esp32_board_menus).
+    An option is added only when the board has that menu AND that value:
+    arduino-cli refuses a whole build over one unknown option, and vendor
+    boards drop menus freely (the ESP32-C3 has no LoopCore or EventsCore and
+    no 240 MHz; a XIAO ESP32S3 has none of the 4 MB partition schemes).
+    Whatever is not offered is left to the board's own default.
+
+    `menus` None means the board could not be asked. The build then runs as
+    it did before the options were read: the FQBN plus FlashMode=dio.
+
+    An option the FQBN already carries is the board definition's and stays.
+    The result has one ":" before the options and "," between them.
+    """
+    parts = fqbn.split(":")
+    if len(parts) not in (3, 4):
+        return fqbn, {}
+    base = ":".join(parts[:3])
+    carried = [o for o in (parts[3].split(",") if len(parts) == 4 else []) if o]
+    carried_ids = {o.split("=", 1)[0] for o in carried}
+
+    added: dict[str, str] = {}
+    if menus is None:
+        if "FlashMode" not in carried_ids:
+            added["FlashMode"] = "dio"
+    else:
+        opts = board_options if isinstance(board_options, dict) else {}
+        for key, (menu_id, values) in _ESP32_MENU_OPTIONS.items():
+            if menu_id in carried_ids:
+                continue
+            offered = menus.get(menu_id)
+            if not offered:
+                continue
+            chosen = None
+            if key in opts:
+                chosen = values.get(_option_text(opts[key]) or "")
+                if chosen is None and key == "flashMode":
+                    chosen = "dio"
+            elif key in _ESP32_OPTION_DEFAULTS:
+                chosen = values[_ESP32_OPTION_DEFAULTS[key]]
+            if chosen is not None and chosen in offered:
+                added[menu_id] = chosen
+
+    options = carried + [f"{k}={v}" for k, v in added.items()]
+    return (base + ":" + ",".join(options) if options else base), added
 
 
 class ArduinoCLIService:
@@ -532,6 +662,40 @@ class ArduinoCLIService:
         """Return True if the FQBN targets an ESP32 family board."""
         return fqbn.startswith("esp32:")
 
+    def _esp32_board_menus(self, fqbn: str) -> dict[str, frozenset[str]] | None:
+        """The menus this board offers and their values, from
+        `arduino-cli board details`, or None when it cannot be asked (core
+        not installed, an FQBN it does not know, output that is not the JSON
+        expected). Asked once per board."""
+        base = ":".join(fqbn.split(":")[:3])
+        if not _FQBN_BOARD_OK.fullmatch(base):
+            return None
+        cached = _BOARD_MENUS.get(base)
+        if cached is not None:
+            return cached
+        try:
+            result = subprocess.run(
+                [self.cli_path, "board", "details", "-b", base, "--format", "json"],
+                capture_output=True, text=True, timeout=60,
+            )
+            if result.returncode != 0:
+                return None
+            data = json.loads(result.stdout)
+            menus: dict[str, frozenset[str]] = {}
+            for option in data.get("config_options") or []:
+                menu_id = option.get("option")
+                values = frozenset(
+                    v["value"] for v in option.get("values") or []
+                    if isinstance(v, dict) and isinstance(v.get("value"), str)
+                )
+                if isinstance(menu_id, str) and values:
+                    menus[menu_id] = values
+        except Exception as exc:
+            print(f"[ESP32] board details failed for {base}: {exc}")
+            return None
+        _BOARD_MENUS[base] = menus
+        return menus
+
     def _is_stm32_board(self, fqbn: str) -> bool:
         """Return True if the FQBN targets an STM32 (STM32duino) board.
 
@@ -564,10 +728,12 @@ class ArduinoCLIService:
         name matches the directory ("sketch").  If none exists we promote the
         first .ino file to sketch.ino automatically.
 
-        `board_options` is accepted for API symmetry with the ESP-IDF path
-        (ESP32 partition/PSRAM/etc selectors live in the UI). It is currently
-        ignored — AVR / RP2040 / ATTiny toolchains don't expose those knobs.
-        Reserved for future per-board options on those families.
+        `board_options` are the ESP32 Board Options of the UI (partition
+        scheme, CPU frequency, flash, PSRAM, debug level, cores). For an
+        ESP32 board they become the FQBN's menu options, kept to what the
+        board offers (esp32_fqbn_with_options); a partitions.csv among the
+        files replaces the scheme's table when it is usable. Other families
+        have no such options and ignore them.
 
         `allowed_libraries` is the per-board manifest = library resolution SCOPE
         (P2.1f). When set, ONLY those libraries are made visible to arduino-cli
@@ -586,7 +752,6 @@ class ArduinoCLIService:
         Returns:
             dict with keys: success, hex_content, stdout, stderr, error
         """
-        _ = board_options  # reserved; see docstring
         print(f"\n=== Starting compilation ===")
         print(f"Board: {board_fqbn}")
         print(f"Files: {[f['name'] for f in files]}")
@@ -688,26 +853,60 @@ class ArduinoCLIService:
                 # ESP32 lcgamboa emulator requires DIO flash mode and
                 # IRAM-safe interrupt placement to avoid cache errors.
                 # Force these at compile time for all ESP32 targets.
-                cmd = [self.cli_path, "compile", "--fqbn", board_fqbn]
+                esp32_notes: list[str] = []
+                esp32_flash_bytes = 4 * 1024 * 1024
                 if self._is_esp32_board(board_fqbn):
                     # FlashMode=dio: required by esp32-picsimlab QEMU machine
                     # IRAM_ATTR on all interrupt handlers prevents cache crashes
                     # when WiFi emulation disables the SPI flash cache on core 1.
-                    fqbn_dio = board_fqbn
-                    if 'FlashMode' not in board_fqbn:
-                        fqbn_dio = board_fqbn + ':FlashMode=dio'
-                    cmd[2] = '--fqbn'
-                    cmd.insert(3, fqbn_dio)
-                    cmd = cmd[:4]  # trim accidental duplicates
-                    cmd = [self.cli_path, "compile", "--fqbn", fqbn_dio,
+                    # The rest of the menu options are the user's Board
+                    # Options (issue #437), kept to what this board offers.
+                    menus = await asyncio.to_thread(self._esp32_board_menus, board_fqbn)
+                    esp32_fqbn, applied = esp32_fqbn_with_options(
+                        board_fqbn, board_options, menus,
+                    )
+                    if isinstance(board_options, dict) and "flashSize" in board_options:
+                        esp32_flash_bytes = _ESP32_FLASH_BYTES.get(
+                            applied.get("FlashSize", ""), esp32_flash_bytes,
+                        )
+                    cmd = [self.cli_path, "compile", "--fqbn", esp32_fqbn,
                            "--build-property",
                            "build.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1",
                            # Adafruit_BusIO 1.17.x dropped BitOrder on ESP32 3.x;
                            # this define restores it as uint8_t (the type it was).
                            "--build-property",
-                           "compiler.cpp.extra_flags=-DBitOrder=uint8_t",
-                           "--output-dir", str(build_dir),
-                           str(sketch_dir)]
+                           "compiler.cpp.extra_flags=-DBitOrder=uint8_t"]
+                    # A partitions.csv beside the sketch: the core builds with
+                    # it instead of the scheme's table, but checks the program
+                    # against the scheme's size. A usable table is rewritten
+                    # in canonical form and its app size becomes the limit; an
+                    # unusable one is taken out so the scheme's table is used.
+                    user_table = sketch_dir / USER_PARTITIONS_NAME
+                    if user_table.is_file():
+                        try:
+                            table_text = user_table.read_text(encoding="utf-8")
+                        except (OSError, UnicodeDecodeError):
+                            table_text = ""
+                        entries, reason = parse_user_partition_csv(
+                            table_text, esp32_flash_bytes,
+                        )
+                        if entries is None:
+                            user_table.unlink()
+                            esp32_notes.append(
+                                f"[velxio] partitions.csv is not used ({reason}); "
+                                "building with the selected partition scheme"
+                            )
+                        else:
+                            user_table.write_text(
+                                render_partition_csv(entries), encoding="utf-8",
+                            )
+                            cmd += ["--build-property",
+                                    f"upload.maximum_size={smallest_app_size(entries)}"]
+                            esp32_notes.append(
+                                "[velxio] using the partitions.csv of the project "
+                                "instead of the partition scheme"
+                            )
+                    cmd += ["--output-dir", str(build_dir), str(sketch_dir)]
                 else:
                     cmd = [self.cli_path, "compile", "--fqbn", board_fqbn,
                            "--output-dir", str(build_dir),
@@ -725,6 +924,8 @@ class ArduinoCLIService:
 
                 result = await asyncio.to_thread(run_compile)
                 _discard_sketch_build_cache(sketch_dir)
+                if esp32_notes:
+                    result.stdout = "\n".join(esp32_notes) + "\n" + (result.stdout or "")
 
                 print(f"Process return code: {result.returncode}")
                 print(f"Stdout: {result.stdout}")
@@ -794,9 +995,12 @@ class ArduinoCLIService:
                         #   ESP32-C3 (RISC-V):         0x0000 bootloader | 0x8000 partitions | 0x10000 app
                         # QEMU lcgamboa requires exactly 2/4/8/16 MB flash — raw app binary won't boot.
                         if not merged_file.exists() and bin_file.exists() and bootloader_file.exists() and partitions_file.exists():
-                            print("[ESP32] Merging binaries into 4MB flash image (pure Python)...")
+                            print("[ESP32] Merging binaries into the flash image (pure Python)...")
                             try:
-                                FLASH_SIZE = 4 * 1024 * 1024  # 4 MB
+                                # 4 MB unless the Flash Size option chose more:
+                                # the image must be as large as the size the
+                                # bootloader header declares.
+                                FLASH_SIZE = esp32_flash_bytes
                                 flash = bytearray(b'\xff' * FLASH_SIZE)
                                 bootloader_offset = 0x0000 if self._is_esp32c3_board(board_fqbn) else 0x1000
                                 for offset, path in [
