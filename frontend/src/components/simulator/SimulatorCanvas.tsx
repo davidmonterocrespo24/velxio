@@ -112,6 +112,8 @@ import { SelectionActionBar } from './SelectionActionBar';
 import { WireModeBanner } from './WireModeBanner';
 import { PinPickerDialog } from './PinPickerDialog';
 import { useButtonKeyBindings } from '../../hooks/useButtonKeyBindings';
+import { isTypingTarget } from '../../utils/isTypingTarget';
+import { boardLooksSelected, liveCanvasSelection } from '../../utils/boardSelectionLook';
 import './SimulatorCanvas.css';
 
 /** World-units of tolerance for alignment snap (scales with zoom). */
@@ -524,6 +526,11 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   useEffect(() => {
     if (selectedComponentId || selectedWireId) setSelectedBoardId(null);
   }, [selectedComponentId, selectedWireId]);
+  // What decides which board wears the ring and the dock's edit row (#438).
+  const canvasSelection = liveCanvasSelection(
+    { activeBoardId, selectedBoardId, selectedComponentId, selectedWireId },
+    { boards, components, wires },
+  );
 
   // Hover tracking — drives the conditional pin overlay so the canvas isn't
   // permanently covered in pin chips. Pins show for the hovered/selected
@@ -1889,19 +1896,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // Skip when the user is typing in an input/textarea/contenteditable —
       // otherwise Backspace inside the AI chat (or any future text field)
       // would also delete the selected component.
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          t.isContentEditable ||
-          (typeof t.closest === 'function' && t.closest('.dropdown-select, .dropdown-select-options') !== null)
-        ) {
-          return;
-        }
-      }
+      if (isTypingTarget(e.target)) return;
       // Canvas edit keys act on what was explicitly selected: the selected
       // component, else the selected board (selectedBoardId — a board the user
       // clicked, never merely the active one). R turns it, Ctrl+C copies it,
@@ -2799,19 +2794,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // contenteditable — otherwise Backspace in a text field (e.g. the AI chat)
       // would delete the selected wire, and the color-shortcut keys below would
       // hijack normal typing.
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          t.isContentEditable ||
-          (typeof t.closest === 'function' && t.closest('.dropdown-select, .dropdown-select-options') !== null)
-        ) {
-          return;
-        }
-      }
+      if (isTypingTarget(e.target)) return;
       // Delete / Backspace → remove selected wire (recorded for undo).
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedWireId) {
         recordRemoveWire(selectedWireId);
@@ -3762,7 +3745,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             {/* All boards on canvas */}
             {boards.map((board) => {
               const isHovered = hoveredBoardId === board.id;
-              const isActive = board.id === activeBoardId;
+              const isActive = boardLooksSelected(board.id, canvasSelection);
               const dialogOpen =
                 showPropertyDialog ||
                 customChipComponentId !== null ||
@@ -3817,7 +3800,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             {/* Per-board control rows (BoardDock): above components and wires
                 so nothing placed under a board can cover them. Edit actions
                 belong to the selected (active) board only: tied to hover they
-                vanished the moment the pointer left the board for them. */}
+                vanished the moment the pointer left the board for them. A
+                selected part or wire takes them away (boardSelectionLook). */}
             <div className="board-docks-layer">
               {boards.map((board) => (
                 <BoardDock
@@ -3825,7 +3809,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   board={board}
                   zoom={zoom}
                   running={interactionRunning}
-                  showEdit={!wireInProgress && board.id === activeBoardId}
+                  showEdit={!wireInProgress && boardLooksSelected(board.id, canvasSelection)}
                   onOpenInspector={(x, y) => setBoardContextMenu({ boardId: board.id, x, y })}
                   onRotate={() => rotateBoard(board.id)}
                   onCopy={() => copyBoard(board.id)}

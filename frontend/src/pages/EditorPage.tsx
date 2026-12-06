@@ -37,6 +37,7 @@ import { registerEditorCommand } from '../lib/editorCommands';
 import { whenNewsClear } from '../lib/newsGate';
 import { EditorMenuBar } from '../components/editor/EditorMenuBar';
 import type { CompilationLog } from '../utils/compilationLogger';
+import { isTypingTarget } from '../utils/isTypingTarget';
 import '../App.css';
 import '../components/editor/Workspace.css';
 
@@ -334,19 +335,7 @@ export const EditorPage: React.FC = () => {
   // working untouched.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT' ||
-          t.isContentEditable ||
-          (typeof t.closest === 'function' && t.closest('.dropdown-select, .dropdown-select-options') !== null)
-        ) {
-          return;
-        }
-      }
+      if (isTypingTarget(e.target)) return;
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       const sim = useSimulatorStore.getState();
