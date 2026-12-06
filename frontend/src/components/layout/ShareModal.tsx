@@ -239,7 +239,7 @@ const styles: Record<string, React.CSSProperties> = {
   linkInput: {
     flex: 1, background: 'var(--wb-2)', border: '1px solid var(--wb-7)', borderRadius: 4,
     padding: '8px 10px', color: '#4fc3f7', fontSize: 13,
-    fontFamily: 'monospace', outline: 'none',
+    fontFamily: 'monospace',
   },
   copyBtn: {
     background: '#0e639c', border: 'none', borderRadius: 4, color: 'var(--color-fg-on-action)',

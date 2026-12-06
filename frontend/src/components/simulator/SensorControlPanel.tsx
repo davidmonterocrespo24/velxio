@@ -139,7 +139,7 @@ export const SensorControlPanel: React.FC<SensorControlPanelProps> = ({
           <input
             id={id}
             type="checkbox"
-            className="sensor-check"
+            className="ui-checkbox sensor-check"
             checked={Number(val) >= 0.5}
             onChange={(e) => handleSlider(sc.key, e.target.checked ? '1' : '0')}
           />

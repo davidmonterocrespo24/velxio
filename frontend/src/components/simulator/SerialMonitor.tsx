@@ -254,6 +254,7 @@ export const SerialMonitor: React.FC = () => {
           <label style={styles.autoscrollLabel}>
             <input
               type="checkbox"
+              className="ui-checkbox"
               checked={autoscroll}
               onChange={(e) => setAutoscroll(e.target.checked)}
               style={styles.checkbox}
@@ -553,7 +554,6 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 3,
     fontFamily: 'monospace',
     fontSize: 12,
-    outline: 'none',
   },
   select: {
     background: 'var(--wb-2)',
@@ -562,7 +562,6 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '4px',
     borderRadius: 3,
     fontSize: 11,
-    outline: 'none',
   },
   sendBtn: {
     background: 'var(--color-action-primary)',

@@ -1,4 +1,4 @@
-input[type='checkbox'] {
+input[type='checkbox'].ui-checkbox {
   appearance: none;
   display: inline-grid;
   place-content: center;
@@ -13,13 +13,13 @@ input[type='checkbox'] {
   cursor: pointer;
 }
 
-input[type='checkbox']:is(:checked, :indeterminate) {
+input[type='checkbox'].ui-checkbox:is(:checked, :indeterminate) {
   border-color: var(--color-action-primary);
   background: var(--color-action-primary);
   color: var(--color-action-primary-fg);
 }
 
-input[type='checkbox']:not([role='switch']):checked::before {
+input[type='checkbox'].ui-checkbox:not([role='switch']):checked::before {
   content: '';
   inline-size: 8px;
   block-size: 5px;
@@ -28,27 +28,27 @@ input[type='checkbox']:not([role='switch']):checked::before {
   transform: translateY(-1px) rotate(-45deg);
 }
 
-input[type='checkbox']:indeterminate::before {
+input[type='checkbox'].ui-checkbox:indeterminate::before {
   content: '';
   inline-size: 7px;
   border-block-start: 2px solid currentColor;
 }
 
-input[type='checkbox']:enabled:hover {
+input[type='checkbox'].ui-checkbox:enabled:hover {
   border-color: var(--color-action-primary);
 }
 
-input[type='checkbox']:focus-visible {
-  outline: 1px solid var(--color-action-primary);
+input[type='checkbox'].ui-checkbox:focus-visible {
+  outline: 2px solid var(--color-action-primary);
   outline-offset: 2px;
 }
 
-input[type='checkbox']:disabled {
+input[type='checkbox'].ui-checkbox:disabled {
   opacity: 0.55;
   cursor: default;
 }
 
-input[type='checkbox'][role='switch'] {
+input[type='checkbox'].ui-checkbox[role='switch'] {
   inline-size: 34px;
   block-size: 20px;
   border-radius: 12px;
@@ -56,7 +56,7 @@ input[type='checkbox'][role='switch'] {
   padding-inline: 3px;
 }
 
-input[type='checkbox'][role='switch']::after {
+input[type='checkbox'].ui-checkbox[role='switch']::after {
   content: '';
   inline-size: 12px;
   block-size: 12px;
@@ -64,20 +64,20 @@ input[type='checkbox'][role='switch']::after {
   background: var(--wb-11);
 }
 
-input[type='checkbox'][role='switch']:checked {
+input[type='checkbox'].ui-checkbox[role='switch']:checked {
   justify-content: end;
 }
 
-input[type='checkbox'][role='switch']:checked::after {
+input[type='checkbox'].ui-checkbox[role='switch']:checked::after {
   background: currentColor;
 }
 
 @media (forced-colors: active) {
-  input[type='checkbox'] {
+  input[type='checkbox'].ui-checkbox {
     appearance: auto;
   }
-  input[type='checkbox']::before,
-  input[type='checkbox']::after {
+  input[type='checkbox'].ui-checkbox::before,
+  input[type='checkbox'].ui-checkbox::after {
     display: none;
   }
 }

@@ -447,7 +447,7 @@ export const BoardOptionsModal = ({
                   <label className="bom-label">{t('editor.boardOptions.eraseFlash')}</label>
                   <div className="bom-control">
                     <input
-                      className="bom-check"
+                      className="ui-checkbox bom-check"
                       type="checkbox"
                       checked={draft.eraseFlashOnUpload}
                       onChange={(e) => update({ eraseFlashOnUpload: e.target.checked })}

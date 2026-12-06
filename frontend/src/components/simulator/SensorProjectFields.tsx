@@ -100,7 +100,7 @@ const SensorProjectFieldRow: React.FC<{
         <input
           id={inputId}
           type="checkbox"
-          className="pid-sensor-check"
+          className="ui-checkbox pid-sensor-check"
           checked={field.value >= 0.5}
           onChange={(e) => onChange(field, store(e.target.checked ? 1 : 0))}
         />

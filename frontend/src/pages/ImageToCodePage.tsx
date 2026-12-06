@@ -403,6 +403,7 @@ export const ImageToCodePage: React.FC = () => {
                   <label className="i2c-check">
                     <input
                       type="checkbox"
+                      className="ui-checkbox"
                       checked={center}
                       onChange={(e) => setCenter(e.target.checked)}
                     />
@@ -456,6 +457,7 @@ export const ImageToCodePage: React.FC = () => {
                     <label className="i2c-check">
                       <input
                         type="checkbox"
+                        className="ui-checkbox"
                         checked={invert}
                         onChange={(e) => setInvert(e.target.checked)}
                       />
@@ -464,6 +466,7 @@ export const ImageToCodePage: React.FC = () => {
                     <label className="i2c-check">
                       <input
                         type="checkbox"
+                        className="ui-checkbox"
                         checked={flipH}
                         onChange={(e) => setFlipH(e.target.checked)}
                       />
@@ -472,6 +475,7 @@ export const ImageToCodePage: React.FC = () => {
                     <label className="i2c-check">
                       <input
                         type="checkbox"
+                        className="ui-checkbox"
                         checked={flipV}
                         onChange={(e) => setFlipV(e.target.checked)}
                       />

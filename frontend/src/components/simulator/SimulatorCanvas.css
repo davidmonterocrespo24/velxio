@@ -246,6 +246,11 @@
   touch-action: none; /* Disable browser scroll/zoom so JS handlers take full control */
 }
 
+.canvas-content:focus,
+.canvas-content:focus-visible {
+  outline: none;
+}
+
 /* ── Infinite canvas world ───────────────────────── */
 .canvas-world {
   position: absolute;

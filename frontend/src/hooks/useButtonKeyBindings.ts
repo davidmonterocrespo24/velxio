@@ -43,8 +43,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
   // Monaco's focus sink is a plain <div> (.native-edit-context with the
   // EditContext API, .inputarea textarea otherwise) — neither an input tag
   // nor contentEditable, so the checks above miss it. Treat any keydown
-  // originating inside the editor widget as typing.
-  return typeof el.closest === 'function' && el.closest('.monaco-editor') !== null;
+  // originating inside the editor widget or a custom dropdown as typing.
+  return (
+    typeof el.closest === 'function' &&
+    el.closest('.monaco-editor, .dropdown-select, .dropdown-select-options') !== null
+  );
 }
 
 export function useButtonKeyBindings(components: BoundComponent[]): void {

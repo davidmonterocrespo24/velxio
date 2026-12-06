@@ -1,4 +1,4 @@
-import { Children, isValidElement, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from 'react';
+import { Children, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 
 interface DropdownSelectProps extends Pick<ButtonHTMLAttributes<HTMLButtonElement>,
@@ -14,7 +14,11 @@ interface DropdownSelectProps extends Pick<ButtonHTMLAttributes<HTMLButtonElemen
 type SelectOption = { value: string | number; children: ReactNode; disabled?: boolean };
 
 export function DropdownSelect({
-  id, value, children, onValueChange, className, disabled, compact, align, ...attributes
+  id, value, children, onValueChange, className, disabled, compact, align,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
+  'aria-describedby': ariaDescribedBy,
+  ...attributes
 }: DropdownSelectProps) {
   const generatedId = useId();
   const controlId = id ?? generatedId;
@@ -25,21 +29,35 @@ export function DropdownSelect({
   const compactClass = compact ? 'dropdown-select--compact' : '';
   const triggerClass = ['dropdown-select', compactClass, className].filter(Boolean).join(' ');
   const [open, setOpen] = useState(false);
+  const [hasAssociatedLabel, setHasAssociatedLabel] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const typeahead = useRef({ text: '', time: 0 });
   const listId = `${controlId}-options`;
+  const valueId = `${controlId}-value`;
+
+  useLayoutEffect(() => {
+    setHasAssociatedLabel(Boolean(trigger.current?.labels?.length));
+  }, [controlId]);
 
   useEffect(() => {
     if (!open) return;
+    const list = popup.current;
     const closeOnLayoutChange = (event: Event) => {
-      const list = popup.current;
-      if (event.target instanceof Node && list?.contains(event.target)) return;
+      const target = event.target;
+      if (target instanceof Node && list?.contains(target)) return;
+      if (event.type === 'scroll' && target instanceof Node && !target.contains(trigger.current)) return;
       list?.hidePopover();
     };
+    const keepWheel = (event: WheelEvent) => {
+      event.stopPropagation();
+      if (event.ctrlKey) event.preventDefault();
+    };
+    list?.addEventListener('wheel', keepWheel, { passive: false });
     window.addEventListener('resize', closeOnLayoutChange);
     window.addEventListener('scroll', closeOnLayoutChange, true);
     return () => {
+      list?.removeEventListener('wheel', keepWheel);
       window.removeEventListener('resize', closeOnLayoutChange);
       window.removeEventListener('scroll', closeOnLayoutChange, true);
     };
@@ -49,6 +67,9 @@ export function DropdownSelect({
     return (
       <select
         {...attributes}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         id={controlId}
         className={`${triggerClass} dropdown-select-native`}
         disabled={disabled || options.length === 0}
@@ -60,6 +81,11 @@ export function DropdownSelect({
     );
   }
 
+  const describedBy = [
+    ariaDescribedBy,
+    ariaLabel || ariaLabelledBy || hasAssociatedLabel ? valueId : null,
+  ].filter(Boolean).join(' ') || undefined;
+
   const close = () => {
     popup.current?.hidePopover();
     trigger.current?.focus({ preventScroll: true });
@@ -69,6 +95,9 @@ export function DropdownSelect({
     <>
       <button
         {...attributes}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={describedBy}
         ref={trigger}
         id={controlId}
         type="button"
@@ -79,12 +108,19 @@ export function DropdownSelect({
         aria-expanded={open}
         aria-controls={listId}
         onKeyDown={(event) => {
+          if (event.key === 'Escape' && popup.current?.matches(':popover-open')) {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+            return;
+          }
           if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
           event.preventDefault();
+          event.stopPropagation();
           if (!popup.current?.matches(':popover-open')) event.currentTarget.click();
         }}
       >
-        <span>{selected?.children ?? options[0]?.children}</span>
+        <span id={valueId}>{selected?.children ?? options[0]?.children}</span>
         <ChevronDown size={15} aria-hidden />
       </button>
       <div
@@ -93,7 +129,7 @@ export function DropdownSelect({
         popover="auto"
         className={`dropdown-select-options dropdown-panel ${compactClass}`.trimEnd()}
         role="listbox"
-        aria-labelledby={attributes['aria-labelledby'] ?? controlId}
+        aria-labelledby={ariaLabelledBy ?? controlId}
         onBeforeToggle={(event) => {
           const button = trigger.current;
           if (event.newState !== 'open' || !button) return;
@@ -110,7 +146,8 @@ export function DropdownSelect({
           const left = alignRight ? rect.right - width : rect.left;
           const below = window.innerHeight - rect.bottom - 12;
           const above = rect.top - 12;
-          const openAbove = below < 48 && above > below;
+          const desiredHeight = Math.min(280, options.length * (compact ? 22 : 30) + 10);
+          const openAbove = below < desiredHeight && above > below;
           Object.assign(event.currentTarget.style, {
             top: openAbove ? 'auto' : `${rect.bottom + 4}px`,
             bottom: openAbove ? `${window.innerHeight - rect.top + 4}px` : 'auto',
@@ -139,20 +176,28 @@ export function DropdownSelect({
             close();
             return;
           }
+          if (event.key === 'Backspace' || event.key === 'Delete') {
+            event.stopPropagation();
+            return;
+          }
           const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')];
           const focused = buttons.indexOf(document.activeElement as HTMLButtonElement);
           if (event.key.length === 1 && event.key.trim() && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            event.stopPropagation();
             const time = Date.now();
             const key = event.key.toLocaleLowerCase();
             const previous = typeahead.current;
             const text = time - previous.time < 500 && previous.text !== key ? previous.text + key : key;
             typeahead.current = { text, time };
-            const ordered = [...buttons.slice(focused + 1), ...buttons.slice(0, focused + 1)];
+            const start = text.length > 1 ? Math.max(0, focused) : focused + 1;
+            const ordered = [...buttons.slice(start), ...buttons.slice(0, start)];
             ordered.find((button) => button.textContent?.trim().toLocaleLowerCase().startsWith(text))?.focus();
             return;
           }
           if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
+          event.stopPropagation();
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
             focused + (event.key === 'ArrowUp' ? -1 : 1);
           buttons[Math.max(0, Math.min(next, buttons.length - 1))]?.focus();

@@ -226,7 +226,6 @@
   border: 1px solid var(--wb-8);
   border-radius: 4px;
   cursor: pointer;
-  outline: none;
   transition: border-color 0.2s;
 }
 
@@ -479,7 +478,6 @@
   border-bottom-width: 2px;
   border-radius: 4px;
   cursor: pointer;
-  outline: none;
   transition: border-color 0.2s;
 }
 

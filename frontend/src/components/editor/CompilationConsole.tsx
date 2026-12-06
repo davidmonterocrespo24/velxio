@@ -151,6 +151,7 @@ export const CompilationConsole: React.FC<CompilationConsoleProps> = React.memo(
           <label style={styles.checkboxLabel}>
             <input
               type="checkbox"
+              className="ui-checkbox"
               checked={autoscroll}
               onChange={(e) => setAutoscroll(e.target.checked)}
               style={styles.checkbox}

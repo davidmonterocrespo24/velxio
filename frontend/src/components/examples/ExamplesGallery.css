@@ -85,8 +85,8 @@
   background: var(--bg-elevated);
 }
 .examples-facet:focus-visible {
-  outline: 1px solid var(--accent, var(--color-action-primary));
-  outline-offset: -1px;
+  outline: 2px solid var(--accent, var(--color-action-primary));
+  outline-offset: 2px;
 }
 .examples-facet--on {
   border-color: var(--accent, var(--color-action-primary));
