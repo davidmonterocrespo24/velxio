@@ -1,4 +1,8 @@
-# Velxio: Arduino & Embedded Board Emulator
+# AViSha Sim: Arduino & Embedded Board Emulator
+
+> **AViSha Sim** is a fork of [Velxio](https://github.com/davidmonterocrespo24/velxio) by David Montero Crespo, maintained by PT AViSha Inovasi Indonesia / Kelas Robot. It is not the official Velxio and is not affiliated with velxio.dev. Licensed under [AGPLv3](LICENSE); original copyright notices are preserved. The source code of this version is available in this repository.
+
+*The rest of this document is inherited from upstream Velxio and still uses the original name and links; it will be updated progressively.*
 
 **Live at [velxio.dev](https://velxio.dev)**
 

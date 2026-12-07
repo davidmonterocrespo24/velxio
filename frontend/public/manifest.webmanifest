@@ -1,6 +1,6 @@
 {
-  "name": "Velxio — Circuit & Arduino Simulator",
-  "short_name": "Velxio",
+  "name": "AViSha Sim — Circuit & Arduino Simulator",
+  "short_name": "AViSha Sim",
   "description": "Online circuit and Arduino simulator. ESP32, RP2040, Pi Pico, ATtiny85, SPICE analog simulation, 100+ components. Free and open source.",
   "start_url": "/editor",
   "scope": "/",
@@ -45,7 +45,7 @@
       "src": "/og-image.svg",
       "sizes": "1200x630",
       "type": "image/svg+xml",
-      "label": "Velxio Arduino Emulator"
+      "label": "AViSha Sim Arduino Emulator"
     }
   ]
 }
