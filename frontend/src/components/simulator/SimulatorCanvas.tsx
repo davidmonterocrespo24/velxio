@@ -2204,7 +2204,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
     // Handle wire creation preview
     if (wireInProgress) {
-      const world = toWorld(e.clientX, e.clientY);
+      const pin = (e.target as Element).closest<HTMLElement>('[data-pin-overlay]');
+      const world = pin
+        ? { x: Number(pin.dataset.pinX), y: Number(pin.dataset.pinY) }
+        : toWorld(e.clientX, e.clientY);
       updateWireInProgress(world.x, world.y);
       return;
     }

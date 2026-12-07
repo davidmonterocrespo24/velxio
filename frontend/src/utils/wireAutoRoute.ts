@@ -499,6 +499,7 @@ export function collectWireSegments(
   wires: Array<{
     id: string;
     bb?: boolean;
+    autoRouted?: boolean;
     start: Point;
     end: Point;
     waypoints?: Point[];
@@ -514,6 +515,7 @@ export function collectWireSegments(
         ...(w.waypoints ?? []),
         { x: w.end.x, y: w.end.y },
       ]),
+      w.autoRouted === false,
     );
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1];

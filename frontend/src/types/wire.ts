@@ -27,7 +27,7 @@ export interface Wire {
   id: string;
   start: WireEndpoint;
   end: WireEndpoint;
-  /** Intermediate waypoints clicked by the user during wire creation */
+  /** Interior corners of the wire in order from the start pin to the end pin. */
   waypoints: { x: number; y: number }[];
   color: string;
   /**
@@ -56,6 +56,7 @@ export interface Wire {
 
 export interface WireInProgress {
   startEndpoint: WireEndpoint;
+  /** Confirmed corners in drawing order, ending at the last canvas click. */
   waypoints: { x: number; y: number }[];
   color: string;
   currentX: number;

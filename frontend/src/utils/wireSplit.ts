@@ -134,7 +134,7 @@ export function computeWireSplit(
     id: `wire-${generateUUID()}`,
     start: wire.start,
     end: endpoint,
-    waypoints: renderedToWaypoints(ptsA),
+    waypoints: renderedToWaypoints(ptsA, wire.autoRouted === false),
     color: wire.color,
     ...(wire.signalType ? { signalType: wire.signalType } : {}),
     // The halves' shape is exact by construction; letting the auto-router
@@ -145,7 +145,7 @@ export function computeWireSplit(
     id: `wire-${generateUUID()}`,
     start: endpoint,
     end: wire.end,
-    waypoints: renderedToWaypoints(ptsB),
+    waypoints: renderedToWaypoints(ptsB, wire.autoRouted === false),
     color: wire.color,
     ...(wire.signalType ? { signalType: wire.signalType } : {}),
     autoRouted: false,

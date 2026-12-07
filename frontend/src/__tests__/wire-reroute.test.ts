@@ -5,9 +5,9 @@
  * hand-authored the moment the user edits them. Manual wires must never be
  * re-shaped.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useSimulatorStore, keepWireShapes } from '../store/useSimulatorStore';
-import { expandOrthogonalPoints } from '../utils/wireUtils';
+import { expandOrthogonalPoints, generateOrthogonalPath, generatePreviewPath } from '../utils/wireUtils';
 import { WIRE_SEPARATION } from '../utils/wireAutoRoute';
 
 const PIN = [{ name: 'P', x: 0, y: 0, signals: [] }];
@@ -75,6 +75,115 @@ function overlapPx(w1: { start: never; end: never; waypoints: never }, w2: typeo
   }
   return total;
 }
+
+describe('drawing a wire through canvas clicks', () => {
+  const start = { componentId: 'from', pinName: 'P', x: 0, y: 0 };
+  const destination = (x: number, y: number) => ({ componentId: 'to', pinName: 'P', x, y });
+
+  function preview() {
+    const w = useSimulatorStore.getState().wireInProgress!;
+    return generatePreviewPath(w.startEndpoint, w.waypoints, w.currentX, w.currentY, w.routedPreview);
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    const s = useSimulatorStore.getState();
+    s.setComponents([]);
+    s.setWires([]);
+    s.startWireCreation(start, '#123456');
+  });
+
+  it('locks each visible elbow and the final approach to the pin', () => {
+    const s = useSimulatorStore.getState();
+    for (const [x, y] of [[20, 100], [-80, 120]]) {
+      s.updateWireInProgress(x, y);
+      const beforeClick = preview();
+      s.addWireWaypoint(x, y);
+      expect(preview()).toBe(beforeClick);
+    }
+    const bends = [{ x: 0, y: 100 }, { x: 20, y: 100 }, { x: 20, y: 120 }, { x: -80, y: 120 }];
+    expect(useSimulatorStore.getState().wireInProgress!.waypoints).toEqual(bends);
+
+    s.updateWireInProgress(-100, 200);
+    const beforePin = preview();
+    s.finishWireCreation(destination(-100, 200));
+    const wire = useSimulatorStore.getState().wires[0];
+    expect(wire.autoRouted).toBe(false);
+    expect(wire.waypoints).toEqual([...bends, { x: -80, y: 200 }]);
+    expect(generateOrthogonalPath(start, wire.waypoints, wire.end, true)).toBe(beforePin);
+  });
+
+  it.each(['waypoint', 'pin'] as const)('keeps the displayed obstacle detour on a %s click', (target) => {
+    const s = useSimulatorStore.getState();
+    s.setComponents([{ id: 'blocker', metadataId: 'chip', x: 80, y: -30, properties: {} }]);
+    mountComponent('blocker', 50, 60);
+    s.updateWireInProgress(240, 0);
+    const detour = useSimulatorStore.getState().wireInProgress!.routedPreview!;
+    expect(detour.some((p) => p.y !== 0)).toBe(true);
+    const beforeClick = preview();
+    if (target === 'waypoint') {
+      s.addWireWaypoint(240, 0);
+      expect(preview()).toBe(beforeClick);
+      s.finishWireCreation(destination(240, 100));
+    } else {
+      s.finishWireCreation(destination(240, 0));
+    }
+    const wire = useSimulatorStore.getState().wires[0];
+    expect(wire.autoRouted).toBe(target === 'pin');
+    expect(wire.waypoints.slice(0, detour.length)).toEqual(detour);
+  });
+
+  it('preserves a short jog and a deliberate reversal, including taps without mouse moves', () => {
+    const s = useSimulatorStore.getState();
+    const bends = [{ x: 0, y: 100 }, { x: 1, y: 100 }, { x: 1, y: 50 }, { x: 1, y: 75 }];
+    for (const p of bends) s.addWireWaypoint(p.x, p.y);
+    s.addWireWaypoint(1, 75); // repeated tap
+    s.updateWireInProgress(80, 75);
+    const beforePin = preview();
+    s.finishWireCreation(destination(80, 75));
+    const wire = useSimulatorStore.getState().wires[0];
+    expect(wire.waypoints).toEqual(bends);
+    expect(generateOrthogonalPath(start, wire.waypoints, wire.end, true)).toBe(beforePin);
+    s.splitWireWithJunction(wire.id, 40, 75, 2);
+    expect(useSimulatorStore.getState().wires[0].waypoints).toEqual(bends);
+  });
+
+  it('freezes the displayed detour even between two routing ticks', () => {
+    const s = useSimulatorStore.getState();
+    s.setComponents([{ id: 'blocker', metadataId: 'chip', x: 80, y: -30, properties: {} }]);
+    mountComponent('blocker', 50, 60);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      s.updateWireInProgress(240, 0);
+      const detour = useSimulatorStore.getState().wireInProgress!.routedPreview;
+      expect(detour?.length).toBeGreaterThan(0);
+      s.updateWireInProgress(246, 12);
+      expect(useSimulatorStore.getState().wireInProgress!.routedPreview).toBe(detour);
+      const beforeClick = preview();
+      s.addWireWaypoint(246, 12);
+      expect(preview()).toBe(beforeClick);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('extends only the tip to a junction and redoes the same route', () => {
+    const s = useSimulatorStore.getState();
+    const rail = { id: 'rail', start: destination(50, 160), end: destination(250, 160), waypoints: [], color: 'red' };
+    s.setWires([rail]);
+    s.addWireWaypoint(20, 100);
+    s.updateWireInProgress(140, 157);
+    const node = s.splitWireWithJunction('rail', 140, 157, 6, { finishWireInProgress: true });
+    const branch = useSimulatorStore.getState().wires.at(-1)!;
+    expect(branch.end).toMatchObject({ componentId: node, x: 140, y: 160 });
+    expect(branch.waypoints).toEqual([{ x: 0, y: 100 }, { x: 140, y: 100 }]);
+    expect(branch.autoRouted).toBe(false);
+    s.undo();
+    expect(useSimulatorStore.getState().wires).toEqual([rail]);
+    s.redo();
+    expect(useSimulatorStore.getState().wires.at(-1)).toEqual(branch);
+  });
+});
 
 describe('recalculateAllWirePositions — auto-route pass', () => {
   beforeEach(() => {
