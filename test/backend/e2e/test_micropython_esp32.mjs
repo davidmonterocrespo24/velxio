@@ -4,23 +4,19 @@
  * End-to-end diagnostic test for MicroPython on ESP32 via QEMU simulation.
  *
  * What it tests:
- *   1. MicroPython firmware is downloaded, correctly placed at flash offset 0x1000,
- *      and padded to 4 MB (required by the firmware's CONFIG_ESPTOOLPY_FLASHSIZE_4MB).
+ *   1. The bundled firmware is placed at the board's boot offset and padded to 4 MB.
  *   2. QEMU boots without flash-size errors.
  *   3. MicroPython REPL prompt ">>>" appears in serial output.
  *   4. A simple Python snippet is injected via raw REPL (Ctrl+A / code / Ctrl+D)
- *      and the expected output line is observed.
- *
- * Flash layout:
- *   [0x0000–0x0FFF] = 0xFF  (ROM bootloader reads its own code from chip, not flash)
- *   [0x1000–...   ] = MicroPython .bin (2nd-stage bootloader at file offset 0)
- *   Padded to 4 MB  (firmware header declares 4 MB flash)
+ *      and imports a module written to the board's filesystem (issue #430).
  *
  * Run:
- *   node test/backend/e2e/test_micropython_esp32.mjs [--timeout=120] [--backend=http://localhost:8001]
+ *   node test/backend/e2e/test_micropython_esp32.mjs [--board=esp32|esp32-s3] [--timeout=120] [--backend=http://localhost:8001]
  *
  * Prerequisites: Backend running on http://localhost:8001
  */
+
+import { readFile } from 'node:fs/promises';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 const BACKEND   = process.env.BACKEND_URL
@@ -32,10 +28,14 @@ const TIMEOUT_S = parseInt(
   process.argv.find(a => a.startsWith('--timeout='))?.slice(10) ?? '120'
 );
 
-// MicroPython firmware for ESP32 (LX6 / Xtensa dual-core)
-// Flash command: esptool.py write_flash -z 0x1000 <file>  → offset = 0x1000
-const FIRMWARE_URL  = 'https://micropython.org/resources/firmware/ESP32_GENERIC-20230426-v1.20.0.bin';
-const FLASH_OFFSET  = 0x1000;          // bytes — 2nd-stage bootloader must start here
+const BOARD = process.argv.find(a => a.startsWith('--board='))?.slice(8) ?? 'esp32';
+const images = {
+  esp32: { file: 'micropython-esp32.bin', offset: 0x1000 },
+  'esp32-s3': { file: 'micropython-esp32s3-qemu-dio-v1.28.0.bin', offset: 0 },
+};
+if (!Object.hasOwn(images, BOARD)) throw new Error(`Unsupported board: ${BOARD}`);
+const { file, offset: FLASH_OFFSET } = images[BOARD];
+const firmwareUrl = new URL(`../../../frontend/public/firmware/${file}`, import.meta.url);
 const FLASH_SIZE    = 4 * 1024 * 1024; // 4 MB — matches firmware's built-in flash config
 
 // Python code injected once ">>>" is seen
@@ -43,7 +43,9 @@ const INJECT_CODE = [
   'import sys',
   'print("velxio_micropython_ok")',
   'print("py_version:" + sys.version.split(" ")[0])',
-  'print("math_check:" + str(6 * 7))',
+  'with open("velxio_probe.py", "w") as f: f.write("value = 6 * 7\\n")',
+  'from velxio_probe import value',
+  'print("math_check:" + str(value))',
 ].join('\n');
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
@@ -60,25 +62,6 @@ const warn   = (...a) => log('WARN',   ...a);
 const err    = (...a) => log('ERROR',  ...a);
 const serial = (...a) => log('SERIAL', ...a);
 const diag   = (...a) => log('DIAG',   ...a);
-
-// ─── Step 1: Download MicroPython firmware ────────────────────────────────────
-async function downloadFirmware() {
-  info(`Downloading MicroPython firmware from ${FIRMWARE_URL} ...`);
-  const controller = new AbortController();
-  const dlTimeout  = setTimeout(() => controller.abort(), 60_000);
-  try {
-    const res = await fetch(FIRMWARE_URL, { signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status} from firmware URL`);
-    const buf = await res.arrayBuffer();
-    clearTimeout(dlTimeout);
-    const bytes = new Uint8Array(buf);
-    ok(`Downloaded ${bytes.length} bytes (${(bytes.length / 1024).toFixed(1)} KB)`);
-    return bytes;
-  } catch (e) {
-    clearTimeout(dlTimeout);
-    throw new Error(`Firmware download failed: ${e.message}`);
-  }
-}
 
 // ─── Step 2: Build 4 MB flash image ──────────────────────────────────────────
 function buildFlashImage(firmware) {
@@ -169,7 +152,7 @@ function runSimulation(firmware_b64) {
       ws.send(JSON.stringify({
         type: 'start_esp32',
         data: {
-          board:        'esp32',
+          board:        BOARD,
           firmware_b64,
           sensors:      [],
           wifi_enabled: false,
@@ -195,7 +178,9 @@ function runSimulation(firmware_b64) {
           replState = 'banner_seen';
           info('Stage 1: banner seen → poking UART with \\r');
           setTimeout(() => {
-            ws.send(JSON.stringify({ type: 'esp32_serial_input', data: { bytes: [0x0D] } }));
+            if (replState === 'banner_seen' && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'esp32_serial_input', data: { bytes: [0x0D] } }));
+            }
           }, 800);
         }
 
@@ -231,9 +216,11 @@ function runSimulation(firmware_b64) {
             flashError = true;
             warn('Flash size mismatch!');
           }
-          if (line.includes('OSError') && line.includes('FLASH_NOT_INITIALISED')) {
+          if (line.includes('Guru Meditation Error:') ||
+              (line.includes('OSError') && line.includes('FLASH_NOT_INITIALISED'))) {
             bootError = true;
-            warn('_boot.py OSError — VFS init failed');
+            ws.close();
+            return;
           }
           if (line.startsWith('MicroPython ')) {
             ok(`MicroPython booted: ${line}`);
@@ -292,10 +279,8 @@ async function main() {
   let exitCode = 0;
 
   try {
-    // 1. Download firmware
-    const rawFirmware = await downloadFirmware();
-
-    // 2. Build flash image (firmware at 0x1000, padded to 4 MB)
+    info(`Testing ${BOARD} with ${file}`);
+    const rawFirmware = await readFile(firmwareUrl);
     const flashImage = buildFlashImage(rawFirmware);
 
     // 3. Base64 encode
@@ -323,7 +308,7 @@ async function main() {
     const FAIL = (msg) => { err(`FAIL: ${msg}`); exitCode = 1; };
 
     if (result.flashError)  FAIL('Flash size mismatch — padToFlashSize must produce a 4 MB image for ESP32');
-    if (result.bootError)   FAIL('_boot.py OSError — flash not initialised (likely flash size mismatch)');
+    if (result.bootError)   FAIL('MicroPython failed during boot (see UART output)');
     if (!result.replReady)  FAIL('MicroPython REPL prompt ">>>" never appeared');
     if (!result.outputOk)   FAIL('"velxio_micropython_ok" not found in serial output (code injection failed?)');
     if (!result.mathCheck)  FAIL('"math_check:42" not found (6*7 computation did not execute)');

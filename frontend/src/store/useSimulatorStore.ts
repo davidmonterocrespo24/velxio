@@ -4077,7 +4077,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const esp32Bridge = getEsp32Bridge(boardId);
         if (!esp32Bridge) return;
 
-        const firmware = await getEsp32Firmware(board.boardKind);
+        const firmware = await getEsp32Firmware(
+          board.boardKind,
+          undefined,
+          esp32Bridge.microPythonFirmwareTarget,
+        );
         const b64 = uint8ArrayToBase64(padToFlashSize(firmware, board.boardKind));
         esp32Bridge.loadFirmware(b64);
 
