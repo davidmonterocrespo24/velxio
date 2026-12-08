@@ -1,6 +1,6 @@
 import { deviceFiles } from '../utils/projectOnlyFiles';
 import { create } from 'zustand';
-import { decideEngine, getInstantEngine } from '../lib/instantEngine';
+import { decideEngine, deferUntilInstantEngine, getInstantEngine } from '../lib/instantEngine';
 import {
   areProBoardsSettled,
   getBoardSeedFiles,
@@ -4433,6 +4433,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       if (blockedByBoardGate(board.boardKind, 'run')) return;
 
       if (isPiBoardKind(board.boardKind)) {
+        // A Run pressed while the overlay's engine is still loading waits for it.
+        if (board.enginePinned !== 'linux' && deferUntilInstantEngine(boardId, () => get().startBoard(boardId))) return;
         // Engine routing: most projects are a Python script driving GPIO and
         // a screen, and those run in the browser in seconds instead of
         // booting a Linux guest (a backend process + ~90 s). The detector
