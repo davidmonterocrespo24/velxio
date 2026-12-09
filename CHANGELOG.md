@@ -3,6 +3,74 @@
 All notable changes to Velxio will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [3.0.6] - 2026-12-09
+
+### Added
+- Added ESP32 Flash-dialog build settings, including editable board options, partition-table and `partitions.csv` handling, variant-aware builds, and core selection before flashing.
+- Added ATmega AVR support as an I2C and SPI slave when another board is the bus master.
+- Added chip-backed part hosting for catalog parts, including the 74HC595 model, SSD1306 glass for 128x32/72x40/64x48 panels, persisted chip blobs, and overlay registration APIs for hand switches, supply sources, and value fields.
+- Added common-anode 7-segment displays with correct common-property labels and lit behavior when COM is open or tied to a rail.
+- Added registered supply sources with rated current, pin reporting, short-circuit detection, and Run-check integration.
+- Added hardware I2C/SPI tracing to the scope for AVR and RP2040 engines, including bus-line channels and clear “not drawn by engine” notes.
+- Added online-only catalog cards for battery packs, buck converters, hand switches, small OLEDs, logic ICs, and 35 additional hosted-editor parts; restored the 74HC595 listing.
+- Added transistor datasheet ratings and over-rating warnings before and during Run.
+- Added board options to examples so loading an example also applies its board configuration.
+- Added MCP import/export for editor projects and improved `.vlx` import/export compatibility, including board naming and rotation handling.
+- Added separate real-board firmware builds, including ESP32 firmware that joins the network named by the sketch.
+- Added XIAO ESP32-S3 back pads as pins and allowed boards to plug into breadboards like parts.
+- Added ratio value units, supply-reader pin reporting, and a MicroPython image hook for overlays.
+- Added a Contributor License Agreement and its check.
+
+### Changed
+- Updated ESP32 builds to honor board options, trim images, keep DIO, validate partition tables like `gen_esp32part`, use a project’s `partitions.csv`, build in the correct variant, and stop re-asking a failing board.
+- Updated build and flash flow to reject stale firmware, preserve Flash builds after code changes or new save IDs, print cached-build size summaries, and map diagnostics to editor source markers.
+- Updated editor Run commands and pane-aware undo; code commands are now off in Circuit view, and canvas shortcuts no longer capture typing in the code editor.
+- Updated the scope with time bases up to 5 s/div, Auto scroll on the board clock, improved ruler digits, “no data” reporting, A4/A5 naming, and consistent panel/channel heights.
+- Updated canvas interactions for part/wire click priority, selection appearance, running-circuit sensor panels, wire context menus, focus retention, and dragging controls without panning.
+- Updated board rendering for the Raspberry Pi header, Pico vs Pico W, XIAO pads, and breadboard plugging.
+- Updated verification for GPIO limits, chip-backed pads, registered supplies, op-amp supply pins, transistor ratings, RGB LEDs, and resistor power ratings.
+- Updated search and catalog behavior for model numbers, “module”/“breakout” terms, duplicate availability labels, and online-only parts.
+- Updated SPICE/digital engine handoff so latches, PWM states, relays, and energy-storing parts retain state across engine changes and followed steps.
+- Updated serial monitor, scope, SD-card panel, and dock popover layout/behavior.
+- Updated the standalone Docker image to fetch libqemu 1.2.11 and support BuildKit, QEMU license keys, and clearer missing-QEMU guidance.
+- Updated gallery examples and thumbnails, including LM358 supply wiring, ESP32 ADC calibration, MQTT client IDs/topics, night-light behavior, and separated wire runs.
+- Updated Stop/Run behavior for followed steps and limited the Diagnose slot to compiler errors.
+
+### Fixed
+- Fixed Run actions pressed while the instant-engine overlay loaded, stale toolbar builds, and Run builds after code was typed or saved under a new ID.
+- Fixed ESP32 knob direction, pad-voltage rounding, analog-value fractions, ADC calibration, factory MAC, QEMU station addressing, WiFi status parsing, SSID rewriting, and network join behavior.
+- Fixed ESP32 toolchain handling around invalid file/library/archive names, CMake syntax, precompiled archives, response-file arguments, and compile-log scanning.
+- Fixed canvas selection, wire/part click handling, auto-routed wires crossing part bodies, board selection appearance, and shortcut/focus conflicts.
+- Fixed SPICE ground references, floating nets, unwired transistor/NTC leads, 74HC power pins, ammeter shunts, start-up time constants, transient errors, PWM captures, op-amp Schmitt behavior, coil kicks, ringing, and latch state.
+- Fixed AVR pull-up input levels, ATtiny85 PWM duty, fast-PWM compare timing, Mega 16-bit PWM modes, and pin output impedance handling.
+- Fixed scope bus-edge ordering, channel picker names, time-ruler digits, probe filtering, no-board net selection, hardware-bus notes, and scope clearing on imports/New.
+- Fixed verification reports for registered supply shorts, GPIO over-limit warnings, op-amp supply pins, chip-backed supply pads, transistor ratings, resistor mean power, and RGB LED starvation.
+- Fixed chip-backed parts losing unsaved blobs across projects, exceeding memory bounds, failing in QEMU ESP32/STM32 tabs, and misreporting synchronous compile refusals.
+- Fixed serial monitor and scope sizing, background-tab serial output, Uno baud-rate naming, and SD-card panel entry handling.
+- Fixed gateway header forwarding, redirects under the gateway prefix, dropped POST bodies, timeout handling, and URL parsing.
+- Fixed interconnect edge echo, reset pulses, clock anchoring, and bridge cycle-clock timing.
+- Fixed search typo tolerance for model numbers and optional “module”/“breakout” matching.
+- Fixed catalog duplicate availability labels, missing online-only cards, and 74HC595 listing/model behavior.
+- Fixed gallery/example wiring, op-amp supply notes, MQTT uniqueness, night-light thresholds, and thumbnail wire separation.
+- Fixed light/theme warning colors, context-menu text colors, inspector labels/options, resistor values, and relay/burnout warning text.
+- Fixed Raspberry Pi GPIO logic-level reporting, board socket trace connections, and XIAO ESP32-S3 back-pad pin definitions.
+- Fixed line sensors after `esp_restart` or deep-sleep, light-sensor/photoresistor digital-output behavior, and AC-supply rail-fight warnings on board power pins.
+- Fixed meter crest capture and AC swing/RMS reporting, including DC-content notes.
+- Fixed 7-segment digits staying lit with COM open or on a rail, and servos on one Pico sharing the pin-time feed.
+
+### Performance
+- Improved followed SPICE steps by throttling updates as curves flatten and keeping parts aligned to the current simulation time.
+- Improved scope rendering with batched drawing, in-place digital buffers, single-lookup unobserved bus steps, and batched Wire/SPI edge synthesis.
+- Reduced unnecessary digital LED updates when brightness did not change.
+- Optimized line-hub reboot checks and ESP-IDF compile-path/SSID scanning.
+- Bounded compile-ROM assemblers to 64 KB and moved assembly work off the event loop.
+- Fed ESP32 ADC one-shot captures only when the value moved.
+
+### Security
+- Scoped QEMU download credentials to the build and limited gateway response headers exposed to the browser.
+- Validated project, library, and archive names and precompiled archive contents before ESP-IDF builds.
+- Passed arduino-cli user text after `--` and restricted flash inputs to a plain port and FQBN.
+
 ## [3.0.5] - 2026-09-02
 
 ### Added
@@ -439,3 +507,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 [3.0.3]: https://github.com/davidmonterocrespo24/velxio/releases/tag/v3.0.3
 [3.0.4]: https://github.com/davidmonterocrespo24/velxio/releases/tag/v3.0.4
 [3.0.5]: https://github.com/davidmonterocrespo24/velxio/releases/tag/v3.0.5
+[3.0.6]: https://github.com/davidmonterocrespo24/velxio/releases/tag/v3.0.6
