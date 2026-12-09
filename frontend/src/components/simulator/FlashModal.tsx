@@ -33,6 +33,7 @@
  * `bootloaderHint` / `enterBootloader` seam methods.
  */
 
+import { DropdownSelect } from '../ui/DropdownSelect';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BoardInstance } from '../../store/useSimulatorStore';
@@ -690,9 +691,9 @@ export const FlashModal = ({
             state.kind === 'picking') && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--wb-11)' }}>
               {t('editor.flash.revision')}
-              <select
+              <DropdownSelect
                 value={revisionId ?? ''}
-                onChange={(e) => pickRevision(e.target.value)}
+                onValueChange={(value) => pickRevision(value)}
                 style={{ ...selectStyle, flex: 1 }}
               >
                 {revisions.map((r) => (
@@ -700,7 +701,7 @@ export const FlashModal = ({
                     {r.label}
                   </option>
                 ))}
-              </select>
+              </DropdownSelect>
             </label>
           )}
 
@@ -1027,9 +1028,9 @@ const PickerView = ({ status, settings, settingsChanged, ports, selected, onSele
       <label style={{ display: 'block', marginBottom: 6, fontSize: 12, color: 'var(--wb-11)' }}>
         {t('editor.flash.serialPort')}
       </label>
-      <select
+      <DropdownSelect
         value={selected ?? ''}
-        onChange={(e) => onSelect(e.target.value)}
+        onValueChange={(value) => onSelect(value)}
         style={selectStyle}
       >
         {ports.map((p) => (
@@ -1037,7 +1038,7 @@ const PickerView = ({ status, settings, settingsChanged, ports, selected, onSele
             {portLabel(p)}
           </option>
         ))}
-      </select>
+      </DropdownSelect>
 
       {settings && <div style={{ marginTop: 12 }}>{settings}</div>}
 

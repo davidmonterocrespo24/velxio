@@ -33,7 +33,9 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, active = true
       if (e.key !== 'Tab') return;
       // This dialog owns Tab: an outer dialog must not handle it too.
       e.stopPropagation();
-      const list = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const list = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+        (element) => element.tabIndex >= 0,
+      );
       if (list.length === 0) {
         e.preventDefault();
         return;

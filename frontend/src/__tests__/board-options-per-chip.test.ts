@@ -157,18 +157,18 @@ describe('the Board Options dialog', () => {
 
   it('shows a C3 no 240 MHz and no core selectors', () => {
     open('esp32-c3', { ...effectiveBoardOptions('esp32-c3', undefined), cpuFreqMHz: 240 });
-    expect(valuesOf('CPU Frequency')).toEqual(['160', '80', '40', '20', '10']);
-    const select = rowOf('CPU Frequency')!.querySelector('select')!;
+    expect(valuesOf('editor.boardOptions.cpuFrequency')).toEqual(['160', '80', '40', '20', '10']);
+    const select = rowOf('editor.boardOptions.cpuFrequency')!.querySelector('select')!;
     expect(select.value).toBe('160');
-    expect(rowOf('Events Run On')).toBeUndefined();
-    expect(rowOf('Arduino Runs On')).toBeUndefined();
-    expect(document.body.textContent).not.toContain('Concurrency');
+    expect(rowOf('editor.boardOptions.eventsCore')).toBeUndefined();
+    expect(rowOf('editor.boardOptions.arduinoCore')).toBeUndefined();
+    expect(document.body.textContent).not.toContain('editor.boardOptions.concurrency');
   });
 
   it('shows a classic ESP32 all of them', () => {
     open('esp32');
-    expect(valuesOf('CPU Frequency')).toEqual(['240', '160', '80', '40', '20', '10']);
-    expect(valuesOf('Events Run On')).toEqual(['0', '1']);
-    expect(valuesOf('Arduino Runs On')).toEqual(['0', '1']);
+    expect(valuesOf('editor.boardOptions.cpuFrequency')).toEqual(['240', '160', '80', '40', '20', '10']);
+    expect(valuesOf('editor.boardOptions.eventsCore')).toEqual(['0', '1']);
+    expect(valuesOf('editor.boardOptions.arduinoCore')).toEqual(['0', '1']);
   });
 });

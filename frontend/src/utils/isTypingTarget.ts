@@ -20,5 +20,8 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
     return true;
   }
-  return typeof el.closest === 'function' && el.closest('.monaco-editor') !== null;
+  return (
+    typeof el.closest === 'function' &&
+    el.closest('.monaco-editor, .dropdown-select, .dropdown-select-options') !== null
+  );
 }

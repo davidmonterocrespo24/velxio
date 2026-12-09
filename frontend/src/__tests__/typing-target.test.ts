@@ -38,6 +38,14 @@ describe('isTypingTarget', () => {
     for (const id of ['a', 'b', 'c']) expect(isTypingTarget(document.getElementById(id))).toBe(true);
   });
 
+  it('treats custom dropdown triggers and open option lists as typing', () => {
+    document.body.innerHTML =
+      '<button id="t" class="dropdown-select dropdown-select-trigger">Red</button>' +
+      '<div class="dropdown-select-options"><button id="o" role="option">Green</button></div>';
+    expect(isTypingTarget(document.getElementById('t'))).toBe(true);
+    expect(isTypingTarget(document.getElementById('o'))).toBe(true);
+  });
+
   it('leaves the canvas, a part and non-elements to the shortcuts', () => {
     document.body.innerHTML = '<div class="canvas-content" tabindex="0"><div data-component-id="led1"></div></div>';
     expect(isTypingTarget(document.querySelector('.canvas-content'))).toBe(false);

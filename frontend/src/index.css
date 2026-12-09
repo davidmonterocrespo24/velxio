@@ -7,6 +7,8 @@
  */
 
 @import './tokens/index.css';
+@import './components/ui/Dropdown.css';
+@import './components/ui/Checkbox.css';
 
 :root {
   font-family: var(--font-sans);
@@ -46,6 +48,11 @@ body {
 #root {
   width: 100%;
   min-height: 100vh;
+}
+
+:where(*):focus-visible {
+  outline: 2px solid var(--color-action-primary);
+  outline-offset: 2px;
 }
 
 /* ── Auth / page utility classes (legacy — migrate to <Button>, <Card>, <Input>) ─ */

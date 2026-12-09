@@ -3,6 +3,7 @@
  * Each board has its own tab with serial output, input, and clear button.
  */
 
+import { DropdownSelect } from '../ui/DropdownSelect';
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
@@ -253,6 +254,7 @@ export const SerialMonitor: React.FC = () => {
           <label style={styles.autoscrollLabel}>
             <input
               type="checkbox"
+              className="ui-checkbox"
               checked={autoscroll}
               onChange={(e) => setAutoscroll(e.target.checked)}
               style={styles.checkbox}
@@ -413,16 +415,16 @@ export const SerialMonitor: React.FC = () => {
             style={styles.input}
             disabled={!activeBoard?.running}
           />
-          <select
+          <DropdownSelect
             value={lineEnding}
-            onChange={(e) => setLineEnding(e.target.value as typeof lineEnding)}
+            onValueChange={(value) => setLineEnding(value as typeof lineEnding)}
             style={styles.select}
           >
             <option value="none">{t('editor.serial.lineEnd.none')}</option>
             <option value="nl">{t('editor.serial.lineEnd.nl')}</option>
             <option value="cr">{t('editor.serial.lineEnd.cr')}</option>
             <option value="both">{t('editor.serial.lineEnd.both')}</option>
-          </select>
+          </DropdownSelect>
           <button onClick={handleSend} disabled={!activeBoard?.running} style={styles.sendBtn}>
             {t('editor.serial.send')}
           </button>
@@ -552,7 +554,6 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 3,
     fontFamily: 'monospace',
     fontSize: 12,
-    outline: 'none',
   },
   select: {
     background: 'var(--wb-2)',
@@ -561,7 +562,6 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '4px',
     borderRadius: 3,
     fontSize: 11,
-    outline: 'none',
   },
   sendBtn: {
     background: 'var(--color-action-primary)',

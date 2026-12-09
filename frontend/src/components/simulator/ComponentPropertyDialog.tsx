@@ -5,6 +5,7 @@
  * Shows pin roles, rotation, and delete options.
  */
 
+import { DropdownSelect } from '../ui/DropdownSelect';
 import React, { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ComponentMetadata } from '../../types/component-metadata';
@@ -271,17 +272,17 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
                     <label className="property-edit-label" title={help ?? label}>
                       {label}
                     </label>
-                    <select
+                    <DropdownSelect
                       className="property-edit-select"
                       value={current}
-                      onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.value)}
+                      onValueChange={(value) => onPropertyChange?.(componentId, prop.name, value)}
                     >
                       {selectOptions(prop.options, current).map((opt: string) => (
                         <option key={opt} value={opt}>
                           {optionLabel(opt)}
                         </option>
                       ))}
-                    </select>
+                    </DropdownSelect>
                   </div>
                 );
               }

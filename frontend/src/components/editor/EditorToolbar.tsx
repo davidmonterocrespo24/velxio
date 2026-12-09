@@ -1819,7 +1819,6 @@ export const EditorToolbar = ({
                 padding: '0 6px',
                 fontSize: 12,
                 cursor: 'pointer',
-                outline: 'none',
                 marginRight: 4,
               }}
             >

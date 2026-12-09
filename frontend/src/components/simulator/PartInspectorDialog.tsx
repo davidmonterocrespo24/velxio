@@ -20,6 +20,7 @@
  * undo, colors and running-state gating.
  */
 
+import { DropdownSelect } from '../ui/DropdownSelect';
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -720,18 +721,18 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                         <label className="pid-row-label" title={help ?? label}>
                           {label}
                         </label>
-                        <select
+                        <DropdownSelect
                           className="pid-select"
                           value={current}
                           disabled={readOnly}
-                          onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.value)}
+                          onValueChange={(value) => onPropertyChange?.(componentId, prop.name, value)}
                         >
                           {selectOptions(prop.options, current).map((opt: string) => (
                             <option key={opt} value={opt}>
                               {optionLabel(opt)}
                             </option>
                           ))}
-                        </select>
+                        </DropdownSelect>
                       </div>
                       {help && <div className="pid-row-help">{help}</div>}
                     </div>
