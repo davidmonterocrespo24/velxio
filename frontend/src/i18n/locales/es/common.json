@@ -10,7 +10,6 @@
       "editor": "Editor",
       "about": "Acerca de",
       "pricing": "Precios",
-      "download": "Descargar",
       "blog": "Blog",
       "github": "GitHub",
       "discord": "Discord",
@@ -55,7 +54,7 @@
       },
       "engines": {
         "title": "5 motores de emulación",
-        "desc": "AVR8 (ATmega328P, ATmega2560, ATtiny85), RP2040 (ARM Cortex-M0+), RV32IMC (ESP32-C3, CH32V003 mediante QEMU), Xtensa LX6/LX7 (ESP32 mediante QEMU) y ARM Cortex-A53 (Raspberry Pi 3 Linux)."
+        "desc": "AVR8 (ATmega328P, ATmega2560, ATtiny85), RP2040 (ARM Cortex-M0+), RV32IMC (ESP32-C3 mediante QEMU), Xtensa LX6/LX7 (ESP32 mediante QEMU) y ARM Cortex-A53 (Raspberry Pi 3 Linux)."
       },
       "customChips": {
         "title": "Chips personalizados",
@@ -132,7 +131,7 @@
         "maker": {
           "name": "Maker",
           "tagline": "Para makers que construyen circuitos reales con ayuda de IA.",
-          "f1": "500 créditos de IA por día (hasta 15,000/mes)",
+          "f1": "1,500 créditos de IA por día (hasta 15,000/mes)",
           "f2": "Proyectos no listados + Velxio Desktop (offline)",
           "f3": "Tiempo de simulación ilimitado en ESP32, STM32 y Raspberry Pi",
           "cta": "Empezar con Maker"
@@ -140,7 +139,7 @@
         "pro": {
           "name": "Pro",
           "tagline": "Proyectos privados, sincronización con GitHub y exportación de BOM.",
-          "f1": "2,000 créditos de IA por día (hasta 60,000/mes)",
+          "f1": "5,000 créditos de IA por día (hasta 60,000/mes)",
           "f2": "Proyectos privados + BOM CSV + esquemático PNG",
           "f3": "GitHub Sync + embeds sin marca",
           "cta": "Suscribirse a Pro"

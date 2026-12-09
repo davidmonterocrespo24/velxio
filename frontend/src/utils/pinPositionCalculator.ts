@@ -11,6 +11,7 @@
  *
  * Note: wokwi-elements pinInfo x/y are already in CSS pixels.
  */
+import { readPinInfo } from './readPinInfo';
 
 /**
  * Calculates the absolute canvas position of a specific pin.
@@ -33,6 +34,14 @@ export function calculatePinPosition(
   componentX: number,
   componentY: number,
   rotation: number = 0,
+  /** Explicit unrotated box to rotate about, its top-left at (componentX,
+   *  componentY). Boards pass their footprint: they have no
+   *  DynamicComponent wrapper to measure. */
+  pivotBox?: { w: number; h: number },
+  /** Uniform scale about the pivotBox centre (boards seated on a breadboard
+   *  are drawn at the breadboard's real scale). Only honoured together with
+   *  pivotBox; 1 leaves today's maths untouched. */
+  scale: number = 1,
 ): { x: number; y: number } | null {
   // Get the DOM element
   const element = document.getElementById(componentId);
@@ -49,7 +58,7 @@ export function calculatePinPosition(
   }
 
   // Access the pinInfo property (all wokwi-elements expose this)
-  const pinInfo = (element as any).pinInfo;
+  const pinInfo: any = readPinInfo(element);
   if (!pinInfo || !Array.isArray(pinInfo)) {
     if (import.meta.env.MODE !== 'test') {
       console.warn(`[pinPositionCalculator] Component ${componentId} does not have pinInfo`);
@@ -131,7 +140,19 @@ export function calculatePinPosition(
   // with the component, surfacing as an obvious "wires disconnected
   // from the pin" once the user pressed R.
   const angle = ((rotation % 360) + 360) % 360;
-  if (angle !== 0) {
+  const s = pivotBox && Number.isFinite(scale) && scale > 0 ? scale : 1;
+  if ((angle !== 0 || s !== 1) && pivotBox) {
+    // Board path: rotate AND scale about the footprint centre, the same
+    // transform BoardOnCanvas applies with `rotate() scale()` about that
+    // centre (see utils/boardGeometry.ts for the convention).
+    const pivotX = componentX + pivotBox.w / 2;
+    const pivotY = componentY + pivotBox.h / 2;
+    const theta = (angle * Math.PI) / 180;
+    const dx = (pinX - pivotX) * s;
+    const dy = (pinY - pivotY) * s;
+    pinX = pivotX + (dx * Math.cos(theta) - dy * Math.sin(theta));
+    pinY = pivotY + (dx * Math.sin(theta) + dy * Math.cos(theta));
+  } else if (angle !== 0) {
     const wrapper = element.closest('.dynamic-component-wrapper') as HTMLElement | null;
     if (wrapper) {
       const wrapperW = wrapper.offsetWidth;
@@ -172,16 +193,19 @@ export function rotatePinLocal(
   wrapperBox: { w: number; h: number } | null,
   wrapperOffsetX: number,
   wrapperOffsetY: number,
+  /** Uniform scale about the same centre (boards on a breadboard). */
+  scale: number = 1,
 ): { x: number; y: number } {
   const angle = ((rotation % 360) + 360) % 360;
-  if (angle === 0 || !wrapperBox) return { x, y };
+  const s = wrapperBox && Number.isFinite(scale) && scale > 0 ? scale : 1;
+  if ((angle === 0 && s === 1) || !wrapperBox) return { x, y };
   const pivotX = -wrapperOffsetX + wrapperBox.w / 2;
   const pivotY = -wrapperOffsetY + wrapperBox.h / 2;
   const theta = (angle * Math.PI) / 180;
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
-  const dx = x - pivotX;
-  const dy = y - pivotY;
+  const dx = (x - pivotX) * s;
+  const dy = (y - pivotY) * s;
   return { x: pivotX + dx * cos - dy * sin, y: pivotY + dx * sin + dy * cos };
 }
 
@@ -202,7 +226,7 @@ export function getAllPinPositions(
   const element = document.getElementById(componentId);
   if (!element) return [];
 
-  const pinInfo = (element as any).pinInfo;
+  const pinInfo: any = readPinInfo(element);
   if (!pinInfo || !Array.isArray(pinInfo)) return [];
 
   return pinInfo.map((pin: any) => ({

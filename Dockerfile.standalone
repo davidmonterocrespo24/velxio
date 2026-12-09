@@ -8,7 +8,7 @@
 #      for the full build-from-source guide) and they win — no network
 #      access required.
 #
-#   2. velxio.dev gated download endpoint, when VELXIO_LICENSE_KEY is set.
+#   2. velxio.dev gated download endpoint, when a license key is supplied.
 #      Free personal-tier keys at https://velxio.dev/license/signup.
 #
 #   3. Build fails with a clear error telling you which of the two paths
@@ -16,6 +16,11 @@
 #
 # Backward compatibility: the old QEMU_RELEASE_URL ARG is still accepted
 # so forks pointing at a private mirror of the binaries keep working.
+#
+# The key reaches the build as a BuildKit secret (RUN --mount=type=secret),
+# so this file needs BuildKit: the default builder of Docker 23+, Docker
+# Desktop and docker compose. On an older Docker, build with
+# DOCKER_BUILDKIT=1 (the legacy builder stops at that RUN line).
 FROM ubuntu:22.04 AS qemu-provider
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
@@ -33,61 +38,55 @@ ARG QEMU_RELEASE_URL=
 RUN mkdir -p /qemu
 COPY prebuilt/qemu/ /qemu/
 
-# Resolve which fetch path the build will use and fail-fast with a
-# friendly message if neither prebuilt files nor a key were provided.
-RUN cd /qemu \
- && have_libs=1 && for base in libqemu-xtensa libqemu-riscv32; do \
-      [ -f "${base}.so" ] || have_libs=0 ; \
-    done \
- && if [ "$have_libs" = "1" ]; then \
-      echo "[qemu-provider] using local prebuilt/qemu/ files — no download" ; \
-    elif [ -n "${QEMU_RELEASE_URL}" ]; then \
-      echo "[qemu-provider] using legacy QEMU_RELEASE_URL: ${QEMU_RELEASE_URL}" ; \
-    elif [ -n "${VELXIO_LICENSE_KEY}" ]; then \
-      echo "[qemu-provider] using velxio.dev gated download with provided license key" ; \
-    else \
-      echo "" ; \
-      echo "ERROR: Velxio docker build needs the QEMU runtime libraries." ; \
-      echo "" ; \
-      echo "Pick one:" ; \
-      echo "  a) Free personal key from https://velxio.dev/license/signup ," ; \
-      echo "     then re-build with --build-arg VELXIO_LICENSE_KEY=vlx_personal_..." ; \
-      echo "  b) Build QEMU yourself (see docs/BUILD-QEMU.md) and drop the .so" ; \
-      echo "     files plus the three esp32*-rom.bin files into prebuilt/qemu/." ; \
-      echo "" ; \
-      exit 1 ; \
-    fi
-
+# The asset versions the gated endpoint serves right now. The download below
+# lives in a cached layer, so a new libqemu on velxio.dev would otherwise never
+# reach a rebuilt image: bump this when an asset is republished (2026-09-27:
+# libqemu-xtensa 1.2.8 stopped the phantom camera VSYNC on GPIO25, #333;
+# 2026-10-14: 1.2.9 lets an RMT frame longer than one memory chunk finish,
+# so a NeoPixel strip of 2+ pixels lights on the ESP32, #381; the arm64
+# build of 1.2.9 was published after the first amd64 image, hence .1;
+# 2026-10-31: 1.2.10 gives the ESP32-S3 its own GPIO register map, so an I2C
+# device answers on the S3 and attachInterrupt() reaches its ISR, #405;
+# 2026-11-30: 1.2.11, xtensa and riscv32, reads the ADC through each chip's
+# attenuation and eFuse calibration on the ESP32, S3 and C3, reports the
+# configured WiFi RSSI without jitter and sends beacons every 100 TU).
+ARG QEMU_ASSETS_REV=xtensa-1.2.11
 # Download arch-specific .so and arch-independent ROM files.
 # The gated endpoint serves the same byte-for-byte content as the legacy
 # GitHub Release path; asset paths just drop the .so extension since the
 # license module's manifest carries the real filename.
-RUN cd /qemu \
- && for base in libqemu-xtensa libqemu-riscv32; do \
-      f="${base}.so" ; \
-      if [ -f "$f" ]; then \
-        echo "Using local $f ($(stat -c%s "$f") bytes)" ; \
-      elif [ -n "${QEMU_RELEASE_URL}" ]; then \
-        echo "Downloading ${base}-${TARGETARCH}.so → $f (legacy URL) ..." ; \
-        curl -fSL -o "$f" "${QEMU_RELEASE_URL}/${base}-${TARGETARCH}.so" ; \
+RUN --mount=type=secret,id=qemu_license_key \
+    set -eu; \
+    cd /qemu; \
+    echo "[qemu-provider] assets rev ${QEMU_ASSETS_REV}"; \
+    key="${VELXIO_LICENSE_KEY}"; \
+    if [ -s /run/secrets/qemu_license_key ]; then key="$(cat /run/secrets/qemu_license_key)"; fi; \
+    for file in libqemu-xtensa.so libqemu-riscv32.so esp32-v3-rom.bin esp32-v3-rom-app.bin esp32c3-rom.bin esp32s3_rev0_rom.bin; do \
+      if [ -s "$file" ]; then echo "Using local $file"; continue; fi; \
+      asset="${file%.*}"; \
+      mirror_file="$file"; \
+      case "$file" in *.so) asset="$asset-${TARGETARCH}"; mirror_file="$asset.so";; esac; \
+      if [ -n "${QEMU_RELEASE_URL}" ]; then \
+        url="${QEMU_RELEASE_URL%/}/$mirror_file"; \
+      elif [ -n "$key" ]; then \
+        url="${VELXIO_BINARY_BASE_URL%/}/$asset?key=$key"; \
       else \
-        echo "Downloading ${base}-${TARGETARCH} → $f (velxio.dev) ..." ; \
-        curl -fSL -o "$f" "${VELXIO_BINARY_BASE_URL}/${base}-${TARGETARCH}?key=${VELXIO_LICENSE_KEY}" ; \
-      fi ; \
-    done \
- && for f in esp32-v3-rom.bin esp32-v3-rom-app.bin esp32c3-rom.bin esp32s3_rev0_rom.bin; do \
-      asset="${f%.bin}" ; \
-      if [ -f "$f" ]; then \
-        echo "Using local $f ($(stat -c%s "$f") bytes)" ; \
-      elif [ -n "${QEMU_RELEASE_URL}" ]; then \
-        echo "Downloading $f (legacy URL) ..." ; \
-        curl -fSL -o "$f" "${QEMU_RELEASE_URL}/$f" ; \
-      else \
-        echo "Downloading $asset → $f (velxio.dev) ..." ; \
-        curl -fSL -o "$f" "${VELXIO_BINARY_BASE_URL}/${asset}?key=${VELXIO_LICENSE_KEY}" ; \
-      fi ; \
-    done \
- && ls -lh /qemu/
+        { echo ""; \
+          echo "ERROR: QEMU runtime file $file is missing. Pick one:"; \
+          echo "  a) Get a free personal key at https://velxio.dev/license/signup and pass it:"; \
+          echo "     - docker compose: VELXIO_LICENSE_KEY=vlx_personal_... in the .env file or your shell"; \
+          echo "     - docker build: --secret id=qemu_license_key,env=VELXIO_LICENSE_KEY"; \
+          echo "       (or the legacy --build-arg VELXIO_LICENSE_KEY=vlx_personal_...)"; \
+          echo "  b) Set QEMU_RELEASE_URL to a mirror of the files."; \
+          echo "  c) Build QEMU yourself (see docs/BUILD-QEMU.md) and drop the two .so"; \
+          echo "     files plus the four ROM .bin files into prebuilt/qemu/."; \
+          echo ""; } >&2; \
+        exit 1; \
+      fi; \
+      echo "Downloading $file"; \
+      curl --fail --silent --show-error --location --retry 3 --output "$file" "$url"; \
+      test -s "$file"; \
+    done
 
 
 # ---- Stage 0.5: ESP-IDF toolchain for ESP32 compilation ----
@@ -99,23 +98,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libusb-1.0-0 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install ESP-IDF 4.4.7 (matches Arduino ESP32 core 2.0.17 / lcgamboa QEMU ROM)
-RUN git clone -b v4.4.7 --recursive --depth=1 --shallow-submodules \
-    https://github.com/espressif/esp-idf.git /opt/esp-idf
+# ESP-IDF v5.5.4 + arduino-esp32 3.3.10 — the same pair velxio.dev builds
+# with. espidf_compiler discovers them at /opt/esp-idf-v5 and
+# /opt/arduino-esp32-3 (overridable via IDF5_PATH / ARDUINO_ESP32_5_PATH) and
+# routes every ESP32-family Arduino build through them (_use_idf5).
+#
+# History: until 2026-08 this stage pinned IDF 4.4.7 + core 2.0.17 because
+# the original qemu-8.1.3 WiFi shim crashed on IDF 5.x cache handling. The
+# current libqemu builds run IDF 5.x firmware, and velxio.dev moved to the
+# 3.x core; shipping 2.0.17 here meant sketches written on velxio.dev
+# (ledcAttach, esp_now_recv_info_t, the esp_task_wdt config API, ...) did
+# not compile on a self-hosted image.
+RUN git clone -b v5.5.4 --recursive --depth=1 --shallow-submodules \
+    https://github.com/espressif/esp-idf.git /opt/esp-idf-v5
 
-WORKDIR /opt/esp-idf
+WORKDIR /opt/esp-idf-v5
 
-# Install toolchains for esp32 (Xtensa) and esp32c3 (RISC-V) only
-RUN ./install.sh esp32,esp32c3
+# Every family toolchain. Classic-ESP32 builds need the v5.5 xtensa toolchain
+# too: with only the RISC-V targets installed they silently pick whatever GCC
+# is on PATH and die mid-build on newlib header mismatches.
+RUN ./install.sh esp32,esp32s3,esp32c3,esp32c6
 
 # Clean up large unnecessary files to reduce image size
 RUN rm -rf .git docs examples \
     && find /root/.espressif -name '*.tar.*' -delete 2>/dev/null || true
 
-# Install Arduino-as-component for full Arduino API support in ESP-IDF builds
-RUN git clone --branch 2.0.17 --depth=1 --recursive --shallow-submodules \
-    https://github.com/espressif/arduino-esp32.git /opt/arduino-esp32 \
- && rm -rf /opt/arduino-esp32/.git
+# Arduino-as-component (3.x core, IDF 5.5 based) for full Arduino API support
+RUN git clone --branch 3.3.10 --depth=1 --recursive --shallow-submodules \
+    https://github.com/espressif/arduino-esp32.git /opt/arduino-esp32-3 \
+ && rm -rf /opt/arduino-esp32-3/.git
 
 # mkspiffs (arduino-esp32 0.2.3 flavor) — bakes uploaded files into the SPIFFS
 # data-partition image at compile time. Without it espidf_compiler._build_spiffs_image
@@ -147,7 +158,12 @@ WORKDIR /app/frontend
 # Lock files aren't committed in this repo (they're gitignored) — see the
 # note in .gitignore. The `rm -f` below is defense-in-depth in case
 # someone runs `docker build .` from a tree where a local lock exists.
-RUN rm -f package-lock.json \
+# npm 11, as the frontend CI uses: the npm 10.8 that node:20 ships crashes
+# building the tree from scratch ("Cannot read properties of null (reading
+# 'edgesOut')", a peer-set bug in arborist) since vitest 4.1.12 was published
+# on 2026-10-15. npm 11 resolves the same package.json.
+RUN npm install -g npm@11 --no-audit --no-fund \
+ && rm -f package-lock.json \
  && npm install --include=optional \
  && npm run build:docker
 
@@ -155,18 +171,21 @@ RUN rm -f package-lock.json \
 # ---- Stage 2: Final Production Image ----
 FROM python:3.12-slim
 
-# Install system dependencies, nginx, and QEMU runtime.
+# Install system dependencies and nginx.
 #
-# qemu-system-arm + qemu-utils provide qemu-system-aarch64 and qemu-img,
-# both invoked by app/services/qemu_manager.py for Raspberry Pi 3
-# simulation. They were missing for the entire 2024-2026 stretch when
-# Pi 3 simulation was advertised but broken — see docs/BOOT_IMAGES.md.
-# ~200 MB added to the image; trade-off is "Pi 3 actually works".
+# No qemu-system-arm / qemu-utils here any more. They existed only for
+# app/services/qemu_manager.py (Raspberry Pi Linux emulation), which left
+# this repo when the QEMU board lane became paid-only: nothing in the
+# open-source tree invokes qemu-system-aarch64 or qemu-img, so they were
+# ~200 MB of image for a code path that no longer exists. velxio.dev
+# installs them in its own Dockerfile and Velxio Desktop downloads a QEMU
+# build on first use.
 #
-# Other libs (libglib2.0-0, libgcrypt20, libslirp0, libpixman-1-0,
-# libfdt1) used to be needed only as runtime deps for libqemu-xtensa.so;
-# they're still needed but now also pulled in transitively by
-# qemu-system-arm.
+# libglib2.0-0, libgcrypt20, libslirp0, libpixman-1-0 and libfdt1 stay:
+# they are runtime deps of libqemu-xtensa.so (the in-process ESP32
+# emulator, which IS free and open-source) and used to arrive transitively
+# with qemu-system-arm. Dropping that package without keeping them listed
+# here would break every ESP32 simulation.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
@@ -181,8 +200,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libusb-1.0-0 \
     git \
     ccache \
-    qemu-system-arm \
-    qemu-utils \
     sdcc \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
@@ -191,6 +208,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Install arduino-cli into /usr/local/bin directly (avoids touching /bin)
 RUN curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh \
     | BINDIR=/usr/local/bin sh
+
+# ---- WASI-SDK: the custom-chip compiler ----
+# POST /api/compile-chip/ shells out to clang from the WASI-SDK (see
+# app/services/chip_compile.py, which looks in /opt/wasi-sdk first). Without
+# it the route reports available:false and the Compile button in the custom
+# chip designer cannot work, so the image has to ship the toolchain.
+#
+# Only amd64 has an official wasi-sdk 22 Linux tarball. On any other arch the
+# download is skipped rather than failing the build: the rest of the image is
+# fine and the chip compiler degrades to the same available:false it had
+# before, with the reason printed in the build log.
+ARG WASI_SDK_VERSION=22
+ARG WASI_SDK_RELEASE=22.0
+# sha256 of wasi-sdk-22.0-linux.tar.gz as published on the GitHub release.
+# Bump it together with the version: a mismatch fails the build on purpose.
+ARG WASI_SDK_SHA256=fa46b8f1b5170b0fecc0daf467c39f44a6d326b80ced383ec4586a50bc38d7b8
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    if [ "$arch" = "amd64" ]; then \
+      url="https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_RELEASE}-linux.tar.gz"; \
+      echo "[wasi-sdk] downloading $url"; \
+      curl -fSL -o /tmp/wasi-sdk.tar.gz "$url"; \
+      echo "${WASI_SDK_SHA256}  /tmp/wasi-sdk.tar.gz" | sha256sum -c -; \
+      tar -xzf /tmp/wasi-sdk.tar.gz -C /opt; \
+      mv "/opt/wasi-sdk-${WASI_SDK_RELEASE}" /opt/wasi-sdk; \
+      rm -f /tmp/wasi-sdk.tar.gz; \
+      /opt/wasi-sdk/bin/clang --version; \
+    else \
+      echo "[wasi-sdk] no official wasi-sdk ${WASI_SDK_VERSION} build for $arch - custom chip compilation will report available:false"; \
+    fi
 
 # Only install arduino-cli binary here. Core installation (arduino:avr,
 # rp2040:rp2040) is done at first boot by entrypoint.sh and persisted
@@ -214,6 +261,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy backend application code
 COPY backend/app/ ./app/
+
+# The custom-chip SDK header. chip_compile.py passes this directory to clang
+# as -I, and reports available:false without it, so a chip that includes
+# velxio-chip.h cannot compile on an image that leaves it out.
+COPY backend/sdk/ ./sdk/
 
 # One-off maintenance scripts (e.g. backfill_boards_2026_05). Pure stdlib —
 # run with: docker exec velxio-app python /app/scripts/<script> --apply
@@ -252,10 +304,17 @@ ENV QEMU_RISCV32_LIB=/app/lib/libqemu-riscv32.so
 
 # ── ESP-IDF toolchain for ESP32 compilation ──────────────────────────────────
 # Copied from espidf-builder stage: IDF framework + cross-compiler toolchains
-COPY --from=espidf-builder /opt/esp-idf /opt/esp-idf
+COPY --from=espidf-builder /opt/esp-idf-v5 /opt/esp-idf-v5
 COPY --from=espidf-builder /root/.espressif /root/.espressif
+COPY --from=espidf-builder /opt/arduino-esp32-3 /opt/arduino-esp32-3
 
-COPY --from=espidf-builder /opt/arduino-esp32 /opt/arduino-esp32
+# Legacy-path symlinks: espidf_compiler hardcodes /opt/esp-idf (version
+# signature, IDF_PATH default) and /opt/arduino-esp32, and the entrypoint
+# sources /opt/esp-idf/export.sh. Pointing both at the v5 trees keeps every
+# read site working; the compiler still discovers the v5 install through
+# /opt/esp-idf-v5 and /opt/arduino-esp32-3.
+RUN ln -sn /opt/esp-idf-v5 /opt/esp-idf \
+ && ln -sn /opt/arduino-esp32-3 /opt/arduino-esp32
 
 # Memoize ldgen. It re-parses every component's linker.lf with pyparsing on
 # EVERY build - measured at 15.2 s here, 41% of a whole ESP-IDF compile of a
@@ -331,10 +390,31 @@ RUN mkdir -p /var/cache/ccache /var/lib/velxio-build /root/Arduino
 # /var/lib/velxio-build — persistent ESP-IDF build dir (one subdir per target)
 VOLUME ["/app/data", "/root/.arduino15", "/root/Arduino", "/var/cache/ccache", "/var/lib/velxio-build"]
 
-# Install ESP-IDF Python dependencies using the final image's Python
-# The requirements.txt has version constraints required by ESP-IDF 4.4.x
-RUN grep -v 'esp-windows-curses' /opt/esp-idf/requirements.txt \
-    | pip install --no-cache-dir -r /dev/stdin
+# Recreate the IDF v5.5 Python env with THIS stage's python. The
+# espidf-builder created it with its own python (3.10) and a venv's
+# site-packages are version-scoped, so the copied env cannot even import
+# `packaging` here; IDF's cmake also derives the env dir name from the
+# RUNNING python (idf5.5_py3.12_env) and fails with "python doesn't exist"
+# when it is missing. Every ESP32-family compile routes through the v5
+# tree, so a broken v5 env means no ESP32 compiles at all.
+RUN rm -rf /root/.espressif/python_env/idf5.5_* \
+ && rm -f /root/.espressif/espidf.constraints.v5.5.txt \
+ && cd /opt/esp-idf-v5 \
+ && ./tools/idf_tools.py install-python-env \
+ # The v5.5.4 snapshot is internally inconsistent: its cmake hardcodes
+ # component-manager interface_version 4 (project.cmake:64) while its
+ # requirements pin idf-component-manager~=2.2, whose CLI tops out at
+ # interface 3. Interface 4 lives in the 3.x line — install it and relax
+ # both pins so the cmake python dependency check accepts the pairing.
+ && /root/.espressif/python_env/idf5.5_*/bin/pip install "idf-component-manager>=3.1,<4" \
+ && sed -i 's/^idf-component-manager.*/idf-component-manager>=2.2,<4/' \
+      /root/.espressif/espidf.constraints.v5.5.txt \
+      /opt/esp-idf-v5/tools/requirements/requirements.core.txt \
+ && find /root/.espressif -name '*.tar.*' -delete 2>/dev/null || true
+
+# System-python IDF deps. IDF 5.x has no root requirements.txt (the 4.4
+# tree did); its equivalent is tools/requirements/requirements.core.txt.
+RUN pip install --no-cache-dir -r /opt/esp-idf-v5/tools/requirements/requirements.core.txt
 
 EXPOSE 80
 

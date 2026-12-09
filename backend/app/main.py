@@ -10,12 +10,14 @@ logging.basicConfig(level=logging.INFO, format='%(levelname)s %(name)s: %(messag
 if sys.platform == 'win32':
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
+from fastapi.responses import JSONResponse
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import compile, compile_chip, compile_rom, flash, intellisense, libraries, micropython_libs
 from app.core.config import settings
 from app.core.hooks import run_lifespan_startup
+from app.core.hooks import health_detail, health_probe
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +141,22 @@ try:
 except ImportError:
     pass
 
+# Optional QEMU board lane. Same extension pattern as `app.pro` above, but a
+# separate package on purpose: the emulators for the paid board families
+# (Raspberry Pi Linux, STM32) ship to velxio.dev AND to Velxio Desktop, while
+# `app.pro` (billing, licence admin, agent) ships only to velxio.dev and is
+# deliberately stripped from the desktop sidecar. Keeping them apart is what
+# lets the desktop have the boards without the server-only machinery.
+#
+# `app.pro_boards` must import nothing outside the desktop sidecar's
+# requirements: a missing third-party dependency raises ModuleNotFoundError,
+# which is an ImportError, and would silently disable the boards here.
+try:
+    from app.pro_boards import register_pro_boards  # type: ignore[import-not-found]
+    register_pro_boards(app)
+except ImportError:
+    pass
+
 @app.get("/")
 def root():
     return {
@@ -150,5 +168,26 @@ def root():
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    # The overlay may register a readiness probe (a library set seeded at
+    # boot, say). It returns the PUBLIC payload and the status it wants; 503
+    # keeps the compose healthcheck and the deploy gate red until the
+    # deployment can actually serve. OSS: the one-word answer, as always.
+    probe = health_probe()
+    if probe is None:
+        return {"status": "healthy"}
+    # Copy: a probe may hand back a shared or cached dict, and popping the
+    # status off it would report 200 from the second request on.
+    payload = {k: v for k, v in probe.items() if k != "http_status"}
+    status = int(probe.get("http_status") or 200)
+    return JSONResponse(status_code=status, content=payload)
+
+
+@app.get("/health/libcache")
+def health_libcache():
+    """Operator detail for the overlay's library set: missing keys, gauges,
+    seed timings. Served by uvicorn only; the internal nginx does not proxy
+    this path, so from outside it falls through to the SPA. OSS: no overlay,
+    nothing to detail."""
+    detail = health_detail()
+    return detail if detail is not None else {"status": "healthy", "overlay": "oss"}
 

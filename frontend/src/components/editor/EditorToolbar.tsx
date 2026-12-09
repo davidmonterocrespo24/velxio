@@ -1,18 +1,23 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { CircleAlert, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
-import { useSimulatorStore, piRerunScript } from '../../store/useSimulatorStore';
+import { useSimulatorStore, piRerunScript, keepWireShapes } from '../../store/useSimulatorStore';
 import { decideEngine } from '../../lib/instantEngine';
+import { blockedByBoardGate } from '../../lib/proBoardGate';
+import { boardFlashSupport, requestFlashDialog } from '../../lib/flashRequest';
+import { onWebFlashImplChange } from '../../lib/proWebFlash';
 import { useElectricalStore } from '../../store/useElectricalStore';
+import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { type VerificationResult } from '../../simulation/verify/circuitVerifier';
 import { verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
 import { CircuitVerificationModal } from '../simulator/CircuitVerificationModal';
 import type { BoardKind, LanguageMode } from '../../types/board';
 import { BOARD_KIND_FQBN, BOARD_SUPPORTS_ESPIDF, BOARD_SUPPORTS_MICROPYTHON, fqbnForLanguage, isKnownBoardKind, isPiBoardKind, boardDisplayName } from '../../types/board';
 import { compileCode } from '../../services/compilation';
-import { compileOptionsForBoard } from '../../utils/boardCompile';
+import { compileOptionsForBoard, isCompiledProgramStale } from '../../utils/boardCompile';
 import {
   compileRom,
   isChipProgramFile,
@@ -32,11 +37,12 @@ import {
 import { LibraryManagerModal } from '../simulator/LibraryManagerModal';
 import { InstallLibrariesModal } from '../simulator/InstallLibrariesModal';
 import { mergeSuggestedLibraries } from '../../utils/libraryManifest';
-import { parseCompileResult, isNoiseBuildLine } from '../../utils/compilationLogger';
+import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET_ID } from '../../utils/compilationLogger';
 import type { CompilationLog, CompileTarget } from '../../utils/compilationLogger';
 import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
+import { showMessageDialog } from '../../store/useMessageDialogStore';
 import { readFirmwareFile } from '../../utils/firmwareLoader';
 import {
   trackCompileCode,
@@ -48,6 +54,7 @@ import {
 import './EditorToolbar.css';
 import { ThemeToggle } from '../layout/ThemeToggle';
 import { getResolvedTheme } from '../../lib/theme';
+import { isSeatWire } from '../../utils/breadboardNets';
 
 /**
  * Output-console group for circuit pre-flight + runtime faults. Routing these
@@ -57,7 +64,7 @@ import { getResolvedTheme } from '../../lib/theme';
  * auto-compile triggered by the same Run.
  */
 const CIRCUIT_CHECK_TARGET: CompileTarget = {
-  id: 'circuit-check',
+  id: CIRCUIT_CHECK_TARGET_ID,
   label: 'Circuit check',
   kind: 'board',
 };
@@ -211,6 +218,8 @@ export const EditorToolbar = ({
   // project is one system — running a subset is almost never intended), with a
   // split-menu to still run just the active board. Single-board is unchanged.
   const isMultiBoard = boards.length > 1;
+  // Boards this build/browser can put on real hardware (lib/flashRequest).
+  const flashTargets = boards.filter((b) => !boardFlashSupport(b).disabled);
 
   // A "run target" is a board OR a programmable custom-chip (a CPU that runs a
   // ROM). When there is more than one target — two boards, a board + a chip, or
@@ -271,6 +280,15 @@ export const EditorToolbar = ({
   // Split-button menu for the multi-board Run control ("Run all" / "Run active only").
   const [runMenuOpen, setRunMenuOpen] = useState(false);
   const runMenuRef = useRef<HTMLDivElement>(null);
+  // "Flash to real board" next to Run. It used to live only in the board's
+  // context menu, where almost nobody found it. One flashable board flashes
+  // at the click; several open a picker (each board has its own program).
+  const [flashMenuOpen, setFlashMenuOpen] = useState(false);
+  const flashMenuRef = useRef<HTMLDivElement>(null);
+  // The overlay installs its web flasher after a dynamic import: re-render
+  // when it lands, or the button stays hidden until something else changes.
+  const [, setFlashImplTick] = useState(0);
+  useEffect(() => onWebFlashImplChange(() => setFlashImplTick((n) => n + 1)), []);
 
   // Open the Library Manager when another component (e.g. the velxio.json entry
   // in the FileExplorer) asks for it via a window event. Avoids prop-drilling
@@ -290,12 +308,21 @@ export const EditorToolbar = ({
   // (on Run) opens it; this entry then lands in the already-open log.
   useEffect(() => {
     const onFault = (e: Event) => {
-      const detail = (e as CustomEvent).detail as { message?: string } | undefined;
+      const detail = (e as CustomEvent).detail as
+        | { message?: string; severity?: 'error' | 'warning' | 'info' }
+        | undefined;
       if (!detail?.message) return;
       const text = detail.message;
+      // Everything on this channel used to land as an ERROR, and the agent
+      // panel counts those: a heuristic that turned out to be wrong, or the
+      // line that says so, both read as "Compile failed with N errors" on a
+      // build that succeeded. Producers may now say what a line is worth;
+      // omitting it keeps the old behaviour for the solver and burnout
+      // reporters, which really are faults.
+      const type = detail.severity ?? 'error';
       setCompileLogs((prev) => [
         ...prev,
-        { timestamp: new Date(), type: 'error', message: text, target: CIRCUIT_CHECK_TARGET },
+        { timestamp: new Date(), type, message: text, target: CIRCUIT_CHECK_TARGET },
       ]);
     };
     window.addEventListener('velxio-circuit-fault', onFault);
@@ -321,6 +348,24 @@ export const EditorToolbar = ({
       document.removeEventListener('keydown', onEsc);
     };
   }, [runMenuOpen]);
+
+  useEffect(() => {
+    if (!flashMenuOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (flashMenuRef.current && !flashMenuRef.current.contains(e.target as Node)) {
+        setFlashMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFlashMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [flashMenuOpen]);
 
   // Compile All / Run All — runs sequentially, logs to console (no dialog)
   const [compileAllRunning, setCompileAllRunning] = useState(false);
@@ -558,15 +603,16 @@ export const EditorToolbar = ({
       const groupFiles = activeBoard?.activeFileGroupId
         ? useEditorStore.getState().getGroupFiles(activeBoard.activeFileGroupId)
         : files;
-      const sketchFiles = (groupFiles.length > 0 ? groupFiles : files)
+      const sourceFiles = (groupFiles.length > 0 ? groupFiles : files)
         // Keep chip-program files (a chip's programFile, or .s/.asm/.hex/.bin)
         // out of the arduino-cli build — they're compiled to ROM above, not
         // Arduino sources, and avr-gcc chokes on e.g. SDCC's __at().
-        .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name))
-        .map((f) => ({
-          name: f.name,
-          content: f.content,
-        }));
+        .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name));
+      const sourceGroup = activeBoard?.activeFileGroupId ?? useEditorStore.getState().activeGroupId;
+      const sketchFiles = sourceFiles.map((f) => ({
+        name: f.name,
+        content: f.content,
+      }));
 
       // Progress card over the canvas: from here on the user can see the
       // build advance (and, when the server is busy, that it is queued rather
@@ -621,7 +667,10 @@ export const EditorToolbar = ({
       // colour + the auto-switch-to-errors filter. streamedLive tells it not
       // to reprint the stdout the stream (final 'done' flush included)
       // already showed.
-      const resultLogs = parseCompileResult(result, boardLabel, boardTarget, lastStreamedLen > 0);
+      const resultLogs = parseCompileResult(result, boardLabel, boardTarget, lastStreamedLen > 0, {
+        groupId: sourceGroup,
+        files: sourceFiles,
+      });
       setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
 
       // Intellisense seam: hand the raw compiler text to the overlay so it
@@ -634,25 +683,40 @@ export const EditorToolbar = ({
       if (result.success) {
         const program = result.hex_content ?? result.binary_content ?? null;
         if (program && activeBoardId) {
-          compileBoardProgram(activeBoardId, program);
-          if (result.has_wifi !== undefined) {
-            updateBoard(activeBoardId, { hasWifi: result.has_wifi });
-          }
           // P2.4 auto-migration: a green build reports the libraries it
           // really used; fold single-candidate ones into this board's
           // declared manifest so the NEXT compile runs scoped instead of
           // scan-all (the mode where unrelated libraries could leak in).
-          const mergedLibs = mergeSuggestedLibraries(
-            activeBoard?.libraries,
-            result.manifest_suggested_libraries,
-          );
+          const liveBoard = useSimulatorStore.getState().boards.find((board) => board.id === activeBoardId);
+          const mergedLibs = liveBoard && liveBoard.libraries === activeBoard?.libraries
+            ? mergeSuggestedLibraries(activeBoard?.libraries, result.manifest_suggested_libraries)
+            : null;
+          compileBoardProgram(activeBoardId, program, {
+            wifiRewritten: result.wifi_rewritten,
+            buildSettings: activeBoard && {
+              boardOptions: activeBoard.boardOptions,
+              libraries: mergedLibs ?? activeBoard.libraries,
+              spiffsFiles: activeBoard.spiffsFiles,
+            },
+            // The sources as they were sent: code typed while the build ran
+            // is not in it, so the build is stale against it.
+            sourceFiles: activeBoard?.activeFileGroupId ? groupFiles : undefined,
+          });
+          if (result.has_wifi !== undefined) {
+            updateBoard(activeBoardId, { hasWifi: result.has_wifi });
+          }
           if (mergedLibs) {
             updateBoard(activeBoardId, { libraries: mergedLibs });
             console.log('[manifest] auto-declared from build:', mergedLibs);
           }
         }
         setMessage({ type: 'success', text: 'Compiled successfully' });
-        markCompiled();
+        // Code typed while it built is not in this build: leave the flag up
+        // so the next Run builds again, as the Flash dialog does.
+        const built = activeBoardId
+          ? useSimulatorStore.getState().boards.find((b) => b.id === activeBoardId)
+          : undefined;
+        if (!built || !isCompiledProgramStale(built)) markCompiled();
         setMissingLibHint(false);
         if (progressBoardId) compileProgress.finish(progressBoardId, 'success');
       } else {
@@ -749,6 +813,16 @@ export const EditorToolbar = ({
   const handleRun = async (skipVerify = false) => {
     console.log('[handleRun] click', { activeBoardId, running, codeChangedSinceLastCompile });
 
+    // Pro gate, first thing: a run the gate refuses must not compile first.
+    // STM32 builds on the server, and the refusal used to arrive only from
+    // startBoard's backstop AFTER the build — an anonymous or trial-exhausted
+    // user waited for arduino-cli just to be told no. Same verdict as the
+    // backstop (which stays, for the paths that do not come through here).
+    if (activeBoardId && !running) {
+      const gated = boards.find((b) => b.id === activeBoardId);
+      if (gated && blockedByBoardGate(gated.boardKind, 'run')) return;
+    }
+
     // Pre-flight: solve the circuit and check for shorts / overcurrent /
     // overpower. If anything trips we hand control to the modal, which
     // resumes by calling `handleRun(true)` for "Run anyway".
@@ -796,6 +870,10 @@ export const EditorToolbar = ({
         }
         setCompiling(false);
         // Force the chip parts to re-attach with their freshly compiled WASM.
+        useSimulatorStore.getState().restartParts();
+      } else if (useSimulatorStore.getState().burntComponents.size > 0) {
+        // A fresh Run re-arms the parts a fault destroyed, as Reset does on a
+        // board: a canvas with no board has no Reset (velxio/velxio-prod#257).
         useSimulatorStore.getState().restartParts();
       }
       setElectricalPaused(false);
@@ -1152,9 +1230,8 @@ export const EditorToolbar = ({
 
       try {
         const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
-        const sketchFiles = groupFiles
-          .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name))
-          .map((f) => ({ name: f.name, content: f.content }));
+        const sourceFiles = groupFiles.filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name));
+        const sketchFiles = sourceFiles.map((f) => ({ name: f.name, content: f.content }));
 
         // Stream live cmake + ninja output per-board (Compile-All flow).
         let lastStreamedLen = 0;
@@ -1186,16 +1263,23 @@ export const EditorToolbar = ({
               })),
             ]);
           },
-          { boardOptions: board.boardOptions, spiffsFiles: board.spiffsFiles, boardKind: board.boardKind, exampleId: useProjectStore.getState().currentExampleId, libraries: board.libraries?.length ? board.libraries : null, language: board.languageMode === 'espidf' ? 'espidf' : undefined },
+          { boardOptions: board.boardOptions, spiffsFiles: board.spiffsFiles, boardKind: board.boardKind, exampleId: useProjectStore.getState().currentExampleId, libraries: board.libraries, language: board.languageMode === 'espidf' ? 'espidf' : undefined },
         );
 
-        const resultLogs = parseCompileResult(result, label, boardTarget, lastStreamedLen > 0);
+        const resultLogs = parseCompileResult(result, label, boardTarget, lastStreamedLen > 0, {
+          groupId: board.activeFileGroupId,
+          files: sourceFiles,
+        });
         setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
 
         if (result.success) {
           const program = result.hex_content ?? result.binary_content ?? null;
           if (program) {
-            compileBoardProgram(board.id, program);
+            compileBoardProgram(board.id, program, {
+              wifiRewritten: result.wifi_rewritten,
+              buildSettings: board,
+              sourceFiles: groupFiles,
+            });
             if (result.has_wifi !== undefined) {
               updateBoard(board.id, { hasWifi: result.has_wifi });
             }
@@ -1228,7 +1312,10 @@ export const EditorToolbar = ({
       type: failed > 0 ? 'error' : 'success',
       message: `Done — ${doneParts.join('; ')}`,
     });
-    if (failed === 0) markCompiled();
+    // As in handleCompile: code typed while the boards built keeps the flag up.
+    if (failed === 0 && !useSimulatorStore.getState().boards.some(isCompiledProgramStale)) {
+      markCompiled();
+    }
     setCompileAllRunning(false);
     return { ok, failed };
   };
@@ -1249,6 +1336,12 @@ export const EditorToolbar = ({
     const boardsList = sim.boards;
     const chips = sim.components.filter((c) => c.metadataId === 'custom-chip');
     if (boardsList.length === 0 && chips.length === 0) return;
+
+    // Same gate-before-compile rule as handleRun, for every board that is
+    // about to start. One prompt is enough: the first refused board fires it.
+    for (const b of boardsList) {
+      if (!b.running && blockedByBoardGate(b.boardKind, 'run')) return;
+    }
 
     // Same pre-flight safety check as handleRun — block on shorts / overcurrent
     // before starting every board, with a "Run anyway" escape.
@@ -1355,8 +1448,14 @@ export const EditorToolbar = ({
       // board, nothing said (#268 review).
       const foreignBoardIds = boards.filter((b) => b.id !== board?.id).map((b) => b.id);
       const foreign = new Set(foreignBoardIds);
+      // A seated board's seat wires are its plugging, not wires the user drew.
+      const seatedForeign = new Set(
+        boards.filter((b) => b.id !== board?.id && b.seatedOn).map((b) => b.id),
+      );
       const strandedWires = wires.filter(
-        (w) => foreign.has(w.start.componentId) || foreign.has(w.end.componentId),
+        (w) =>
+          !(isSeatWire(w) && (seatedForeign.has(w.start.componentId) || seatedForeign.has(w.end.componentId))) &&
+          (foreign.has(w.start.componentId) || foreign.has(w.end.componentId)),
       ).length;
       await exportToWokwiZip(
         files,
@@ -1560,6 +1659,10 @@ export const EditorToolbar = ({
       const { setComponents, setWires, setBoardType, setBoardPosition, stopSimulation } =
         useSimulatorStore.getState();
       stopSimulation();
+      // The scope's channels belong to the circuit going away. A Wokwi diagram
+      // names its parts r1, led1..., so a channel probed at r1:2 would follow
+      // the imported circuit's r1:2, another point (velxio/velxio-prod#119).
+      useOscilloscopeStore.getState().resetChannels();
       // A board kind this build does not know is left alone rather than
       // coerced. The importer no longer answers 'arduino-uno' for everything
       // it fails to recognise (#268), so say what happened instead of swapping
@@ -1610,12 +1713,20 @@ export const EditorToolbar = ({
           ? retargetBoardWires(result.wires, result.boardType, boardId)
           : result.wires,
       );
+      keepWireShapes(useSimulatorStore.getState().wires);
       if (result.files.length > 0) loadFiles(result.files);
-      setMessage(
-        importWarnings.length > 0
-          ? { type: 'error', text: `Imported ${file.name} — ${importWarnings.join(' ')}` }
-          : { type: 'success', text: `Imported ${file.name}` },
-      );
+      // The import itself succeeded, so the toolbar line stays short and
+      // green. The warnings go to the message dialog: a long red sentence in
+      // the toolbar's status slot widened it and shoved every button sideways.
+      setMessage({ type: 'success', text: `Imported ${file.name}` });
+      if (importWarnings.length > 0) {
+        showMessageDialog(importWarnings.join('\n\n'), {
+          kind: 'info',
+          title: t('editor.import.warningsTitle', 'Imported {{name}}, with notes', {
+            name: file.name,
+          }),
+        });
+      }
       if (result.libraries.length > 0) {
         setPendingLibraries(result.libraries);
         setInstallModalOpen(true);
@@ -1680,7 +1791,7 @@ export const EditorToolbar = ({
 
   return (
     <>
-      <div className="editor-toolbar-wrapper" style={{ position: 'relative' }}>
+      <div className="editor-toolbar-wrapper">
         <div className="editor-toolbar" ref={toolbarRef}>
           {/* Language selector — only when active board supports an
               alternative to Arduino C++ (MicroPython on Pico/ESP32 boards,
@@ -1926,6 +2037,73 @@ export const EditorToolbar = ({
               </svg>
             </button>
 
+            {/* Flash to real board — one board flashes at the click, several
+                open a picker. The dialog itself (port, compile, progress)
+                is the canvas's FlashModal, reached through the open event. */}
+            {flashTargets.length > 0 && (
+              <div className="tb-run-split" ref={flashMenuRef}>
+                <button
+                  onClick={() => {
+                    if (flashTargets.length === 1) {
+                      requestFlashDialog(flashTargets[0].id, 'toolbar');
+                    } else {
+                      setFlashMenuOpen((o) => !o);
+                    }
+                  }}
+                  disabled={compiling || verifying}
+                  className="tb-btn tb-btn-flash"
+                  title={t('editor.toolbar.flash.title', 'Flash to a real board over USB')}
+                  aria-haspopup={flashTargets.length > 1 ? 'true' : undefined}
+                  aria-expanded={flashTargets.length > 1 ? flashMenuOpen : undefined}
+                >
+                  {/* A chip with the program going into it: the same 24-grid,
+                      2px round-cap stroke as the wrench and reset beside it. */}
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="4" y="4" width="16" height="16" rx="2" />
+                    <path d="M12 8v7" />
+                    <path d="m9 12 3 3 3-3" />
+                    <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" />
+                  </svg>
+                  <span className="tb-flash-label">{t('editor.toolbar.flash.label', 'Flash')}</span>
+                </button>
+                {flashTargets.length > 1 && flashMenuOpen && (
+                  <div className="tb-run-menu" role="menu">
+                    <div className="tb-run-menu-title">
+                      {t('editor.toolbar.flash.pick', 'Flash which board?')}
+                    </div>
+                    {flashTargets.map((b) => (
+                      <button
+                        key={b.id}
+                        role="menuitem"
+                        className="tb-run-menu-item"
+                        onClick={() => {
+                          setFlashMenuOpen(false);
+                          requestFlashDialog(b.id, 'toolbar');
+                        }}
+                      >
+                        {boardDisplayName(b)}
+                        {b.id === activeBoardId && (
+                          <span className="tb-run-menu-tag">
+                            {t('editor.toolbar.flash.active', 'active')}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {targetCount > 1 && (
               <>
                 <div className="tb-divider" />
@@ -2060,12 +2238,20 @@ export const EditorToolbar = ({
             {rightSlot}
           </div>
         </div>
+        {message?.type === 'error' && message.text.length > 40 && !consoleOpen && (
+          <div className="toolbar-error-detail">
+            <CircleAlert size={15} aria-hidden />
+            <p role="alert">{message.text}</p>
+            <button
+              type="button"
+              aria-label={t('editor.toolbar.dismissError', 'Dismiss error')}
+              onClick={() => setMessage(null)}
+            >
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+        )}
       </div>
-
-      {/* Error detail bar */}
-      {message?.type === 'error' && message.text.length > 40 && !consoleOpen && (
-        <div className="toolbar-error-detail">{message.text}</div>
-      )}
 
       {/* Missing library hint */}
       {missingLibHint && (

@@ -6,10 +6,18 @@
  * between boards along the wires the user drew. UART, I2C, SPI, and
  * SoftwareSerial protocols all "just work" on top of pin propagation
  * because each board's hardware peripherals decode the actual
- * transitions. For cross-process boards (ESP32 backend QEMU, Pi3B
- * QEMU) it additionally enables a byte-level shortcut on hardware
- * UART pins so that high-baud links don't drop bytes when the
- * WebSocket round-trip would be too slow for bit-level transport.
+ * transitions.
+ *
+ * UART between boards is the bus fabric's (project board-buses-2026-09,
+ * F6): a wire from one board's UART pin to another's is one net with a
+ * controller on each end (simulation/buses/registry.ts, relinkUart), and the
+ * byte a controller transmits reaches the other board's controller there.
+ * The byte-level fan-out below is kept for the boards the fabric cannot
+ * serve, an engine that publishes no UART controller port (every engine of
+ * the product does; the mocked engines of the multi-board suites do not):
+ * per byte, `busRegistry.servesUartWire` says whether the fabric carried the
+ * wire, and only then does this stay out of it, so a byte never arrives
+ * twice.
  *
  * Design:
  *   - Singleton `interconnect`. The store calls `bindBoard` /
@@ -27,10 +35,17 @@
  *     firing a feedback echo.
  */
 
-import type { BoardKind } from '../types/board';
+import { isPiBoardKind, isStm32BoardKind, type BoardKind } from '../types/board';
 import type { Wire } from '../types/wire';
+import { getProBoard } from '../lib/proBoardRegistry';
 import { boardPinToNumber } from '../utils/boardPinMapping';
-import { classifyPin, isUartWire } from '../utils/boardProtocols';
+import { isUartWire } from '../utils/boardProtocols';
+import { busRegistry } from './buses/registry';
+import {
+  resolveCrossBoardChipNets,
+  type ChipNetState,
+  type CrossBoardChipNet,
+} from './customChips/chipNets';
 
 // ── Bridge / sim runtime references ──────────────────────────────────────────
 //
@@ -44,6 +59,10 @@ interface RuntimeAccessors {
   getBoardBridge: (id: string) => any | undefined; // Pi3B
   getEsp32Bridge: (id: string) => any | undefined;
   getStm32Bridge: (id: string) => any | undefined;
+  /** The diagram as chipNets.ts reads it (wires, components, boards), for
+   *  the cross-board chip-net links. Optional: a runtime without it has no
+   *  such links, which is what every caller before this seam had. */
+  getChipNetState?: () => ChipNetState | null;
 }
 
 let runtime: RuntimeAccessors | null = null;
@@ -80,32 +99,93 @@ const boards = new Map<string, BoardEntry>();
 const routes = new Map<string, RouteHandle>();
 const propagatingPins = new Set<string>(); // re-entrancy guard
 
-/**
- * Cross-board I2C bridges installed when two boards share a wired
- * (SDA, SCL) pair on a given (busA, busB).  Keyed by a deterministic
- * "boardA:busA<->boardB:busB" string so we don't double-install when
- * `updateWires` is called repeatedly.  The value is the teardown that
- * detaches both halves of the bidirectional bridge.
- */
-const i2cBridges = new Map<string, () => void>();
+// ── Cross-board chip nets ────────────────────────────────────────────────────
+//
+// A chip-to-chip net with chips on two boards (see resolveCrossBoardChipNets).
+// Browser-hosted endpoints live on their board's PinManager under one shared
+// synthetic key; a worker-hosted board (ESP32 QEMU, STM32) keeps the net on
+// its own bus and publishes `chip_net`. This mirrors a level change from any
+// of them to all the others: PinManager.setPinState on the browser boards,
+// sendChipNet on the worker bridges. Last writer wins, like the worker bus.
+const chipNetLinks = new Map<string, CrossBoardChipNet>();
+let chipNetUnsubs: Array<() => void> = [];
+const propagatingChipNets = new Set<string>();
+
+function propagateChipNet(net: string, fromBoardId: string, level: boolean, ts: number): void {
+  if (!runtime) return;
+  const link = chipNetLinks.get(net);
+  if (!link) return;
+  if (propagatingChipNets.has(net)) return;
+  propagatingChipNets.add(net);
+  try {
+    for (const boardId of link.boards) {
+      if (boardId === fromBoardId) continue;
+      const entry = boards.get(boardId);
+      // The browser side: every endpoint on this board reads the shared key.
+      const pm = runtime.getBoardPinManager(boardId);
+      if (pm?.setPinState && pm.getPinState?.(link.pin) !== level) pm.setPinState(link.pin, level);
+      // The worker side, when this board has one. A bridge without
+      // sendChipNet (an in-browser engine) hosts its chips in the browser
+      // and was served by the PinManager write above.
+      if (entry && isEsp32Bridge(entry.kind)) {
+        runtime.getEsp32Bridge(boardId)?.sendChipNet?.(net, level ? 1 : 0, ts);
+      } else if (entry && isStm32Bridge(entry.kind)) {
+        runtime.getStm32Bridge(boardId)?.sendChipNet?.(net, level ? 1 : 0, ts);
+      }
+    }
+  } finally {
+    propagatingChipNets.delete(net);
+  }
+}
+
+/** Rebuild the cross-board chip-net links from the diagram. Called with every
+ *  wire update; idempotent. */
+function updateChipNetLinks(): void {
+  for (const u of chipNetUnsubs) u();
+  chipNetUnsubs = [];
+  chipNetLinks.clear();
+  const state = runtime?.getChipNetState?.();
+  if (!runtime || !state) return;
+  for (const link of resolveCrossBoardChipNets(state)) {
+    chipNetLinks.set(link.net, link);
+    for (const boardId of link.boards) {
+      const pm = runtime.getBoardPinManager(boardId);
+      if (!pm?.onPinChange) continue;
+      const unsub = pm.onPinChange(link.pin, (_p: number, state: boolean) => {
+        propagateChipNet(link.net, boardId, state, nowNs());
+      });
+      if (typeof unsub === 'function') chipNetUnsubs.push(unsub);
+    }
+  }
+}
+
+function nowNs(): number {
+  return Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6);
+}
+
+/** Diagnostic: the cross-board chip-net links in force (for tests). */
+export function getChipNetLinks(): CrossBoardChipNet[] {
+  return [...chipNetLinks.values()];
+}
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
+/**
+ * The engine a board runs on decides how its pins and bytes are reached: a
+ * simulator in the tab (`setPinState`, `PinManager.onPinChange`) or a bridge
+ * to a worker (`sendPinEvent`, `bridge.onPinChange`). The store picks the
+ * engine the same way (createSimulator / startBoard): a QEMU-Linux board, an
+ * ESP32 and an STM32 get a bridge; everything else runs in the tab, the
+ * overlay boards that bring their own engine included
+ * (ProBoardDef.createSimulator: the DFRobot AVR boards, the RP2350 class).
+ *
+ * This was a closed list of OSS kinds, so an overlay AVR board matched no
+ * family and got no route at all: SoftwareSerial between two DFRduino Unos
+ * received nothing while the same sketches on two Arduino Unos worked
+ * (#397, second round).
+ */
 function isBrowserSim(boardKind: string): boolean {
-  // Browser-side simulators expose a `setPinState` method directly on the
-  // simulator instance (AVR, RP2040).  ESP32-C3 family was historically
-  // here when Esp32C3Simulator ran in-browser, but per the store's
-  // ESP32_RISCV_KINDS routing the c3 boards now go through the same
-  // Esp32Bridge (qemu-system-riscv32 via libqemu-riscv32.dll) as the
-  // Xtensa ESP32s — so they belong on the bridge side.
-  return (
-    boardKind === 'arduino-uno' ||
-    boardKind === 'arduino-nano' ||
-    boardKind === 'arduino-mega' ||
-    boardKind === 'attiny85' ||
-    boardKind === 'raspberry-pi-pico' ||
-    boardKind === 'pi-pico-w'
-  );
+  return !isEsp32Bridge(boardKind) && !isStm32Bridge(boardKind) && !isPi3Bridge(boardKind);
 }
 
 function isEsp32Bridge(boardKind: string): boolean {
@@ -123,20 +203,24 @@ function isEsp32Bridge(boardKind: string): boolean {
     boardKind === 'xiao-esp32-c3' ||
     boardKind === 'aitewinrobot-esp32c3-supermini' ||
     boardKind === 'xiao-c3' ||
-    boardKind === 'c3-supermini'
+    boardKind === 'c3-supermini' ||
+    // An overlay ESP32 board (esp32Family) runs through the same bridge,
+    // whichever engine stands behind it.
+    getProBoard(boardKind)?.esp32Family !== undefined
   );
 }
 
 function isPi3Bridge(boardKind: string): boolean {
-  // Pi Zero / 1 / 2 / 3 / 4 / 5 all use the same backend bridge
-  // (QEMU virt + virtio-serial). Exclude raspberry-pi-pico (RP2040).
-  return boardKind.startsWith('raspberry-pi-') && boardKind !== 'raspberry-pi-pico';
+  // Pi Zero / 1 / 2 / 3 / 4 / 5 and the overlay's QEMU-Linux boards
+  // (piFamily) all use the same backend bridge (QEMU virt + virtio-serial).
+  // Excludes raspberry-pi-pico (RP2040, in the tab).
+  return isPiBoardKind(boardKind);
 }
 
 function isStm32Bridge(boardKind: string): boolean {
   // STM32 family via libqemu-arm (Stm32Bridge). Same single-slot
   // onPinChange/onSerialData + sendPinEvent/sendSerialBytes shape as Esp32Bridge.
-  return boardKind === 'stm32-bluepill' || boardKind.startsWith('stm32-');
+  return isStm32BoardKind(boardKind);
 }
 
 /** Resolve `(componentId, pinName)` to a `(boardId, pinNumber)` pair. */
@@ -206,6 +290,10 @@ export function registerSerialSink(
 export function feedBoardSerialOut(boardId: string, ch: string, uart = 0): void {
   const subs = boards.get(boardId)?.serialFanout.get(uart);
   if (subs) for (const cb of subs) cb(ch);
+  // Only other BOARDS are served here. The parts on this board's own canvas
+  // hear it through the board's UART controller port on the bus fabric
+  // (project board-buses-2026-09, F6): an in-browser engine hands its bytes
+  // to the board simulator itself (PiBridgeShim.headerUartTx).
 }
 
 /** Push a UART byte into the receiving board's UART RX. */
@@ -254,6 +342,363 @@ function pushSerialByte(boardId: string, ch: string, uart: number): void {
 // pin; PinManager handles fan-out internally so we don't need our own
 // fanout map for these.
 
+/** A board's simulator, or the clock it offers apart, that can place a level change at a future cycle. */
+export interface TimedSim {
+  getCurrentCycles(): number;
+  getClockHz(): number;
+  /** Place a level on a pad at a cycle; false when the pad takes none (its guest drives it, or a line model owns it). */
+  schedulePinChange(pin: number, state: boolean, atCycle: number): void | boolean;
+  /**
+   * The board's guest time in nanoseconds, where it keeps one finer than the
+   * cycle count it reports (a board whose getCurrentCycles() moves once a
+   * frame): when a level the interconnect handed the board lands is told on
+   * it (edgeOf). Negative while the board has no clock.
+   */
+  getCurrentNanos?(): number;
+  /**
+   * The board's clock in this tab runs behind its guest's (a guest in a
+   * worker, whose events this tab replays): an edge written there "now"
+   * would land wherever the guest has got to. Nothing more is needed of the
+   * interconnect for it: every edge goes through schedulePinChange, a burst
+   * anchored LINK_ANCHOR_AHEAD_S into the receiver's future, which keeps
+   * the edges of one task together.
+   */
+  readonly deferred?: boolean;
+}
+
+function asTimedSim(sim: unknown): TimedSim | null {
+  // A board whose engine is behind a bridge (the ESP32 shim) offers its clock
+  // apart, and only when the engine has one: its getCurrentCycles() stays -1
+  // for the parts that tell an AVR from an ESP32 by it.
+  const link = (sim as { linkClock?: () => TimedSim | null } | undefined)?.linkClock;
+  if (typeof link === 'function') return link.call(sim) ?? null;
+  const s = sim as Partial<TimedSim> | undefined;
+  return s &&
+    typeof s.getCurrentCycles === 'function' &&
+    typeof s.getClockHz === 'function' &&
+    typeof s.schedulePinChange === 'function'
+    ? (s as TimedSim)
+    : null;
+}
+
+/** A link idle this long (in seconds of the sender's time) starts a new
+ *  burst: its next edge is anchored afresh instead of spaced from the last. */
+const LINK_REANCHOR_S = 0.05;
+
+/**
+ * Where a burst's first edge lands: this far into the receiver's future, in
+ * seconds of the receiver's clock (a frame at 60 Hz, and a little more). The
+ * boards run in turn, a frame of guest time each, so the receiver runs a whole
+ * frame before the sender's next burst. Anchored at the receiver's present,
+ * the edges after the end of the sender's burst fell where the receiver had
+ * already run, and a line that crossed it broke there (velxio/velxio-prod#74).
+ */
+export const LINK_ANCHOR_AHEAD_S = 0.02;
+
+/**
+ * The furthest an edge lands ahead of the receiver's clock, in seconds of it:
+ * the anchor and the longest burst a board runs in one frame (50 ms: the frame
+ * loops cap a frame there, MAX_DELTA_MS, and at 20 fps every frame is that
+ * long), and a margin. A sender that makes more guest time than the receiver
+ * runs (a receiver below real time, on a link never quiet for LINK_REANCHOR_S)
+ * pushed every edge further out, without bound (#74). Past it the edges keep
+ * their order on the receiver, not their spacing: one placed nearer would land
+ * before edges it still holds and leave it at the wrong level. Below the
+ * anchor and a 50 ms burst it squeezed the end of a long line sent in one
+ * frame at 20 fps: 40 bytes at 9600 baud arrived whole a third as often as
+ * with #397's anchor alone.
+ */
+export const LINK_MAX_AHEAD_S = 0.075;
+
+/**
+ * The quiet a new burst keeps after the last one when the receiver has not
+ * run through that one yet (a receiver slower than the sender, or not
+ * running). The sender kept LINK_REANCHOR_S at least; this much of it keeps a
+ * line's last stop bit (it lasts until the next start bit: 3.3 ms at 300
+ * baud) without pushing every burst further out.
+ */
+const LINK_MIN_QUIET_S = 0.005;
+
+// ── The edges on the wires, by the pad they started on (#74) ────────────────
+//
+// A receiver reports a level the interconnect handed one of its pads as a
+// change of that pad, as it reports its guest's own (an AVR or an RP2040 input
+// takes it through its PinManager), and the wire's other direction heard it as
+// the receiver's and sent it back. Written at once, as #397 wrote the first
+// edge of a burst, the level travelled under `propagatingPins` and went no
+// further; scheduled (a burst lands LINK_ANCHOR_AHEAD_S ahead), it lands while
+// the receiver runs, where no guard can be. On a line both boards only listen
+// to (open-drain, pulled up at both ends) one pulse then went back and forth
+// for ever, an anchor and a frame each way.
+//
+// So an edge is known by the pad it started on. A pad's report is the edge a
+// wire handed it when it is that level landing, or a new edge the pad made
+// (its guest's write, a button); and no wire hands a pad an edge the pad has:
+// the one it made, or one a wire brought it. That stops the echo, a ring of
+// boards (three wired each to each) hands every pad an edge once, and a board
+// between two others still passes one on (a chain).
+//
+// Every step of it is a few operations, however many edges are in flight and
+// however long a receiver takes to run them: an edge carries the pads that
+// have it, and a pad's levels are a queue read from an index. #74's review
+// measured the first version, which kept each pad's edges in a Map for a
+// second of its board's clock, walked from the oldest on every edge, and took
+// levels off the queue with shift(): those two took 46 % of the CPU of a fast
+// signal between two Unos (120 k edges a second took more than twice the time
+// they took before the bookkeeping), and a sender forgot its edges before a
+// receiver stopped for two seconds, or running at a sixtieth of real time, had
+// them land, so they came back to it as pulses it never made.
+
+/**
+ * An edge on the wires: made once, on the pad it started on, and the pads that
+ * have it (that one, and each a wire handed it to since). It lives while a
+ * level that carries it waits on a pad, or a pad's last report was it: as long
+ * as it can come back to a pad, however slowly the receiver runs, and no
+ * longer. No pad forgets an edge by its clock.
+ */
+interface LinkEdge {
+  readonly pads: PadEdges[];
+}
+
+/** A level a wire scheduled on a pad, and the edge it carries. */
+interface HandedLevel {
+  readonly level: boolean;
+  readonly edge: LinkEdge;
+  /** Where it lands: the board's nanoseconds when it keeps them (`ns`), its cycles otherwise. */
+  readonly at: number;
+  readonly ns: boolean;
+}
+
+interface PadEdges {
+  /** The board's cycles when the pad last heard of the wires: lower now, the board started over. */
+  clock: number;
+  /** The levels the wires handed the pad, in the order they land: it has not reported the ones from `head` on. */
+  handed: HandedLevel[];
+  head: number;
+  /** The pad's last report and the edge it was: a report reaches each wire on the pad in turn. */
+  last: { cycles: number; nanos: number; level: boolean; edge: LinkEdge } | null;
+}
+
+/** By pad (`board:pin`). */
+const padEdges = new Map<string, PadEdges>();
+
+/** A level that lands is reported within this, in seconds of its board (an engine applies it between two instructions). */
+const LINK_TAKEN_WITHIN_S = 0.00002;
+
+/**
+ * The most levels a pad holds that it has not reported (a board that does not
+ * run lands none). Past it the oldest is dropped: it still lands, as an edge
+ * of the pad's own, and goes back up the wire it came down.
+ */
+const LINK_PAD_MAX = 1 << 14;
+
+/** A pad's queue lets go of the levels read off its head once they are this many, and half of it or more. */
+const LINK_QUEUE_COMPACT = 1 << 10;
+
+/**
+ * The steps the bookkeeping has taken since the interconnect was reset: a
+ * level queued, read, or moved along its queue, and a pad looked for on an
+ * edge. The specs hold it to a few an edge with thousands in flight.
+ */
+let linkSteps = 0;
+
+const nanosOf = (sim: TimedSim): number =>
+  typeof sim.getCurrentNanos === 'function' ? sim.getCurrentNanos() : -1;
+
+/**
+ * A pad's edges. When its board's clock has gone back (a reset), the levels
+ * the pad was waiting for went with its old run; the edges it made or reported
+ * stay its own (one still on the wires is not new to it).
+ */
+function padOf(key: string, cycles: number): PadEdges {
+  let p = padEdges.get(key);
+  if (!p) {
+    p = { clock: cycles, handed: [], head: 0, last: null };
+    padEdges.set(key, p);
+  } else if (cycles < p.clock) {
+    dropHanded(p);
+    p.last = null;
+  }
+  p.clock = cycles;
+  return p;
+}
+
+/** The pad has `edge`: it made it, was handed it, or reported it. */
+function hasEdge(p: PadEdges, edge: LinkEdge): boolean {
+  linkSteps += edge.pads.length;
+  return edge.pads.includes(p);
+}
+
+/** The pad has `edge` from now on. */
+function keepEdge(p: PadEdges, edge: LinkEdge): void {
+  if (!hasEdge(p, edge)) edge.pads.push(p);
+}
+
+/** The level at the head of the pad's queue is read (see LINK_QUEUE_COMPACT for when the read ones go). */
+function readHanded(p: PadEdges): void {
+  linkSteps++;
+  if (++p.head === p.handed.length) {
+    p.handed.length = 0;
+    p.head = 0;
+  } else if (p.head >= LINK_QUEUE_COMPACT && p.head * 2 >= p.handed.length) {
+    linkSteps += p.handed.length - p.head;
+    p.handed = p.handed.slice(p.head);
+    p.head = 0;
+  }
+}
+
+/** The levels the pad has not reported are dropped, and it no longer has their edges. */
+function dropHanded(p: PadEdges): void {
+  for (let i = p.head; i < p.handed.length; i++) {
+    const pads = p.handed[i].edge.pads;
+    linkSteps += pads.length;
+    const k = pads.indexOf(p);
+    if (k >= 0) pads.splice(k, 1);
+  }
+  p.handed = [];
+  p.head = 0;
+}
+
+/**
+ * The edge a pad's report is: the one a wire handed it when the report is that
+ * level landing (the first level the pad was handed, in the order they land,
+ * that has landed and is the level reported: the ones before it found the pad
+ * at their level already and made no report), or a new edge the pad made.
+ */
+function edgeOf(pad: string, cycles: number, nanos: number, hz: number, level: boolean): LinkEdge {
+  const p = padOf(pad, cycles);
+  const last = p.last;
+  if (last && last.cycles === cycles && last.nanos === nanos && last.level === level) return last.edge;
+  let edge: LinkEdge | undefined;
+  while (p.head < p.handed.length) {
+    const e = p.handed[p.head];
+    const now = e.ns ? nanos : cycles;
+    if (e.at > now + (e.ns ? 1 : 0)) break; // not landed yet
+    readHanded(p);
+    // Landed long before this report: the pad had that level, or its guest drives it.
+    if (e.at < now - LINK_TAKEN_WITHIN_S * (e.ns ? 1e9 : hz)) continue;
+    if (e.level === level) {
+      edge = e.edge;
+      break;
+    }
+  }
+  if (edge) keepEdge(p, edge);
+  else edge = { pads: [p] };
+  p.last = { cycles, nanos, level, edge };
+  return edge;
+}
+
+/** A wire scheduled `level` on the pad at `atCycle`, with its board at `cycles`: where it lands, and the edge it carries. */
+function handEdge(pad: string, dst: TimedSim, hz: number, cycles: number, atCycle: number, level: boolean, edge: LinkEdge): void {
+  const p = padOf(pad, cycles);
+  const nanos = nanosOf(dst);
+  const ns = nanos >= 0;
+  const now = ns ? nanos : cycles;
+  const at = ns ? nanos + ((atCycle - cycles) / hz) * 1e9 : atCycle;
+  // What landed before now was reported (and read) or never will be; a pad
+  // that holds LINK_PAD_MAX drops its oldest.
+  const stale = now - LINK_TAKEN_WITHIN_S * (ns ? 1e9 : hz);
+  while (p.head < p.handed.length && (p.handed[p.head].at < stale || p.handed.length - p.head >= LINK_PAD_MAX)) {
+    readHanded(p);
+  }
+  // In the order they land: last, unless a level of another wire lands later.
+  const h = p.handed;
+  let i = h.length;
+  while (i > p.head && h[i - 1].at > at) i--;
+  linkSteps += h.length - i + 1;
+  if (i === h.length) h.push({ level, edge, at, ns });
+  else h.splice(i, 0, { level, edge, at, ns });
+  keepEdge(p, edge);
+}
+
+/**
+ * Deliver a sender's edges to the receiver at the SPACING they had.
+ *
+ * Every browser board runs its own animation-frame loop and executes about
+ * 16 ms of cycles per frame in one go. A sketch bit-banging a line (a
+ * SoftwareSerial TX: 104 us bits at 9600 baud) produces a whole byte inside
+ * its burst while the receiving board is not executing at all, so a plain
+ * setPinState handed the receiver every edge at once and it only ever saw
+ * the last level: SoftwareSerial between two Unos received nothing (#397).
+ *
+ * Instead each edge is scheduled on the receiver's own cycle clock, the
+ * sender's interval since the previous edge on this link converted between
+ * the two clocks, so bit periods arrive intact a frame later. A burst starts
+ * LINK_ANCHOR_AHEAD_S into the receiver's future, so the sender's next burst,
+ * which the receiver has run a frame closer to, still lands ahead of it and
+ * a line across the two arrives whole (#74). A new burst starts when the link
+ * was quiet for LINK_REANCHOR_S, when either clock has gone back (a reset; the
+ * receiver's queue went with its old run), and when the receiver has already
+ * run past where the spacing puts an edge (a sender slower than it). No edge
+ * lands more than LINK_MAX_AHEAD_S ahead of the receiver, nor on or before the
+ * edge before it on the same run.
+ *
+ * An edge goes nowhere it has been (see LinkEdge): the level the receiver's
+ * pad was handed down this wire does not come back up it, nor round a ring.
+ *
+ * Boards without a cycle clock get the immediate write they always had (the
+ * QEMU bridges). A sender behind a bridge (an ESP32 whose engine runs in the
+ * tab or in a worker) times its edges the same way, from the clock its shim
+ * offers (linkClock), and so does such a receiver.
+ */
+function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, toPin: number) {
+  const fromPad = `${fromBoardId}:${fromPin}`;
+  const toPad = `${toBoardId}:${toPin}`;
+  /** The previous edge was timed: the cycles below are its. */
+  let timed = false;
+  /** The sender's cycle at the previous edge, and the receiver's present then. */
+  let lastFrom = 0;
+  let lastNow = 0;
+  /** Where the previous edge landed on the receiver: exactly, and the cycle it was given. */
+  let lastTo = 0;
+  let lastAt = 0;
+  return (state: boolean) => {
+    const src = asTimedSim(runtime?.getBoardSimulator(fromBoardId));
+    const dst = asTimedSim(runtime?.getBoardSimulator(toBoardId));
+    const srcHz = src?.getClockHz() ?? 0;
+    const hz = dst?.getClockHz() ?? 0;
+    if (!src || !dst || !(srcHz > 0) || !(hz > 0)) {
+      timed = false;
+      pushPinState(toBoardId, toPin, state);
+      return;
+    }
+    const fromNow = src.getCurrentCycles();
+    const toNow = dst.getCurrentCycles();
+    // The edge this report is; the receiver's pad has it already when it is
+    // the level a wire handed the sender from there, or one come round a ring.
+    const edge = edgeOf(fromPad, fromNow, nanosOf(src), srcHz, state);
+    if (hasEdge(padOf(toPad, toNow), edge)) return;
+    // The receiver still holds what this link gave it: its clock has not gone
+    // back (a reset starts it over, and its queue with it).
+    const held = timed && toNow >= lastNow;
+    // The sender's time since the previous edge, in the receiver's cycles;
+    // none when its clock went back.
+    const gap = timed && fromNow >= lastFrom ? ((fromNow - lastFrom) / srcHz) * hz : Infinity;
+    let at = held && gap < LINK_REANCHOR_S * hz ? lastTo + gap : -Infinity;
+    if (at < toNow) {
+      // A new burst: a frame into the receiver's future, and a quiet after
+      // the edges it still holds.
+      at = toNow + LINK_ANCHOR_AHEAD_S * hz;
+      if (held) at = Math.max(at, lastAt + LINK_MIN_QUIET_S * hz);
+    }
+    at = Math.min(at, toNow + LINK_MAX_AHEAD_S * hz);
+    // Each edge after the one before it: two on one cycle may not keep their
+    // order in an engine's queue (the in-browser ESP32 engines keep a heap).
+    let cycle = Math.round(at);
+    if (held && cycle <= lastAt) {
+      cycle = lastAt + 1;
+      at = cycle;
+    }
+    timed = true;
+    lastFrom = fromNow;
+    lastNow = toNow;
+    lastTo = at;
+    lastAt = cycle;
+    if (dst.schedulePinChange(toPin, state, cycle) === false) return;
+    handEdge(toPad, dst, hz, toNow, cycle, state, edge);
+  };
+}
+
 function installBrowserPinSubscription(
   fromBoardId: string,
   fromPin: number,
@@ -263,8 +708,11 @@ function installBrowserPinSubscription(
   if (!runtime) return () => {};
   const pm = runtime.getBoardPinManager(fromBoardId);
   if (!pm?.onPinChange) return () => {};
+  const push = makeTimedPush(fromBoardId, fromPin, toBoardId, toPin);
   const unsub = pm.onPinChange(fromPin, (_p: number, state: boolean) => {
-    pushPinState(toBoardId, toPin, state);
+    // The reverse hop of a synchronous delivery (see pushPinState's guard).
+    if (propagatingPins.has(`${fromBoardId}:${fromPin}`)) return;
+    push(state);
   });
   return typeof unsub === 'function' ? unsub : () => {};
 }
@@ -319,7 +767,10 @@ function installBridgePinFanout(
     set = new Set();
     entry.pinChangeFanout.set(fromPin, set);
   }
-  const cb = (state: boolean) => pushPinState(toBoardId, toPin, state);
+  // At the sender's spacing when both ends keep a cycle clock (the bridge's
+  // shim offers its own), at once otherwise, as before.
+  const push = makeTimedPush(fromBoardId, fromPin, toBoardId, toPin);
+  const cb = (state: boolean) => push(state);
   set.add(cb);
   return () => {
     entry.pinChangeFanout.get(fromPin)?.delete(cb);
@@ -389,11 +840,81 @@ function ensureSerialHook(entry: BoardEntry): void {
   };
 }
 
+// ── Chip-to-chip net bridge (cross-worker) ───────────────────────────────────
+//
+// A custom chip on an ESP32 board runs inside that board's QEMU worker. Two
+// chips wired to each other across two boards are therefore two processes, and
+// the worker's ChipNetBus fans a level out only to the chips it hosts. The
+// worker publishes those nets as `chip_net` events; this relays each one to
+// every other bound ESP32 board, which applies it to its own bus.
+//
+// Cost: one WebSocket hop out and one back per edge, through the browser. That
+// is milliseconds, not microseconds, so a chip protocol carried this way needs
+// a bit period well above the round trip. Measured numbers and the bit period
+// they imply are in docs/wiki/custom-chips-chip-nets.md.
+//
+// No wire lookup is involved: the net id already names the net, both workers
+// were handed the same id by chipNets.ts, and a board with no member for that
+// id ignores the message.
+
+function ensureChipNetHook(entry: BoardEntry): void {
+  if (!runtime) return;
+  if (!isEsp32Bridge(entry.kind)) return;
+  const bridge = runtime.getEsp32Bridge(entry.id);
+  if (!bridge) return;
+  if ((bridge as any).__icChipNetHookInstalled) return;
+  (bridge as any).__icChipNetHookInstalled = true;
+
+  const prev = bridge.onChipNet ?? null;
+  const boardId = entry.id;
+  bridge.onChipNet = (net: string, level: 0 | 1, ts: number) => {
+    prev?.(net, level, ts);
+    if (!runtime) return;
+    for (const other of boards.values()) {
+      if (other.id === boardId) continue;
+      if (!isEsp32Bridge(other.kind)) continue;
+      runtime.getEsp32Bridge(other.id)?.sendChipNet?.(net, level, ts);
+    }
+    // A browser-hosted chip on another board sits on the same net under its
+    // PinManager key; the worker bridges above were already served, so the
+    // link propagation only has the PinManagers left to write.
+    const link = chipNetLinks.get(net);
+    if (!link) return;
+    for (const other of link.boards) {
+      if (other === boardId) continue;
+      const entry = boards.get(other);
+      if (entry && isEsp32Bridge(entry.kind)) continue;
+      const pm = runtime.getBoardPinManager(other);
+      const lv = !!level;
+      if (pm?.setPinState && pm.getPinState?.(link.pin) !== lv) {
+        propagatingChipNets.add(net);
+        try {
+          pm.setPinState(link.pin, lv);
+        } finally {
+          propagatingChipNets.delete(net);
+        }
+      }
+    }
+  };
+}
+
+/**
+ * Install (or reinstall) the chip-net relay on every bound ESP32 board. The
+ * bridge object is created at Run, after the routes are built, so the store
+ * calls this again from `reensureSerialHooks`; the flag on the instance keeps
+ * it idempotent.
+ */
+export function ensureChipNetHooks(): void {
+  for (const entry of boards.values()) ensureChipNetHook(entry);
+}
+
 function installSerialFanout(
   fromBoardId: string,
   fromUart: number,
+  fromPin: number,
   toBoardId: string,
   toUart: number,
+  toPin: number,
 ): () => void {
   const entry = boards.get(fromBoardId);
   if (!entry) return () => {};
@@ -403,7 +924,15 @@ function installSerialFanout(
     set = new Set();
     entry.serialFanout.set(fromUart, set);
   }
-  const cb = (ch: string) => pushSerialByte(toBoardId, ch, toUart);
+  const cb = (ch: string) => {
+    // The fabric carried this byte from the transmitting controller to the
+    // receiving one (both ends are ports on it, linked by this wire): a
+    // second delivery here would be the byte twice. Asked per byte, because
+    // a port's routing follows the sketch (Serial1.begin) and an engine is
+    // bound at Run, both after this route was built.
+    if (busRegistry.servesUartWire(fromBoardId, fromPin, toBoardId, toPin)) return;
+    pushSerialByte(toBoardId, ch, toUart);
+  };
   set.add(cb);
   return () => {
     entry.serialFanout.get(fromUart)?.delete(cb);
@@ -443,31 +972,23 @@ function buildRouteForWire(wire: Wire): RouteHandle | null {
     teardowns.push(installBridgePinFanout(bEntry.id, bRes.pin, aEntry.id, aRes.pin));
   }
 
-  // ─ Optional UART byte-level shortcut ────────────────────────────────────
-  // Enable when at least one side is a cross-process bridge (latency
-  // would drop bit-level transport) AND when both pins classify as
-  // matching UART TX/RX endpoints.
-  const aIsCross = isEsp32Bridge(aEntry.kind) || isPi3Bridge(aEntry.kind);
-  const bIsCross = isEsp32Bridge(bEntry.kind) || isPi3Bridge(bEntry.kind);
+  // ─ UART byte-level fan-out, for the boards the fabric does not serve ────
+  // A hardware-UART pin pair by the boards' static tables. When the fabric
+  // links the two boards' nets and has a controller port on each end, the
+  // byte goes that way and the callback installed here stays out (see the
+  // header); otherwise this is the path, as it was for every board before
+  // the fabric.
   const uartInfo = isUartWire(aEntry.kind, wire.start.pinName, bEntry.kind, wire.end.pinName);
-
-  // Always wire the byte-level shortcut for hardware-UART pin pairs —
-  // even browser-only cases benefit: AVR/RP2040 sims emit per-byte
-  // events that cleanly arrive at the other side without depending on
-  // bit-level pin replay timing.
   if (uartInfo) {
-    const aRoleIsTx = classifyPin(aEntry.kind, wire.start.pinName).kind === 'uart-tx';
     const aUart = uartInfo.uartA;
     const bUart = uartInfo.uartB;
-    if (aRoleIsTx) {
-      // A.TX → B.RX
-      teardowns.push(installSerialFanout(aEntry.id, aUart, bEntry.id, bUart));
+    if (uartInfo.txSide === 'a') {
+      // A.TX -> B.RX
+      teardowns.push(installSerialFanout(aEntry.id, aUart, aRes.pin, bEntry.id, bUart, bRes.pin));
     } else {
-      // A.RX → B.TX (the wire's "start" was the RX side)
-      teardowns.push(installSerialFanout(bEntry.id, bUart, aEntry.id, aUart));
+      // A.RX -> B.TX (the wire's "start" was the RX side)
+      teardowns.push(installSerialFanout(bEntry.id, bUart, bRes.pin, aEntry.id, aUart, aRes.pin));
     }
-    void aIsCross;
-    void bIsCross;
   }
 
   return {
@@ -505,203 +1026,17 @@ export function unbindBoard(boardId: string): void {
   }
   // Remove the board entry; subsequent updateWires() will re-resolve.
   boards.delete(boardId);
+  for (const [pad, p] of padEdges) {
+    if (!pad.startsWith(`${boardId}:`)) continue;
+    // Its edges can outlive it on other pads: they hold nothing of its queue.
+    p.handed = [];
+    p.head = 0;
+    p.last = null;
+    padEdges.delete(pad);
+  }
 }
 
 let lastWireSnapshot: string = '';
-
-// ── Cross-board I2C bus bridges ─────────────────────────────────────────────
-//
-// On top of the bit-level GPIO propagation each wire already installs,
-// when two boards have BOTH SDA and SCL wired together on a (busA,
-// busB) pair we install a transaction-level bridge between their
-// `I2CBusManager` instances.  This lets one board act as I2C master
-// and the OTHER as the slave responder — something neither avr8js
-// AVRTWI nor rp2040js RPI2C supports natively (both are master-only
-// peripherals; they do not sample GPIO to decode an incoming
-// transaction as a slave).
-//
-// The bridge is symmetric: either side may initiate.  Addresses are
-// resolved against the peer's locally-registered virtual devices, so a
-// PCF8574 (or any I2CDevice) registered on board B's bus is reachable
-// from board A's master without any extra glue.
-
-/** Group i2c-classified wires by (boardA, busA, boardB, busB) and pin role. */
-function collectI2CWirePairs(
-  wires: readonly Wire[],
-): Map<
-  string,
-  {
-    aBoard: string;
-    aBus: number;
-    bBoard: string;
-    bBus: number;
-    sda: boolean;
-    scl: boolean;
-  }
-> {
-  const groups = new Map<
-    string,
-    {
-      aBoard: string;
-      aBus: number;
-      bBoard: string;
-      bBus: number;
-      sda: boolean;
-      scl: boolean;
-    }
-  >();
-
-  for (const w of wires) {
-    const aEntry = boards.get(w.start.componentId);
-    const bEntry = boards.get(w.end.componentId);
-    if (!aEntry || !bEntry) continue;
-
-    const aRole = classifyPin(aEntry.kind, w.start.pinName);
-    const bRole = classifyPin(bEntry.kind, w.end.pinName);
-    if (aRole.kind !== bRole.kind) continue;
-    if (aRole.kind !== 'i2c-sda' && aRole.kind !== 'i2c-scl') continue;
-
-    // Normalize ordering so (boardA < boardB) lexicographically.  The
-    // bridge is symmetric, but the map key must be deterministic.
-    const swap = aEntry.id > bEntry.id;
-    const A = swap ? bEntry : aEntry;
-    const B = swap ? aEntry : bEntry;
-    const aRoleN = swap ? bRole : aRole;
-    const bRoleN = swap ? aRole : bRole;
-
-    if (aRoleN.kind !== 'i2c-sda' && aRoleN.kind !== 'i2c-scl') continue;
-    const aBus =
-      'bus' in aRoleN && typeof aRoleN.bus === 'number' ? aRoleN.bus : 0;
-    const bBus =
-      'bus' in bRoleN && typeof bRoleN.bus === 'number' ? bRoleN.bus : 0;
-
-    const key = `${A.id}#${aBus}<->${B.id}#${bBus}`;
-    let entry = groups.get(key);
-    if (!entry) {
-      entry = {
-        aBoard: A.id,
-        aBus,
-        bBoard: B.id,
-        bBus,
-        sda: false,
-        scl: false,
-      };
-      groups.set(key, entry);
-    }
-    if (aRoleN.kind === 'i2c-sda') entry.sda = true;
-    else entry.scl = true;
-  }
-
-  return groups;
-}
-
-/**
- * Look up the `I2CBusManager` for `(boardId, bus)`.  Returns null
- * silently if the board does not expose `getI2CBus` (e.g. cross-process
- * bridges, RiscV, ESP32 backend), if the bus has not been constructed
- * yet (firmware not loaded), or if the runtime accessors are missing.
- */
-function getI2CBusFor(boardId: string, bus: number): unknown {
-  if (!runtime) return null;
-  const sim = runtime.getBoardSimulator(boardId);
-  if (!sim || typeof sim.getI2CBus !== 'function') return null;
-  try {
-    return sim.getI2CBus(bus as 0 | 1) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Reconcile the bridge map with the latest wire layout.  Installs new
- * bridges, tears down stale ones, and is idempotent against repeated
- * calls with the same wires.
- */
-function updateI2CBridges(wires: readonly Wire[]): void {
-  const desired = collectI2CWirePairs(wires);
-
-  // Tear down bridges that no longer have both SDA and SCL wired.
-  for (const [key, teardown] of [...i2cBridges.entries()]) {
-    const want = desired.get(key);
-    if (!want || !(want.sda && want.scl)) {
-      teardown();
-      i2cBridges.delete(key);
-    }
-  }
-
-  // Install bridges that newly have both SDA and SCL wired.
-  for (const [key, want] of desired.entries()) {
-    if (!want.sda || !want.scl) continue;
-    if (i2cBridges.has(key)) continue;
-
-    const busA = getI2CBusFor(want.aBoard, want.aBus) as
-      | {
-          attachBridge(p: unknown): void;
-          detachBridge(p: unknown): void;
-        }
-      | null;
-    const busB = getI2CBusFor(want.bBoard, want.bBus) as
-      | {
-          attachBridge(p: unknown): void;
-          detachBridge(p: unknown): void;
-        }
-      | null;
-    if (!busA || !busB) continue; // one side does not expose a bus yet
-
-    busA.attachBridge(busB);
-    busB.attachBridge(busA);
-
-    // ── Cross-architecture proxy sync ─────────────────────────────────────
-    // When one side of the bridge is an ESP32 board, the I2CBusManager
-    // alone is not enough: ESP32 firmware runs in backend QEMU, and its
-    // Wire master reads land inside the QEMU thread synchronously.  A
-    // WebSocket round-trip to look up the peer device per byte would
-    // deadlock the I2C cycle.  Instead, snapshot the peer's local
-    // devices into a backend `ProxySlave` per address — QEMU then
-    // responds locally without leaving the worker.
-    if (isEsp32Bridge(boards.get(want.aBoard)?.kind ?? '')) {
-      const simA = runtime?.getBoardSimulator(want.aBoard);
-      if (simA?.syncProxyFromPeer) {
-        try { simA.syncProxyFromPeer(busB); } catch { /* ignore */ }
-      }
-    }
-    if (isEsp32Bridge(boards.get(want.bBoard)?.kind ?? '')) {
-      const simB = runtime?.getBoardSimulator(want.bBoard);
-      if (simB?.syncProxyFromPeer) {
-        try { simB.syncProxyFromPeer(busA); } catch { /* ignore */ }
-      }
-    }
-
-    i2cBridges.set(key, () => {
-      try {
-        busA.detachBridge(busB);
-      } catch {
-        /* ignore */
-      }
-      try {
-        busB.detachBridge(busA);
-      } catch {
-        /* ignore */
-      }
-      // Remove ONLY the proxy slaves this bridge installed.  Per-peer
-      // teardown so concurrent bridges to the same ESP32 (e.g. ESP32
-      // wired to both an Uno and a Pico simultaneously) retain their
-      // own proxies — addresses owned by another peer survive.
-      if (isEsp32Bridge(boards.get(want.aBoard)?.kind ?? '')) {
-        const simA = runtime?.getBoardSimulator(want.aBoard);
-        if (simA?.clearProxiesForPeer) {
-          try { simA.clearProxiesForPeer(busB); } catch { /* ignore */ }
-        }
-      }
-      if (isEsp32Bridge(boards.get(want.bBoard)?.kind ?? '')) {
-        const simB = runtime?.getBoardSimulator(want.bBoard);
-        if (simB?.clearProxiesForPeer) {
-          try { simB.clearProxiesForPeer(busA); } catch { /* ignore */ }
-        }
-      }
-    });
-  }
-}
 
 /**
  * Idempotent: rebuilds route table to match the supplied wires array.
@@ -732,19 +1067,15 @@ export function updateWires(wires: readonly Wire[]): void {
     if (r) routes.set(w.id, r);
   }
 
-  // After per-wire pin/UART routes are in place, reconcile the
-  // higher-level I2C bridges that need BOTH SDA and SCL present.
-  updateI2CBridges(wires);
-}
+  // I2C between boards needs no route here: a chip is on a controller's bus
+  // because its SDA and SCL are on that controller's nets, and a net wired
+  // from one board's I2C pins to another's reaches both masters, so the bus
+  // fabric places the chip on both (simulation/buses/registry.ts).
 
-/**
- * Called by the store when a board's simulator finishes initialising
- * (firmware loaded, peripherals constructed). At that point the
- * I2CBusManager finally exists, so we re-evaluate which bridges can
- * be installed.  Safe to call repeatedly.
- */
-export function notifyBoardReady(_boardId: string, wires: readonly Wire[]): void {
-  updateI2CBridges(wires);
+  // Chip-to-chip nets are not routed per wire (the worker keys them by net id),
+  // so the relay is installed per board rather than per route.
+  ensureChipNetHooks();
+  updateChipNetLinks();
 }
 
 /**
@@ -756,7 +1087,11 @@ export function notifyBoardReady(_boardId: string, wires: readonly Wire[]): void
  */
 export function reensureSerialHooks(boardId: string): void {
   const entry = boards.get(boardId);
-  if (!entry || entry.serialFanout.size === 0) return;
+  if (!entry) return;
+  // The chip-net relay lives on the same fresh bridge instance and, unlike the
+  // serial hook, is needed even when this board has no UART wire at all.
+  ensureChipNetHook(entry);
+  if (entry.serialFanout.size === 0) return;
   // The hook lives on the sim/bridge INSTANCE and marks it with a flag.
   // A fresh instance carries no flag, so ensureSerialHook installs on it;
   // this call is what makes that happen after a compile or a reconnect.
@@ -767,8 +1102,6 @@ export function reensureSerialHooks(boardId: string): void {
 export function resetInterconnect(): void {
   for (const r of routes.values()) r.teardown();
   routes.clear();
-  for (const teardown of i2cBridges.values()) teardown();
-  i2cBridges.clear();
   for (const e of boards.values()) {
     e.pinChangeFanout.clear();
     e.serialFanout.clear();
@@ -777,12 +1110,23 @@ export function resetInterconnect(): void {
   }
   boards.clear();
   propagatingPins.clear();
+  padEdges.clear();
+  linkSteps = 0;
+  for (const u of chipNetUnsubs) u();
+  chipNetUnsubs = [];
+  chipNetLinks.clear();
+  propagatingChipNets.clear();
   lastWireSnapshot = '';
 }
 
 /** Diagnostic: return route count (for tests). */
 export function getRouteCount(): number {
   return routes.size;
+}
+
+/** Diagnostic: the steps the edge bookkeeping has taken since the last reset (for tests). */
+export function getLinkEdgeSteps(): number {
+  return linkSteps;
 }
 
 export function getBoundBoardIds(): string[] {

@@ -18,8 +18,12 @@
  */
 
 import { PartSimulationRegistry } from './PartSimulationRegistry';
-import { setAdcVoltage, emitPropertyChange, analogRailVolts } from './partUtils';
+import { requestLine, releaseLineGap, recordPartGap } from '../line/requestLine';
+import { setAdcVoltage, emitPropertyChange, analogRailVolts, guestMillis, elementNumber, partTimeout } from './partUtils';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
+import { sensorControlDefault } from '../sensorControlConfig';
+import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { parseValueWithUnits } from '../spice/valueParser';
 
 // ─── Tilt Switch ─────────────────────────────────────────────────────────────
 
@@ -77,23 +81,34 @@ PartSimulationRegistry.register('tilt-switch', {
  * SPICE path already used the board's rail, so the two only agreed on AVR.
  */
 PartSimulationRegistry.register('ntc-temperature-sensor', {
-  attachEvents: (_element, simulator, getArduinoPinHelper, componentId) => {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
+    // The project's temperature arrives on the element (the canvas copies
+    // properties onto it); the panel keeps the element in step while running,
+    // so a re-attach (Run after a rebuild, Reset) starts from the right value.
+    const el = element as unknown as { temperature?: unknown; R0?: unknown; beta?: unknown; pullup?: unknown };
     const pin = getArduinoPinHelper('OUT');
 
-    const NTC_R0 = 10_000;
-    const NTC_BETA = 3950;
-    const R_PULL = 10_000;
+    // R0, beta and the pull-up are the part's own, read the way the circuit
+    // model reads them (componentToSpice): fixed at 10 kohm / 3950 / 10 kohm,
+    // this disagreed with the solve for any other part (velxio/velxio-prod#135).
+    const positive = (v: number, fallback: number) => (Number.isFinite(v) && v > 0 ? v : fallback);
     const vcc = analogRailVolts(simulator);
     const tempToVolts = (temp: number) => {
-      const rNtc = NTC_R0 * Math.exp(NTC_BETA * (1 / (temp + 273.15) - 1 / 298.15));
-      return Math.max(0, Math.min(vcc, vcc * (rNtc / (rNtc + R_PULL))));
+      const r0 = positive(parseValueWithUnits(el.R0, 10_000), 10_000);
+      const beta = positive(elementNumber(el.beta, 3950), 3950);
+      const rPull = positive(parseValueWithUnits(el.pullup, 10_000), 10_000);
+      const rNtc = r0 * Math.exp(beta * (1 / (temp + 273.15) - 1 / 298.15));
+      return Math.max(0, Math.min(vcc, vcc * (rNtc / (rNtc + rPull))));
     };
 
-    // Room temperature default
-    if (pin !== null) setAdcVoltage(simulator, pin, tempToVolts(25));
+    // The project's temperature, room temperature when it sets none. This
+    // used to be 25 C whatever the project said, while the SPICE path read
+    // the property: the two disagreed on any NTC set to something else.
+    if (pin !== null) setAdcVoltage(simulator, pin, tempToVolts(elementNumber(el.temperature, 25)));
 
     registerSensorUpdate(componentId, (values) => {
       if ('temperature' in values) {
+        el.temperature = values.temperature;
         if (pin !== null) {
           setAdcVoltage(simulator, pin, tempToVolts(values.temperature as number));
         }
@@ -135,7 +150,8 @@ PartSimulationRegistry.register('photodiode', {
 
 /**
  * Gas sensor — injects analog voltage on AOUT.
- * Default 1.5V (clean air / low gas). SensorControlPanel slider adjusts level (0–1023).
+ * Starts at the panel's default gas level (100 of 1023, about 0.49 V: clean
+ * air). SensorControlPanel slider adjusts level (0–1023).
  * Higher value → higher voltage (more gas detected).
  */
 PartSimulationRegistry.register('gas-sensor', {
@@ -149,9 +165,10 @@ PartSimulationRegistry.register('gas-sensor', {
 
     const unsubscribers: (() => void)[] = [];
 
-    // Inject baseline analog voltage (1.5V ≈ clean air / low gas)
+    // Baseline analog voltage: the panel's default gas level (100 of 1023,
+    // clean air), not a voltage of this part's own.
     if (pinAOUT !== null) {
-      setAdcVoltage(simulator, pinAOUT, 1.5);
+      setAdcVoltage(simulator, pinAOUT, (sensorControlDefault('gas-sensor', 'gasLevel', 100) / 1023) * 5.0);
     }
 
     // DOUT from Arduino → threshold LED indicator
@@ -190,7 +207,8 @@ PartSimulationRegistry.register('gas-sensor', {
 
 /**
  * Flame sensor — injects analog voltage on AOUT.
- * Default 4.5V (no flame). SensorControlPanel slider: 0 = no flame (high V),
+ * Starts at the panel's default intensity (0: no flame, 5 V). SensorControlPanel
+ * slider: 0 = no flame (high V),
  * 1023 = intense flame (low V).
  */
 PartSimulationRegistry.register('flame-sensor', {
@@ -204,8 +222,14 @@ PartSimulationRegistry.register('flame-sensor', {
 
     const unsubscribers: (() => void)[] = [];
 
+    // No flame = high voltage: the panel's default intensity (0), mapped the
+    // way the slider maps it below.
     if (pinAOUT !== null) {
-      setAdcVoltage(simulator, pinAOUT, 4.5); // no flame = high voltage
+      setAdcVoltage(
+        simulator,
+        pinAOUT,
+        5.0 - (sensorControlDefault('flame-sensor', 'intensity', 0) / 1023) * 5.0,
+      );
     }
 
     if (pinDOUT !== null && pinManager) {
@@ -227,7 +251,7 @@ PartSimulationRegistry.register('flame-sensor', {
 
     registerSensorUpdate(componentId, (values) => {
       if ('intensity' in values && pinAOUT !== null) {
-        // 0 = no flame → high voltage (4.5V); 1023 = flame → low voltage (0.2V)
+        // 0 = no flame → high voltage (5 V); 1023 = flame → low voltage (0 V)
         const volts = 5.0 - ((values.intensity as number) / 1023) * 5.0;
         setAdcVoltage(simulator, pinAOUT, volts);
       }
@@ -243,22 +267,168 @@ PartSimulationRegistry.register('flame-sensor', {
 // ─── Heart Beat Sensor ───────────────────────────────────────────────────────
 
 /**
- * Heart beat sensor — simulates a 60 BPM signal on OUT pin.
- * Every 1000ms: briefly pulls OUT HIGH for 100ms, then LOW again.
+ * Heart beat sensor (KY-039 / optical pulse module) — drives OUT with a
+ * photoplethysmogram, the waveform an optical pulse sensor really produces.
+ *
+ * The module has ONE output pin and sketches read it BOTH ways, so the part
+ * drives both meanings of that pin, exactly as the hardware does:
+ *
+ *  - analogRead / ADC: the PPG itself — a fast systolic upstroke, the dicrotic
+ *    notch of the aortic valve closing, then the slow diastolic decay. Sampled
+ *    into the channel at HB_SAMPLE_MS.
+ *  - digitalRead: one short pulse per beat, the way the module's on-board
+ *    comparator reports it. Emitted while the systolic peak is above
+ *    HB_BEAT_LEVEL, which is ~12% of the cycle (~96 ms at 72 BPM) — the same
+ *    shape as the fixed 100 ms pulse this part used to emit, so sketches that
+ *    count digital edges keep working.
+ *
+ * Until this the part ONLY pulsed the digital pin and never touched the ADC,
+ * so every sketch reading the module the usual way (analogRead / ADC.read())
+ * saw a flat zero and reported 0 BPM. The notch is deliberately kept below the
+ * level a beat-detection threshold sits at, so a naive `value > THRESHOLD`
+ * peak counter sees one peak per cycle, not two.
+ *
+ * Rate comes from the `bpm` property and from the sensor control panel.
  */
+
+const HB_DEFAULT_BPM = 72;
+const HB_MIN_BPM = 30;
+const HB_MAX_BPM = 220;
+/** Sampling period of the analog output. 50 Hz is smooth on a 128 px trace. */
+const HB_SAMPLE_MS = 20;
+/** Rest and peak of the analog swing, as a fraction of the board's ADC rail. */
+const HB_LEVEL_LOW = 0.15;
+const HB_LEVEL_HIGH = 0.95;
+/** Waveform level the digital comparator output follows. Above the notch. */
+const HB_BEAT_LEVEL = 0.55;
+/**
+ * Give up on the ADC after this many failed writes. `setAdcVoltage` answers
+ * false when OUT is not wired to an ADC-capable pad, and the RP2040 branch
+ * warns on every call — retrying 50x a second would flood the console. A few
+ * tries still cover a simulator that is not up yet on the first tick.
+ */
+const HB_ANALOG_TRIES = 16;
+
+/**
+ * One cardiac cycle as [phase, level] control points, cosine-eased between
+ * them. Phase runs 0..1 over one beat; level runs 0 (diastolic floor) to 1
+ * (systolic peak).
+ */
+const HB_WAVEFORM: ReadonlyArray<readonly [number, number]> = [
+  [0.0, 0.06],
+  [0.09, 1.0], // systolic peak
+  [0.2, 0.34], // rapid fall
+  [0.3, 0.42], // dicrotic notch
+  [0.42, 0.28],
+  [1.0, 0.06], // diastolic decay back to the floor
+];
+
+/** Level of the pulse waveform at `phase` (any real; only the fraction matters). */
+export function heartBeatLevel(phase: number): number {
+  const p = phase - Math.floor(phase);
+  for (let i = 1; i < HB_WAVEFORM.length; i++) {
+    const [p1, v1] = HB_WAVEFORM[i];
+    if (p <= p1) {
+      const [p0, v0] = HB_WAVEFORM[i - 1];
+      const t = (p - p0) / (p1 - p0);
+      return v0 + (v1 - v0) * (0.5 - 0.5 * Math.cos(Math.PI * t));
+    }
+  }
+  return HB_WAVEFORM[HB_WAVEFORM.length - 1][1];
+}
+
+function heartBeatClampBpm(value: unknown, fallback: number): number {
+  const n = parseFloat(String(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(HB_MAX_BPM, Math.max(HB_MIN_BPM, n));
+}
+
 PartSimulationRegistry.register('heart-beat-sensor', {
-  attachEvents: (element, simulator, getArduinoPinHelper) => {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pin = getArduinoPinHelper('OUT');
     if (pin === null) return () => {};
 
+    const el = element as HTMLElement & { bpm?: string | number };
+    let bpm = heartBeatClampBpm(el.bpm, HB_DEFAULT_BPM);
+
+    const rail = analogRailVolts(simulator);
+    const voltsFor = (level: number) =>
+      rail * (HB_LEVEL_LOW + level * (HB_LEVEL_HIGH - HB_LEVEL_LOW));
+
+    let phase = 0;
+    // Negative, not 0: a clock legitimately reads 0 on the first tick, and a
+    // `last === 0` sentinel would then re-arm on the tick after.
+    let last = -1;
+    let onGuestClock = false;
+    let beat = false;
+    let analogOk = false;
+    let analogTries = 0;
+
+    const writeAnalog = (level: number) => {
+      if (!analogOk && analogTries >= HB_ANALOG_TRIES) return;
+      analogTries++;
+      if (setAdcVoltage(simulator, pin, voltsFor(level))) analogOk = true;
+    };
+
+    // Rest level first, so a sketch that reads before the first tick sees the
+    // sensor sitting at its baseline rather than at a phantom 0 V.
     simulator.setPinState(pin, false);
+    writeAnalog(heartBeatLevel(0));
 
-    const intervalId = setInterval(() => {
-      simulator.setPinState(pin, true); // pulse HIGH
-      setTimeout(() => simulator.setPinState(pin, false), 100);
-    }, 1000);
+    const tick = () => {
+      // Beat on the clock the SKETCH sees. An emulated board runs slower than
+      // real time, and a waveform stepped by the browser's clock sweeps past a
+      // guest managing a couple of loop iterations a second: it samples at
+      // effectively random phases and the BPM it computes from its own millis()
+      // is nowhere near the rate configured here. On the guest clock the sketch
+      // gets the same samples per beat it would get on real hardware, however
+      // fast or slow the emulator happens to be running.
+      const guest = guestMillis(simulator);
+      const useGuest = guest !== null;
+      const now = useGuest
+        ? (guest as number)
+        : typeof performance !== 'undefined'
+          ? performance.now()
+          : Date.now();
+      // Switching clocks (the engine came up, or went away) restarts the delta
+      // rather than integrating the offset between two unrelated timebases.
+      const dt =
+        last < 0 || useGuest !== onGuestClock ? HB_SAMPLE_MS : Math.min(now - last, 1000);
+      onGuestClock = useGuest;
+      last = now;
+      // Advance the phase rather than recomputing it from an epoch: the
+      // waveform then stays continuous when the rate changes mid-beat.
+      phase = (phase + (dt / 1000) * (bpm / 60)) % 1;
 
-    return () => clearInterval(intervalId);
+      const level = heartBeatLevel(phase);
+      writeAnalog(level);
+
+      const nextBeat = level >= HB_BEAT_LEVEL;
+      if (nextBeat !== beat) {
+        beat = nextBeat;
+        simulator.setPinState(pin, beat);
+        // The Wokwi element is a static SVG with no LED property to drive, so
+        // the visible beat is a brightness lift on the element itself.
+        if (el.style) el.style.filter = beat ? 'brightness(1.4)' : '';
+      }
+    };
+
+    const intervalId = setInterval(tick, HB_SAMPLE_MS);
+
+    registerSensorUpdate(componentId, (values) => {
+      if ('bpm' in values) {
+        bpm = heartBeatClampBpm(values.bpm, bpm);
+        el.bpm = bpm;
+        emitPropertyChange(componentId, 'bpm', bpm);
+      }
+    });
+
+    return () => {
+      clearInterval(intervalId);
+      unregisterSensorUpdate(componentId);
+      if (el.style) el.style.filter = '';
+      simulator.setPinState(pin, false);
+    };
   },
 });
 
@@ -472,8 +642,65 @@ export function createNeopixelDecoder(
   const pinManager = simulator.pinManager;
   if (!pinManager) return () => {};
 
-  const RESET_CYCLES = 800;
-  const BIT1_THRESHOLD = 8;
+  // The line is decoded from how LONG the pad stays high, so this needs the
+  // board's own clock. Every simulator answers getCurrentCycles()/getClockHz();
+  // reading `simulator.cpu.cycles` instead only ever worked on the AVR, because
+  // it is the only one that has a `cpu`. The RP2040 does bit-bang the line —
+  // measured 241 edges and 5 completed frames for one two-colour sketch — but
+  // every edge timestamped at cycle 0, so every high measured 0 cycles, every
+  // bit decoded as 0, and the part painted #000000 on every frame. Reading
+  // black off a real signal looks exactly like a part that does nothing.
+  // Prefer NANOSECONDS. A cycle count is the wrong ruler for a signal a
+  // PERIPHERAL emits: the RP2040/RP2350 PIO steps between CPU instructions off
+  // its own divider, so several pixel edges land inside one cycle and read back
+  // as simultaneous. Cycles remain the fallback for cores that bit-bang from
+  // CPU code (the AVR), where they are exact.
+  let unitHz = Number(simulator.getClockHz?.()) || 16_000_000;
+  const readNanos = (): number => {
+    const ns = simulator.getCurrentNanos?.();
+    if (typeof ns === 'number' && ns >= 0) {
+      unitHz = 1e9;
+      return ns;
+    }
+    const c = simulator.getCurrentCycles?.();
+    if (typeof c === 'number' && c >= 0) return c;
+    const legacy = simulator.cpu?.cycles;
+    return typeof legacy === 'number' ? legacy : -1;
+  };
+  const readCycles = readNanos;
+  // A board with no cycle counter cannot be decoded from edges at all (the
+  // ESP32 shim answers -1: its guest runs in an engine or in QEMU). Refuse
+  // rather than decode garbage — those boards deliver whole frames instead,
+  // through attachWs2812Part's hardware feed, and a decoder running on a
+  // broken clock would paint black straight over them.
+  if (readCycles() < 0) return () => {};
+
+  // Classify each bit AGAINST ITS OWN BIT PERIOD, not against an absolute
+  // width. A WS2812 '1' holds the line high for ~56% of the bit period and a
+  // '0' for ~28%, and that RATIO is the one thing every engine reproduces: it
+  // is 70/125 vs 35/125 on real silicon, 2/3 vs 1/3 under rp2040js (which does
+  // not model PIO instruction delays, so its waveform is ~3x fast), and 7/10 vs
+  // 2/10 under rp2350js. An absolute threshold is right for exactly one of
+  // those three and silently reads 0x00 or 0xFF for the others.
+  //
+  // WHERE the ratio is cut matters as much. The pixel samples the line a fixed
+  // time after the rising edge (about 0.48 us: T0H is at most 380 ns, T1H at
+  // least 580 ns), so a '1' only has to be high past that point, not for most
+  // of the bit. Cutting at one half read FastLED's WS2811 and WS2813 as black:
+  // their '1' is 640 ns high and 640 ns low, exactly half, ten cycles of twenty
+  // on an AVR (measured on velxio.dev, 2026-10-05; WS2811 is the default chip
+  // of FastLED's DemoReel100). The cut is 5/12 of the bit: above the longest
+  // '0' any driver emits (1/3) and below the shortest '1' (1/2).
+  //
+  // Seeded from the nominal 1.25 us bit period so the very first edge pair of a
+  // run has something to compare against; every completed bit replaces it with
+  // what this board actually produces.
+  const perSecond = () => unitHz;
+  let periodRef = Math.max(2, Math.round(perSecond() * 1.25e-6));
+  // The only threshold that stays absolute, because it separates FRAMES rather
+  // than bits: a WS2812 latches after >50 us low, which no bit period comes
+  // near on any engine.
+  const latchGap = () => Math.max(8 * periodRef, Math.round(perSecond() * 50e-6));
 
   let lastRisingCycle = 0;
   let lastFallingCycle = 0;
@@ -484,41 +711,73 @@ export function createNeopixelDecoder(
   let byteBuf: number[] = [];
   let pixelIndex = 0;
 
+  let lastHighDur = 0;
+  // The first bit after a latch is held until its low arrives, because only
+  // then is this board's bit period known. Classifying it against the seeded
+  // period got the top bit of every frame's first byte wrong on the RP2040
+  // (0xFF read back 0x80 — a green pixel at half brightness). Only ever the
+  // FIRST bit of a frame, so the last bit is never left pending and no pixel
+  // is dropped at the end of a run.
+  let pendingHigh = -1;
+
+  /** The bit a pixel reads from a high of `highDur`, against this board's bit period. */
+  const bitOf = (highDur: number): number => (highDur * 12 > periodRef * 5 ? 1 : 0);
+
+  /** Fold one decoded bit into the frame, emitting a pixel every 24. */
+  const pushBit = (bit: number) => {
+    bitBuf = (bitBuf << 1) | bit;
+    bitsCollected++;
+    if (bitsCollected < 8) return;
+    byteBuf.push(bitBuf & 0xff);
+    bitBuf = 0;
+    bitsCollected = 0;
+    if (byteBuf.length === 3) {
+      const [g, r, b] = byteBuf;
+      onPixel(pixelIndex++, r, g, b);
+      byteBuf = [];
+    }
+  };
+
   const unsub = pinManager.onPinChange(pinDIN, (_: number, high: boolean) => {
-    const cpu = simulator.cpu ?? (simulator as any).cpu;
-    const now: number = cpu?.cycles ?? 0;
+    const now = readCycles();
 
     if (high) {
       const lowDur = now - lastFallingCycle;
-      if (lowDur > RESET_CYCLES) {
+      const isLatch = lowDur > latchGap();
+      // Learn this board's real bit period from the bit that just finished —
+      // its high plus the low that followed. A latch gap is not a bit, so it
+      // never pollutes the reference.
+      if (!isLatch && lowDur > 0) {
+        if (pendingHigh >= 0) periodRef = pendingHigh + lowDur;
+        else if (lastHighDur > 0) periodRef = lastHighDur + lowDur;
+      }
+      if (pendingHigh >= 0) {
+        pushBit(bitOf(pendingHigh));
+        pendingHigh = -1;
+      }
+      if (isLatch) {
         pixelIndex = 0;
         byteBuf = [];
         bitBuf = 0;
         bitsCollected = 0;
+        // Next bit is the frame's first: hold it for its own period.
+        lastHighDur = 0;
       }
       lastRisingCycle = now;
       lastHigh = true;
     } else {
       if (lastHigh) {
         const highDur = now - lastRisingCycle;
-        const bit = highDur > BIT1_THRESHOLD ? 1 : 0;
-
-        bitBuf = (bitBuf << 1) | bit;
-        bitsCollected++;
-
-        if (bitsCollected === 8) {
-          byteBuf.push(bitBuf & 0xff);
-          bitBuf = 0;
-          bitsCollected = 0;
-
-          if (byteBuf.length === 3) {
-            const g = byteBuf[0];
-            const r = byteBuf[1];
-            const b = byteBuf[2];
-            onPixel(pixelIndex++, r, g, b);
-            byteBuf = [];
-          }
+        // No measurable time between the edges means this board reports every
+        // edge in a frame at the same instant. There is no signal to recover;
+        // emitting anyway paints a confident wrong colour (solid black on the
+        // RP boards for two releases). Stay silent and let the liveness
+        // warning in attachWs2812Part tell the user something real.
+        if (periodRef > 0 && (highDur > 0 || lastHighDur > 0)) {
+          if (lastHighDur === 0) pendingHigh = highDur; // frame's first bit
+          else pushBit(bitOf(highDur));
         }
+        lastHighDur = highDur;
       }
       lastFallingCycle = now;
       lastHigh = false;
@@ -528,22 +787,270 @@ export function createNeopixelDecoder(
   return unsub;
 }
 
+/** How long a run may go without a single pixel frame before we say so. Long
+ *  enough for a cold guest to boot and reach the first show(). */
+const NO_PIXEL_GRACE_MS = 6000;
+
+/**
+ * Call `next` whenever the simulation re-arms (Run / Reset bump hexEpoch).
+ *
+ * Same subscription the burnout monitor uses. Imported lazily through the store
+ * module the parts already depend on; in a unit test with no live store this
+ * degrades to "never fires", which is what the tests want.
+ */
+function onRunEpoch(next: (epoch: number) => void): () => void {
+  try {
+    const store = useSimulatorStore as unknown as {
+      subscribe?: (fn: (s: { hexEpoch?: number; running?: boolean }) => void) => () => void;
+      getState?: () => { hexEpoch?: number; running?: boolean };
+    };
+    if (typeof store?.subscribe !== 'function') return () => {};
+    const seed = store.getState?.();
+    if (seed?.running) next(seed.hexEpoch ?? 0);
+    return store.subscribe((st) => {
+      if (st.running) next(st.hexEpoch ?? 0);
+    });
+  } catch (_) {
+    return () => {};
+  }
+}
+
+/**
+ * Call `next` when the simulation goes from running to stopped.
+ *
+ * The mirror of `onRunEpoch`, and subscribed through the same store module, so
+ * a unit test with no live store gets "never fires" rather than a throw. Only
+ * the transition is reported: parts also live on a canvas that never runs
+ * (boardless mode), and a level-triggered version would blank those on mount.
+ *
+ * Exported because the overlay has its own latched visuals to blank — a
+ * board's on-board RGB LED, an LED ring painted over I2C — and they are the
+ * same power cut, not a second concept.
+ */
+export function onPowerCut(next: () => void): () => void {
+  try {
+    const store = useSimulatorStore as unknown as {
+      subscribe?: (fn: (s: { running?: boolean }) => void) => () => void;
+      getState?: () => { running?: boolean };
+    };
+    if (typeof store?.subscribe !== 'function') return () => {};
+    let wasRunning = !!store.getState?.().running;
+    return store.subscribe((st) => {
+      const isRunning = !!st.running;
+      if (wasRunning && !isRunning) next();
+      wasRunning = isRunning;
+    });
+  } catch (_) {
+    return () => {};
+  }
+}
+
+/**
+ * Report, once, that a WS2812 part received nothing for a whole run.
+ *
+ * Goes to `velxio-circuit-fault`, the channel the dead-solve reporter and the
+ * burnout monitor already use, so it lands in the Circuit check group of the
+ * output console the user is already reading — rather than inventing a fourth
+ * place to look.
+ */
+function reportNoPixelData(pinDIN: number): void {
+  const message =
+    `NeoPixel on DIN ${pinDIN}: no pixel data reached this part in the first ` +
+    `${NO_PIXEL_GRACE_MS / 1000} s of the run. The usual cause is that this ` +
+    `board's core drives WS2812 through a hardware peripheral (RMT on ESP32, ` +
+    `PIO on RP2040) that this engine does not decode, and then changing the ` +
+    `colour order, the supply pad or the data pin will not help. A board that ` +
+    `is merely slow to boot looks the same at this point; if that is what ` +
+    `happened, the line below corrects this one.`;
+  try {
+    window.dispatchEvent(
+      new CustomEvent('velxio-circuit-fault', {
+        // A heuristic, not a fault: the six-second grace can be wrong about a
+        // slow board, and the line below may retract this one.
+        detail: { kind: 'no-pixel-data', message, severity: 'warning' },
+      }),
+    );
+  } catch (_) {
+    // No DOM (unit tests) — the console line below is the whole report.
+  }
+  console.warn(`[ws2812] ${message}`);
+}
+
+/**
+ * Correct a premature no-pixel-data report.
+ *
+ * The grace period cannot tell "this engine will never decode a pixel" from
+ * "this guest has not booted yet": an ESP32-P4 takes over a minute to reach
+ * its first show(), and the warning is already out by then. Rather than pick a
+ * grace long enough for the slowest board — which would make the warning
+ * useless on the fast ones it exists for — say so when the data does arrive.
+ */
+function reportPixelDataArrivedLate(pinDIN: number, msIntoRun: number): void {
+  const message =
+    `NeoPixel on DIN ${pinDIN}: pixel data did arrive, ${(msIntoRun / 1000).toFixed(1)} s ` +
+    `into the run. This board is slow to boot, not undecodable — disregard the ` +
+    `warning above.`;
+  try {
+    window.dispatchEvent(
+      new CustomEvent('velxio-circuit-fault', {
+        detail: { kind: 'pixel-data-late', message, severity: 'info' },
+      }),
+    );
+  } catch (_) {
+    // No DOM (unit tests) — the console line below is the whole report.
+  }
+  console.info(`[ws2812] ${message}`);
+}
+
+/**
+ * Attach a WS2812 part to whichever of the two pixel sources its board has.
+ *
+ * A NeoPixel is driven one of two ways, and which one is a property of the
+ * BOARD, not of the part:
+ *
+ *  - Bit-banged (AVR, and anything else whose core toggles the pad in a
+ *    delay loop). The pixel colours only exist as edge timings on DIN, so
+ *    `createNeopixelDecoder` recovers them by counting cycles between edges.
+ *
+ *  - Driven by a hardware peripheral (RMT on every ESP32; Adafruit_NeoPixel
+ *    picks it automatically there). The pad never toggles at bit rate, the
+ *    engine decodes the peripheral's stream itself, and the part has to be
+ *    HANDED the frame. Boards whose simulator can do that expose
+ *    `subscribeWs2812`.
+ *
+ * Both are attached: a board offers one or the other, never both at once, and
+ * subscribing to the source that stays silent costs nothing. Attaching only
+ * the decoder is what left the `neopixel` part black on every ESP32 — the
+ * sketch ran, the engine had the colours, and nothing on the canvas was
+ * listening for them.
+ */
+function attachWs2812Part(
+  simulator: unknown,
+  pinDIN: number,
+  onPixel: (index: number, r: number, g: number, b: number) => void,
+  componentId?: string,
+): () => void {
+  // A board that KNOWS it cannot carry a pixel stream says so, and that
+  // refusal reaches the user through the Circuit check the verifier already
+  // prints for a refused sensor. The Linux boards are the case: they carry
+  // levels with no timestamps at roughly the rate a Python statement runs, so
+  // a 1.25 us bit cell has nowhere to live. Without this the part attaches,
+  // decodes nothing, feeds nothing and reports nothing — which reads to a user
+  // exactly like their own wiring mistake.
+  const declared = (simulator as {
+    pixelSupport?: () => { mode: string; why?: string };
+  }).pixelSupport?.();
+  if (declared && declared.mode === 'none') {
+    recordPartGap({
+      sensorType: 'ws2812',
+      pin: pinDIN,
+      why: declared.why ?? 'this board cannot produce a WS2812 data stream',
+      componentId,
+    });
+    return () => {
+      if (componentId) releaseLineGap(componentId);
+    };
+  }
+  let gotPixel = false;
+  // Set when the no-pixel warning has gone out for this run, so the first
+  // frame that turns up afterwards can correct it (see below).
+  let warnedAt: number | null = null;
+  // Highest pixel index this part has ever been given a colour for, so the
+  // power cut below can blank exactly the pixels that are lit.
+  let litUpTo = -1;
+  const paint = (index: number, r: number, g: number, b: number) => {
+    if (!gotPixel && warnedAt !== null) {
+      reportPixelDataArrivedLate(pinDIN, Date.now() - warnedAt + NO_PIXEL_GRACE_MS);
+      warnedAt = null;
+    }
+    gotPixel = true;
+    if (index > litUpTo) litUpTo = index;
+    onPixel(index, r, g, b);
+  };
+
+  // Stop is "cut power": a WS2812 holds its last frame in its own latch, and
+  // both sources below are edge-triggered, so nothing tells the part the run
+  // ended. The strip stayed lit on the canvas after Stop until the next Run
+  // overwrote it. Blank it here, the same way stopBoard clears the pin states
+  // that the non-addressable LEDs are drawn from.
+  const unarmCut = onPowerCut(() => {
+    for (let i = 0; i <= litUpTo; i++) onPixel(i, 0, 0, 0);
+    litUpTo = -1;
+  });
+
+  const unsubDecoder = createNeopixelDecoder(simulator as any, pinDIN, paint);
+
+  const hw = simulator as {
+    subscribeWs2812?: (
+      pin: number,
+      sink: (pixels: Array<{ r: number; g: number; b: number }>) => void,
+    ) => () => void;
+  };
+  const unsubHardware =
+    hw.subscribeWs2812?.(pinDIN, (pixels) => {
+      pixels.forEach((px, i) => paint(i, px.r, px.g, px.b));
+    }) ?? (() => {});
+
+  // Say something when NOTHING arrives.
+  //
+  // Both sources above fail silently by design: the decoder returns a no-op
+  // when the board has no clock, and the hardware feed is an optional chain.
+  // A part wired correctly to a board whose engine cannot produce its data
+  // therefore sat black and said nothing — that silence is what cost a real
+  // user two weeks, not the missing pixels.
+  //
+  // Deliberately a LIVENESS check and not a capability check. A capability
+  // probe answers "yes" for three of the boards that are actually dark: the
+  // ESP32 shim exposes subscribeWs2812 whatever engine is behind it, and the
+  // RP2040 answers getCurrentCycles() even though its PIO produces no
+  // decodable edges. Only observing that no frame arrived is honest.
+  //
+  // Armed off the store's run epoch, never off attach: parts attach at MOUNT
+  // and re-attach on any rewire, so a timer started here would fire long
+  // before the user pressed Run.
+  let warned = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastEpoch: number | null = null;
+  const armed = onRunEpoch((epoch) => {
+    if (epoch === lastEpoch) return;
+    lastEpoch = epoch;
+    gotPixel = false;
+    warnedAt = null;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      if (gotPixel || warned) return;
+      warned = true;
+      warnedAt = Date.now();
+      reportNoPixelData(pinDIN);
+    }, NO_PIXEL_GRACE_MS);
+  });
+
+  return () => {
+    if (timer !== null) clearTimeout(timer);
+    armed();
+    unarmCut();
+    unsubDecoder();
+    unsubHardware();
+  };
+}
+
 // ─── LED Ring (WS2812B NeoPixel ring) ────────────────────────────────────────
 
 PartSimulationRegistry.register('led-ring', {
-  attachEvents: (element, simulator, getArduinoPinHelper) => {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pinDIN = getArduinoPinHelper('DIN');
     if (pinDIN === null) return () => {};
 
     const el = element as any;
 
-    const unsub = createNeopixelDecoder(simulator as any, pinDIN, (index, r, g, b) => {
+    const unsub = attachWs2812Part(simulator, pinDIN, (index, r, g, b) => {
       try {
         el.setPixel(index, { r, g, b });
       } catch (_) {
         // setPixel not yet available (element not upgraded) — ignore
       }
-    });
+    }, componentId);
 
     return unsub;
   },
@@ -552,13 +1059,13 @@ PartSimulationRegistry.register('led-ring', {
 // ─── NeoPixel Matrix (WS2812B matrix grid) ────────────────────────────────────
 
 PartSimulationRegistry.register('neopixel-matrix', {
-  attachEvents: (element, simulator, getArduinoPinHelper) => {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pinDIN = getArduinoPinHelper('DIN');
     if (pinDIN === null) return () => {};
 
     const el = element as any;
 
-    const unsub = createNeopixelDecoder(simulator as any, pinDIN, (index, r, g, b) => {
+    const unsub = attachWs2812Part(simulator, pinDIN, (index, r, g, b) => {
       const cols: number = el.cols ?? 8;
       const row = Math.floor(index / cols);
       const col = index % cols;
@@ -567,7 +1074,7 @@ PartSimulationRegistry.register('neopixel-matrix', {
       } catch (_) {
         // ignore
       }
-    });
+    }, componentId);
 
     return unsub;
   },
@@ -579,17 +1086,17 @@ PartSimulationRegistry.register('neopixel-matrix', {
  * Single addressable RGB LED — decodes the WS2812B data stream on DIN.
  */
 PartSimulationRegistry.register('neopixel', {
-  attachEvents: (element, simulator, getArduinoPinHelper) => {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pinDIN = getArduinoPinHelper('DIN');
     if (pinDIN === null) return () => {};
 
     const el = element as any;
 
-    const unsub = createNeopixelDecoder(simulator as any, pinDIN, (_index, r, g, b) => {
+    const unsub = attachWs2812Part(simulator, pinDIN, (_index, r, g, b) => {
       el.r = r / 255;
       el.g = g / 255;
       el.b = b / 255;
-    });
+    }, componentId);
 
     return unsub;
   },
@@ -608,15 +1115,16 @@ PartSimulationRegistry.register('pir-motion-sensor', {
 
     simulator.setPinState(pin, false); // idle LOW
 
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    // The 3 s count on the board's clock where an overlay installs one (partTimeout).
+    let cancel: (() => void) | null = null;
 
     const triggerMotion = () => {
-      if (timer !== null) clearTimeout(timer);
+      cancel?.();
       simulator.setPinState(pin, true);
       console.log('[PIR] Motion detected → OUT HIGH');
-      timer = setTimeout(() => {
+      cancel = partTimeout(simulator, () => {
         simulator.setPinState(pin, false);
-        timer = null;
+        cancel = null;
         console.log('[PIR] Motion ended → OUT LOW');
       }, 3000);
     };
@@ -629,7 +1137,7 @@ PartSimulationRegistry.register('pir-motion-sensor', {
 
     return () => {
       element.removeEventListener('click', triggerMotion);
-      if (timer !== null) clearTimeout(timer);
+      cancel?.();
       unregisterSensorUpdate(componentId);
     };
   },
@@ -651,12 +1159,11 @@ PartSimulationRegistry.register('ks2e-m-dc5', {
 // ─── HC-SR04 Ultrasonic Distance Sensor ──────────────────────────────────────
 
 /**
- * Ultrasonic sensor — monitors the TRIG pin.
- * When TRIG goes HIGH, responds with an ECHO HIGH pulse whose duration
- * encodes the configured distance (default 10 cm).
- *
- * Echo timing: echoMs = distanceCm / 17.15
- * (speed of sound ~343 m/s; round-trip halves: 17150 cm/s)
+ * HC-SR04 — a line-owning sensor: a trigger on one wire, a timed ECHO pulse
+ * back on another. The pulse (600 us overhead, then distance_cm / 17150 s) is
+ * the MODEL in simulation/line/models/hc-sr04.ts, hosted by the board under
+ * the line contract. This part binds the canvas element to it and forwards
+ * the distance slider.
  */
 PartSimulationRegistry.register('hc-sr04', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
@@ -664,77 +1171,25 @@ PartSimulationRegistry.register('hc-sr04', {
     const echoPin = getArduinoPinHelper('ECHO');
     if (trigPin === null || echoPin === null) return () => {};
 
-    const el = element as any;
-    let distanceCm = parseFloat(el.distance) || 10; // default distance in cm
-
-    // ── ESP32 path: delegate protocol to backend QEMU worker ──
-
-    const handledNatively =
-      typeof (simulator as any).registerSensor === 'function' &&
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (simulator as any).registerSensor('hc-sr04', trigPin, {
-        distance: distanceCm,
-        echo_pin: echoPin,
-      });
-
-    if (handledNatively) {
-      registerSensorUpdate(componentId, (values) => {
-        if ('distance' in values) {
-          distanceCm = Math.max(2, Math.min(400, values.distance as number));
-        }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (simulator as any).updateSensor(trigPin, {
-          distance: distanceCm,
-          echo_pin: echoPin,
-        });
-      });
-
-      return () => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (simulator as any).unregisterSensor(trigPin);
-        unregisterSensorUpdate(componentId);
-      };
-    }
-
-    // ── AVR / RP2040 path: local pin scheduling ──
-    simulator.setPinState(echoPin, false); // ECHO LOW initially
-
-    const cleanup = simulator.pinManager.onPinChange(trigPin, (_: number, state: boolean) => {
-      if (!state) return; // only react on TRIG HIGH
-      if (typeof simulator.schedulePinChange === 'function') {
-        const clockHz: number =
-          typeof (simulator as any).getClockHz === 'function'
-            ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              (simulator as any).getClockHz()
-            : 16_000_000;
-        const now = simulator.getCurrentCycles() as number;
-        const processingCycles = Math.round(600e-6 * clockHz); // 600 µs sensor overhead
-        const echoCycles = Math.round((distanceCm / 17150) * clockHz);
-        simulator.schedulePinChange(echoPin, true, now + processingCycles);
-        simulator.schedulePinChange(echoPin, false, now + processingCycles + echoCycles);
-        console.log(
-          `[HC-SR04] Scheduled ECHO (${distanceCm} cm, echo=${(echoCycles / (clockHz / 1e6)).toFixed(1)} µs)`,
-        );
-      } else {
-        // Fallback: best-effort async (works with delay()-based sketches, not pulseIn)
-        const echoMs = Math.max(1, distanceCm / 17.15);
-        setTimeout(() => {
-          simulator.setPinState(echoPin, true);
-          setTimeout(() => {
-            simulator.setPinState(echoPin, false);
-          }, echoMs);
-        }, 1);
-      }
-    });
+    const el = element as { distance?: string | number };
+    const answer = requestLine(simulator, {
+      sensor_type: 'hc-sr04',
+      pin: trigPin,
+      echo_pin: echoPin,
+      distance: parseFloat(String(el.distance)) || 10,
+    }, { componentId });
 
     registerSensorUpdate(componentId, (values) => {
-      if ('distance' in values) {
-        distanceCm = Math.max(2, Math.min(400, values.distance as number));
+      if ('distance' in values && answer.mode !== 'none') {
+        answer.update({ distance: values.distance as number });
       }
     });
 
     return () => {
-      cleanup();
+      if (answer.mode !== 'none') answer.release();
+      // A refusal left a gap recorded; drop it so a rewire cannot keep
+      // reporting a sensor the user has already moved.
+      else releaseLineGap(componentId);
       unregisterSensorUpdate(componentId);
     };
   },

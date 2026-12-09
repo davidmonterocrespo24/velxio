@@ -7,9 +7,12 @@
  * Rust stm32_qemu_status / stm32_qemu_eligibility / stm32_qemu_install
  * commands.
  *
- * Raspberry Pi has no equivalent prompt: its boot images are downloaded by the
- * Python boot-image provider on first Pi boot (the sidecar passes the license
- * key + CDN base URL), so there's nothing for a one-shot Rust download to do.
+ * Raspberry Pi has its own prompt now (RaspberryPiQemuPrompt). This comment
+ * used to say it needed none, reasoning that the Python boot-image provider
+ * already downloads the kernel/initramfs/rootfs on first boot. True, but it
+ * overlooked the emulator itself: the desktop bundle ships no
+ * qemu-system-aarch64, so every Pi start failed on a missing binary while the
+ * images downloaded perfectly.
  */
 
 import { isStm32BoardKind } from '../types/board';
@@ -22,7 +25,14 @@ const STM32_CONFIG: QemuRuntimeConfig = {
   eligibilityCmd: 'stm32_qemu_eligibility',
   installCmd: 'stm32_qemu_install',
   progressEvent: 'velxio://stm32-qemu-progress',
-  sizeNote: '~30 MB',
+  // Upper bound across platforms: libqemu-arm.so is 54 MB on Linux,
+  // the Windows libqemu-arm DLL is 59 MB. '~30 MB' understated both by
+  // about half — the kind of surprise that makes someone cancel a
+  // download they already started.
+  sizeNote: '~60 MB',
+  // Paid-only since 2026-09-06 (operator decision): trial / personal keys get
+  // the upgrade state, never a download.
+  paidOnly: true,
 };
 
 export const Stm32QemuPrompt = () => <QemuDownloadPrompt config={STM32_CONFIG} />;

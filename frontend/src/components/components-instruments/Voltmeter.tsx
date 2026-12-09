@@ -3,16 +3,17 @@
  *
  * For DC nets the display is a single scalar (e.g. "3.300 V"). For nets
  * with AC content (reflected in `.tran` `timeWaveforms`) the display shows
- * RMS prominently with peak and DC underneath — the convention of real
- * bench DMMs in AC-V mode.
+ * the RMS of the whole signal prominently, AC and DC together as a true-RMS
+ * meter reads in its AC+DC mode, with the peak-to-peak swing and the DC
+ * underneath (meterLegend, velxio/velxio-prod#125).
  */
 import { useMemo } from 'react';
 import { InstrumentFace, INSTRUMENT_WIDTH } from './InstrumentFace';
 import { InstrumentScreen } from './InstrumentScreen';
-import { useElectricalStore } from '../../store/useElectricalStore';
+import { useElectricalStore, type SolveWindowState } from '../../store/useElectricalStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
-import { buildPinNetLookup, readVoltmeter } from '../../simulation/spice/probes';
-import { BOARD_PIN_GROUPS } from '../../simulation/spice/boardPinGroups';
+import { buildPinNetLookup, readVoltmeter, averageOverWindow, meterLegend } from '../../simulation/spice/probes';
+import { boardPinGroupFor } from '../../simulation/spice/boardPinGroups';
 
 /** Instrument tint. Amber for volts, cyan for amps: the same pairing the
  *  canvas legend and the picker thumbnails use. */
@@ -24,6 +25,7 @@ interface VoltmeterProps {
 
 export function Voltmeter({ id }: VoltmeterProps) {
   const nodeVoltages = useElectricalStore((s) => s.nodeVoltages);
+  const window = useElectricalStore((s) => s.window);
   const converged = useElectricalStore((s) => s.converged);
   const error = useElectricalStore((s) => s.error);
   const timeWaveforms = useElectricalStore((s) => s.timeWaveforms);
@@ -33,13 +35,13 @@ export function Voltmeter({ id }: VoltmeterProps) {
 
   const reading = useMemo(() => {
     const groundPins = boards.flatMap((b) =>
-      (BOARD_PIN_GROUPS[b.boardKind] ?? BOARD_PIN_GROUPS.default).gnd.map((pin) => ({
+      boardPinGroupFor(b.boardKind).gnd.map((pin) => ({
         componentId: b.id,
         pinName: pin,
       })),
     );
     const vccPins = boards.flatMap((b) =>
-      (BOARD_PIN_GROUPS[b.boardKind] ?? BOARD_PIN_GROUPS.default).vcc_pins.map((pin) => ({
+      boardPinGroupFor(b.boardKind).vcc_pins.map((pin) => ({
         componentId: b.id,
         pinName: pin,
       })),
@@ -47,7 +49,7 @@ export function Voltmeter({ id }: VoltmeterProps) {
     // Aux-rail pins (VIN / 5V / off-voltage 3V3) so probing them reads the
     // rail's own voltage — and so the n0/n1 numbering matches the solver's.
     const auxPins = boards.flatMap((b) => {
-      const aux = (BOARD_PIN_GROUPS[b.boardKind] ?? BOARD_PIN_GROUPS.default).aux;
+      const aux = boardPinGroupFor(b.boardKind).aux;
       if (!aux) return [];
       return aux.pins.map((pin) => ({ componentId: b.id, pinName: pin, volts: aux.volts }));
     });
@@ -64,7 +66,7 @@ export function Voltmeter({ id }: VoltmeterProps) {
       { id, metadataId: 'instr-voltmeter', properties: {} },
       netLookup,
       {
-        nodeVoltages,
+        nodeVoltages: averageOverWindow(window, (st) => (st as SolveWindowState).nodeVoltages, nodeVoltages),
         branchCurrents: {},
         converged,
         error,
@@ -76,7 +78,7 @@ export function Voltmeter({ id }: VoltmeterProps) {
       },
       timeWaveforms,
     );
-  }, [nodeVoltages, pinNetMap, wires, boards, id, converged, error, timeWaveforms]);
+  }, [nodeVoltages, window, pinNetMap, wires, boards, id, converged, error, timeWaveforms]);
 
   const height = reading.ac ? 78 : 60;
 
@@ -89,7 +91,7 @@ export function Voltmeter({ id }: VoltmeterProps) {
       <InstrumentFace
         height={height}
         accent={ACCENT}
-        legend={reading.ac ? 'AC V' : 'DC V'}
+        legend={meterLegend(reading)}
         stale={reading.stale}
         terminals={[
           { label: '+', y: 18, side: 'left', polarity: 'plus' },

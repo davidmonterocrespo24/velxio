@@ -16,10 +16,9 @@
  * its echo pin. This module is the single list; the code that MODELS each
  * sensor stays where it is (that is real per-device behaviour, not a list).
  *
- * NOT in here on purpose: sensors that register through the same channel but
- * only LISTEN — an ePaper panel's DC / CS / RST, a membrane keypad's rows, any
- * I2C device on a virtual 200+addr pin. The host drives those, so they must
- * stay drivable.
+ * NOT in here on purpose: records that come through the same channel but
+ * only LISTEN: any I2C device on a virtual 200+addr pin, a worker-hosted
+ * chip. The host drives those pads, so they must stay drivable.
  *
  * Adding a single-wire sensor: one entry here, plus the model itself (a part
  * under simulation/parts and, for the in-browser engines, a case in the
@@ -33,6 +32,15 @@ export interface SensorModelSpec {
   dataPinName: string;
   /** Component properties forwarded to the model (temperature, distance, …). */
   propertyKeys: string[];
+  /**
+   * Which of `propertyKeys` carry TEXT. Everything a sensor reports has been a
+   * number until now, so the pre-registration walk parsed every property as
+   * one — and an IR receiver's `channel` (a name the user types, matched as a
+   * string by the air) came out of that walk as NaN. Listed here rather than
+   * sniffed from the value, because an empty channel and a channel named "5"
+   * are both legitimate and neither looks like text.
+   */
+  textPropertyKeys?: string[];
   /**
    * Extra pins the model also drives, as `record field -> component pin name`.
    * The field name is what reaches the backend (`echo_pin`), and the same
@@ -55,6 +63,18 @@ export const SINGLE_WIRE_SENSOR_MODELS: Readonly<Record<string, SensorModelSpec>
     propertyKeys: ['distance'],
     extraPins: { echo_pin: 'ECHO' },
   },
+  // The demodulator can behind an IR receiver's lens. Not a sensor of anything
+  // physical: it listens to `simulation/ir/irAir` and puts the envelope of
+  // whatever crossed the room on its pin. It is here for the same two reasons
+  // the others are — the pad is the model's and no other layer may drive it,
+  // and the pre-registration walk has to resolve that pad through the wires
+  // before the firmware starts.
+  'ir-receiver': {
+    sensorType: 'ir-nec',
+    dataPinName: 'DAT',
+    propertyKeys: ['address', 'command', 'channel'],
+    textPropertyKeys: ['channel'],
+  },
 };
 
 /**
@@ -63,17 +83,15 @@ export const SINGLE_WIRE_SENSOR_MODELS: Readonly<Record<string, SensorModelSpec>
  * other layer — the SPICE-threshold connector above all.
  *
  * The single-wire sensors contribute their data pin plus whatever extra pins
- * they declare. The other two entries are models that own a pad WITHOUT being
+ * they declare. The other entry is a model that owns pads WITHOUT being
  * single-wire, which is why a plain "is it a single-wire sensor?" test was not
- * enough:
+ * enough: a matrix keypad drives EVERY wire it is wired to, rows and columns
+ * alike; the model is the membrane, and whichever side the firmware scans, the
+ * other side is what the model answers on. Pads a record names but its model
+ * does not drive (an I2C device's virtual pin) are the opposite case: the host
+ * drives those, so they are deliberately absent.
  *
- *  - a matrix keypad's COLUMNS are driven by the model (the QEMU worker even
- *    keeps a `_keypad_cols_owned` set); the firmware scans them as inputs;
- *  - an ePaper panel drives BUSY to tell the firmware it is refreshing. Its
- *    DC / CS / RST are the opposite case — the host drives those, so they are
- *    deliberately absent.
- *
- * Neither is broken with plain wiring today, because the connector's older
+ * It is not broken with plain wiring today, because the connector's older
  * `sourcedNets` gate happens to skip a net nothing else sits on. Put a pull-up
  * on a keypad column and that gate stops holding — which is exactly how a
  * level-shifted HC-SR04 lost its echo.
@@ -85,8 +103,7 @@ const MODEL_OWNED_PIN_FIELDS: Readonly<Record<string, readonly string[]>> = {
       ['pin', ...Object.keys(m.extraPins ?? {})],
     ]),
   ),
-  'matrix-keypad': ['cols'],
-  'epaper-ssd168x': ['busy_pin'],
+  'matrix-keypad': ['rows', 'cols'],
 };
 
 /** `sensor_type` values whose model drives its own line. Derived, never typed twice. */

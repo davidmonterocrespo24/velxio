@@ -19,9 +19,9 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-import { avrInstruction } from 'avr8js';
 import { AVRSimulator } from '../simulation/AVRSimulator';
 import { PinManager } from '../simulation/PinManager';
+import { connectAllCompareOutputs } from './helpers/avrPwm';
 
 // ─── RAF stubs ────────────────────────────────────────────────────────────────
 
@@ -72,25 +72,6 @@ const EMPTY_HEX = ':00000001FF\n';
 
 function runCycles(sim: AVRSimulator, cycles: number): void {
   for (let i = 0; i < cycles; i++) sim.step();
-}
-
-/**
- * Run N cycles executing only instructions — no cpu.tick().
- *
- * avr8js timer peripherals only advance when cpu.tick() is called.
- * On ATmega2560, timer0Config.ovfInterrupt uses the ATmega328P vector
- * address (0x20) rather than the Mega address (0x60).  Calling cpu.tick()
- * during E2E tests causes Timer0 OVF to jump to the wrong ISR, which
- * triggers __bad_interrupt → CPU resets to 0 every ~16 K cycles, preventing
- * loop() from ever reaching digitalWrite(13, LOW).
- * Skipping cpu.tick() avoids all timer interrupts while still executing
- * every AVR instruction correctly.
- */
-function runCyclesNoTick(sim: AVRSimulator, cycles: number): void {
-  const cpu = (sim as any).cpu;
-  for (let i = 0; i < cycles; i++) {
-    avrInstruction(cpu);
-  }
 }
 
 // ─── Unit tests ───────────────────────────────────────────────────────────────
@@ -296,6 +277,7 @@ describe('AVRSimulator Mega — PWM OCR mapping differs from Uno', () => {
     pm.onPwmChange(13, cb); // Mega: OCR0A → D13
 
     const cpu = (sim as any).cpu;
+    connectAllCompareOutputs(cpu);
     cpu.data[0x47] = 128;
 
     // Call pollPwmRegisters directly — avoids RAF dependency in unit tests
@@ -314,6 +296,7 @@ describe('AVRSimulator Mega — PWM OCR mapping differs from Uno', () => {
     pm.onPwmChange(5, cb);
 
     const cpu = (sim as any).cpu;
+    connectAllCompareOutputs(cpu);
     cpu.data[0x98] = 200;
 
     (sim as any).pollPwmRegisters();
@@ -331,6 +314,7 @@ describe('AVRSimulator Mega — PWM OCR mapping differs from Uno', () => {
     pm.onPwmChange(6, cb);
 
     const cpu = (sim as any).cpu;
+    connectAllCompareOutputs(cpu);
     cpu.data[0xa8] = 100;
 
     (sim as any).pollPwmRegisters();

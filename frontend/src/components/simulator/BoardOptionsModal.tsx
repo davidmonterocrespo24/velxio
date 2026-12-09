@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BoardKind } from '../../types/board';
 import { BOARD_KIND_LABELS } from '../../types/board';
@@ -9,18 +9,20 @@ import type {
 } from '../../types/boardOptions';
 import {
   CORE_SELECT_OPTIONS,
-  CPU_FREQ_OPTIONS,
   DEBUG_LEVEL_OPTIONS,
   FLASH_FREQ_OPTIONS,
   FLASH_MODE_OPTIONS,
   FLASH_SIZE_OPTIONS,
   PARTITION_SCHEME_FS_SIZE,
   PARTITION_SCHEME_LABELS,
+  boardHasCoreSelection,
   boardSupportsOpiPsram,
   boardSupportsPsram,
-  getDefaultOptionsForKind,
+  cpuFreqOptionsFor,
+  effectiveBoardOptions,
 } from '../../types/boardOptions';
-import { showConfirmDialog } from '../../store/useMessageDialogStore';
+import { showConfirmDialog, useMessageDialogStore } from '../../store/useMessageDialogStore';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import './BoardOptionsModal.css';
 
 interface BoardOptionsModalProps {
@@ -34,6 +36,9 @@ interface BoardOptionsModalProps {
   onClose: () => void;
   onApply: (next: ESP32BoardOptions) => void;
   onSpiffsChange: (next: SpiffsFile[]) => void;
+  /** Stacking layer of the overlay. Default: the stylesheet's (1100). The
+   *  Flash dialog opens this one above itself (it sits at 9600). */
+  zIndex?: number;
 }
 
 type TabKey = 'options' | 'files';
@@ -81,26 +86,57 @@ export const BoardOptionsModal = ({
   onClose,
   onApply,
   onSpiffsChange,
+  zIndex,
 }: BoardOptionsModalProps) => {
   const { t } = useTranslation();
   const seed = useMemo(
-    () => currentOptions ?? getDefaultOptionsForKind(boardKind),
+    // What the build really uses (effectiveBoardOptions: the stored options,
+    // which may name only some keys, or the module's when none are stored,
+    // over the SERVER's defaults). It used to fill the gaps with the modal's
+    // own defaults, so a board that saved nothing showed Minimal SPIFFS
+    // while it built with Huge APP, and Apply quietly repartitioned it.
+    () => effectiveBoardOptions(boardKind, currentOptions),
     [currentOptions, boardKind],
   );
   const [tab, setTab] = useState<TabKey>('options');
   const [draft, setDraft] = useState<ESP32BoardOptions>(seed);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(dialogRef, isOpen);
 
   const update = useCallback(
     (patch: Partial<ESP32BoardOptions>) => setDraft((d) => ({ ...d, ...patch })),
     [],
   );
 
+  // Escape closes it, as every dialog does. Captured and stopped here so a
+  // dialog underneath (the Flash dialog opens this one) stays open.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // A message dialog above this one ("Overwrite file?") takes its own
+      // Escape; closing this one under it would leave it orphaned.
+      if (useMessageDialogStore.getState().open) return;
+      // Capture phase on window: stopping here keeps the event from the
+      // dialog's own listeners further down (and from another window
+      // listener when the key is dispatched at the window itself).
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isOpen, onClose]);
+
   // Hooks must run on every render — bail out only AFTER all of them.
   if (!isOpen) return null;
 
   const showPsram = boardSupportsPsram(boardKind);
   const showOpi = boardSupportsOpiPsram(boardKind);
+  // Per chip, as in the Arduino IDE: a C3 or C6 has no 240 MHz and one core.
+  const cpuFreqOptions = cpuFreqOptionsFor(boardKind);
+  const showCores = boardHasCoreSelection(boardKind);
 
   const fsCapacity = PARTITION_SCHEME_FS_SIZE[draft.partitionScheme] ?? 0;
   const totalUploaded = spiffsFiles.reduce((sum, f) => sum + f.size, 0);
@@ -154,11 +190,24 @@ export const BoardOptionsModal = ({
   };
 
   return (
-    <div className="bom-overlay" onClick={onClose}>
-      <div className="bom-modal" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="bom-overlay"
+      onClick={onClose}
+      style={zIndex !== undefined ? { zIndex } : undefined}
+    >
+      <div
+        ref={dialogRef}
+        className="bom-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`bom-title-${boardId}`}
+        tabIndex={-1}
+        style={{ outline: 'none' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="bom-header">
           <div className="bom-title">
-            <div className="bom-title-main">Board Options</div>
+            <div className="bom-title-main" id={`bom-title-${boardId}`}>Board Options</div>
             <div className="bom-title-sub">
               {boardName?.trim() || BOARD_KIND_LABELS[boardKind]} - id {boardId}
             </div>
@@ -245,7 +294,7 @@ export const BoardOptionsModal = ({
                         })
                       }
                     >
-                      {CPU_FREQ_OPTIONS.map((o) => (
+                      {cpuFreqOptions.map((o) => (
                         <option key={o.value} value={o.value}>
                           {o.label}
                         </option>
@@ -349,50 +398,52 @@ export const BoardOptionsModal = ({
                 </div>
               </section>
 
-              <section className="bom-section">
-                <h4 className="bom-section-title">Concurrency</h4>
-                <div className="bom-row">
-                  <label className="bom-label">Events Run On</label>
-                  <div className="bom-control">
-                    <select
-                      className="bom-select"
-                      value={draft.eventsRunOnCore}
-                      onChange={(e) =>
-                        update({ eventsRunOnCore: Number(e.target.value) as ESP32CoreSelect })
-                      }
-                    >
-                      {CORE_SELECT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+              {showCores && (
+                <section className="bom-section">
+                  <h4 className="bom-section-title">Concurrency</h4>
+                  <div className="bom-row">
+                    <label className="bom-label">Events Run On</label>
+                    <div className="bom-control">
+                      <select
+                        className="bom-select"
+                        value={draft.eventsRunOnCore}
+                        onChange={(e) =>
+                          update({ eventsRunOnCore: Number(e.target.value) as ESP32CoreSelect })
+                        }
+                      >
+                        {CORE_SELECT_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                </div>
-                <div className="bom-row">
-                  <label className="bom-label">Arduino Runs On</label>
-                  <div className="bom-control">
-                    <select
-                      className="bom-select"
-                      value={draft.arduinoRunsOnCore}
-                      onChange={(e) =>
-                        update({ arduinoRunsOnCore: Number(e.target.value) as ESP32CoreSelect })
-                      }
-                    >
-                      {CORE_SELECT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                    {sameCore && (
-                      <span className="bom-badge bom-badge-warn">
-                        Both on same core
-                      </span>
-                    )}
+                  <div className="bom-row">
+                    <label className="bom-label">Arduino Runs On</label>
+                    <div className="bom-control">
+                      <select
+                        className="bom-select"
+                        value={draft.arduinoRunsOnCore}
+                        onChange={(e) =>
+                          update({ arduinoRunsOnCore: Number(e.target.value) as ESP32CoreSelect })
+                        }
+                      >
+                        {CORE_SELECT_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      {sameCore && (
+                        <span className="bom-badge bom-badge-warn">
+                          Both on same core
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </section>
+                </section>
+              )}
 
               <section className="bom-section">
                 <h4 className="bom-section-title">Tools</h4>

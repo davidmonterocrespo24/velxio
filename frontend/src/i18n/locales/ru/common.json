@@ -10,7 +10,6 @@
       "editor": "Редактор",
       "about": "О проекте",
       "pricing": "Цены",
-      "download": "Скачать",
       "blog": "Блог",
       "github": "GitHub",
       "discord": "Discord",
@@ -55,7 +54,7 @@
       },
       "engines": {
         "title": "5 эмуляционных движков",
-        "desc": "AVR8 (ATmega328P, ATmega2560, ATtiny85), RP2040 (ARM Cortex-M0+), RV32IMC (ESP32-C3, CH32V003 через QEMU), Xtensa LX6/LX7 (ESP32 через QEMU) и ARM Cortex-A53 (Raspberry Pi 3 Linux)."
+        "desc": "AVR8 (ATmega328P, ATmega2560, ATtiny85), RP2040 (ARM Cortex-M0+), RV32IMC (ESP32-C3 через QEMU), Xtensa LX6/LX7 (ESP32 через QEMU) и ARM Cortex-A53 (Raspberry Pi 3 Linux)."
       },
       "customChips": {
         "title": "Пользовательские микросхемы",
@@ -132,7 +131,7 @@
         "maker": {
           "name": "Maker",
           "tagline": "Для мейкеров, создающих реальные схемы с помощью ИИ.",
-          "f1": "500 кредитов ИИ в день (до 15 000/месяц)",
+          "f1": "1 500 кредитов ИИ в день (до 15 000/месяц)",
           "f2": "Неопубликованные проекты + Velxio Desktop (офлайн)",
           "f3": "Неограниченное время симуляции ESP32, STM32 и Raspberry Pi",
           "cta": "Начать с Maker"
@@ -140,7 +139,7 @@
         "pro": {
           "name": "Pro",
           "tagline": "Приватные проекты, GitHub Sync и экспорт BOM.",
-          "f1": "2 000 кредитов ИИ в день (до 60 000/месяц)",
+          "f1": "5 000 кредитов ИИ в день (до 60 000/месяц)",
           "f2": "Приватные проекты + BOM CSV + схема PNG",
           "f3": "GitHub Sync + встраивания без водяного знака",
           "cta": "Подписаться на Pro"

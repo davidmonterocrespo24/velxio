@@ -16,26 +16,293 @@ Two compilation modes:
 """
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import string
+import struct
 import subprocess
+import sys
 import tempfile
 import threading
+import time
+from collections import deque
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
-from app.core.hooks import materialize_library_scope
+from app.core.hooks import materialize_library_scope, scope_retry_allowed
+from app.services.partition_table import (
+    USER_PARTITIONS_NAME,
+    find_user_partition_csv,
+    parse_user_partition_csv,
+    render_partition_csv,
+)
 
 logger = logging.getLogger(__name__)
 
+# Per-task timing of the LAST compile() call: how long it waited for its build
+# dir, whether the configure was skipped, and how long cmake / ninja ran. The
+# compile route reads it right after `await compile()` (same asyncio task, so
+# the ContextVar is visible) and folds it into the usage metric. Kept out of
+# the result dict on purpose: the result is what the client receives, and the
+# wait behind another build is an operator number, not a user one.
+build_timing: ContextVar[Optional[dict]] = ContextVar('espidf_build_timing', default=None)
+
+
+def _timing_note(**fields) -> None:
+    current = build_timing.get() or {}
+    current.update(fields)
+    build_timing.set(current)
+
+
+# Set VELXIO_ESPIDF_ALWAYS_CONFIGURE=1 to run `cmake` before every ninja run
+# (the pre-2026-09 behaviour) without rebuilding the image. The default lets a
+# warm build dir go straight to ninja, which re-runs cmake by itself when a
+# configure input changed (build.ninja's RERUN_CMAKE rule).
+_ALWAYS_CONFIGURE = (
+    os.environ.get('VELXIO_ESPIDF_ALWAYS_CONFIGURE', '')
+    in ('1', 'true', 'True', 'yes')
+)
+
+
+def _write_if_changed(path: Path, text: str) -> bool:
+    """Write `text` to `path` only when the bytes differ. Returns True if written.
+
+    Every generated file that cmake lists as a configure dependency
+    (partitions.csv, velxio_board.cmake, a component's CMakeLists.txt) must go
+    through here: an unconditional write bumps the mtime, and ninja's
+    RERUN_CMAKE rule then re-runs the whole configure for a file that did not
+    change. That configure is 60% of a warm ESP32 build (measured 2026-09-04).
+    """
+    try:
+        if path.exists() and path.read_text(encoding='utf-8') == text:
+            return False
+    except (OSError, UnicodeDecodeError):
+        pass
+    path.write_text(text, encoding='utf-8')
+    return True
+
+
 # Location of the ESP-IDF project template (relative to this file)
 _TEMPLATE_DIR = Path(__file__).parent / 'esp-idf-template'
+
+# Files this pipeline owns inside main/ in Arduino mode: the app_main() wrapper
+# that calls setup()/loop() (main.cpp), the pure-C twin the template ships,
+# the translated sketch, the compat header and the two configure inputs. A
+# user file with one of these names used to be written straight over them.
+# Measured 2026-09-15: a project carrying its own `main.cpp` (a helper, no
+# app_main) shadowed the wrapper, left a main.cpp.obj without the symbol in
+# the shared variant dir, and every Arduino build that landed there for the
+# next nine hours failed with "undefined reference to app_main" (573 builds,
+# 73 users). Compared case-insensitively: on a Windows or macOS host
+# Main.cpp and main.cpp are the same file.
+_MAIN_RESERVED_NAMES = frozenset(n.casefold() for n in (
+    'main.cpp',
+    'main.c',
+    'sketch.ino.cpp',
+    'sketch_translated.c',
+    'velxio_compat.h',
+    'CMakeLists.txt',
+    'idf_component.yml',
+))
+_USER_FILE_PREFIX = 'user_'
+# What the template's main/CMakeLists.txt globs into the main component.
+_COMPILED_SUFFIXES = ('.c', '.cpp')
+
+
+def _user_main_name(name: str) -> str | None:
+    """File name inside main/ that a user file is written under in Arduino
+    mode, or None when the name is unusable.
+
+    Only the last path component is kept, the way the pure ESP-IDF branch
+    already does it. main/ is flat: the template CMake globs its top level
+    only (a source in a sub-directory never compiled) and the write never
+    created the parent (it crashed instead). And a name with '..' or an
+    absolute path must never leave main/: the process runs as root in a build
+    dir other users share. A basename the template owns gets the `user_`
+    prefix, so the user's code still compiles and the wrapper stays.
+    """
+    base = PurePosixPath(str(name or '').replace('\\', '/')).name
+    if base in ('', '.', '..'):
+        return None
+    if base.casefold() in _MAIN_RESERVED_NAMES:
+        return _USER_FILE_PREFIX + base
+    return base
+
+
+def _defines_app_main(code: str) -> bool:
+    """True when real code (not a comment or a string) defines app_main()."""
+    return bool(re.search(r'\bvoid\s+app_main\s*\(', _blank_noncode(code)))
+
+
+def _missing_app_main(output: str) -> bool:
+    """The link failed because nothing defined app_main()."""
+    return "undefined reference to `app_main'" in output
+
+
+def _write_arduino_user_files(
+    main_dir: Path,
+    files: list[dict],
+    entry_file: dict | None,
+    progress_callback: Optional[Callable[[str], None]] = None,
+) -> str | None:
+    """Write the non-.ino files of an Arduino-mode build into main/.
+
+    Returns an error message for the user, or None.
+
+    - `entry_file` is the file compile() used as the sketch because there is
+      no .ino (files[0]). It already reaches the build as sketch.ino.cpp, so a
+      .c/.cpp entry is not written again (it used to compile twice, once as
+      C). A header entry is still written: other files include it.
+    - Names go through _user_main_name: flattened, kept inside main/, and a
+      name the template owns renamed to `user_<name>`.
+    - Two files that would land on the same name are an error, not a silent
+      overwrite.
+    - A user source that defines its own app_main() replaces the template
+      wrapper for this build. That is a custom entry point, and it used to
+      work by overwriting main.cpp, so it has to keep working. The wrapper is
+      deleted rather than shadowed; it comes back from the template on the
+      next build and _advance_changed_inputs gives it a new mtime, so no
+      object from this build can outlive it.
+    """
+    def note(text: str) -> None:
+        logger.warning(f'[espidf] {text}')
+        if progress_callback is not None:
+            try:
+                progress_callback(f'[velxio] {text}\n')
+            except Exception:
+                pass
+
+    written: dict[str, str] = {}
+    custom_entry: str | None = None
+    for f in files:
+        name = str(f.get('name') or '')
+        if name.endswith('.ino'):
+            continue
+        if f is entry_file and name.endswith(_COMPILED_SUFFIXES):
+            continue
+        if name == USER_PARTITIONS_NAME:
+            # The project's partition table belongs at the project root
+            # (_partition_csv_for), not among the sources.
+            continue
+        target = _user_main_name(name)
+        if target is None:
+            note(f'skipped a file with an unusable name: {name!r}')
+            continue
+        if target in written:
+            return (
+                f'"{name}" and "{written[target]}" would both be compiled as '
+                f'{target}. Rename one of them.'
+            )
+        written[target] = name
+        if target != PurePosixPath(name.replace('\\', '/')).name:
+            note(
+                f'{name} is a name the build wrapper uses; your file is '
+                f'compiled as {target}'
+            )
+        content = f.get('content', '')
+        (main_dir / target).write_text(content, encoding='utf-8')
+        if (
+            custom_entry is None
+            and target.endswith(_COMPILED_SUFFIXES)
+            and _defines_app_main(content)
+        ):
+            custom_entry = target
+    if custom_entry is not None:
+        (main_dir / 'main.cpp').unlink(missing_ok=True)
+        note(
+            f'{custom_entry} defines app_main(); it replaces the Arduino '
+            'setup()/loop() wrapper'
+        )
+    return None
+
+
+# Per variant: what each tracked input held, and the mtime it was left with.
+_INPUT_DIGESTS = '.velxio-input-digests.json'
+# The per-build inputs this pipeline recreates (the rest of the project dir is
+# either generated through _write_if_changed or owned by cmake/ninja).
+_TRACKED_INPUT_DIRS = ('main', 'user_libs')
+
+
+def _advance_changed_inputs(project_dir: Path) -> int:
+    """Keep ninja's mtime test honest for every file this pipeline recreates.
+
+    ninja rebuilds an object only when one of its inputs is NEWER than it.
+    Everything under main/ and user_libs/ is recreated on every build, and
+    copytree / copy2 hand each file the mtime of its SOURCE: the template's
+    (months old) or the library cache's. A path whose content changes while
+    its mtime stays in the past therefore keeps the object built from the old
+    content, forever, in a build dir other users share. That is the 2026-09-15
+    outage (a user main.cpp left a main.cpp.obj without app_main, the wrapper
+    came back with its June mtime, and ninja never looked at it again), and a
+    library version bump in the scan-all view has the same shape.
+
+    The invariant: for a given path the mtime never goes backwards, and it
+    moves forward whenever the content changes.
+      - content differs from the last build, or the path is new: mtime = now
+      - same content, but the copy moved the mtime into the past: the mtime it
+        had after the last build is restored, so nothing rebuilds needlessly
+      - same content, same or newer mtime: left alone (a warm build stays warm)
+    A dir with no record yet treats every file as changed. That costs one
+    rebuild of the main component and the user libraries (ccache hits), and it
+    repairs a dir poisoned before this existed.
+
+    Returns the number of files whose mtime was moved.
+    """
+    record_path = project_dir / _INPUT_DIGESTS
+    try:
+        previous = json.loads(record_path.read_text(encoding='utf-8'))
+        if not isinstance(previous, dict):
+            previous = {}
+    except (OSError, ValueError):
+        previous = {}
+    now_ns = time.time_ns()
+    current: dict[str, list] = {}
+    moved = 0
+    for root_name in _TRACKED_INPUT_DIRS:
+        root = project_dir / root_name
+        if not root.is_dir():
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for fname in filenames:
+                path = Path(dirpath) / fname
+                if path.is_symlink() or not path.is_file():
+                    continue
+                rel = path.relative_to(project_dir).as_posix()
+                try:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    mtime_ns = path.stat().st_mtime_ns
+                except OSError:
+                    continue
+                prev = previous.get(rel)
+                target_ns = None
+                if not (isinstance(prev, list) and len(prev) == 2 and prev[0] == digest):
+                    target_ns = now_ns
+                elif isinstance(prev[1], int) and mtime_ns < prev[1]:
+                    target_ns = prev[1]
+                if target_ns is not None:
+                    try:
+                        os.utime(path, ns=(target_ns, target_ns))
+                        mtime_ns = target_ns
+                        moved += 1
+                    except OSError:
+                        pass
+                current[rel] = [digest, mtime_ns]
+    try:
+        tmp = project_dir / (_INPUT_DIGESTS + '.tmp')
+        tmp.write_text(json.dumps(current), encoding='utf-8')
+        os.replace(tmp, record_path)
+    except OSError:
+        pass
+    return moved
+
 
 # ── Persistent build dir ─────────────────────────────────────────────────────
 # Cold ESP-IDF compiles rebuild ~1480 base objects (FreeRTOS, lwIP, esp_wifi,
@@ -46,9 +313,10 @@ _TEMPLATE_DIR = Path(__file__).parent / 'esp-idf-template'
 # is a stable anchor: ninja's incremental cache + ccache hits combine to bring
 # warm compiles down to ~5-30s.
 #
-# Concurrent compiles to the SAME target would corrupt the shared build dir;
-# they're serialised by the per-target asyncio.Lock in routes/compile.py.
-# Different targets get different subdirs and run in parallel.
+# Concurrent compiles in the SAME variant dir would corrupt it; they're
+# serialised by _variant_lock below (one lock per variant, or per replica of a
+# variant). Different variants of one target, and different targets, run in
+# parallel up to the build queue's slot count.
 #
 # Set VELXIO_PERSISTENT_BUILD_DIR=0 to fall back to the legacy tempfile flow
 # without rebuilding the image (escape hatch if the persistent dir misbehaves
@@ -120,6 +388,29 @@ def _sanitise_lib_dirname(name: str) -> str:
     return safe or 'lib'
 
 
+# A library file or folder name is written into SRCS "..." / INCLUDE_DIRS
+# "..." of the generated user_libs_all CMakeLists unescaped (see
+# _resolve_library_components), so a character CMake reads as syntax there
+# escapes the quoted argument: a double quote closes it, '$' expands
+# (${...}/$ENV{...}), ';' is CMake's list separator, a backslash is an escape,
+# and a control character or a Unicode line/paragraph separator breaks the
+# line (velxio/velxio-prod#223). The hosted product refuses such a library
+# before the build (its compile guard); this fails the build closed on a
+# self-host that has no such guard. _sanitise_lib_dirname already folds the
+# per-library prefix, and _PRECOMPILED_SAFE_NAME the archive names; this
+# covers the library's own file and folder names in between.
+_CMAKE_UNSAFE_NAME = re.compile(r'[\x00-\x1f\x7f";$\\\u0085\u2028\u2029]')
+
+
+def _cmake_unsafe_name_part(rel_path: Path) -> str | None:
+    """The first component of a library-relative path whose name CMake would
+    read as syntax if written into a quoted argument, or None."""
+    for part in rel_path.parts:
+        if _CMAKE_UNSAFE_NAME.search(part):
+            return part
+    return None
+
+
 def _idf_version_signature() -> str:
     """Snapshot of the ESP-IDF + arduino-esp32 toolchain version. Used to
     invalidate persistent build dirs after an upstream submodule bump (the
@@ -157,6 +448,26 @@ class _RunResult:
     stderr: str
 
 
+def _nice_preexec(nice: int | None):
+    """preexec_fn that lowers the child's CPU priority. None = inherit.
+
+    The API and the simulation WebSockets share the box with the compilers;
+    a positive nice keeps them responsive under a full CPU, and a per-job
+    value lets the overlay rank a paid build's processes above an anonymous
+    one's (weights 1024 vs 110 between nice 0 and nice 10) without ever
+    stopping or interrupting anyone.
+    """
+    if not nice or os.name == 'nt':
+        return None
+
+    def _apply() -> None:
+        try:
+            os.nice(int(nice))
+        except OSError:
+            pass
+    return _apply
+
+
 def _run_with_streaming(
     cmd: list[str],
     *,
@@ -164,6 +475,7 @@ def _run_with_streaming(
     env: dict[str, str],
     timeout: float,
     progress_callback: Optional[ProgressCallback],
+    nice: int | None = None,
 ) -> _RunResult:
     """Run `cmd` synchronously and stream stdout + stderr line-by-line.
 
@@ -175,9 +487,11 @@ def _run_with_streaming(
 
     Raises subprocess.TimeoutExpired on timeout (matches the existing flow).
     """
+    preexec = _nice_preexec(nice)
     if progress_callback is None:
         cp = subprocess.run(
             cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout,
+            preexec_fn=preexec,
         )
         return _RunResult(returncode=cp.returncode, stdout=cp.stdout, stderr=cp.stderr)
 
@@ -189,6 +503,7 @@ def _run_with_streaming(
         stderr=subprocess.PIPE,
         text=True,
         bufsize=1,  # line-buffered
+        preexec_fn=preexec,
     )
     stdout_lines: list[str] = []
     stderr_lines: list[str] = []
@@ -244,8 +559,595 @@ def _run_with_streaming(
 _MAX_BUILD_VARIANTS = 6
 
 
-def _evict_cold_variants(target_dir: Path, keep: int) -> None:
-    """LRU-evict variant dirs (``v_*``) beyond ``keep``, coldest mtime first."""
+def _max_build_variants(idf_target: str) -> int:
+    """Variant cap for one target: VELXIO_BUILD_VARIANTS_<TARGET> (e.g.
+    VELXIO_BUILD_VARIANTS_ESP32), else VELXIO_BUILD_VARIANTS, else the module
+    default. Per target because the hot target on velxio.dev rotates through
+    10 distinct variants in half an hour while the others idle at two."""
+    for name in (f'VELXIO_BUILD_VARIANTS_{idf_target.upper()}', 'VELXIO_BUILD_VARIANTS'):
+        raw = os.environ.get(name, '').strip()
+        if raw:
+            try:
+                return max(1, min(64, int(raw)))
+            except ValueError:
+                logger.warning(f'[espidf] {name}={raw!r} is not an integer; ignored')
+    return _MAX_BUILD_VARIANTS
+
+
+# ── Replicas of a hot variant ────────────────────────────────────────────────
+# Two compiles that hash to the SAME variant serialise on its lock, and on
+# velxio.dev the dominant configuration (the default esp32 blink, no
+# libraries) is 78% of all ESP-IDF builds: the second heavy slot spent its time
+# holding a slot while waiting for the first one's directory. A replica is a
+# second full copy of the variant (`v_<hash>_r1`), configured on first use and
+# then as warm as the original, with its own lock. A compile picks the first
+# replica whose lock is free. Replicas are only CREATED after the variant has
+# been found busy a few times in a short window, so a one-off library
+# combination never earns a second 400 MB tree.
+def _variant_replicas() -> int:
+    raw = os.environ.get('VELXIO_BUILD_VARIANT_REPLICAS', '').strip()
+    if not raw:
+        return 1
+    try:
+        return max(1, min(8, int(raw)))
+    except ValueError:
+        logger.warning(f'[espidf] VELXIO_BUILD_VARIANT_REPLICAS={raw!r} is not an integer; using 1')
+        return 1
+
+
+_REPLICA_COLLISION_THRESHOLD = 3     # busy hits before a new replica is created
+_REPLICA_COLLISION_WINDOW_S = 600.0  # ...within this many seconds
+_VARIANT_COLLISIONS: dict[str, deque] = {}
+#: Lock keys of replicas being built in the background right now. A replica
+#: is warmed by a background compile of the SAME sources (so its configure
+#: matches the variant) rather than by the user's job that hit the collision:
+#: a cold build is 30-75 s and that job would rather wait a few seconds for
+#: the original. While warming, the replica is neither picked nor re-created.
+_WARMING_REPLICAS: set[str] = set()
+_BACKGROUND_TASKS: set = set()
+
+
+def _note_variant_collision(base_key: str) -> bool:
+    """Record that every replica of `base_key` was busy. True when the streak
+    is long enough to justify creating the next replica."""
+    now = time.monotonic()
+    hits = _VARIANT_COLLISIONS.setdefault(base_key, deque())
+    hits.append(now)
+    while hits and now - hits[0] > _REPLICA_COLLISION_WINDOW_S:
+        hits.popleft()
+    return len(hits) >= _REPLICA_COLLISION_THRESHOLD
+
+
+def _variant_dir_name(variant_key: str, replica: int = 0) -> str:
+    safe = ''.join(c for c in variant_key if c.isalnum() or c in '-_')[:40] or 'default'
+    return 'v_' + safe + (f'_r{replica}' if replica else '')
+
+
+def _variant_lock_key(idf_target: str, variant_key: str, replica: int = 0) -> str:
+    base = f'{idf_target}/{variant_key}'
+    return base if not replica else f'{base}/r{replica}'
+
+
+_VARIANT_DIR_RE = re.compile(r'^v_(.+?)(?:_r(\d+))?$')
+
+
+def _lock_key_for_variant_dir(idf_target: str, dirname: str) -> str | None:
+    """Inverse of _variant_dir_name: the lock key a `v_*` directory is built
+    under, so eviction can tell whether someone is compiling in it."""
+    m = _VARIANT_DIR_RE.match(dirname)
+    if not m:
+        return None
+    return _variant_lock_key(idf_target, m.group(1), int(m.group(2) or 0))
+
+
+# One compile at a time per build variant. The build queue bounds how many
+# compiles run at once, not WHERE they run: two requests that hash to the same
+# variant (the deploy gate's smoke fired the S3 OLED example twice, 13 s
+# apart) shared one project dir, and the second configure walked into the
+# first one's half-copied managed component. The component manager then
+# reported it "corrupted" on every later attempt, and that variant was dead
+# until someone deleted it by hand (2026-09-03).
+_VARIANT_LOCKS: dict[str, asyncio.Lock] = {}
+_VARIANT_LOCKS_GUARD = threading.Lock()
+
+
+def _variant_lock(key: str) -> asyncio.Lock:
+    """The lock that serialises compiles inside one persistent build variant."""
+    with _VARIANT_LOCKS_GUARD:
+        lock = _VARIANT_LOCKS.get(key)
+        if lock is None:
+            lock = _VARIANT_LOCKS[key] = asyncio.Lock()
+        return lock
+
+
+_CORRUPT_COMPONENT_RE = re.compile(
+    r'The downloaded component "([^"]+)"\s+is\s+corrupted', re.IGNORECASE
+)
+# The refusal of a copy whose hash file is missing or unreadable (component
+# manager 3.x, dependency_pre_download_check), which build.cmake wraps too.
+_HASHLESS_COMPONENT_RE = re.compile(
+    r'File\s+\.component_hash\s+or\s+CHECKSUMS\.json\s+for\s+component\s+'
+    r'"?([^"\s]+?)"?\s+in\s+the\s+managed\s+components\s+directory',
+    re.IGNORECASE,
+)
+
+
+def _corrupt_managed_component(stderr: str | None) -> str | None:
+    """Name of the managed component the IDF component manager refused as
+    corrupted, or for its missing hash file (both messages wrap across lines),
+    or None for any other cmake failure."""
+    for pattern in (_CORRUPT_COMPONENT_RE, _HASHLESS_COMPONENT_RE):
+        m = pattern.search(stderr or '')
+        if m:
+            return m.group(1)
+    return None
+
+
+def _heal_corrupt_managed_components(project_dir: Path, build_dir: Path) -> bool:
+    """Drop the variant's managed_components/ (the component manager copies
+    them back from its own intact cache on the next configure) and the cmake
+    cache that recorded them. Returns True when there was something to drop."""
+    removed = False
+    managed = project_dir / 'managed_components'
+    if managed.exists():
+        shutil.rmtree(managed, ignore_errors=True)
+        removed = True
+    cache = build_dir / 'CMakeCache.txt'
+    if cache.exists():
+        cache.unlink(missing_ok=True)
+        removed = True
+    return removed
+
+
+# ── The component manager's shared cache (velxio/velxio-prod#215) ────────────
+# The first configure of a build variant has the IDF component manager fetch
+# the project's managed components (esp-dsp, cjson, esp-dl, ...) into ITS cache
+# and copy them into the variant's managed_components/. That cache is one
+# directory for every build on the machine, and the manager does not lock it:
+# a component it finds incomplete there is extracted again (rmtree, then
+# unpack) while another build may be copying that very component out. Two NEW
+# variants configured together on staging (2026-11-08, right after a deploy,
+# when the cache starts empty): one copy died with shutil.Error and left
+# esp-dsp in its variant with 156 of 497 files and no .component_hash, and the
+# manager then refused that copy on every later compile of the variant. The
+# variant locks above cannot help: those were two variants. So a configure
+# that may fetch holds one lock per cache, a file lock in the cache directory,
+# which also holds between processes (and between containers, should the
+# cache ever be shared through a volume).
+_COMPONENT_LOCK_NAME = '.velxio-configure.lock'
+_COMPONENT_LOCK_POLL_S = 0.2
+# A configure holds the lock for up to three cmake runs of at most 300 s each;
+# past that a waiter configures without it rather than wait for ever.
+_COMPONENT_LOCK_MAX_WAIT_S = 960.0
+_COMPONENT_HASH_RE = re.compile(r'^[A-Fa-f0-9]{64}$')  # the manager's SHA256_RE
+
+try:  # POSIX
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows
+    _fcntl = None
+try:  # Windows
+    import msvcrt as _msvcrt
+except ImportError:
+    _msvcrt = None
+
+
+def _component_cache_dir(env) -> Path:
+    """The component manager's download cache for a build run with `env`:
+    IDF_COMPONENT_CACHE_PATH, else the per-user cache dir the manager picks
+    for itself (idf_component_tools.file_cache.system_cache_path)."""
+    explicit = (env.get('IDF_COMPONENT_CACHE_PATH') or '').strip()
+    if explicit:
+        return Path(os.path.expanduser(explicit))
+    home = (env.get('HOME') or '').strip() or os.path.expanduser('~')
+    if sys.platform.startswith('win'):
+        base = (env.get('LOCALAPPDATA') or '').strip() or os.path.join(home, 'AppData', 'Local')
+        return Path(base) / 'Espressif' / 'ComponentManager' / 'Cache'
+    if sys.platform == 'darwin':
+        return Path(home) / 'Library' / 'Caches' / 'Espressif' / 'ComponentManager'
+    base = (env.get('XDG_CACHE_HOME') or '').strip() or os.path.join(home, '.cache')
+    return Path(base) / 'Espressif' / 'ComponentManager'
+
+
+def _try_lock_fd(fd: int) -> bool:
+    """An exclusive lock on `fd` without blocking: False while another holder
+    (another open of the file, in this process or any other) has it."""
+    if _fcntl is not None:
+        try:
+            _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+    if _msvcrt is not None:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            _msvcrt.locking(fd, _msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    return True
+
+
+def _unlock_fd(fd: int) -> None:
+    try:
+        if _fcntl is not None:
+            _fcntl.flock(fd, _fcntl.LOCK_UN)
+        elif _msvcrt is not None:
+            os.lseek(fd, 0, os.SEEK_SET)
+            _msvcrt.locking(fd, _msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+
+
+@contextlib.asynccontextmanager
+async def _component_manager_lock(cache_dir: Path, progress_callback=None):
+    """Hold the component manager's cache for one configure.
+
+    Polled (never a blocking flock in a worker thread): a cancelled compile
+    must not leave a thread behind that takes the lock later and never gives
+    it back. A holder that dies releases it with its file descriptor."""
+    fd: int | None = None
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(cache_dir / _COMPONENT_LOCK_NAME), os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as exc:
+        logger.warning(
+            f'[espidf] no component-manager lock in {cache_dir} ({exc}); configuring without it'
+        )
+    if fd is None:
+        yield
+        return
+    locked = False
+    try:
+        t0 = time.monotonic()
+        waiting = False
+        while True:
+            try:
+                locked = _try_lock_fd(fd)
+            except OSError as exc:
+                logger.warning(f'[espidf] component-manager lock failed ({exc}); configuring without it')
+                break
+            if locked:
+                break
+            if not waiting:
+                waiting = True
+                logger.info('[espidf] another build is fetching ESP-IDF components; waiting for it')
+                if progress_callback is not None:
+                    try:
+                        progress_callback(
+                            '[velxio] waiting for another build to finish fetching ESP-IDF components\n'
+                        )
+                    except Exception:
+                        pass
+            if time.monotonic() - t0 > _COMPONENT_LOCK_MAX_WAIT_S:
+                logger.warning(
+                    f'[espidf] component-manager lock still held after '
+                    f'{_COMPONENT_LOCK_MAX_WAIT_S:.0f}s; configuring without it'
+                )
+                break
+            await asyncio.sleep(_COMPONENT_LOCK_POLL_S)
+        if waiting:
+            _timing_note(component_lock_wait_ms=int((time.monotonic() - t0) * 1000))
+        yield
+    finally:
+        if locked:
+            _unlock_fd(fd)
+        os.close(fd)
+
+
+def _broken_managed_components(project_dir: Path) -> list[Path]:
+    """The variant's managed components that the component manager would
+    refuse on every configure: a copy without a valid .component_hash, which
+    the manager writes with the copy (an interrupted copy has none)."""
+    try:
+        entries = list((project_dir / 'managed_components').iterdir())
+    except OSError:
+        return []
+    broken = []
+    for entry in entries:
+        if not entry.is_dir():
+            continue
+        try:
+            digest = (entry / '.component_hash').read_text(encoding='utf-8').strip()
+        except (OSError, UnicodeDecodeError):
+            digest = ''
+        if not _COMPONENT_HASH_RE.match(digest):
+            broken.append(entry)
+    return sorted(broken)
+
+
+def _repair_managed_components(project_dir: Path) -> list[str]:
+    """Remove the broken managed components (see _broken_managed_components):
+    with the copy gone, the next configure has the manager copy it again from
+    its cache instead of failing. Returns the names removed."""
+    removed = []
+    for entry in _broken_managed_components(project_dir):
+        shutil.rmtree(entry, ignore_errors=True)
+        removed.append(entry.name)
+    return removed
+
+
+_LOCK_DEPENDENCY_RE = re.compile(r'^  ([^\s:#][^:]*):\s*$')
+_LOCK_SOURCE_TYPE_RE = re.compile(r'^      type:\s*(\S+)\s*$')
+
+
+def _locked_managed_components(project_dir: Path) -> list[str]:
+    """The managed_components/ entries the variant's dependencies.lock says
+    the component manager copies there: each dependency resolved from the
+    registry or from git, `namespace/name` as `namespace__name` (ESP-IDF
+    itself and local components are not copied). Read line by line: the lock
+    is the component manager's own two-space YAML, and this module needs no
+    YAML parser for one list of names."""
+    try:
+        lines = (project_dir / 'dependencies.lock').read_text(encoding='utf-8').splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    names: set[str] = set()
+    in_deps = False
+    current: str | None = None
+    for line in lines:
+        if line.startswith('dependencies:'):
+            in_deps = True
+            continue
+        if line and not line.startswith(' '):
+            in_deps = False
+        if not in_deps:
+            continue
+        m = _LOCK_DEPENDENCY_RE.match(line)
+        if m:
+            current = m.group(1).strip().strip('\'"')
+            continue
+        m = _LOCK_SOURCE_TYPE_RE.match(line)
+        if m and current and m.group(1) in ('service', 'git'):
+            names.add(current.replace('/', '__'))
+    return sorted(names)
+
+
+def _configure_may_fetch(project_dir: Path, build_dir: Path, manifest_changed: bool) -> bool:
+    """Whether a configure in this build dir may have the component manager
+    fetch, and so needs _component_manager_lock: the dir's first configure (no
+    configure ever completed there), a manifest that changed, managed
+    components missing or broken. A copy is missing when its dependencies.lock
+    lists it and managed_components/ does not hold it (#215: a copy gone
+    altogether is fetched again just like one without its hash file). A warm
+    dir whose copies are all in place only has their hash files read."""
+    if manifest_changed or not (build_dir / 'build.ninja').is_file():
+        return True
+    managed = project_dir / 'managed_components'
+    if not managed.is_dir():
+        return True
+    if any(not (managed / name).is_dir() for name in _locked_managed_components(project_dir)):
+        return True
+    return bool(_broken_managed_components(project_dir))
+
+
+# ── What a precompiled library archive is (velxio/velxio-prod#214) ────────────
+# Since #87 the build links the archives a precompiled library ships for the
+# chip (_precompiled_link). An archive built for another generation of the
+# core links against the wrong C library: micro_ros_arduino 3.0.0-iron's
+# libmicroros.a was compiled by "GCC: (crosstool-NG esp-2021r2) 8.4.0", the
+# ESP-IDF 4.x toolchain behind arduino-esp32 2.x, where time_t is 32 bits
+# (ESP-IDF 5 made it 64), and it carries its own copies of the runtime's 64-bit
+# atomics, which ESP-IDF 5's newlib also defines. The user saw four "multiple
+# definition" linker lines after a full build, for an archive that would have
+# kept time in whole seconds had it linked. The verdict comes from the archive
+# itself: the toolchain each object records in .comment, and what it defines.
+class PrecompiledLibraryError(Exception):
+    """A library's precompiled archive cannot be part of this build. str() is
+    the one-line summary; `details` says what the archive is and why."""
+
+    def __init__(self, summary: str, details: str):
+        super().__init__(summary)
+        self.details = details
+
+
+@dataclass(frozen=True)
+class _ArchiveFacts:
+    objects: int                       # ELF objects read
+    compilers: tuple[str, ...]         # distinct "GCC: (...) x.y.z" records
+    esp_gcc_majors: tuple[int, ...]    # GCC majors of Espressif toolchain records
+    runtime_defs: tuple[str, ...]      # strong __atomic_* / __sync_* definitions
+
+
+_ARCHIVE_FACTS: dict[tuple[str, int, int], _ArchiveFacts] = {}
+_GCC_RECORD_RE = re.compile(rb'GCC: \(([^)\x00]*)\) (\d+)\.(\d+)(?:\.(\d+))?')
+# The names GCC gives the helpers it calls for atomics it cannot inline. They
+# belong to the toolchain's runtime (ESP-IDF 5: newlib's stdatomic.c), never to
+# a library: a strong copy in an archive is a duplicate at link.
+_RUNTIME_HELPER_PREFIXES = (b'__atomic_', b'__sync_')
+# ESP-IDF 5.0 moved to the esp-2022r1 toolchain (GCC 11.2) and made time_t
+# 64-bit; every ESP-IDF 4.x toolchain (esp-2019r2 .. esp-2021r2) is GCC 8.
+_IDF5_FIRST_GCC_MAJOR = 11
+
+
+def _ar_members(data: bytes):
+    """(name, bytes) for each member of a GNU/BSD `ar` archive; stops quietly
+    at anything it cannot read."""
+    if not data.startswith(b'!<arch>\n'):
+        return
+    pos, longnames = 8, b''
+    while pos + 60 <= len(data):
+        header = data[pos:pos + 60]
+        if header[58:60] != b'`\n':
+            return
+        try:
+            size = int(header[48:58].decode('ascii').strip() or '0')
+        except ValueError:
+            return
+        name = header[:16].decode('latin-1').rstrip()
+        body = data[pos + 60:pos + 60 + size]
+        pos += 60 + size + (size & 1)
+        if name in ('/', '/SYM64/', '__.SYMDEF', '__.SYMDEF SORTED'):
+            continue
+        if name == '//':
+            longnames = body
+            continue
+        if name.startswith('#1/'):  # BSD: the name leads the body
+            try:
+                n = int(name[3:])
+            except ValueError:
+                return
+            name, body = body[:n].rstrip(b'\x00').decode('latin-1'), body[n:]
+        elif name.startswith('/') and name[1:].isdigit():  # GNU long name
+            off = int(name[1:])
+            end = longnames.find(b'/\n', off)
+            name = longnames[off:end if end >= 0 else None].decode('latin-1')
+        else:
+            name = name.rstrip('/')
+        yield name, body
+
+
+def _elf32_facts(obj: bytes) -> tuple[list[bytes], list[str]] | None:
+    """(.comment strings, strong __atomic_*/__sync_* definitions) of a 32-bit
+    little-endian ELF object (every ESP32 target), or None for anything else."""
+    if len(obj) < 52 or obj[:4] != b'\x7fELF' or obj[4] != 1 or obj[5] != 1:
+        return None
+    try:
+        (shoff,) = struct.unpack_from('<I', obj, 32)
+        shentsize, shnum, shstrndx = struct.unpack_from('<HHH', obj, 46)
+        if not shoff or shentsize < 40 or shoff + shnum * shentsize > len(obj):
+            return None
+        sections = [
+            struct.unpack_from('<IIIIIIIIII', obj, shoff + i * shentsize) for i in range(shnum)
+        ]
+
+        def cstr(section: tuple, offset: int) -> bytes:
+            start = section[4] + offset
+            end = obj.find(b'\x00', start, section[4] + section[5])
+            return obj[start:end if end >= 0 else section[4] + section[5]]
+
+        names = sections[shstrndx] if shstrndx < shnum else None
+        comments: list[bytes] = []
+        runtime: list[str] = []
+        for sh in sections:
+            sh_name, sh_type, _f, _a, off, size, link = sh[:7]
+            if names is not None and sh_type == 1 and cstr(names, sh_name) == b'.comment':
+                comments += [s for s in obj[off:off + size].split(b'\x00') if s]
+            elif sh_type == 2 and link < shnum:  # SHT_SYMTAB
+                strtab = sections[link]
+                for k in range(size // 16):
+                    st_name, _v, _s, st_info, _o, st_shndx = struct.unpack_from(
+                        '<IIIBBH', obj, off + 16 * k,
+                    )
+                    # Defined and GLOBAL: a WEAK copy yields to the runtime's.
+                    if st_info >> 4 != 1 or st_shndx == 0:
+                        continue
+                    sym = cstr(strtab, st_name)
+                    if sym.startswith(_RUNTIME_HELPER_PREFIXES):
+                        runtime.append(sym.decode('latin-1'))
+        return comments, runtime
+    except struct.error:
+        return None
+
+
+def _is_real_archive(path: Path) -> bool:
+    """`path` is a regular file holding an ar archive (velxio/velxio-prod#223).
+    The build copies a precompiled library's archives (following a symbolic
+    link to the file it names) and the linker reads whatever is there: a text
+    file as a linker script, whose INPUT and INCLUDE commands read the files
+    they name, and a thin archive (`!<thin>`) as the paths it lists."""
+    if path.is_symlink():
+        return False
+    try:
+        with open(path, 'rb') as fh:
+            return fh.read(8) == b'!<arch>\n'
+    except OSError:
+        return False
+
+
+def _archive_facts(path: Path) -> _ArchiveFacts | None:
+    """What `path` (an `ar` archive of ELF objects) records about its build,
+    or None when it holds no ELF object. Cached per file version."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    if key in _ARCHIVE_FACTS:
+        return _ARCHIVE_FACTS[key]
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    objects = 0
+    compilers: set[str] = set()
+    majors: set[int] = set()
+    runtime: set[str] = set()
+    for _name, body in _ar_members(data):
+        facts = _elf32_facts(body)
+        if facts is None:
+            continue
+        objects += 1
+        comments, defs = facts
+        runtime.update(defs)
+        for comment in comments:
+            m = _GCC_RECORD_RE.search(comment)
+            if not m:
+                continue
+            compilers.add(
+                f'GCC {m.group(0).decode("latin-1").rsplit(" ", 1)[-1]} '
+                f'({m.group(1).decode("latin-1")})'
+            )
+            if b'esp-' in m.group(1):
+                majors.add(int(m.group(2)))
+    result = None if not objects else _ArchiveFacts(
+        objects, tuple(sorted(compilers)), tuple(sorted(majors)), tuple(sorted(runtime)),
+    )
+    if len(_ARCHIVE_FACTS) > 256:
+        _ARCHIVE_FACTS.clear()
+    _ARCHIVE_FACTS[key] = result
+    return result
+
+
+def _precompiled_archive_problem(facts: _ArchiveFacts | None, idf5: bool) -> tuple[str, list[str]] | None:
+    """Why an archive with these facts cannot be linked into a build on ESP-IDF
+    5 (`idf5`) or 4.x: (clause for the summary, lines of explanation), or None."""
+    if facts is None:
+        return None
+    built_idf4 = any(m < _IDF5_FIRST_GCC_MAJOR for m in facts.esp_gcc_majors)
+    lines: list[str] = []
+    clause = ''
+    if facts.compilers:
+        lines.append(f'Compiled by: {", ".join(facts.compilers)}')
+    if idf5 and built_idf4:
+        clause = (
+            'was built for ESP-IDF 4.x (arduino-esp32 2.x), and Velxio builds ESP32 '
+            'sketches with arduino-esp32 3.x on ESP-IDF 5'
+        )
+        lines.append(
+            'Why: that is the ESP-IDF 4.x toolchain. ESP-IDF 5 changed the C library '
+            'the archive was compiled against (time_t became 64-bit, among others), so '
+            'code built for 4.x reads and writes those structures with the old layout: '
+            'even linked, it would not run correctly.'
+        )
+    # The other direction, an ESP-IDF 5 archive in a build on ESP-IDF 4.x (only
+    # with VELXIO_ARDUINO_IDF5=0 or no ESP-IDF 5 installed), links as it did
+    # before #214: no failure of it is known, and refusing it by toolchain alone
+    # blocked real libraries (bsec2's ESP32-S3 and C3 archives).
+    if idf5 and facts.runtime_defs:
+        lines.append(
+            f'It {"also " if clause else ""}defines {", ".join(facts.runtime_defs)}, '
+            'which the toolchain runtime provides (on ESP-IDF 5, its C library), so '
+            'the link fails with "multiple definition" errors.'
+        )
+        if not clause:
+            clause = (
+                "defines the compiler runtime's own atomic helpers, which ESP-IDF's "
+                'C library also defines'
+            )
+    if not clause:
+        return None
+    return clause, lines
+
+
+def _evict_cold_variants(target_dir: Path, keep: int, idf_target: str | None = None) -> None:
+    """LRU-evict variant dirs (``v_*``) beyond ``keep``, coldest mtime first.
+
+    Never evicts a variant whose lock is held: with two compiles of one target
+    running at once (different variants, or replicas of one), the coldest
+    sibling by mtime can be the one a long cold build is still writing into.
+    Its mtime is stamped at prepare time and again when its build finishes
+    (see _attempt), so a variant only looks cold once it has been idle.
+    """
     try:
         variants = [
             d for d in target_dir.iterdir()
@@ -255,10 +1157,75 @@ def _evict_cold_variants(target_dir: Path, keep: int) -> None:
         return
     if len(variants) <= keep:
         return
+    target = idf_target or target_dir.name
+
+    def _busy(d: Path) -> bool:
+        key = _lock_key_for_variant_dir(target, d.name)
+        if key is None:
+            return False
+        with _VARIANT_LOCKS_GUARD:
+            lock = _VARIANT_LOCKS.get(key)
+        return bool(lock is not None and lock.locked())
+
     variants.sort(key=lambda d: d.stat().st_mtime if d.exists() else 0.0)
-    for d in variants[:len(variants) - keep]:
+    excess = len(variants) - keep
+    for d in variants:
+        if excess <= 0:
+            break
+        if _busy(d):
+            logger.info(f'[espidf] not evicting {d.name}: a compile holds its lock')
+            continue
         logger.info(f'[espidf] LRU-evicting cold build variant {d.name}')
         shutil.rmtree(d, ignore_errors=True)
+        excess -= 1
+
+
+def _ninja_parallelism_args() -> list[str]:
+    """`-j N` / `-l L` for ninja from VELXIO_NINJA_JOBS / VELXIO_NINJA_LOAD_LIMIT.
+
+    Unset (the OSS default) leaves ninja's own choice, nproc + 2. velxio.dev
+    runs two heavy slots on 6 vCPU, where two such ninjas plus the light lane
+    measured 34 runnable compiler threads at peak; the deployment caps them
+    in docker-compose.yml. `-l` throttles on the 1-minute load average, so a
+    build alone still gets the whole box.
+    """
+    args: list[str] = []
+    raw_jobs = os.environ.get('VELXIO_NINJA_JOBS', '').strip()
+    if raw_jobs:
+        try:
+            jobs = int(raw_jobs)
+            if jobs > 0:
+                args += ['-j', str(jobs)]
+        except ValueError:
+            logger.warning(f'[espidf] VELXIO_NINJA_JOBS={raw_jobs!r} is not an integer; ignored')
+    raw_load = os.environ.get('VELXIO_NINJA_LOAD_LIMIT', '').strip()
+    if raw_load:
+        try:
+            load = float(raw_load)
+            if load > 0:
+                args += ['-l', str(load)]
+        except ValueError:
+            logger.warning(f'[espidf] VELXIO_NINJA_LOAD_LIMIT={raw_load!r} is not a number; ignored')
+    return args
+
+
+_CONFIGURE_TROUBLE_MARKERS = (
+    'CMake Error',
+    'ninja: error',
+    'missing and no known rule to make it',
+    'error: loading \'build.ninja\'',
+)
+
+
+def _ninja_failure_wants_configure(result: _RunResult) -> bool:
+    """True when a failed ninja run on a warm dir looks like a configure
+    problem (cmake re-run failed, an input vanished, a manifest changed) rather
+    than a compiler error in the user's code. The fast path falls back to the
+    explicit configure exactly once on these."""
+    text = (result.stdout or '') + '\n' + (result.stderr or '')
+    if _corrupt_managed_component(text):
+        return True
+    return any(marker in text for marker in _CONFIGURE_TROUBLE_MARKERS)
 
 
 def _ninja_log_step_count(build_dir: 'str | Path') -> int:
@@ -294,62 +1261,213 @@ _INO_FUNC_RE = re.compile(
     re.M,
 )
 
+# _ino_function_heads() yields what _INO_FUNC_RE.finditer() yields, reading
+# the text once: the name, parameters and '{' of every match (_INO_HEAD_RE,
+# each found once), then the line start the regex matches from, read off the
+# run of return-type characters before the name. (The return type may run
+# across lines, so finditer() itself tries every line start of such a run.)
+_INO_HEAD_RE = re.compile(r'(?<=[\s*&])[A-Za-z_]\w*[ \t]*\([^;{}()]*\)[ \t\r\n]*\{')
+_INO_TYPE_PUNCT = frozenset(string.ascii_letters + string.digits + '_:<>,*&')
+_INO_TYPE_START = frozenset(string.ascii_letters + '_')
+
+
+def _ino_function_heads(scan: str):
+    """The matches of _INO_FUNC_RE.finditer(scan), in time linear in scan.
+
+    A match ends with a head _INO_HEAD_RE finds (a name preceded by [\\s*&],
+    its parameters and the '{'), and everything from the line start it
+    begins at up to the name is return-type characters ([A-Za-z0-9_:<>,*&]
+    or \\s): those are the run that ends right before the name, and no
+    other head can be reached through it (a head's '(' ends every run). The
+    regex tries line starts in order, so the match begins at the first line
+    start of the run whose first character past spaces and tabs is a letter
+    or '_' at least two characters before the name."""
+    pos = 0
+    for head in _INO_HEAD_RE.finditer(scan):
+        name = head.start()
+        run = name - 1
+        while run > pos and (scan[run - 1] in _INO_TYPE_PUNCT or scan[run - 1].isspace()):
+            run -= 1
+        line = run if run == 0 or scan[run - 1] == '\n' else scan.find('\n', run, name - 1) + 1 or -1
+        while 0 <= line <= name - 2:
+            first = line
+            while first < name and scan[first] in ' \t':
+                first += 1
+            if first <= name - 2 and scan[first] in _INO_TYPE_START:
+                m = _INO_FUNC_RE.match(scan, line)
+                if m is not None:
+                    yield m
+                    pos = m.end()
+                break
+            line = scan.find('\n', line, name - 1) + 1 or -1
+
+
+# _blank_noncode's scanner: where a directive line starts (only spaces and
+# tabs before its '#'), and where a string or char literal stops (its closing
+# quote, or a backslash whose next character it skips).
+_DIRECTIVE_START = re.compile(r'[ \t]*#')
+_LITERAL_STOP = {'"': re.compile(r'["\\]'), "'": re.compile(r"['\\]")}
+_NOT_NEWLINE = re.compile(r'[^\n]')
+_SPACES = tuple(' ' * k for k in range(256))
+
 
 def _blank_noncode(source: str) -> str:
     """Return a same-length copy with comments, string/char literals and
     preprocessor lines replaced by spaces (newlines preserved), so brace
-    counting and signature matching never trip on their contents."""
-    out = list(source)
-    i, n = 0, len(source)
-    line_start = True
-    while i < n:
-        c = source[i]
-        if line_start and source[i:].lstrip(' \t')[:1] == '#':
-            # blank the whole preprocessor line (incl. continuations)
-            while i < n:
-                if source[i] == '\n' and source[i - 1] != '\\':
-                    break
-                if source[i] != '\n':
-                    out[i] = ' '
-                i += 1
-            line_start = True
-            i += 1
+    counting and signature matching never trip on their contents.
+
+    One pass, linear in the source: the code between two delimiters is
+    skipped with str.find (the next '/', quote and '#' are each found once and
+    kept until the scan passes them), and each comment, literal or directive
+    is blanked as one slice. A literal keeps its quotes; a backslash in it
+    skips the character after it; a directive runs to the first newline no
+    backslash escapes. The scan used to copy the rest of the source at every
+    line start to see whether the line was a directive: quadratic, up to 20 s
+    for a 2.5 MB project once the WiFi rewrite blanked every file of it, on
+    the backend's event loop (velxio/velxio-prod#191). The copy is written as
+    the scan goes, so no list of every blanked range is kept until the end
+    (on text made of short string literals, that list held some 100 bytes
+    per byte of source).
+    """
+    n = len(source)
+    find = source.find
+    out: list[str] = []                 # the copy so far, in pieces: source[:done], blanked
+    done = 0
+
+    def blank(start: int, end: int) -> None:
+        """Add source[done:end] to the copy, with [start, end) blanked
+        (newlines kept)."""
+        nonlocal done
+        if start == end:
+            return
+        out.append(source[done:start])
+        if find('\n', start, end) >= 0:
+            out.append(_NOT_NEWLINE.sub(' ', source[start:end]))
+        elif end - start < len(_SPACES):
+            out.append(_SPACES[end - start])
+        else:
+            out.append(' ' * (end - start))
+        done = end
+
+    i = 0                               # the scan is in code from here
+    slash = dquote = squote = hash_ = -1  # next '/', '"', "'", '#' at or after i; n: none
+    directive = 0 if _DIRECTIVE_START.match(source) else -1  # a directive line starts here
+    while True:
+        if directive >= 0:
+            end = find('\n', directive)
+            while end > 0 and source[end - 1] == '\\':
+                end = find('\n', end + 1)
+            if end < 0:
+                blank(directive, n)
+                break
+            blank(directive, end)
+            i = end + 1
+            directive = i if _DIRECTIVE_START.match(source, i) else -1
             continue
-        line_start = c == '\n'
-        if c == '/' and i + 1 < n and source[i + 1] == '/':
-            while i < n and source[i] != '\n':
-                out[i] = ' '
-                i += 1
+        if slash < i:
+            slash = find('/', i)
+            if slash < 0:
+                slash = n
+        if dquote < i:
+            dquote = find('"', i)
+            if dquote < 0:
+                dquote = n
+        if squote < i:
+            squote = find("'", i)
+            if squote < 0:
+                squote = n
+        k = min(slash, dquote, squote)
+        # A '#' in the code before k, with only spaces and tabs before it on
+        # its line, starts a directive.
+        if hash_ < i:
+            hash_ = find('#', i)
+            if hash_ < 0:
+                hash_ = n
+        while hash_ < k:
+            j = hash_ - 1
+            while j >= 0 and source[j] in ' \t':
+                j -= 1
+            if j < 0 or source[j] == '\n':
+                directive = j + 1
+                break
+            hash_ = find('#', hash_ + 1)
+            if hash_ < 0:
+                hash_ = n
+        if directive >= 0:
             continue
-        if c == '/' and i + 1 < n and source[i + 1] == '*':
-            out[i] = out[i + 1] = ' '
-            i += 2
-            while i < n and not (source[i] == '*' and i + 1 < n and source[i + 1] == '/'):
-                if source[i] != '\n':
-                    out[i] = ' '
-                i += 1
-            if i < n:
-                out[i] = out[i + 1] = ' '
-                i += 2
+        if k == n:
+            break
+        if k == slash:
+            after = source[k + 1:k + 2]
+            if after == '/':          # a line comment, up to its newline
+                end = find('\n', k + 2)
+                i = n if end < 0 else end
+                blank(k, i)
+            elif after == '*':        # a block comment, through its */
+                end = find('*/', k + 2)
+                i = n if end < 0 else end + 2
+                blank(k, i)
+            else:
+                i = k + 1
             continue
-        if c in ('"', "'"):
-            quote = c
-            i += 1
-            while i < n and source[i] != quote:
-                if source[i] == '\\':
-                    out[i] = ' '
-                    i += 1
-                    if i < n and source[i] != '\n':
-                        out[i] = ' '
-                    i += 1
-                    continue
-                if source[i] != '\n':
-                    out[i] = ' '
-                i += 1
-            i += 1
-            continue
-        i += 1
+        stop = _LITERAL_STOP[source[k]].search   # a literal, up to its closing quote
+        j = k + 1
+        while True:
+            m = stop(source, j)
+            if m is None:
+                blank(k + 1, n)
+                i = n
+                break
+            j = m.start()
+            if source[j] == '\\':
+                j += 2
+                continue
+            blank(k + 1, j)
+            i = j + 1
+            break
+    out.append(source[done:])
     return ''.join(out)
+
+
+def _drop_block_comments(code: str) -> str:
+    r"""`code` with every /* ... */ comment replaced by one space: what
+    re.sub(r'/\*.*?\*/', ' ', code, flags=re.DOTALL) returns, reading the
+    text once (once a '/*' has no '*/' after it, no later '/*' has one)."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        start = code.find('/*', pos)
+        if start < 0:
+            break
+        end = code.find('*/', start + 2)
+        if end < 0:
+            break
+        out.append(code[pos:start])
+        out.append(' ')
+        pos = end + 2
+    out.append(code[pos:])
+    return ''.join(out)
+
+
+_INCLUDE_HEAD = re.compile(r'#\s*include\s*(?=[<"])')
+
+
+def _first_include(line: str) -> tuple[str, bool] | None:
+    r"""(spec, quoted) of the first `#include <spec>` or `#include "spec"` in
+    `line`: what re.search(r'#\s*include\s*(?:<([^>]+)>|"([^"]+)")', line)
+    finds, reading the line once: the next '>' and '"' are found once and
+    kept until passed."""
+    after = {'>': -1, '"': -1}
+    for m in _INCLUDE_HEAD.finditer(line):
+        start = m.end() + 1
+        close = '>' if line[m.end()] == '<' else '"'
+        at = after[close]
+        if at < start:
+            at = line.find(close, start)
+            after[close] = at = len(line) if at < 0 else at
+        if start < at < len(line):
+            return line[start:at], close == '"'
+    return None
 
 
 def generate_ino_prototypes(source: str) -> str:
@@ -372,7 +1490,7 @@ def generate_ino_prototypes(source: str) -> str:
     protos: list[str] = []
     seen: set[str] = set()
     first_pos: int | None = None
-    for m in _INO_FUNC_RE.finditer(scan):
+    for m in _ino_function_heads(scan):
         sig_start = m.start()
         if depths[m.end() - 1] != 0:
             continue  # method body / nested — the '{' must open at depth 0
@@ -413,9 +1531,78 @@ def generate_ino_prototypes(source: str) -> str:
     return source[:first_pos] + block + source[first_pos:]
 
 
+# The toolchain-change wipe below removes EVERY variant of a target. It used
+# to be safe by construction (prepare ran on the event loop, so two compiles
+# could not interleave in it); now that prepare runs in a worker thread, two
+# first-after-restart compiles of one target must not both decide to wipe.
+_TARGET_SENTINEL_GUARD = threading.Lock()
+
+# Where prepare stashes the previous build's generated user_libs CMakeLists so
+# the merge can hand the regenerated file its old mtime when the bytes are
+# identical (it is a configure dependency; a fresh mtime re-runs cmake).
+_USERLIBS_CMAKE_STASH = '.velxio-userlibs-cmake.prev'
+# The two configure inputs under main/ get the same treatment: prepare wipes
+# main/ and restores it from the template, so both come back with a fresh
+# mtime every build even when their bytes are the previous build's.
+_MAIN_CMAKE_STASH = '.velxio-main-cmake.prev'
+_MANIFEST_STASH = '.velxio-manifest.prev'
+
+
+def _stash_for_next_build(src: Path, stash: Path) -> None:
+    """Keep a copy of a configure input (bytes AND mtime) before main/ is
+    wiped, or drop the stale stash when the input did not exist this time."""
+    try:
+        if src.is_file():
+            shutil.copy2(src, stash)  # copy2 keeps the mtime
+        else:
+            stash.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+_MAIN_INCLUDE_TOKEN = 'INCLUDE_DIRS "."'
+_USER_LIBS_INCLUDE_DIR = '"../user_libs/user_libs_all"'
+
+
+def main_cmake_with_user_libs(cmake_text: str) -> str:
+    """main/CMakeLists.txt with the merged library headers on main's include path.
+
+    INCLUDE_DIRS is the ONLY thing to add. main names no REQUIRES on purpose:
+    ESP-IDF then makes it depend on every component in the build, user_libs_all
+    included (project.cmake does that only "when user did not set
+    REQUIRES/PRIV_REQUIRES manually"). This function used to append
+    user_libs_all to a REQUIRES line; writing one back would shrink the IDF a
+    sketch can reach down to the named closure again, which is issue #342.
+    """
+    if _USER_LIBS_INCLUDE_DIR in cmake_text:
+        return cmake_text
+    return cmake_text.replace(
+        _MAIN_INCLUDE_TOKEN, f'{_MAIN_INCLUDE_TOKEN} {_USER_LIBS_INCLUDE_DIR}')
+
+
+def _restore_mtime_if_unchanged(path: Path, stash: Path) -> bool:
+    """Give a regenerated configure input its previous mtime when its bytes
+    did not change, so ninja's RERUN_CMAKE rule does not see it as new.
+
+    Returns True when the bytes DIFFER from the stashed copy (or there was no
+    stash): the caller then knows the configure has to run.
+    """
+    try:
+        if not stash.is_file():
+            return True
+        if stash.read_text(encoding='utf-8') != path.read_text(encoding='utf-8'):
+            return True
+        st = stash.stat()
+        os.utime(path, (st.st_atime, st.st_mtime))
+        return False
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
 def _prepare_persistent_project_dir(
     idf_target: str,
     variant_key: str = 'default',
+    replica: int = 0,
 ) -> Path:
     """Return a persistent project dir for (idf_target, variant_key), created
     from the template on first use and with the per-compile parts (main/,
@@ -436,13 +1623,14 @@ def _prepare_persistent_project_dir(
 
     # Wipe ALL variants for this target if the toolchain changed (cached .o
     # files are no longer ABI-compatible).
-    sentinel = target_dir / '.idf_version'
-    current_signature = _idf_version_signature()
-    if sentinel.exists() and sentinel.read_text(encoding='utf-8').strip() != current_signature:
-        logger.info(f'[espidf] toolchain version changed; wiping {target_dir}')
-        shutil.rmtree(target_dir, ignore_errors=True)
-        target_dir.mkdir(parents=True, exist_ok=True)
-    sentinel.write_text(current_signature, encoding='utf-8')
+    with _TARGET_SENTINEL_GUARD:
+        sentinel = target_dir / '.idf_version'
+        current_signature = _idf_version_signature()
+        if sentinel.exists() and sentinel.read_text(encoding='utf-8').strip() != current_signature:
+            logger.info(f'[espidf] toolchain version changed; wiping {target_dir}')
+            shutil.rmtree(target_dir, ignore_errors=True)
+            target_dir.mkdir(parents=True, exist_ok=True)
+        sentinel.write_text(current_signature, encoding='utf-8')
 
     # One-time cleanup of the pre-variant layout (target_dir/project) so it
     # doesn't orphan ~240 MB after the upgrade to per-variant dirs.
@@ -451,8 +1639,7 @@ def _prepare_persistent_project_dir(
         shutil.rmtree(legacy_project, ignore_errors=True)
         (target_dir / '.options_hash').unlink(missing_ok=True)
 
-    safe = ''.join(c for c in variant_key if c.isalnum() or c in '-_')[:40] or 'default'
-    variant_dir = target_dir / ('v_' + safe)
+    variant_dir = target_dir / _variant_dir_name(variant_key, replica)
     project_dir = variant_dir / 'project'
 
     if not project_dir.exists():
@@ -460,8 +1647,39 @@ def _prepare_persistent_project_dir(
         shutil.copytree(_TEMPLATE_DIR, project_dir)
     else:
         # Reset per-compile parts only; keep build/ (warm for this variant).
+        # copytree preserves the template's mtimes, so main/CMakeLists.txt
+        # does NOT look new to ninja after this. That is also true of the
+        # template's main.cpp, which is why _compile_in_dir runs
+        # _advance_changed_inputs before ninja: an mtime copied from the
+        # template must never let an object built from other content survive.
+        # The top-level CMakeLists.txt came from the template when the variant
+        # was created; bring a changed template to warm variants too (the
+        # mtime moves only when the bytes differ, and ninja reconfigures).
+        try:
+            _write_if_changed(
+                project_dir / 'CMakeLists.txt',
+                (_TEMPLATE_DIR / 'CMakeLists.txt').read_text(encoding='utf-8'),
+            )
+        except OSError:
+            pass
+        # Both configure inputs under main/ are regenerated per build (the
+        # CMakeLists patched for user_libs_all / IDF components, the managed
+        # components manifest written from the sketch's includes). Keep the
+        # previous build's copies so _compile_in_dir can hand back the old
+        # mtime when the bytes match - and force the configure when the
+        # manifest changed, which ninja cannot see (see _sync_managed_components).
+        _stash_for_next_build(
+            project_dir / 'main' / 'CMakeLists.txt', project_dir / _MAIN_CMAKE_STASH,
+        )
+        _stash_for_next_build(
+            project_dir / 'main' / 'idf_component.yml', project_dir / _MANIFEST_STASH,
+        )
         shutil.rmtree(project_dir / 'main', ignore_errors=True)
         shutil.copytree(_TEMPLATE_DIR / 'main', project_dir / 'main')
+        _stash_for_next_build(
+            project_dir / 'user_libs' / 'user_libs_all' / 'CMakeLists.txt',
+            project_dir / _USERLIBS_CMAKE_STASH,
+        )
         shutil.rmtree(project_dir / 'user_libs', ignore_errors=True)
 
     # Mark this variant most-recently-used, then LRU-evict the coldest.
@@ -469,7 +1687,7 @@ def _prepare_persistent_project_dir(
         os.utime(variant_dir, None)
     except OSError:
         pass
-    _evict_cold_variants(target_dir, keep=_MAX_BUILD_VARIANTS)
+    _evict_cold_variants(target_dir, keep=_max_build_variants(idf_target), idf_target=idf_target)
 
     return project_dir
 
@@ -478,11 +1696,584 @@ _STATIC_IP = '192.168.4.15'
 _GATEWAY_IP = '192.168.4.2'
 _NETMASK = '255.255.255.0'
 
-# SSID the QEMU WiFi AP broadcasts.
-# Must match one of the access_point_info entries in esp32_wifi_ap.c
-# (the lcgamboa QEMU fork). "Espressif" is on channel 5 in that array.
-_QEMU_WIFI_SSID = 'Espressif'
-_QEMU_WIFI_CHANNEL = 5
+# The virtual networks every engine beacons (the QEMU fork's access_point_info
+# and the js engines' ACCESS_POINTS), with their channels. A sketch that names
+# one of these keeps it: the station then joins THAT network and WiFi.SSID()
+# tells the truth. Any other SSID (the user's home network) is rewritten to
+# _QEMU_WIFI_SSID so the sketch connects without an edit. Wokwi-GUEST is the
+# guest SSID of sketches written against Wokwi; the QEMU fork does not beacon
+# it, so it maps to the simulator's own guest network on both engines.
+_VIRTUAL_WIFI_NETWORKS: dict[str, int] = {
+    'Velxio-GUEST': 6,
+    'PICSimLabWifi': 1,
+    'Espressif': 5,
+    'MasseyWifi': 10,
+}
+_WIFI_SSID_ALIASES: dict[str, str] = {'Wokwi-GUEST': 'Velxio-GUEST'}
+
+# The network an unknown SSID becomes: the simulator's own guest network, the
+# first one every radio beacons (the QEMU fork's esp32_wifi_ap.c and the js
+# engines' DEFAULT_ACCESS_POINTS) and the one every text names: the IoT
+# gateway's help, the gallery, the docs, and the MicroPython shim, which
+# redirects an unknown SSID to EMULATED_WIFI_SSIDS[0] (frontend types/board.ts).
+# It used to be "Espressif" on channel 5, so a C++ sketch written for a home
+# network joined a network nothing told the user about (velxio/velxio-prod#177).
+_QEMU_WIFI_SSID = 'Velxio-GUEST'
+_QEMU_WIFI_CHANNEL = _VIRTUAL_WIFI_NETWORKS[_QEMU_WIFI_SSID]
+
+
+def _virtual_ssid(ssid: str) -> tuple[str, int]:
+    """The (SSID, channel) a sketch's SSID literal becomes in the simulator."""
+    ssid = _WIFI_SSID_ALIASES.get(ssid, ssid)
+    if ssid in _VIRTUAL_WIFI_NETWORKS:
+        return ssid, _VIRTUAL_WIFI_NETWORKS[ssid]
+    return _QEMU_WIFI_SSID, _QEMU_WIFI_CHANNEL
+
+
+def _replacing_virtual_ssid(ssid: str, replaced: list[str] | None) -> tuple[str, int]:
+    """_virtual_ssid, recording in `replaced` an SSID no radio beacons (one the
+    default network takes the place of). An alias is not a replacement."""
+    virtual = _virtual_ssid(ssid)
+    if replaced is not None and _WIFI_SSID_ALIASES.get(ssid, ssid) not in _VIRTUAL_WIFI_NETWORKS:
+        replaced.append(ssid)
+    return virtual
+
+
+def _wifi_rewrite_notes(replaced: list[str]) -> list[str]:
+    """The compile-log lines for the SSIDs a build replaced, one per SSID.
+    Worded like the MicroPython shim's serial note, so a C++ build and a
+    MicroPython script tell the user the same thing."""
+    return [
+        f'[velxio] SSID "{ssid}" is not part of the emulated network; this build '
+        f'connects to "{_QEMU_WIFI_SSID}" instead (open, no password)\n'
+        for ssid in dict.fromkeys(replaced)
+    ]
+
+
+def _ino_sketch(files: list[dict]) -> tuple[str, dict | None]:
+    """(the text compiled as the sketch, the file it is when there is no .ino).
+
+    Arduino tab semantics: EVERY .ino is part of the sketch. The main file
+    (literal sketch.ino, else the first .ino sent) comes first so its globals
+    are visible to the other tabs, and the rest are concatenated after it in
+    alphabetical order, exactly what arduino-cli/the IDE do. #line markers
+    keep compiler diagnostics pointing at the real file/line of each tab.
+    Without an .ino the first file is the sketch: its content already becomes
+    sketch.ino.cpp (see _write_arduino_user_files).
+    """
+    ino_files = [f for f in files if f['name'].endswith('.ino')]
+    if ino_files:
+        main_ino = next((f for f in ino_files if f['name'] == 'sketch.ino'), ino_files[0])
+        rest = sorted((f for f in ino_files if f is not main_ino), key=lambda f: f['name'])
+        content = '\n'.join(
+            f'#line 1 "{f["name"]}"\n{f["content"]}' for f in [main_ino] + rest
+        )
+        if content:
+            return content, None
+    if files:
+        return files[0]['content'], files[0]
+    return '', None
+
+
+def _wifi_user_sources(files: list[dict]) -> list[dict]:
+    """The files the WiFi normalization reads beside the .ino tabs: the headers
+    and .c/.cpp files written next to the sketch."""
+    return [
+        f for f in files
+        if not str(f.get('name') or '').endswith('.ino')
+        and str(f.get('name') or '').lower().endswith(_WIFI_SOURCE_SUFFIXES)
+    ]
+
+
+# A line of source as GCC quotes it under a diagnostic, and the caret line
+# below it: a gutter (`   12 | `, `      | `) and then the user's text.
+_SOURCE_GUTTER = re.compile(r'\s*\d*\s*\|')
+# R"delim( opens a raw string, which runs on to )delim" on any later line.
+_RAW_STRING_OPEN = re.compile(r'R"([^()\\\s"]{0,16})\(')
+_MASKED = '...'
+
+
+def _without_user_text(text: str, continued: bool = False) -> str:
+    """`text` (build output) without what the user's strings say, line by
+    line, failing closed: a line is cut wherever it may hold a string's text.
+
+    A build for a real board keeps the user's WiFi credentials in its
+    sources, and a compiler diagnostic quotes the line it is about: this is
+    what the server log gets of such a build's output.
+
+    - a line GCC quotes from the source keeps its gutter only. It is shown
+      alone, so nothing on it says whether it begins inside a string (the
+      second line of a continued one has no opening quote at all);
+    - any other line is cut from its first quote to its end. Pairing the
+      quotes would turn inside out on a line with an odd number of them;
+    - the line after one that ends in a backslash continues it, and the
+      lines of an open raw string belong to it: both go whole.
+    `continued` says the text begins on such a continuation.
+    """
+    out: list[str] = []
+    raw_end: str | None = None
+    for line in text.split('\n'):
+        body = line.rstrip('\r')
+        ends_spliced = body.endswith('\\')
+        if raw_end is not None:
+            if raw_end in body:
+                raw_end = None
+            out.append(_MASKED)
+        elif continued:
+            out.append(_MASKED)
+        else:
+            gutter = _SOURCE_GUTTER.match(body)
+            if gutter:
+                out.append(gutter.group(0) + ' ' + _MASKED)
+            else:
+                raw = _RAW_STRING_OPEN.search(body)
+                if raw and f'){raw.group(1)}"' not in body[raw.end():]:
+                    raw_end = f'){raw.group(1)}"'
+                quote = body.find('"')
+                out.append(body if quote < 0 else body[:quote] + '"' + _MASKED)
+        continued = ends_spliced
+    return '\n'.join(out)
+
+
+def _log_tail(text: str, limit: int, user_text: bool = True) -> str:
+    """The last `limit` characters of a build's output, for the server log.
+    Without `user_text` they go through _without_user_text, and the line the
+    cut landed in is dropped first: it may begin inside a string."""
+    tail = text[-limit:]
+    if user_text:
+        return tail
+    continued = False
+    if len(text) > limit:
+        cut_line, _, tail = tail.partition('\n')
+        continued = cut_line.rstrip('\r').endswith('\\')
+    return _without_user_text(tail, continued)
+
+
+# What a build leaves in main/ that the next one needs as it is: the two
+# configure inputs _prepare_persistent_project_dir stashes before it resets
+# main/ (see there). Neither holds a line of the user's sources.
+_MAIN_CONFIGURE_INPUTS = frozenset(('CMakeLists.txt', 'idf_component.yml'))
+# The image and what it is linked from, under build/.
+_SKETCH_OUTPUTS = (
+    'velxio-sketch.elf', 'velxio-sketch.bin', 'velxio-sketch.map', 'merged_flash.bin',
+)
+
+
+# The template wrapper's switch for the one-tick sleep after every loop()
+# (esp-idf-template/main/main.cpp): on for the simulator, off for a real board.
+_LOOP_YIELD_SIM_LINE = '#define VELXIO_LOOP_YIELD 1\n'
+_LOOP_YIELD_BOARD_LINE = '#define VELXIO_LOOP_YIELD 0\n'
+
+
+def _wrapper_for_hardware(main_cpp: Path) -> bool:
+    """Turn the template wrapper in main/ into the one for a real board.
+
+    The simulator's wrapper sleeps one tick after every pass of loop(), so a
+    sketch that polls in a tight loop lets the emulator idle; on a board that
+    caps loop() at the tick rate (about 1000 passes a second) and the Arduino
+    IDE does no such thing. A build for a real board gets loop() back to back.
+
+    Returns whether the wrapper was rewritten: False when there is none (the
+    sketch brings its own app_main()) or it no longer carries the line (a
+    template edited without this; logged). Safe in the shared variant dir:
+    the next simulator build restores the template's main.cpp, whose content
+    differs from what this build compiled, and _advance_changed_inputs gives
+    it a new mtime, so ninja compiles it again.
+    """
+    try:
+        text = main_cpp.read_text(encoding='utf-8')
+    except OSError:
+        return False
+    if _LOOP_YIELD_SIM_LINE not in text:
+        logger.warning(f'[espidf] {main_cpp} has no {_LOOP_YIELD_SIM_LINE.strip()!r}; '
+                       'the build for the board keeps the loop yield')
+        return False
+    main_cpp.write_text(text.replace(_LOOP_YIELD_SIM_LINE, _LOOP_YIELD_BOARD_LINE, 1), encoding='utf-8')
+    return True
+
+
+def _forget_hardware_build(project_dir: Path) -> None:
+    """Remove from a shared variant dir what a build for a real board left
+    there with the user's network in it: the sources in main/, the main
+    component's objects and archive, the linked image and the merged one.
+
+    Run under the variant lock, after the image was read. It costs the next
+    build nothing it would not do anyway: main/ is reset from the template
+    before every build, its sources are rewritten and compiled when they
+    differ (they do, from a sketch with someone's password in it), and the
+    image is linked again. The two configure inputs stay, so the next build
+    still finds them unchanged and skips the configure; the libraries'
+    objects stay, so the dir is as warm as it was. Dropping the main
+    component's objects is what the app_main heal in _compile_in_dir does.
+
+    Never raises: a file that would not go is one the next build overwrites.
+    """
+    main_dir = project_dir / 'main'
+    forgotten: set[str] = set()
+    try:
+        entries = list(main_dir.iterdir())
+    except OSError:
+        entries = []
+    for path in entries:
+        if path.name in _MAIN_CONFIGURE_INPUTS:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                path.unlink()
+            except OSError:
+                continue
+        forgotten.add(path.name)
+    build_dir = project_dir / 'build'
+    main_build = build_dir / 'esp-idf' / 'main'
+    shutil.rmtree(main_build / 'CMakeFiles' / '__idf_main.dir', ignore_errors=True)
+    for path in [main_build / 'libmain.a'] + [build_dir / name for name in _SKETCH_OUTPUTS]:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    # The record of what each input held (a digest per file) forgets them
+    # too; every other entry stays, or the next build would take the
+    # libraries for changed and compile them again.
+    record_path = project_dir / _INPUT_DIGESTS
+    try:
+        record = json.loads(record_path.read_text(encoding='utf-8'))
+        kept = {
+            rel: entry for rel, entry in record.items()
+            if not (rel.startswith('main/') and rel.split('/')[1] in forgotten)
+        }
+        if len(kept) != len(record):
+            tmp = project_dir / (_INPUT_DIGESTS + '.tmp')
+            tmp.write_text(json.dumps(kept), encoding='utf-8')
+            os.replace(tmp, record_path)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def _matching_paren(code: str, open_idx: int) -> int:
+    """Index of the ')' that closes the '(' at open_idx, or -1. Skips strings."""
+    depth = 0
+    quote: str | None = None
+    i = open_idx
+    while i < len(code):
+        c = code[i]
+        if quote:
+            if c == '\\':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in '"\'':
+            quote = c
+        elif c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _split_call_args(args: str) -> list[str]:
+    """Top-level comma split of a C argument list; nested calls and strings stay whole."""
+    parts: list[str] = []
+    depth = 0
+    quote: str | None = None
+    start = 0
+    i = 0
+    while i < len(args):
+        c = args[i]
+        if quote:
+            if c == '\\':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c in '"\'':
+            quote = c
+        elif c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+        elif c == ',' and depth == 0:
+            parts.append(args[start:i].strip())
+            start = i + 1
+        i += 1
+    parts.append(args[start:].strip())
+    return parts
+
+
+def _rewrite_calls(code: str, name_pattern: str, rewrite) -> str:
+    """Replace every `name(args)` call with rewrite(args) (None keeps the call)."""
+    out: list[str] = []
+    pos = 0
+    for m in re.finditer(name_pattern + r'\s*\(', code):
+        if m.start() < pos:
+            continue
+        close = _matching_paren(code, m.end() - 1)
+        if close < 0:
+            break
+        replacement = rewrite(code[m.end():close])
+        if replacement is None:
+            continue
+        out.append(code[pos:m.start()])
+        out.append(replacement)
+        pos = close + 1
+    out.append(code[pos:])
+    return ''.join(out)
+
+
+def _rewrite_call_args(code: str, name_pattern: str, rewrite) -> str:
+    """Replace the arguments of every `name(args)` call with rewrite(args)
+    (None keeps them). The callee stays as written: `wifiMulti.addAP(`.
+    Calls are read the way _call_args reads them: a call inside another's
+    arguments is not read again, whether the outer one was rewritten or
+    kept."""
+    out: list[str] = []
+    pos = 0
+    read = 0
+    for m in re.finditer(name_pattern + r'\s*\(', code):
+        if m.start() < read:
+            continue
+        close = _matching_paren(code, m.end() - 1)
+        if close < 0:
+            break
+        read = close + 1
+        replacement = rewrite(code[m.end():close])
+        if replacement is None:
+            continue
+        out.append(code[pos:m.end()])
+        out.append(replacement)
+        pos = close
+    out.append(code[pos:])
+    return ''.join(out)
+
+
+def _call_args(code: str, name_pattern: str) -> list[str]:
+    """The argument text of every `name(args)` call in `code`, read the way
+    _rewrite_calls reads them: a call inside another's arguments is not
+    scanned again, and the first call that never closes ends the search.
+    Scanning from every match made a crafted sketch quadratic on the event
+    loop (48 KB of unclosed `WiFi.begin(` took 17 s)."""
+    found: list[str] = []
+    pos = 0
+    for m in re.finditer(name_pattern + r'\s*\(', code):
+        if m.start() < pos:
+            continue
+        close = _matching_paren(code, m.end() - 1)
+        if close < 0:
+            break
+        found.append(code[m.end():close])
+        pos = close + 1
+    return found
+
+
+# The SSID argument of WiFi.begin() or WiFiMulti's addAP() when it is a name:
+# `ssid`, `SECRET_SSID`, or a String passed as `net.c_str()`.
+_SSID_ARG_NAME = re.compile(r'([A-Za-z_]\w*)(?:\s*\.\s*c_str\s*\(\s*\))?')
+
+# The C/C++ files of an Arduino project the SSID rewrite reads, besides the
+# .ino tabs: where a sketch keeps its credentials (secrets.h) and joins the
+# network (a .cpp of its own).
+_WIFI_SOURCE_SUFFIXES = ('.h', '.hh', '.hpp', '.hxx', '.c', '.cc', '.cpp', '.cxx', '.inc', '.ipp', '.tpp')
+
+
+# A string literal, and another name (what `char ssid[] = SECRET_SSID;` or
+# `#define WIFI_SSID SECRET_SSID` defines a name from).
+_SSID_LITERAL_VALUE = r'"([^"\n]*)"'
+_SSID_NAME_VALUE = r'([A-Za-z_]\w*)(?:\s*\.\s*c_str\s*\(\s*\))?(?=[ \t]*(?:;|,|\)|//|/\*|$))'
+
+# The two forms rewritten wherever they are, as before velxio/velxio-prod#191:
+# a char variable named `ssid` and a #define with SSID in its name, in any
+# case. The first begins with [cC], the two forms re.IGNORECASE gives a 'c',
+# and only the rest ignores case: with a set of first characters the regex
+# engine skips to the next c instead of trying every position of every file,
+# five times faster. The blanks around the optional `*`, `[` and `]` are read
+# by one \s* on each side of them (`\s*(?:\*\s*)?`, not `\s*\*?\s*`), so a
+# run of blanks is read one way only. The same matches and groups.
+_SSID_CHAR_VARIABLE = re.compile(
+    r'([cC](?:(?i:onst)\s+[cC])?(?i:har)\s*(?:\*\s*)?((?i:ssid))\s*(?:\[\]?\s*|\]\s*)?=\s*)"([^"]*)"',
+)
+# The #define's name is read once: the lookahead checks that it holds SSID,
+# then \w+ takes it whole. The same matches and groups as \w*SSID\w*.
+_SSID_DEFINE = re.compile(r'(#define\s+(?=\w*SSID)(\w+)\s+)"([^"]*)"', re.IGNORECASE)
+
+# What follows a name a value is assigned to: `NAME =`, `NAME[32] =`,
+# `NAME[] PROGMEM =`. Not a comparison (`NAME == ...`), and the whole name
+# (`ssid2 =` assigns no `ssid`). The subscript stops at a '[' as it does at
+# a ']', so the text after one `NAME[` is read once. A subscript holding a
+# '[' no longer counts: a nested one never did (its first ']' ended it), so
+# only unbalanced code and a '[' in a literal (`NAME['['] =`) read otherwise.
+_ASSIGNED_TO = r'(?!\w)\s*(?:\[[^\[\]\n]*\]\s*)?(?:PROGMEM\s*)?=(?!=)'
+
+
+def _definition_patterns(value: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Where a name is given `value` (a regex with one group): a #define, and a
+    declaration or assignment (`const char* NAME =`, `char NAME[32] =`,
+    `static constexpr char NAME[] =`, `String NAME =`, `NAME =`), not to a
+    member of something else (`cfg.NAME =`). _Definitions matches them where
+    a name starts, so they need not search. Group 1 is everything before the
+    value, group 2 the name, group 3 the value's group."""
+    return (
+        re.compile(r'(^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+)' + value, re.MULTILINE),
+        re.compile(r'((?<![\w.])(?<!->)([A-Za-z_]\w*)' + _ASSIGNED_TO + r'\s*)' + value),
+    )
+
+
+_NAME_DEFINITIONS = _definition_patterns(_SSID_NAME_VALUE)
+_LITERAL_DEFINITIONS = _definition_patterns(_SSID_LITERAL_VALUE)
+
+# A #define and the name it defines; a directive only with nothing but spaces
+# and tabs before the '#' on its line (_Definitions checks).
+_DEFINE_NAME = re.compile(r'#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]')
+# A word that can be a name (what _Definitions.words() collects).
+_WORD = re.compile(r'[A-Za-z_]\w*')
+# Any whole name a value is assigned to, not inside another word, not after
+# `.` or `->`. The pattern starts with the name's first letter, so the regex
+# engine skips to the next letter instead of trying every position.
+_ASSIGNED_NAME = re.compile(r'[A-Za-z_](?<![\w.].)(?<!->.)\w*(?=' + _ASSIGNED_TO + r')')
+
+
+class _Definitions:
+    """Where one source gives names a value, for the names the SSID rewrite
+    follows: each #define is found once, by one scan for '#', and each
+    assignment once, by one scan for every assigned name (_ASSIGNED_NAME).
+    A followed name is looked up in what those scans found, never searched
+    for by its own text, which would cost the name's length at every place
+    that text starts. The source is blanked (_blank_noncode) once, and only
+    when a name the rewrite follows is assigned in it. The rewrite's cost is
+    linear in the project's size, for any number of names and any name: it
+    used to blank and search every source again for every name it followed
+    (velxio/velxio-prod#191).
+    """
+
+    def __init__(self, source: str):
+        self.source = source
+        self._defines: dict[str, list[int]] | None = None
+        self._assigned: dict[str, list[int]] | None = None
+        self._blank: str | None = None
+        self._words: set[str] | None = None
+
+    def words(self) -> set[str]:
+        """Every word of the source a name can be: no name outside it is
+        defined or assigned here, so the rewrite asks only for these."""
+        if self._words is None:
+            self._words = set(_WORD.findall(self.source))
+        return self._words
+
+    def _define_lines(self, name: str) -> list[int]:
+        """The starts of the lines that #define `name`."""
+        if self._defines is None:
+            self._defines = {}
+            source = self.source
+            for m in _DEFINE_NAME.finditer(source):
+                j = m.start() - 1
+                while j >= 0 and source[j] in ' \t':
+                    j -= 1
+                if j < 0 or source[j] == '\n':
+                    self._defines.setdefault(m.group(1), []).append(j + 1)
+        return self._defines.get(name, [])
+
+    def _assignments(self, name: str) -> list[int]:
+        """Where `name` starts with a value assigned to it, in order."""
+        if self._assigned is None:
+            self._assigned = {}
+            for m in _ASSIGNED_NAME.finditer(self.source):
+                self._assigned.setdefault(m.group(), []).append(m.start())
+        return self._assigned.get(name, [])
+
+    def _is_code(self, start: int, name: str) -> bool:
+        """The name at `start` is code, not text in a string literal or a
+        comment ("Joining ssid = " + ssid)."""
+        if self._blank is None:
+            self._blank = _blank_noncode(self.source)
+        return self._blank.startswith(name, start)
+
+    def of(self, name: str, patterns: tuple[re.Pattern[str], re.Pattern[str]]) -> list[re.Match[str]]:
+        """The places `name` is given a value _definition_patterns match, in
+        this order: its #defines, then its assignments, each past the end of
+        the one before. An assignment counts where the name is code; text in
+        a string (`Serial.println("ssid = "); ssid = "MyHome";`) neither
+        counts nor hides the assignment after it, as its match used to."""
+        define_re, assign_re = patterns
+        found: list[re.Match[str]] = []
+        for start in self._define_lines(name):
+            m = define_re.match(self.source, start)
+            if m is not None:
+                found.append(m)
+        end = 0
+        for start in self._assignments(name):
+            if start < end:
+                continue
+            m = assign_re.match(self.source, start)
+            if m is not None and self._is_code(start, name):
+                found.append(m)
+                end = m.end()
+        return found
+
+
+def _with_edits(code: str, edits: list[tuple[int, int, str]]) -> str:
+    """`code` with each [start, end) of `edits` replaced by its text."""
+    out: list[str] = []
+    pos = 0
+    for start, end, text in sorted(edits):
+        out.append(code[pos:start])
+        out.append(text)
+        pos = end
+    out.append(code[pos:])
+    return ''.join(out)
+
+
+def _names_leading_to(
+    networks_of_name: dict[str, set[str]], defined_from: dict[str, set[str]]
+) -> dict[str, set[str]]:
+    """For each network, the names that lead to it: the names carrying it
+    (networks_of_name) and, followed backwards, every name defined from one
+    of those (defined_from maps a name to the names it is defined from). A
+    name names a network exactly when following its definitions forwards
+    reaches a name carrying it. One walk per network, and the networks are
+    the simulated ones, a handful, however many calls ask about a name."""
+    defines: dict[str, set[str]] = {}
+    for name, froms in defined_from.items():
+        for f in froms:
+            defines.setdefault(f, set()).add(name)
+    leading: dict[str, set[str]] = {}
+    for name, networks in networks_of_name.items():
+        for net in networks:
+            leading.setdefault(net, set()).add(name)
+    for names in leading.values():
+        todo = list(names)
+        while todo:
+            for user in defines.get(todo.pop(), ()):
+                if user not in names:
+                    names.add(user)
+                    todo.append(user)
+    return leading
+
+
+def effective_scope(allowed: set[str] | None, scope: tuple | None) -> set[str] | None:
+    """The allow-list the merge filters by, given the manifest and what the
+    overlay materialised for it.
+
+    - No manifest (None): scan-all, as always.
+    - A manifest with a materialised scope dir: the dir IS the allow-list, so
+      the manifest names plus the transitive closure the overlay reported
+      (third tuple element, `closure_names`) are all admitted. Before
+      2026-09-11 only the bare names were, every depends= entry was "not
+      found", and only the scan-all retry rescued the build.
+    - An EMPTY manifest with no scope dir (the overlay did not materialise
+      one): scan-all, exactly as an empty manifest behaved before it could
+      be told apart from a missing one. Closing the scope for `[]` is the
+      overlay's decision, expressed by materialising an empty dir.
+    """
+    if allowed is None:
+        return None
+    scope_dir = scope[0] if scope else None
+    if scope_dir is None:
+        return allowed if allowed else None
+    stats = scope[2] if len(scope) > 2 and isinstance(scope[2], dict) else None
+    closure = set(stats.get('closure_names') or []) if stats else set()
+    return allowed | closure
 
 
 class ESPIDFCompiler:
@@ -784,8 +2575,16 @@ class ESPIDFCompiler:
         return True
 
     def _is_esp32c3(self, board_fqbn: str) -> bool:
-        """Return True if FQBN targets ESP32-C3 (RISC-V)."""
-        return 'esp32c3' in board_fqbn or 'esp32-c3' in board_fqbn
+        """Return True if FQBN targets ESP32-C3 (RISC-V).
+
+        Lowercased like every sibling below, and for a reason this one learned
+        the hard way: `esp32:esp32:XIAO_ESP32C3` is spelled in capitals, so the
+        case-sensitive test missed it, the target fell through to 'esp32', and
+        a RISC-V board was handed the Xtensa toolchain. It failed loudly here
+        (a missing HWCDCSerial), but the class of bug is the silent one.
+        """
+        f = board_fqbn.lower()
+        return 'esp32c3' in f or 'esp32-c3' in f
 
     def _is_esp32c6(self, board_fqbn: str) -> bool:
         """Return True if FQBN targets ESP32-C6 (RISC-V, IDF v5.x only)."""
@@ -1058,7 +2857,7 @@ class ESPIDFCompiler:
         # Default to esp32 (Xtensa LX6) for the original ESP32 / ESP32-S2
         return 'esp32'
 
-    def _add_managed_components(self, project_dir: Path, deps: dict) -> None:
+    def _sync_managed_components(self, project_dir: Path, deps: dict) -> bool:
         """Declare extra ESP-IDF managed components for the `main` component.
 
         The template ships no idf_component.yml, so every managed component the
@@ -1066,19 +2865,53 @@ class ESPIDFCompiler:
         manifest. Anything it does not depend on has to be asked for explicitly;
         the component manager then fetches it into managed_components/ during the
         cmake configure and caches it in the build dir for later runs.
+
+        Returns True when the manifest differs from the previous build's in
+        this dir (created, removed, or other components). The caller MUST then
+        run the configure explicitly: the component manager only fetches during
+        a configure, and ninja's RERUN_CMAKE rule lists the manifests that
+        existed at the LAST configure - a manifest created after it is not an
+        input ninja knows about, so a warm dir would go straight to compiling
+        and die on "esp_camera.h: No such file or directory" with the
+        dependency declared right there in the log (2026-09-05, XIAO ESP32S3).
+        When the bytes match, the manifest gets its previous mtime back so a
+        warm camera variant skips the configure like a bare one does.
         """
-        if not deps:
-            return
         manifest = project_dir / 'main' / 'idf_component.yml'
+        stash = project_dir / _MANIFEST_STASH
+        if not deps:
+            # prepare restored main/ from the template, which ships no
+            # manifest; one present here is the user's own (pure-IDF mode
+            # writes their files into main/ by name). Report whether the
+            # previous build's manifest differs from this one, or existed.
+            if manifest.is_file():
+                return _restore_mtime_if_unchanged(manifest, stash)
+            return stash.is_file()
         lines = ['# Auto-generated by Velxio — components the sketch needs that the',
                  '# Arduino core does not pull in by itself.',
                  'dependencies:']
-        for name, version in deps.items():
-            lines.append(f'  {name}: "{version}"')
+        for name in sorted(deps):
+            lines.append(f'  {name}: "{deps[name]}"')
         manifest.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        changed = _restore_mtime_if_unchanged(manifest, stash)
         logger.info(
-            '[espidf] Declared managed components: %s', ', '.join(sorted(deps))
+            '[espidf] Declared managed components: %s%s',
+            ', '.join(sorted(deps)),
+            ' (new for this build dir; configure required)' if changed else '',
         )
+        return changed
+
+    def _component_graph_token(self, code: str) -> str:
+        """Components the sketch pulls into the ESP-IDF graph by #include:
+        registry (managed) components and IDF-tree components main must
+        REQUIRE. Folded into the build-dir identity so a camera sketch never
+        shares a configured build/ with a bare one; '' when there are none,
+        which keeps every existing variant's hash as it was."""
+        managed = sorted(self._detect_managed_components(code))
+        idf_comps = sorted(self._detect_idf_components(code))
+        if not managed and not idf_comps:
+            return ''
+        return 'mc:' + ','.join(managed) + '|ic:' + ','.join(idf_comps)
 
     # include -> managed component (name, version). Each of these headers
     # ships in a registry component that neither the template nor
@@ -1111,13 +2944,54 @@ class ESPIDFCompiler:
         (r'esp_lvgl_port\.h', 'espressif/esp_lvgl_port', '*'),
     )
 
+    def _strip_comments(self, code: str) -> str:
+        """A commented-out #include is not an include (same rule the library
+        scanner applies); without this a `// #include "esp_camera.h"` left in
+        a sketch fetched the camera component and, now, cost the sketch its
+        own build variant."""
+        code = _drop_block_comments(code)
+        return self._PP_COMMENT_LINE_RE.sub(' ', code)
+
     def _detect_managed_components(self, code: str) -> dict:
         """Managed components the source explicitly #includes."""
+        code = self._strip_comments(code)
         deps: dict[str, str] = {}
         for pattern, name, version in self._MANAGED_COMPONENT_INCLUDES:
             if re.search(r'#include\s*[<"]' + pattern + r'[">]', code):
                 deps[name] = version
         return deps
+
+    @staticmethod
+    def _without_merged_duplicates(deps: dict, merged_libs: dict | None) -> dict:
+        """One library, one copy.
+
+        A registry component and an Arduino library can be the same project:
+        `lvgl/lvgl` and the LVGL a user installs from the Library Manager are.
+        Declaring both puts two copies of it in the build, each with its own
+        include root, and then `#include <lvgl.h>` in the sketch resolves to
+        whichever path comes first while the project's `lv_conf.h` configures
+        the other one — the sketch and the library compiled against different
+        configurations, which is exactly as broken as it sounds (issue #352).
+
+        The installed Arduino library wins. It is the one the user chose, the
+        one their config header is written for, and the one arduino-cli would
+        have used. The registry copy is only there to cover headers nobody
+        installed.
+        """
+        if not deps or not merged_libs:
+            return deps
+        norm = lambda n: n.lower().replace('-', '_').replace(' ', '_')
+        have = {norm(name) for name in merged_libs.values()}
+        kept: dict = {}
+        for dep, version in deps.items():
+            if norm(dep.split('/')[-1]) in have:
+                logger.info(
+                    '[espidf] %s is installed as an Arduino library — not also '
+                    'fetching the registry component', dep
+                )
+                continue
+            kept[dep] = version
+        return kept
 
     # IDF components that ship INSIDE the IDF tree (not the registry) and are
     # NOT on an Arduino sketch's include path by default. arduino-esp32 3.x
@@ -1139,6 +3013,7 @@ class ESPIDFCompiler:
 
     def _detect_idf_components(self, code: str) -> list[str]:
         """IDF-tree components the source #includes, that exist in this IDF."""
+        code = self._strip_comments(code)
         wanted: list[str] = []
         for pattern, comp in self._IDF_COMPONENT_INCLUDES:
             if comp in wanted:
@@ -1163,36 +3038,44 @@ class ESPIDFCompiler:
         return bool(re.search(r'#include\s*[<"]esp_camera\.h[">]', code))
 
     def _detect_wifi_usage(self, code: str) -> bool:
-        """Check if sketch uses WiFi."""
-        return bool(re.search(r'#include\s*[<"]WiFi\.h[">]|WiFi\.begin\(', code))
+        """Check if sketch uses WiFi. WiFiMulti.h includes WiFi.h: a sketch
+        that joins through WiFiMulti alone is a WiFi sketch too."""
+        return bool(re.search(r'#include\s*[<"]WiFi(?:Multi)?\.h[">]|WiFi\.begin\(', code))
 
     def _detect_idf_wifi_usage(self, code: str) -> bool:
         """Pure ESP-IDF mode: does the project use the esp_wifi stack?"""
         return bool(re.search(r'#include\s*[<"]esp_wifi\.h[">]|esp_wifi_init\s*\(', code))
 
-    def _normalize_wifi_for_qemu_idf(self, code: str) -> str:
+    def _normalize_wifi_for_qemu_idf(self, code: str, replaced: list[str] | None = None) -> str:
         """
         Pure ESP-IDF variant of _normalize_wifi_for_qemu. IDF projects set
         credentials via `#define WIFI_SSID "..."` or wifi_config_t designated
         initializers (`.ssid = "..."`, `.password = "..."`). Rewrite the
-        common literal forms so the firmware associates with the open AP the
-        QEMU fork broadcasts (_QEMU_WIFI_SSID); anything more dynamic
-        (strcpy into the struct at runtime) is left alone and simply won't
-        connect.
+        common literal forms so the firmware associates with an open network
+        the radios broadcast (_QEMU_WIFI_SSID for an unknown one); anything
+        more dynamic (strcpy into the struct at runtime) is left alone and
+        simply won't connect. `replaced` collects the SSIDs that were
+        swapped for the default network.
         """
+        # Each #define's name is read once, as _SSID_DEFINE reads it: the
+        # lookahead checks what it holds, then \w+ takes it whole.
         code = re.sub(
-            r'(#define\s+\w*SSID\w*\s+)"[^"]*"',
-            rf'\1"{_QEMU_WIFI_SSID}"',
+            r'(#define\s+(?=\w*SSID)\w+\s+)"([^"]*)"',
+            lambda m: f'{m.group(1)}"{_replacing_virtual_ssid(m.group(2), replaced)[0]}"',
             code,
             flags=re.IGNORECASE,
         )
         code = re.sub(
-            r'(#define\s+\w*(?:PASS|PASSWORD|PSK)\w*\s+)"[^"]*"',
+            r'(#define\s+(?=\w*(?:PASS|PASSWORD|PSK))\w+\s+)"[^"]*"',
             r'\1""',
             code,
             flags=re.IGNORECASE,
         )
-        code = re.sub(r'(\.ssid\s*=\s*)"[^"]*"', rf'\1"{_QEMU_WIFI_SSID}"', code)
+        code = re.sub(
+            r'(\.ssid\s*=\s*)"([^"]*)"',
+            lambda m: f'{m.group(1)}"{_replacing_virtual_ssid(m.group(2), replaced)[0]}"',
+            code,
+        )
         code = re.sub(r'(\.password\s*=\s*)"[^"]*"', r'\1""', code)
         return code
 
@@ -1203,61 +3086,182 @@ class ESPIDFCompiler:
             code
         ))
 
-    def _normalize_wifi_for_qemu(self, code: str) -> str:
-        """
-        Normalize WiFi SSID/password/channel in Arduino sketches for QEMU.
+    def _normalize_wifi_for_qemu(self, code: str, replaced: list[str] | None = None) -> str:
+        """_normalize_wifi_sources for a project of one source."""
+        return self._normalize_wifi_sources([code], replaced)[0]
 
-        QEMU's WiFi AP broadcasts _QEMU_WIFI_SSID on _QEMU_WIFI_CHANNEL with open auth.
-        This method rewrites the user's sketch so that:
-          - Any SSID string literal → _QEMU_WIFI_SSID
+    def _normalize_wifi_sources(self, sources: list[str], replaced: list[str] | None = None) -> list[str]:
+        """
+        Normalize WiFi SSID/password/channel in an Arduino project for the
+        simulator, every source at once (the .ino tabs, headers, .c/.cpp files).
+
+        The simulated radios (the QEMU fork and the in-browser engines) beacon
+        the open networks in _VIRTUAL_WIFI_NETWORKS. The project is rewritten
+        so that:
+          - An SSID literal naming one of them is kept (WiFi.SSID() stays true)
+          - Any other SSID literal → _QEMU_WIFI_SSID
           - Password → "" (open auth)
-          - Channel → _QEMU_WIFI_CHANNEL
+          - Channel → the network's channel when the SSID is known here
+        The SSID literal is found through the name the station is given it
+        by: WiFi.begin(NAME, ...) and WiFiMulti's addAP(NAME, ...), where NAME
+        is defined in any file of the project, directly or through other names:
+        `#define SECRET_SSID "MyHome"` in secrets.h, `char ssid[] =
+        SECRET_SSID;`, `const char* WIFI_SSID = "MyHome";`, `char ssid[32] =
+        ...`, `String net = "MyHome";` passed as net.c_str(), `net = "MyHome";`.
+        A char variable named `ssid` and a #define with SSID in its name are
+        rewritten wherever they are, as before, unless they name the access
+        point the board itself creates (WiFi.softAP()).
+
+        Until velxio/velxio-prod#191 only the .ino tabs were read, and only
+        those last two forms: the secrets header the book recommends, and
+        Arduino's own examples use, reached the build with the home SSID, and
+        the board hunted for a network no radio beacons.
+
         The user's editor still shows their original code; only the compiled
-        binary is modified.
+        binary is modified. `replaced` collects the SSIDs that were swapped
+        for the default network, for the compile log.
         """
-        if not self._detect_wifi_usage(code):
-            return code
+        joined = '\n'.join(sources)
+        if not self._detect_wifi_usage(joined):
+            return list(sources)
+        # WiFiMulti's addAP(ssid, pass) is a WiFi.begin() the library makes
+        # later, for the strongest network of the list. Its pattern begins with
+        # any word (the WiFiMulti object), which the regex engine tries at
+        # every letter: a source that never says addAP is not searched for it.
+        station_calls = [r'WiFi\.begin']
+        if re.search(r'#include\s*[<"]WiFiMulti\.h[">]', joined):
+            station_calls.append(r'\b\w+\s*\.\s*addAP')
 
-        # 1) Replace SSID variable definitions:
-        #    const char* ssid = "anything" → _QEMU_WIFI_SSID
-        #    char ssid[] = "anything"      → _QEMU_WIFI_SSID
-        #    #define WIFI_SSID "anything"   → _QEMU_WIFI_SSID
-        code = re.sub(
-            r'((?:const\s+)?char\s*\*?\s*ssid\s*\[?\]?\s*=\s*)"[^"]*"',
-            rf'\1"{_QEMU_WIFI_SSID}"',
-            code,
-            flags=re.IGNORECASE
-        )
-        code = re.sub(
-            r'(#define\s+\w*SSID\w*\s+)"[^"]*"',
-            rf'\1"{_QEMU_WIFI_SSID}"',
-            code,
-            flags=re.IGNORECASE
-        )
+        def _station_calls(src: str) -> list[str]:
+            return station_calls if 'addAP' in src else station_calls[:1]
 
-        # 2) Normalize WiFi.begin() calls:
+        def _arg_name(args: str) -> str | None:
+            """The name a call's first argument is, or None."""
+            m = _SSID_ARG_NAME.fullmatch(_split_call_args(args)[0])
+            return m.group(1) if m else None
+
+        # 1) The names the station is given its SSID by, and the names each
+        #    of those is defined from, followed back a few steps.
+        names: set[str] = set()
+        for src in sources:
+            for call in _station_calls(src):
+                for args in _call_args(src, call):
+                    name = _arg_name(args)
+                    if name is not None:
+                        names.add(name)
+        definitions = [_Definitions(src) for src in sources]
+        defined_from: dict[str, set[str]] = {}
+        frontier = set(names)
+        for _ in range(4):
+            found: set[str] = set()
+            # Each source is asked only for the followed names it holds.
+            for defs in definitions:
+                for name in frontier & defs.words():
+                    for m in defs.of(name, _NAME_DEFINITIONS):
+                        defined_from.setdefault(name, set()).add(m.group(3))
+                        found.add(m.group(3))
+            frontier = found - names
+            if not frontier:
+                break
+            names |= frontier
+        # The access point the board creates is named by WiFi.softAP(NAME, ...):
+        # its name is the sketch's to choose, not a network to join.
+        ap_names: set[str] = set()
+        for src in sources:
+            for args in _call_args(src, r'WiFi\.softAP'):
+                name = _arg_name(args)
+                if name is not None:
+                    ap_names.add(name)
+        ap_only = ap_names - names
+
+        # 2) Rewrite the SSID literals those names are defined with, and the
+        #    two forms always rewritten. The networks each name now carries,
+        #    so WiFi.begin(name, ...) can hint the channel of its network.
+        networks_of_name: dict[str, set[str]] = {}
+
+        def _ssid_literal(m: re.Match) -> str | None:
+            """The literal that replaces m's value (group 3), or None to keep
+            it: the name of the board's own access point."""
+            if m.group(2) in ap_only:
+                return None
+            ssid, _ = _replacing_virtual_ssid(m.group(3), replaced)
+            networks_of_name.setdefault(m.group(2), set()).add(ssid)
+            return f'"{ssid}"'
+
+        def _rewritten(m: re.Match) -> str:
+            literal = _ssid_literal(m)
+            return m.group(0) if literal is None else m.group(1) + literal
+
+        def _definitions(code: str, defs: _Definitions) -> str:
+            code = _SSID_CHAR_VARIABLE.sub(_rewritten, code)
+            code = _SSID_DEFINE.sub(_rewritten, code)
+            if code != defs.source:
+                defs = _Definitions(code)
+            # Each name's #defines, then its assignments, name after name,
+            # every match made in the same text: a rewrite only changes the
+            # literal it matched.
+            edits: list[tuple[int, int, str]] = []
+            for name in sorted(names & defs.words()):
+                for m in defs.of(name, _LITERAL_DEFINITIONS):
+                    literal = _ssid_literal(m)
+                    if literal is not None:
+                        edits.append((m.end(1), m.end(), literal))
+            return _with_edits(code, edits)
+
+        sources = [_definitions(src, defs) for src, defs in zip(sources, definitions)]
+        names_of_network = _names_leading_to(networks_of_name, defined_from)
+
+        def _network_of(name: str) -> str | None:
+            """The one network `name` names, followed through the names it is
+            defined from; None when there is none or more than one (a wrong
+            channel hint would hide the network from the scan)."""
+            networks = [net for net, names in names_of_network.items() if name in names]
+            return networks[0] if len(networks) == 1 else None
+
+        # 3) Normalize the calls:
         #    WiFi.begin("X")           → WiFi.begin(_QEMU_WIFI_SSID, "", _QEMU_WIFI_CHANNEL)
         #    WiFi.begin("X", "pass")   → WiFi.begin(_QEMU_WIFI_SSID, "", _QEMU_WIFI_CHANNEL)
-        #    WiFi.begin(ssid, pass, N) → WiFi.begin(ssid, "", _QEMU_WIFI_CHANNEL)
-        #    WiFi.begin(ssid)          → WiFi.begin(ssid, "", _QEMU_WIFI_CHANNEL)
+        #    WiFi.begin(ssid, pass, N) → WiFi.begin(ssid, "", <ssid's channel>)
+        #    WiFi.begin(ssid)          → WiFi.begin(ssid, "", <ssid's channel>)
+        #    multi.addAP("X", "pass")  → multi.addAP(_QEMU_WIFI_SSID, "")
 
-        def _rewrite_wifi_begin(m: re.Match) -> str:
-            args = m.group(1)
-            parts = [a.strip() for a in args.split(',')]
+        def _rewrite_wifi_begin(args: str) -> str | None:
+            if not args.strip():
+                return None  # WiFi.begin(): reconnect with stored credentials
+            ssid_arg = _split_call_args(args)[0]
+            # A string literal becomes the virtual network it names (or the
+            # default one), with that network's channel as the scan hint. A
+            # name whose definition was rewritten above hints the same way; any
+            # other expression (a struct field, a function's parameter) keeps
+            # its value and gets no hint: the station finds the channel by
+            # scanning, as on real hardware.
+            if ssid_arg.startswith('"') and ssid_arg.endswith('"'):
+                ssid, channel = _replacing_virtual_ssid(ssid_arg[1:-1], replaced)
+                return f'WiFi.begin("{ssid}", "", {channel})'
+            name = _arg_name(args)
+            ssid = _network_of(name) if name is not None else None
+            if ssid is not None:
+                return f'WiFi.begin({ssid_arg}, "", {_VIRTUAL_WIFI_NETWORKS[ssid]})'
+            return f'WiFi.begin({ssid_arg}, "")'
+
+        def _rewrite_add_ap(args: str) -> str | None:
+            parts = _split_call_args(args)
+            if not parts[0]:
+                return None
             ssid_arg = parts[0]
-            # If SSID is a string literal, force to _QEMU_WIFI_SSID
-            if ssid_arg.startswith('"'):
-                ssid_arg = f'"{_QEMU_WIFI_SSID}"'
-            return f'WiFi.begin({ssid_arg}, "", {_QEMU_WIFI_CHANNEL})'
+            if ssid_arg.startswith('"') and ssid_arg.endswith('"'):
+                ssid_arg = f'"{_replacing_virtual_ssid(ssid_arg[1:-1], replaced)[0]}"'
+            return f'{ssid_arg}, ""'
 
-        code = re.sub(
-            r'WiFi\.begin\s*\(([^)]+)\)',
-            _rewrite_wifi_begin,
-            code
-        )
+        out = []
+        for src in sources:
+            src = _rewrite_calls(src, r'WiFi\.begin', _rewrite_wifi_begin)
+            for call in _station_calls(src)[1:]:
+                src = _rewrite_call_args(src, call, _rewrite_add_ap)
+            out.append(src)
 
-        logger.info('[espidf] WiFi normalized: SSID→%s, channel→%d, open auth', _QEMU_WIFI_SSID, _QEMU_WIFI_CHANNEL)
-        return code
+        logger.info('[espidf] WiFi normalized: unknown SSIDs→%s (channel %d), virtual ones kept, open auth', _QEMU_WIFI_SSID, _QEMU_WIFI_CHANNEL)
+        return out
 
     def _translate_sketch_to_espidf(self, sketch_code: str) -> str:
         """
@@ -1287,10 +3291,12 @@ class ESPIDFCompiler:
 
             # Extract handler function bodies
             # Match: void handler_name() { ... server.send(...) ... }
+            # A body runs to the first '}' (what the nested form this replaced
+            # matched too), and nothing after the last '}' can be a body.
             handler_bodies = {}
             for m in re.finditer(
-                r'void\s+(\w+)\s*\(\s*\)\s*\{([^}]*(?:\{[^}]*\}[^}]*)*)\}',
-                sketch_code,
+                r'void\s+(\w+)\s*\(\s*\)\s*\{([^}]*)\}',
+                sketch_code[:sketch_code.rfind('}') + 1],
                 re.DOTALL
             ):
                 fname = m.group(1)
@@ -1572,6 +3578,22 @@ class ESPIDFCompiler:
         'sdkconfig.h', 'zconf.h',
     })
 
+    # A library that finds an ESP-IDF Kconfig prefers it over the header the
+    # project supplied — on a real IDF project that IS the right answer. Here
+    # it is not: a library the user installed from the Arduino index is
+    # configured the Arduino way, by a header next to the sketch, and it only
+    # sees a Kconfig at all because we compile it inside an IDF component. So
+    # when the project ships the header, the library is told to leave the
+    # Kconfig alone. Each entry is the library's own documented escape hatch,
+    # not a patch to its sources.
+    _ARDUINO_CONFIG_WINS: dict[str, tuple[str, ...]] = {
+        # LVGL includes lv_conf_kconfig.h unconditionally unless this is set,
+        # and our sdkconfig carries its symbols half-filled: the build dies on
+        # "LV_MEM_SIZE >= 2kB is required" with the user's lv_conf.h sitting
+        # right there, unread (issue #352).
+        'lv_conf.h': ('LV_KCONFIG_IGNORE',),
+    }
+
     # ...and the general shape of one. Config headers are named by convention
     # across the whole Arduino ecosystem, and one live build showed SIX of
     # them being resolved against the shared library dir in a single compile
@@ -1695,6 +3717,144 @@ class ESPIDFCompiler:
             props[key.strip().lower()] = value.strip()
         return props
 
+    # What an archive's file name may hold to be written into the generated
+    # CMakeLists, and the ldflags tokens that are kept. Both come from the
+    # library's own files; a quote, a parenthesis or a `$` would end or
+    # expand the CMake argument they sit in. An ldflags token must name a
+    # library (-l<name>) or group archives: any other option makes the build
+    # read or run what it names (a response file, -wrapper, -specs=, a linker
+    # script, another search folder). Anything else is dropped with a warning.
+    _PRECOMPILED_SAFE_NAME = re.compile(r'[A-Za-z0-9_.+-]+')
+    _PRECOMPILED_SAFE_FLAG = re.compile(
+        r'-l[A-Za-z0-9_.+-]+|-Wl,--(?:no-)?whole-archive|-Wl,--start-group|-Wl,--end-group'
+    )
+
+    def _precompiled_link(
+        self, lib_root: Path, has_src_layout: bool, idf_target: str | None,
+        idf5: bool = True,
+    ) -> dict | None:
+        """What arduino-cli links for a precompiled library on this chip.
+
+        The library specification's `precompiled` field: `true` is a mixed
+        library (the archive is linked and the sources always compile), `full`
+        replaces the sources with the archive when there is one for the board
+        (and falls back to the sources when there is not). The archives live
+        in the library's source dir under the board's build.mcu: `src/<mcu>/`
+        for the recursive layout, `<lib>/<mcu>/` for the flat one.
+        arduino-esp32's build.mcu is the chip name on every board, so it is
+        the IDF target this build compiles for. (arduino-cli tries
+        `<mcu>/<fpu>-<float-abi>` first when the compile flags carry -mfpu and
+        -mfloat-abi; no ESP32 target's flags do.)
+
+        From that folder arduino-cli links every lib*.a (`-L<folder> -l<name>`)
+        and every other .a as an object, and adds the library's `ldflags`.
+        Shared objects (.so) cannot go into a firmware image and are skipped.
+
+        Returns None when there is nothing to link here (not precompiled, no
+        target, or no folder for it: arduino-cli then builds the sources as it
+        would any library's), else a dict with `archives` (Paths, sorted),
+        `ldflags` (tokens) and `skip_sources`.
+
+        Raises PrecompiledLibraryError for an archive built for the other
+        generation of the core than this build's (`idf5`: ESP-IDF 5 with
+        arduino-esp32 3.x, else 4.x with 2.x), or one carrying its own copies
+        of the toolchain runtime's atomics: see _precompiled_archive_problem.
+        """
+        if not idf_target:
+            return None
+        props = self._parse_library_properties(lib_root)
+        mode = props.get('precompiled', '')
+        if mode not in ('true', 'full'):
+            return None
+        name = props.get('name') or lib_root.name
+        folder = (lib_root / 'src' if has_src_layout else lib_root) / idf_target
+        logger.info(f'[espidf] library "{name}" has been declared precompiled ({mode})')
+        if not folder.is_dir():
+            logger.info(
+                f'[espidf] precompiled library in "{folder}" not found — '
+                f'building "{name}" from its sources'
+            )
+            return None
+        logger.info(f'[espidf] using precompiled library in "{folder}"')
+
+        archives: list[Path] = []
+        for entry in sorted(folder.iterdir()):
+            if not entry.is_file() or entry.suffix not in ('.a', '.so'):
+                continue
+            if entry.suffix == '.so':
+                logger.warning(
+                    f'[espidf] "{name}": {entry.name} is a shared object — '
+                    f'a firmware image links statically; skipped'
+                )
+                continue
+            if not self._PRECOMPILED_SAFE_NAME.fullmatch(entry.name):
+                logger.warning(
+                    f'[espidf] "{name}": archive name {entry.name!r} cannot be '
+                    f'written into the build files; skipped'
+                )
+                continue
+            if not _is_real_archive(entry):
+                label = ' '.join(p for p in (name, props.get('version', '')) if p)
+                rel = entry.relative_to(lib_root).as_posix()
+                summary = (
+                    f'{label} cannot be used on {idf_target}: its precompiled archive {rel} '
+                    f'is not a static library archive'
+                )
+                details = '\n'.join([
+                    summary + '.',
+                    '',
+                    f'Library: {label} (precompiled={mode})',
+                    f'Archive: {rel}',
+                    'Why: the build links every archive of this folder, and the linker reads '
+                    'whatever file is there. This one is a symbolic link, a thin archive or '
+                    'not an archive at all (a text file is read as a linker script).',
+                    'What to do: use a release of the library that ships real .a archives '
+                    '(made by ar), or one that builds from its sources.',
+                ])
+                logger.warning(f'[espidf] {summary}')
+                raise PrecompiledLibraryError(summary, details)
+            archives.append(entry)
+
+        for archive in archives:
+            problem = _precompiled_archive_problem(_archive_facts(archive), idf5)
+            if problem is None:
+                continue
+            clause, why = problem
+            label = ' '.join(p for p in (name, props.get('version', '')) if p)
+            rel = archive.relative_to(lib_root).as_posix()
+            summary = f'{label} cannot be used on {idf_target}: its precompiled archive {rel} {clause}'
+            details = '\n'.join([
+                summary + '.',
+                '',
+                f'Library: {label} (precompiled={mode})',
+                f'Archive: {rel}',
+                *why,
+                'What to do: use a release of the library built for this core '
+                '(arduino-esp32 3.x on ESP-IDF 5), or one that builds from its sources.',
+            ])
+            logger.warning(f'[espidf] {summary}')
+            raise PrecompiledLibraryError(summary, details)
+
+        raw = props.get('ldflags', '')
+        try:
+            tokens = shlex.split(raw)
+        except ValueError:
+            tokens = raw.split()
+        ldflags: list[str] = []
+        for token in tokens:
+            if self._PRECOMPILED_SAFE_FLAG.fullmatch(token):
+                ldflags.append(token)
+            else:
+                logger.warning(
+                    f'[espidf] "{name}": ldflags token {token!r} is not a plain '
+                    f'linker flag; dropped'
+                )
+        return {
+            'archives': archives,
+            'ldflags': ldflags,
+            'skip_sources': mode == 'full',
+        }
+
     def _library_supports_esp32(self, lib_root: Path) -> bool:
         """True if the library may be used on the ESP32 platform.
 
@@ -1702,15 +3862,119 @@ class ESPIDFCompiler:
         (the Arduino default), so we allow it. Only libraries that
         explicitly enumerate architectures WITHOUT esp32/* are rejected —
         those are written for another platform and would not compile.
+
+        "Does not exclude esp32" is not the same as "builds on esp32", though.
+        A library that leaves architectures open (or says `*`) but includes an
+        AVR libc header with no condition around it cannot compile here — the
+        header does not exist in this toolchain. `evive` is one: its evive.h
+        pulls <util/delay.h> unconditionally, and a same-named header dragged
+        its whole tree into a user's ESP32 build (issue #352). A library that
+        explicitly names esp32 is trusted as written.
         """
         arch = self._parse_library_properties(lib_root).get('architectures', '').strip()
-        if not arch:
-            return True
         arches = {a.strip().lower() for a in arch.split(',') if a.strip()}
+        if self._ESP32_LIB_ARCH in arches:
+            return True
         # 'all' is a common non-spec synonym for '*' (e.g. LiquidCrystal_I2C
         # 2.0.0 declares architectures=all) — treating it as unknown skipped
         # the most popular I2C LCD library on every ESP32 build (issue #257).
-        return '*' in arches or 'all' in arches or self._ESP32_LIB_ARCH in arches
+        if arches and not ('*' in arches or 'all' in arches):
+            return False
+        return self._foreign_platform_include(lib_root) is None
+
+    # AVR libc header namespaces. Not a list of headers to refuse: a header in
+    # these is refused only if THIS toolchain cannot find it (see below).
+    _FOREIGN_INCLUDE_PREFIXES: tuple[str, ...] = ('avr/', 'util/')
+    _foreign_include_cache: dict = {}
+
+    def _foreign_platform_include(self, lib_root: Path) -> str | None:
+        """The first platform header this library includes UNCONDITIONALLY
+        that the ESP32 build cannot provide — or None.
+
+        Conditional includes are fine and common: `#ifdef __AVR__ #include
+        <avr/pgmspace.h> #endif` is how a portable library looks. What rules a
+        library out is an include no preprocessor condition protects, because
+        that line runs on every platform. An include guard does not count as a
+        condition (it wraps the whole header on every platform), so an
+        `#ifndef X` followed by `#define X` is not counted.
+
+        Whether a header "cannot be provided" is asked of the real include
+        roots — the Arduino cores and the IDF components — not of a list, so a
+        core that grows an avr/ compatibility header is honoured the day it
+        ships one.
+        """
+        key = str(lib_root)
+        if key in self._foreign_include_cache:
+            return self._foreign_include_cache[key]
+        found: str | None = None
+        cores = [r for r in (getattr(self, 'arduino_path', ''),
+                             getattr(self, 'arduino5_path', '')) if r]
+        idfs = [r for r in (getattr(self, 'idf_path', ''),
+                            getattr(self, 'idf5_path', '')) if r]
+
+        def provided(header: str) -> bool:
+            # Where an Arduino sketch's <...> can land: the core itself, and
+            # the IDF components' public include dirs. One wildcard level
+            # each — a recursive walk of the IDF per header would cost
+            # seconds, and nothing lives deeper than this.
+            for c in cores:
+                if next(Path(c).glob(f'cores/*/{header}'), None):
+                    return True
+            for i in idfs:
+                if next(Path(i).glob(f'components/*/include/{header}'), None):
+                    return True
+                if (Path(i) / 'components' / 'newlib' / 'platform_include' / header).exists():
+                    return True
+            return False
+        include_re = re.compile(r'^\s*#\s*include\s*<([^>]+)>')
+        cond_open = re.compile(r'^\s*#\s*(if|ifdef|ifndef)\b')
+        cond_close = re.compile(r'^\s*#\s*endif\b')
+        guard_open = re.compile(r'^\s*#\s*ifndef\s+(\w+)')
+        guard_def = re.compile(r'^\s*#\s*define\s+(\w+)')
+        scanned = 0
+        for path in sorted(lib_root.rglob('*')):
+            if found or scanned > 400:
+                break
+            if path.suffix.lower() not in ('.h', '.hpp', '.c', '.cpp') or not path.is_file():
+                continue
+            if any(part in ('examples', 'extras', 'test', 'tests') for part in path.parts):
+                continue
+            scanned += 1
+            try:
+                lines = path.read_text(encoding='utf-8', errors='ignore').splitlines()
+            except OSError:
+                continue
+            depth = 0
+            guards = 0  # depths opened by an include guard, not a condition
+            for i, line in enumerate(lines):
+                g = guard_open.match(line)
+                if g and i + 1 < len(lines):
+                    d = guard_def.match(lines[i + 1])
+                    if d and d.group(1) == g.group(1):
+                        depth += 1
+                        guards += 1
+                        continue
+                if cond_open.match(line):
+                    depth += 1
+                    continue
+                if cond_close.match(line):
+                    depth = max(0, depth - 1)
+                    guards = min(guards, depth)
+                    continue
+                if depth - guards > 0:
+                    continue
+                m = include_re.match(line)
+                if not m:
+                    continue
+                header = m.group(1).strip()
+                if not header.startswith(self._FOREIGN_INCLUDE_PREFIXES):
+                    continue
+                if (lib_root / header).exists() or provided(header):
+                    continue
+                found = header
+                break
+        self._foreign_include_cache[key] = found
+        return found
 
     @staticmethod
     def _norm_lib_name(name: str) -> str:
@@ -1752,12 +4016,18 @@ class ESPIDFCompiler:
                     return src_root
         return None
 
+    # More missing headers than one failed build reports: gcc stops a file at
+    # its first missing header and ninja stops at the first failed file (with
+    # -j jobs in flight).
+    _MAX_MISSING_HEADERS = 32
+
     @staticmethod
     def _missing_library_headers(result: dict) -> list[str]:
         """Extract the header filenames a failed compile reported as missing
         (`fatal error: X.h: No such file or directory`). De-duped, basename
-        only. Used to decide whether a manifest-scoped failure is a missing-
-        dependency case worth retrying with scan-all."""
+        only, at most _MAX_MISSING_HEADERS. Used to decide whether a
+        manifest-scoped failure is a missing-dependency case worth retrying
+        with scan-all."""
         text = '\n'.join(
             str(result.get(k) or '') for k in ('error', 'stderr', 'stdout')
         )
@@ -1769,6 +4039,8 @@ class ESPIDFCompiler:
             h = m.group(1).split('/')[-1]
             if h not in headers:
                 headers.append(h)
+                if len(headers) == ESPIDFCompiler._MAX_MISSING_HEADERS:
+                    break
         return headers
 
     @staticmethod
@@ -1791,10 +4063,126 @@ class ESPIDFCompiler:
             'cmake configure failed',
             'sdkconfig.h: no such file',
             'ninja: error',
-            'esp-idf/bootloader',
             'cmake error',
         )
-        return any(m in text for m in markers)
+        if any(m in text for m in markers):
+            return True
+        # The nested bootloader sub-build failing, matched on ninja's FAILED
+        # line. A bare 'esp-idf/bootloader' substring is also part of every
+        # app link command (libbootloader_support.a), so it classified every
+        # link error as transient and built it twice (587 retries on
+        # 2026-09-15, none of which could help). The leading blanks are read
+        # within the line ([^\S\n]): a match exists exactly when one did
+        # with \s*, which is all the bool() below reads.
+        return bool(re.search(r'^[^\S\n]*failed:[^\n]*bootloader', text, re.M))
+
+    def _libraries_for_missing_headers(
+        self, headers: list[str], allowed: set[str]
+    ) -> tuple[set[str], dict[str, dict]]:
+        """Which libraries to add to a scope that could not find `headers` —
+        one per header, chosen by authority — and why the others were not.
+
+        This is what a scoped compile's retry widens by, instead of re-running
+        the whole include graph against every library on the server. On a
+        shared cache that "scan-all" sees libraries OTHER users installed, and
+        it resolves by file name, first match wins: a user declaring LovyanGFX,
+        TJpg_Decoder, WiFiManager and lvgl had a same-named header pull in the
+        entire tree of `evive`, an AVR library someone else had installed, and
+        the build died inside it (issue #352; the same shape as Hash.h ->
+        stemihexapod before it, which was patched by adding the name to a
+        list — a list only covers the names someone has already reported).
+
+        Per header, in order of authority:
+          1. a library a DECLARED library lists in its `depends=` — the author
+             said so;
+          2. a library whose name is the header's (TJpg_Decoder.h ->
+             TJpg_Decoder);
+          3. the only candidate left, if there is exactly one.
+        Every candidate must also be able to build for ESP32. A header two
+        unrelated libraries both provide, with nothing to tell them apart, is
+        a question for the user, not a guess for the resolver.
+        """
+        report: dict[str, dict] = {
+            h: {'chosen': None, 'rejected': [], 'ambiguous': []} for h in headers
+        }
+        chosen: set[str] = set()
+        libs_dir = self._find_arduino_libraries_dir()
+        if not libs_dir or not libs_dir.is_dir():
+            return chosen, report
+        allowed_norm = {self._norm_lib_name(a) for a in allowed}
+        lib_dirs = [d for d in sorted(libs_dir.iterdir()) if d.is_dir()]
+
+        declared_depends: set[str] = set()
+        for lib_dir in lib_dirs:
+            if self._library_in_manifest(lib_dir, allowed_norm):
+                for dep in self._parse_library_properties(lib_dir).get('depends', '').split(','):
+                    name = dep.split('(')[0].strip()
+                    if name:
+                        declared_depends.add(self._norm_lib_name(name))
+
+        def names(lib_dir: Path) -> set[str]:
+            props = self._parse_library_properties(lib_dir).get('name', '')
+            return {self._norm_lib_name(lib_dir.name)} | (
+                {self._norm_lib_name(props)} if props else set()
+            )
+
+        for h in headers:
+            ok: list[tuple[str, Path]] = []
+            for lib_dir in lib_dirs:
+                if not any((root / h).exists() for root in (lib_dir, lib_dir / 'src')):
+                    continue
+                display = self._parse_library_properties(lib_dir).get('name') or lib_dir.name
+                if self._library_supports_esp32(lib_dir):
+                    ok.append((display, lib_dir))
+                else:
+                    bad = self._foreign_platform_include(lib_dir)
+                    report[h]['rejected'].append((
+                        display,
+                        f'it includes <{bad}>, which does not exist for ESP32'
+                        if bad else 'its library.properties excludes esp32',
+                    ))
+            stem = self._norm_lib_name(Path(h).stem)
+            by_dep = [c for c in ok if names(c[1]) & declared_depends]
+            by_name = [c for c in ok if stem in names(c[1])]
+            pick = (by_dep[0] if len(by_dep) == 1 else
+                    by_name[0] if len(by_name) == 1 else
+                    ok[0] if len(ok) == 1 else None)
+            if pick:
+                report[h]['chosen'] = pick[0]
+                chosen.add(pick[0])
+            else:
+                report[h]['ambiguous'] = [c[0] for c in ok]
+        return chosen, report
+
+    @staticmethod
+    def _explain_missing_headers(result: dict, missing: list[str], why: dict) -> dict:
+        """Put the real reason at the top of a failed scoped compile.
+
+        The compiler's own line — `fatal error: Button.h: No such file` — is
+        true but not actionable, and the alternative it used to show was worse:
+        an error from inside a library the user never named. Say which header
+        nothing in the project provides, and what the server has that almost
+        does.
+        """
+        lines: list[str] = []
+        for h in missing:
+            w = why.get(h) or {}
+            if w.get('chosen'):
+                continue  # it was added; whatever failed below is the story
+            line = f'<{h}>: none of the libraries in this project provides it.'
+            if w.get('rejected'):
+                line += ' Installed libraries that have one but cannot build for ESP32: ' + '; '.join(
+                    f'{n} ({r})' for n, r in w['rejected']) + '.'
+            if w.get('ambiguous'):
+                line += ' Several libraries provide it (' + ', '.join(w['ambiguous']) + \
+                        ') — add the one you mean to the project.'
+            if not w.get('rejected') and not w.get('ambiguous'):
+                line += ' No installed library provides it — install the one it belongs to.'
+            lines.append(line)
+        if lines:
+            result['error'] = '\n'.join(lines) + '\n\n' + str(result.get('error') or '')
+            result['missing_headers'] = list(missing)
+        return result
 
     def _suggest_libraries_for_headers(self, headers: list[str]) -> dict:
         """For each missing header, the installed libraries that provide it
@@ -1830,10 +4218,18 @@ class ESPIDFCompiler:
         merged_libs: dict[str, str] | None = None,
         denied: set[str] | None = None,
         speculative_out: set[str] | None = None,
+        idf_target: str | None = None,
+        idf5: bool = True,
     ) -> tuple[list[str], dict[str, str]]:
         """
         BFS over ext_headers (and transitive includes) to discover all external
         Arduino libraries and merge them into a single 'user_libs_all' IDF component.
+
+        `idf_target` (the chip this build is for) lets a precompiled library
+        link the archive it ships for that chip, as arduino-cli does (see
+        _precompiled_link). None links no archive. `idf5` says which core the
+        build uses (ESP-IDF 5 + arduino-esp32 3.x, else 4.x + 2.x): an archive
+        built for the other one raises PrecompiledLibraryError.
 
         `allowed_libraries` (P2 — project library manifest / scope): when not
         None, a USER-installed library (from arduino_libs) is merged only if its
@@ -1870,8 +4266,10 @@ class ESPIDFCompiler:
         logger.info(f'[espidf] esp32_libs: {esp32_libs}')
 
         # P2 manifest scope: normalise the allowed set once (None = scan-all).
+        # A manifest entry may carry a pin ("Lib@1.2.3", "Lib@wokwi:<hash>");
+        # the name filter compares library names, so split the pin off here.
         allowed_norm: set[str] | None = (
-            {self._norm_lib_name(a) for a in allowed_libraries}
+            {self._norm_lib_name(a.split('@', 1)[0]) for a in allowed_libraries}
             if allowed_libraries is not None else None
         )
         if allowed_norm is not None:
@@ -1906,6 +4304,13 @@ class ESPIDFCompiler:
         root_header_owner: dict[str, str] = {}
         lib_prefix_by_name: dict[str, str] = {}
         used_prefixes: set[str] = set()
+        # Precompiled libraries (velxio/velxio-prod#87): what each one links
+        # on this target (None = nothing, see _precompiled_link), and the
+        # archives copied into the component for the CMakeLists, in
+        # resolution order.
+        precompiled_by_lib: dict[str, dict | None] = {}
+        precompiled_links: list[dict] = []
+        precompiled_dirs: set[str] = set()
 
         headers_to_resolve: list[str] = list(ext_headers)
         # Headers the SKETCH itself included. The config-header guard below
@@ -2121,6 +4526,14 @@ class ESPIDFCompiler:
                 # silently-picked copy; legacy mode interleaves them under the
                 # component root (first-resolved wins).
                 first_copy = lib_dir_name not in lib_prefix_by_name
+                if lib_dir_name not in precompiled_by_lib:
+                    precompiled_by_lib[lib_dir_name] = self._precompiled_link(
+                        lib_root, has_src_layout, idf_target, idf5=idf5,
+                    )
+                precompiled = precompiled_by_lib[lib_dir_name]
+                # precompiled=full with an archive for this chip: arduino-cli
+                # links the archive INSTEAD of compiling the sources.
+                skip_sources = bool(precompiled and precompiled['skip_sources'])
                 if _PER_LIB_ROOTS:
                     if first_copy:
                         _prefix = _sanitise_lib_dirname(lib_dir_name)
@@ -2144,6 +4557,27 @@ class ESPIDFCompiler:
                     rel_path = f.relative_to(lib_root)
                     if not _should_include(rel_path):
                         continue
+                    # velxio/velxio-prod#223 (defense in depth): this name and
+                    # its folders are written into SRCS "..." / INCLUDE_DIRS
+                    # "..." of the generated CMakeLists unescaped. Fail the
+                    # build closed before a '"', '$', ';', backslash or control
+                    # character becomes CMake syntax. The hosted product refuses
+                    # such a library earlier; this protects a self-host.
+                    _unsafe = _cmake_unsafe_name_part(rel_path)
+                    if _unsafe is not None:
+                        summary = (
+                            f'"{lib_dir_name}" cannot be built: the file name '
+                            f'{_unsafe!r} contains a character the build system reads as code'
+                        )
+                        raise PrecompiledLibraryError(summary, '\n'.join([
+                            summary + '.',
+                            '',
+                            f'Library: {lib_dir_name}',
+                            f'File: {rel_path.as_posix()}',
+                            'A library file or folder name may use letters, digits, spaces, '
+                            'dots, dashes, underscores and parentheses — not a quote, a '
+                            'backslash, a dollar sign, a semicolon or a control character.',
+                        ]))
                     # Track file by its COMPONENT-relative path: it preserves
                     # structure, and in legacy mode it is also the cross-library
                     # dedup key.
@@ -2155,6 +4589,8 @@ class ESPIDFCompiler:
                         shutil.copy2(f, dest)
                         seen_names.add(file_key)
                     if f.suffix in ('.cpp', '.c') and file_key not in cpp_files:
+                        if skip_sources:
+                            continue
                         # A source the library #includes as text is a fragment,
                         # not a translation unit. Copy it (the includer needs
                         # the file on disk) but never hand it to the compiler.
@@ -2169,6 +4605,30 @@ class ESPIDFCompiler:
                             )
                             continue
                         cpp_files.append(file_key)
+
+                if precompiled is not None and first_copy:
+                    # The archives for this chip, copied next to the sources
+                    # under a stable component-relative path (the CMakeLists
+                    # must not change from one compile to the next, or a warm
+                    # build dir reconfigures), one directory per library.
+                    _pc_dir = '.precompiled/' + (
+                        lib_prefix or _sanitise_lib_dirname(lib_dir_name)
+                    )
+                    if _pc_dir in precompiled_dirs:
+                        _n = 2
+                        while f'{_pc_dir}_{_n}' in precompiled_dirs:
+                            _n += 1
+                        _pc_dir = f'{_pc_dir}_{_n}'
+                    precompiled_dirs.add(_pc_dir)
+                    (comp_dir / _pc_dir).mkdir(parents=True, exist_ok=True)
+                    for _archive in precompiled['archives']:
+                        shutil.copy2(_archive, comp_dir / _pc_dir / _archive.name)
+                    precompiled_links.append({
+                        'lib': lib_dir_name,
+                        'dir': _pc_dir,
+                        'archives': [a.name for a in precompiled['archives']],
+                        'ldflags': precompiled['ldflags'],
+                    })
 
                 if _PER_LIB_ROOTS and first_copy:
                     # arduino-cli's `SourceDir`: `<lib>/src` for the recursive
@@ -2412,6 +4872,27 @@ class ESPIDFCompiler:
                 'target_compile_definitions(${COMPONENT_LIB} PRIVATE'
                 ' alloca=__builtin_alloca memcpy_P=memcpy memcmp_P=memcmp)\n'
             )
+            # ...and the "this project configures you the Arduino way" switches,
+            # one per config header the sketch actually ships.
+            _main_dir = Path(user_libs_dir).parent / 'main'
+            _cfg_defs = [
+                macro
+                for header, macros in self._ARDUINO_CONFIG_WINS.items()
+                for macro in macros
+                if (_main_dir / header).is_file()
+            ]
+            if _cfg_defs:
+                logger.info(
+                    f'[espidf] project config headers present -> {_cfg_defs}'
+                )
+                defs_block += (
+                    '# The project ships the library\'s own config header, so the\n'
+                    '# library must read THAT and not the IDF Kconfig it can see\n'
+                    '# from inside this component.\n'
+                    'target_compile_definitions(${COMPONENT_LIB} PRIVATE '
+                    + ' '.join(_cfg_defs)
+                    + ')\n'
+                )
 
         # The -Werror relaxations the main component gets, for the same reason
         # but stronger: these are LIBRARY sources the user cannot even edit.
@@ -2435,9 +4916,91 @@ class ESPIDFCompiler:
                 '    -Wno-error=uninitialized)\n'
             )
 
+        # The sketch's own folder, PRIVATE to these sources.
+        #
+        # This is the rule that makes a user-configurable library work at all.
+        # arduino-cli puts the sketch directory on the include path of every
+        # translation unit it compiles, libraries included, and a whole class
+        # of libraries is built on that: LVGL looks for the project's
+        # `lv_conf.h`, TFT_eSPI for `User_Setup.h`, NimBLE for `nimconfig.h`.
+        # The header lives next to the .ino and the LIBRARY includes it — and
+        # the library's sources compile in HERE, not in main, so exporting only
+        # each library's own root left them with no way to find it. LVGL then
+        # fell down its fallback chain to the Kconfig defaults and died on
+        # "LV_MEM_SIZE >= 2kB is required" (issue #352).
+        #
+        # Private, so the sketch folder reaches the library sources that ask
+        # for it without entering the include path of the core or of anything
+        # that merely depends on this component. Only when there is something
+        # to compile: with no SRCS this registers an INTERFACE library, where
+        # a PRIVATE include is a CMake error.
+        if cpp_files:
+            _sketch_dir = '"../../main"'
+            priv_include_dirs_line = (
+                f'{priv_include_dirs_line} {_sketch_dir}'
+                if priv_include_dirs_line
+                else f'PRIV_INCLUDE_DIRS {_sketch_dir}'
+            )
         _priv_cmake_line = (
             f'    {priv_include_dirs_line}\n' if priv_include_dirs_line else ''
         )
+
+        # Precompiled archives (velxio/velxio-prod#87), linked the way IDF
+        # links its own blobs (esp_wifi, esp_phy): an imported library per
+        # archive that REQUIRES what this component requires, so the core and
+        # the IDF components the archive calls come after it on the link
+        # line. With sources, it requires this component too, so a callback
+        # one of the library's own sources defines resolves whatever the link
+        # order. arduino-cli does not need that: it links inside
+        # --start-group. Without sources, idf_component_register() made an
+        # INTERFACE library, where only INTERFACE is accepted (and there is
+        # nothing to call back into).
+        precompiled_block = ''
+        if precompiled_links:
+            _link_kw = 'PUBLIC' if cpp_files else 'INTERFACE'
+            _reqs = ' '.join(
+                (['${COMPONENT_NAME}'] if cpp_files else [])
+                + [arduino_comp_name] + extra_requires.split()
+            )
+            _lines = [
+                '# Precompiled libraries (library.properties precompiled=true|full):',
+                '# what each ships for this chip in src/<build.mcu>/, and its',
+                '# ldflags, linked as arduino-cli links them.',
+            ]
+            _n = 0
+            for _link in precompiled_links:
+                for _name in _link['archives']:
+                    _n += 1
+                    _tgt = f'velxio_precompiled_{_n}'
+                    _lines.append(
+                        f'add_prebuilt_library({_tgt} '
+                        f'"${{CMAKE_CURRENT_LIST_DIR}}/{_link["dir"]}/{_name}"'
+                    )
+                    _lines.append(f'    REQUIRES {_reqs})')
+                    _lines.append(
+                        f'target_link_libraries(${{COMPONENT_LIB}} {_link_kw} {_tgt})'
+                    )
+                if _link['ldflags']:
+                    # arduino-cli passes -L<folder> with them, so an
+                    # `ldflags=-l<name>` naming the library's archive resolves.
+                    _lines.append(
+                        'target_link_directories(${COMPONENT_LIB} INTERFACE '
+                        f'"${{CMAKE_CURRENT_LIST_DIR}}/{_link["dir"]}")'
+                    )
+                    _lines.append(
+                        'target_link_libraries(${COMPONENT_LIB} INTERFACE '
+                        + ' '.join(f'"{_t}"' for _t in _link['ldflags'])
+                        + ')'
+                    )
+            precompiled_block = '\n'.join(_lines) + '\n'
+            logger.info(
+                f'[espidf] precompiled archives linked for {idf_target}: '
+                + ', '.join(
+                    f'{_l["lib"]} -> {_l["archives"]}'
+                    + (f' ldflags {_l["ldflags"]}' if _l['ldflags'] else '')
+                    for _l in precompiled_links
+                )
+            )
         cmake_content = (
             '# Auto-generated by Velxio — user libraries as one IDF component.\n'
             '# Each library keeps its own subtree and exports exactly ONE include\n'
@@ -2453,8 +5016,20 @@ class ESPIDFCompiler:
             ')\n'
             f'{defs_block}'
             f'{warns_block}'
+            f'{precompiled_block}'
         )
-        (comp_dir / 'CMakeLists.txt').write_text(cmake_content, encoding='utf-8')
+        cmake_path = comp_dir / 'CMakeLists.txt'
+        cmake_path.write_text(cmake_content, encoding='utf-8')
+        # The component's CMakeLists.txt is a configure dependency. The tree
+        # was wiped at prepare (a scan-all variant may resolve a different
+        # library set per sketch, so stale files must never survive), but the
+        # library files themselves come back through copy2 with their cache
+        # mtimes, and this file is the only one ninja would see as new. Give
+        # it back its previous mtime when the bytes did not change, so a warm
+        # variant with libraries skips the configure like a bare one does.
+        _restore_mtime_if_unchanged(
+            cmake_path, comp_dir.parent.parent / _USERLIBS_CMAKE_STASH,
+        )
         logger.info(
             f'[espidf] user_libs_all: {len(cpp_files)} source files, '
             f'{len(header_to_comp)} resolved headers'
@@ -2495,7 +5070,7 @@ class ESPIDFCompiler:
     # FastLED's `FL_HAS_INCLUDE(x)` -> `__has_include(x)`.
     _PP_HAS_INCLUDE_RE = re.compile(r'\b\w*has_include\s*\(', re.IGNORECASE)
     _PP_IDENT_RE = re.compile(r'[A-Za-z_][A-Za-z_0-9]*')
-    _PP_COMMENT_BLOCK_RE = re.compile(r'/\*.*?\*/', re.DOTALL)
+    # Block comments are dropped by _drop_block_comments, in one reading.
     _PP_COMMENT_LINE_RE = re.compile(r'//[^\n]*')
 
     @classmethod
@@ -2803,6 +5378,8 @@ class ESPIDFCompiler:
         result: dict[int, bool] = {}
         pending: list[list] = []          # [if_line, has_true]
         for idx, raw in enumerate(lines):
+            if '#' not in raw:
+                continue  # not a directive (the common line, skipped cheaply)
             line = raw.strip()
             if not line.startswith('#'):
                 continue
@@ -2869,7 +5446,7 @@ class ESPIDFCompiler:
         project with errors naming libraries the user never installed.
         """
         # Comments first: a commented-out include is not an include.
-        code = self._PP_COMMENT_BLOCK_RE.sub(' ', code)
+        code = _drop_block_comments(code)
         code = self._PP_COMMENT_LINE_RE.sub(' ', code)
 
         lines = code.splitlines()
@@ -2894,7 +5471,12 @@ class ESPIDFCompiler:
         own = own_files or set()
         # (this_branch_live, any_branch_taken_yet, chain id = line of its #if)
         stack: list[tuple[bool, bool, int]] = []
+        # How many entries of `stack` are dead branches: a line is skipped
+        # while any is (kept as a count, not read off the stack for every line).
+        dead = 0
         for _ln, raw in enumerate(lines):
+            if '#' not in raw:
+                continue  # neither a directive nor an #include
             line = raw.strip()
             if line.startswith('#'):
                 dtv = line[1:].lstrip()
@@ -2920,6 +5502,7 @@ class ESPIDFCompiler:
                     if chain_true.get(_ln) and not taken:
                         live = False
                     stack.append((live, taken, _ln))
+                    dead += not live
                     continue
                 if dtv.startswith('elif'):
                     if stack:
@@ -2928,6 +5511,7 @@ class ESPIDFCompiler:
                         live = (not taken) and self._pp_branch_is_live(dtv[4:])
                         if chain_true.get(cid) and not arm_true:
                             live = False
+                        dead += (not live) - (not _cur)
                         stack[-1] = (live, taken or arm_true, cid)
                     continue
                 if dtv.startswith('else'):
@@ -2935,21 +5519,23 @@ class ESPIDFCompiler:
                         _cur, taken, cid = stack[-1]
                         # A chain with a provably-true arm never reaches its
                         # #else, whether or not that arm came first.
-                        stack[-1] = ((not taken) and not chain_true.get(cid), True, cid)
+                        live = (not taken) and not chain_true.get(cid)
+                        dead += (not live) - (not _cur)
+                        stack[-1] = (live, True, cid)
                     continue
                 if dtv.startswith('endif'):
                     if stack:
-                        stack.pop()
+                        dead -= not stack.pop()[0]
                     continue
-            if not all(live for live, _t, _c in stack):
+            if dead:
                 continue  # inside a branch that is dead on ESP32
-            m = re.search(r'#\s*include\s*(?:<([^>]+)>|"([^"]+)")', line)
-            if not m:
+            found = _first_include(line)
+            if not found:
                 continue
-            h = m.group(1) or m.group(2)
+            h, quoted = found
             if _raw:
                 # The walk wants the spec exactly as written, plus its form.
-                headers.append((h, m.group(2) is not None))
+                headers.append((h, quoted))
                 continue
             if h in own:
                 continue
@@ -3733,6 +6319,8 @@ class ESPIDFCompiler:
             drops += (
                 'CONFIG_ARDUINO_RUNNING_CORE',
                 'CONFIG_ARDUINO_EVENT_RUNNING_CORE',
+                'CONFIG_ARDUINO_RUN_CORE',
+                'CONFIG_ARDUINO_EVENT_RUN_CORE',
             )
         if idf_target in ('esp32c3', 'esp32c6', 'esp32c5'):
             drops += (
@@ -3908,6 +6496,77 @@ class ESPIDFCompiler:
             csv = self._PARTITION_CSVS['huge_app']
         return csv
 
+    def _partition_csv_for(
+        self,
+        files: list[dict] | None,
+        board_options: dict,
+        progress_callback: Optional[Callable[[str], None]] = None,
+    ) -> str:
+        """The partition table this build uses (issue #437).
+
+        A partitions.csv among the project files wins over the Partition
+        Scheme option, as it does in the Arduino IDE, when it parses, holds
+        an app partition and fits the selected flash size
+        (partition_table.parse_user_partition_csv). It is written back in
+        canonical form, never as the request sent it. A table that fails the
+        check is not used: the build says why and takes the scheme's.
+        """
+        generated = self._render_partition_csv(board_options['partitionScheme'])
+        user_csv = find_user_partition_csv(files)
+        if user_csv is None:
+            return generated
+
+        def note(text: str) -> None:
+            logger.info(f'[espidf] {text}')
+            if progress_callback is not None:
+                try:
+                    progress_callback(f'[velxio] {text}\n')
+                except Exception:
+                    pass
+
+        entries, reason = self._user_partition_entries(files, board_options)
+        if entries is None:
+            note(
+                f'partitions.csv is not used ({reason}); building with the '
+                f'{board_options["partitionScheme"]} partition scheme'
+            )
+            return generated
+        note('using the partitions.csv of the project instead of the partition scheme')
+        return render_partition_csv(entries)
+
+    def _user_partition_entries(
+        self, files: list[dict] | None, board_options: dict,
+    ) -> tuple[list[dict] | None, str | None]:
+        """The project's own partition table checked against the selected
+        flash size: (entries, None) when the build uses it, (None, reason)
+        when it does not, (None, None) when the project has none."""
+        user_csv = find_user_partition_csv(files)
+        if user_csv is None:
+            return None, None
+        flash_bytes = self._FLASH_SIZE_BYTES.get(
+            board_options.get('flashSize'), 4 * 1024 * 1024,
+        )
+        return parse_user_partition_csv(user_csv, flash_bytes)
+
+    def _user_partition_token(
+        self, files: list[dict] | None, board_options: dict,
+    ) -> str:
+        """What a project's own partition table adds to the build-dir hash.
+
+        partitions.csv is a configure input: writing another table into a
+        shared variant dir re-runs cmake for that build and again for the
+        next ordinary build there. A build with its own table therefore gets
+        its own variant, named after the canonical table, so two projects
+        with the same layout share it however their files are spelled.
+
+        Empty when the build uses the scheme's table (no file, or one that
+        is refused), on purpose: every existing variant keeps its hash.
+        """
+        entries, _ = self._user_partition_entries(files, board_options)
+        if entries is None:
+            return ''
+        return hashlib.sha256(render_partition_csv(entries).encode()).hexdigest()[:12]
+
     @staticmethod
     def _parse_partition_csv(csv_text: str) -> list[dict]:
         """Parse a partition table CSV into a list of dicts. Handles the
@@ -4014,6 +6673,12 @@ class ESPIDFCompiler:
             # the name. Strip any leading slash to avoid escaping the dir.
             safe_path = name.lstrip('/').lstrip('\\')
             dest = spiffs_data_dir / safe_path
+            # The name comes from the client: '..' must not leave spiffs_data/
+            # (the build dir next to it is shared, and the process is root).
+            data_root = spiffs_data_dir.resolve()
+            resolved = dest.resolve()
+            if resolved == data_root or not resolved.is_relative_to(data_root):
+                raise ValueError(f'Invalid SPIFFS file name: {name!r}')
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
 
@@ -4123,6 +6788,71 @@ class ESPIDFCompiler:
         )
         return merged_path
 
+    @staticmethod
+    def _pick_replica(idf_target: str, eff_hash: str) -> tuple[int, int | None]:
+        """(replica to build in, replica to warm in the background or None).
+
+        The first replica whose lock is free wins (0 first: it always exists).
+        When every existing copy is busy the compile queues on replica 0, and
+        after a short streak of such collisions (so a rare variant never gets
+        a second tree) the NEXT replica is created by a background build.
+        """
+        max_replicas = _variant_replicas()
+        target_dir = _BUILD_ROOT / idf_target
+        existing: list[int] = []
+        for n in range(max_replicas):
+            key = _variant_lock_key(idf_target, eff_hash, n)
+            if n == 0 or (
+                key not in _WARMING_REPLICAS
+                and (target_dir / _variant_dir_name(eff_hash, n)).is_dir()
+            ):
+                existing.append(n)
+        for n in existing:
+            if not _variant_lock(_variant_lock_key(idf_target, eff_hash, n)).locked():
+                return n, None
+        base_key = _variant_lock_key(idf_target, eff_hash)
+        nxt = len(existing)
+        warm = None
+        if (
+            nxt < max_replicas
+            and _variant_lock_key(idf_target, eff_hash, nxt) not in _WARMING_REPLICAS
+            and _note_variant_collision(base_key)
+        ):
+            warm = nxt
+        return 0, warm
+
+    def _warm_replica_in_background(
+        self, replica: int, idf_target: str, eff_hash: str,
+        files: list[dict], board_fqbn: str, **compile_kwargs,
+    ) -> None:
+        """Build replica `replica` of this variant from the same sources, off
+        to the side, at low CPU priority, so the next collision finds a warm
+        copy. Nothing waits on it; a failure only means no replica."""
+        key = _variant_lock_key(idf_target, eff_hash, replica)
+        if key in _WARMING_REPLICAS:
+            return
+        _WARMING_REPLICAS.add(key)
+        logger.info(f'[espidf] every replica of {idf_target}/{eff_hash} is busy; warming replica {replica} in the background')
+
+        async def _warm() -> None:
+            try:
+                result = await self.compile(
+                    files, board_fqbn, progress_callback=None,
+                    cpu_nice=10, _force_replica=replica, **compile_kwargs,
+                )
+                logger.info(
+                    f'[espidf] replica {replica} of {idf_target}/{eff_hash} warmed '
+                    f'(success={result.get("success")})'
+                )
+            except Exception:
+                logger.exception(f'[espidf] warming replica {replica} of {idf_target}/{eff_hash} failed')
+            finally:
+                _WARMING_REPLICAS.discard(key)
+
+        task = asyncio.create_task(_warm())
+        _BACKGROUND_TASKS.add(task)
+        task.add_done_callback(_BACKGROUND_TASKS.discard)
+
     async def compile(
         self,
         files: list[dict],
@@ -4134,6 +6864,9 @@ class ESPIDFCompiler:
         owner_id: str | None = None,
         pure_idf: bool = False,
         custom_wifi_ssids: list[str] | None = None,
+        cpu_nice: int | None = None,
+        _force_replica: int | None = None,
+        for_hardware: bool = False,
     ) -> dict:
         """
         Compile Arduino sketch using ESP-IDF.
@@ -4142,6 +6875,16 @@ class ESPIDFCompiler:
         point parts: the WiFi normalization below stands down entirely (no
         SSID rewrite, no channel forcing) — the user's airspace is exactly
         what they typed, typos included, which is now the truthful outcome.
+
+        `for_hardware` builds the firmware for a real board: the WiFi
+        normalization stands down the same way, so the image joins the
+        network the sketch names, with its password. Such an image never
+        goes to an emulator (the caller keys its caches on it). The build
+        dir is shared with the simulator's builds, which is safe because
+        every build writes its own sources and links its own image; what
+        this one wrote there with the password in it is removed before the
+        dir is given to anyone else (_forget_hardware_build), it stores no
+        object in ccache, and it warms no replica.
 
         Returns dict compatible with ArduinoCLIService.compile():
             success, binary_content (base64), binary_type, stdout, stderr, error
@@ -4239,6 +6982,19 @@ class ESPIDFCompiler:
             h for h in set(self._detect_external_includes(_sketch_text, _own_names))
             if h not in _core_hdrs
         ))
+        # esp_camera.h and friends never reach _ext_inc_token (the esp_ prefix
+        # marks IDF-internal headers), yet they change the component graph:
+        # the manifest they add pulls a registry component into the build.
+        # Give those sketches their own variant, the same way a different
+        # library set gets one. Empty for the common sketch, on purpose, so
+        # every existing warm variant keeps its hash across this change.
+        _components_token = self._component_graph_token('\n'.join(
+            str(f.get('content', '')) for f in files
+            if str(f.get('name', '')).endswith(('.ino', '.cpp', '.c', '.h', '.hpp'))
+        ))
+        # A project that brings its own partition table builds in its own
+        # variant (see _user_partition_token). Empty for every other build.
+        _partition_token = self._user_partition_token(files, normalized_opts)
 
         # Per-compile mode decision (see _use_idf5). Decided HERE — not in
         # _compile_in_dir — because it picks the IDF major, which everything
@@ -4279,6 +7035,15 @@ class ESPIDFCompiler:
             scope = materialize_library_scope(allowed, owner_id)
             scope_dir = scope[0] if scope else None
             scope_token = scope[1] if scope else ''
+            # The materialiser walks depends= and symlinks the transitive
+            # closure into the scope dir, and reports it as a third element.
+            # Until 2026-09-11 the merge below still filtered by the bare
+            # manifest names, so every closure entry was "not found" and only
+            # the scan-all retry rescued the build. When a scope dir exists it
+            # IS the allow-list (what the arduino-cli lane already does by
+            # pointing the sketchbook at it); the build-variant token keeps
+            # hashing the manifest so no variant moves.
+            effective_allowed = effective_scope(allowed, scope)
             # Fold the effective library set + resolved content into the build-dir
             # hash. A different manifest, the scan-all fallback (allowed=None), or
             # changed lib CONTENT gets its own clean build dir — resetting at
@@ -4303,21 +7068,73 @@ class ESPIDFCompiler:
                     # share a configured build/ (stale objects + cmake cache).
                     + f'|libroots:{int(_PER_LIB_ROOTS)}'
                     + _lang_token
+                    + (f'|c:{_components_token}' if _components_token else '')
+                    + (f'|p:{_partition_token}' if _partition_token else '')
                 ).encode()
             ).hexdigest()[:12]
             try:
                 if _USE_PERSISTENT_DIR:
-                    project_dir = _prepare_persistent_project_dir(idf_target, eff_hash)
-                    logger.info(f'[espidf] Using persistent build dir: {project_dir}')
-                    return await self._compile_in_dir(
-                        project_dir, files, idf_target,
-                        progress_callback, normalized_opts, spiffs_files,
-                        allowed_libraries=allowed, libraries_dir=scope_dir,
-                        arduino_mode=arduino_mode, use_idf5=use_idf5,
-                        pure_idf=pure_idf, board_fqbn=board_fqbn,
-                        custom_wifi_ssids=custom_wifi_ssids,
-                        denied_libraries=denied, speculative_out=speculative,
-                    )
+                    # Prepare AND build under the variant lock: prepare wipes main/ and
+                    # user_libs, and the configure populates managed_components/ - neither
+                    # survives a second compile landing in the same dir mid-way.
+                    if _force_replica is not None:
+                        replica = _force_replica
+                    else:
+                        replica, warm = self._pick_replica(idf_target, eff_hash)
+                        # A replica is warmed with a build whose result is
+                        # thrown away: never one with the user's password in
+                        # it. The next simulator build that queues warms it.
+                        if warm is not None and not for_hardware:
+                            self._warm_replica_in_background(
+                                warm, idf_target, eff_hash, files, board_fqbn,
+                                board_options=board_options,
+                                allowed_libraries=allowed, owner_id=owner_id,
+                                pure_idf=pure_idf, custom_wifi_ssids=custom_wifi_ssids,
+                            )
+                    lock_key = _variant_lock_key(idf_target, eff_hash, replica)
+                    wait_t0 = time.monotonic()
+                    async with _variant_lock(lock_key):
+                        waited = time.monotonic() - wait_t0
+                        _timing_note(
+                            variant_wait_ms=int(waited * 1000),
+                            replica=replica,
+                            variant=f'{idf_target}/{eff_hash}',
+                        )
+                        if waited > 0.5:
+                            logger.info(
+                                f'[espidf] waited {waited:.1f}s for build dir '
+                                f'{lock_key} (replica {replica})'
+                            )
+                        # Prepare does rmtree + copytree on a 100-500 MB tree
+                        # and the LRU eviction: off the event loop, or every
+                        # WebSocket frame on the box stalls behind it.
+                        project_dir = await asyncio.to_thread(
+                            _prepare_persistent_project_dir, idf_target, eff_hash, replica,
+                        )
+                        logger.info(f'[espidf] Using persistent build dir: {project_dir}')
+                        try:
+                            return await self._compile_in_dir(
+                                project_dir, files, idf_target,
+                                progress_callback, normalized_opts, spiffs_files,
+                                allowed_libraries=effective_allowed, libraries_dir=scope_dir,
+                                arduino_mode=arduino_mode, use_idf5=use_idf5,
+                                pure_idf=pure_idf, board_fqbn=board_fqbn,
+                                custom_wifi_ssids=custom_wifi_ssids,
+                                denied_libraries=denied, speculative_out=speculative,
+                                cpu_nice=cpu_nice, for_hardware=for_hardware,
+                            )
+                        finally:
+                            if for_hardware:
+                                # Still under the lock: nobody builds here
+                                # before the user's network is out of the dir.
+                                await asyncio.to_thread(_forget_hardware_build, project_dir)
+                            # Re-stamp at the END of the build too: eviction
+                            # sorts by this, and a long build must not be the
+                            # coldest sibling because it started long ago.
+                            try:
+                                os.utime(project_dir.parent, None)
+                            except OSError:
+                                pass
                 with tempfile.TemporaryDirectory(prefix='espidf_') as temp_dir:
                     project_dir = Path(temp_dir) / 'project'
                     shutil.copytree(_TEMPLATE_DIR, project_dir)
@@ -4325,10 +7142,11 @@ class ESPIDFCompiler:
                     return await self._compile_in_dir(
                         project_dir, files, idf_target,
                         progress_callback, normalized_opts, spiffs_files,
-                        allowed_libraries=allowed, libraries_dir=scope_dir,
+                        allowed_libraries=effective_allowed, libraries_dir=scope_dir,
                         arduino_mode=arduino_mode, use_idf5=use_idf5,
                         pure_idf=pure_idf, board_fqbn=board_fqbn,
                         custom_wifi_ssids=custom_wifi_ssids,
+                        cpu_nice=cpu_nice, for_hardware=for_hardware,
                     )
             finally:
                 if scope_dir is not None:
@@ -4370,26 +7188,59 @@ class ESPIDFCompiler:
         # method, so the retry safely reuses the same build dir.
         if allowed_libraries is not None and not pure_idf and not result.get('success'):
             missing = self._missing_library_headers(result)
-            if missing:
-                logger.warning(
-                    f'[espidf] scoped compile missing {missing} (not in manifest) — '
-                    f'retrying scan-all'
+            if missing and not scope_retry_allowed.get():
+                # The overlay closed this scope (an unmodified gallery compile
+                # whose manifest is proven complete): a retry could only hide
+                # a lock bug. Say what went missing instead.
+                result['gallery_scope_miss'] = sorted(missing)
+                logger.error(
+                    f'[espidf] scoped compile missing {missing} and the scan-all retry '
+                    f'is disabled for this compile (closed scope)'
                 )
-                retry = await _attempt_safe(None)
-                if retry.get('success'):
-                    retry['manifest_incomplete'] = True
-                    retry['manifest_suggested_libraries'] = (
-                        self._suggest_libraries_for_headers(missing)
+                missing = []
+            if missing:
+                # Widen the scope by exactly the libraries that provide what was
+                # missing — never by "everything on the server". A scan-all
+                # retry resolved the whole graph against libraries OTHER users
+                # installed, by file name, and then reported ITS error as the
+                # sketch's: a user who declared four libraries was shown a build
+                # failure from inside a fifth, AVR-only, that they never named
+                # (issue #352). See _libraries_for_missing_headers.
+                # A stat of the header in every installed library, per header:
+                # off the event loop, like the library resolution itself.
+                extra, why = await asyncio.to_thread(
+                    self._libraries_for_missing_headers, missing, set(allowed_libraries)
+                )
+                if extra:
+                    logger.warning(
+                        f'[espidf] scoped compile missing {missing} — retrying with '
+                        f'{sorted(extra)} added to the scope'
                     )
-                    return retry
-                # Both failed. The retry saw every installed library, so ITS
-                # error is the sketch's real one — the scoped attempt stops at
-                # the first undeclared transitive dependency, which is an
-                # artifact of the scope, not of the sketch. Prefer it whenever
-                # it carries text; fall through to the scoped result otherwise.
-                if str(retry.get('error') or retry.get('stderr') or '').strip():
-                    retry['scope_retry_failed'] = True
-                    result = retry
+                    retry = await _attempt_safe(set(allowed_libraries) | extra)
+                    if retry.get('success'):
+                        retry['manifest_incomplete'] = True
+                        retry['manifest_suggested_libraries'] = {
+                            h: [why[h]['chosen']] for h in missing if why[h]['chosen']
+                        }
+                        return retry
+                    # The retry saw the project's own libraries plus ones picked
+                    # for a header it asked for, so its error IS the project's.
+                    if str(retry.get('error') or retry.get('stderr') or '').strip():
+                        retry['scope_retry_failed'] = True
+                        result = retry
+                else:
+                    logger.warning(
+                        f'[espidf] scoped compile missing {missing}; no single '
+                        f'library provides them — not guessing'
+                    )
+                result = self._explain_missing_headers(result, missing, why)
+                suggested = {
+                    h: ([why[h]['chosen']] if why[h]['chosen'] else why[h]['ambiguous'])
+                    for h in missing
+                    if why[h]['chosen'] or why[h]['ambiguous']
+                }
+                if suggested:
+                    result['manifest_suggested_libraries'] = suggested
 
         # Quarantine (2026-09). A speculative merge that fails the build is
         # dropped and the build retried once. "Speculative" = merged for a
@@ -4464,6 +7315,8 @@ class ESPIDFCompiler:
         custom_wifi_ssids: list[str] | None = None,
         denied_libraries: set[str] | None = None,
         speculative_out: set[str] | None = None,
+        cpu_nice: int | None = None,
+        for_hardware: bool = False,
     ) -> dict:
         """Inner compile body: writes sketch + libs into `project_dir`,
         runs cmake + ninja, merges binaries. Caller is responsible for
@@ -4477,6 +7330,15 @@ class ESPIDFCompiler:
         (app_main entry point) — no Arduino wrap, no Arduino libraries.
         The template's main/CMakeLists.txt picks its pure branch via the
         VELXIO_PURE_SKETCH env var set in _build_env.
+
+        for_hardware: the image is for a real board. The sources are built
+        as the user wrote them (no WiFi normalization); a successful result
+        says `wifi_rewritten`, whether this build's sources were changed for
+        the simulated networks, which is when a board needs a build of its
+        own. It is read off what the normalizers returned HERE, inside the
+        build: an overlay may hold a rewrite back (it wraps them, and knows
+        the request only while this method runs), and nothing outside can
+        tell what they will do.
         """
         # board_options is already normalised by compile() — defensive in
         # case _compile_in_dir is called directly from a test path.
@@ -4508,7 +7370,15 @@ class ESPIDFCompiler:
         prev_defaults = (
             defaults_path.read_text(encoding='utf-8') if defaults_path.exists() else None
         )
-        defaults_path.write_text(rendered_sdkconfig, encoding='utf-8')
+        if prev_defaults != rendered_sdkconfig:
+            defaults_path.write_text(rendered_sdkconfig, encoding='utf-8')
+        # A defaults change drops the generated sdkconfig below, and a missing
+        # sdkconfig is a missing configure input: ninja refuses to regenerate
+        # ("needed by build.ninja, missing"), so that case must run cmake
+        # explicitly. First build of a variant has no build.ninja anyway.
+        force_configure = prev_defaults is not None and prev_defaults != rendered_sdkconfig
+        # Set by _sync_managed_components below (one call per mode branch).
+        manifest_changed = False
 
 
         # ESP-IDF only SEEDS sdkconfig from sdkconfig.defaults when sdkconfig is
@@ -4555,38 +7425,24 @@ class ESPIDFCompiler:
         if prev_board_cmake != board_cmake:
             board_cmake_path.write_text(board_cmake, encoding='utf-8')
 
-        # Generate partitions.csv per the selected scheme.
-        partition_csv = self._render_partition_csv(board_options['partitionScheme'])
-        (project_dir / 'partitions.csv').write_text(partition_csv, encoding='utf-8')
+        # partitions.csv: the project's own when it has a usable one, else
+        # the table of the selected scheme.
+        partition_csv = self._partition_csv_for(files, board_options, progress_callback)
+        _write_if_changed(project_dir / 'partitions.csv', partition_csv)
 
-        # Get sketch content — Arduino tab semantics: EVERY .ino is part of
-        # the sketch. The main file (literal sketch.ino, else the first .ino
-        # sent) comes first so its globals are visible to the other tabs,
-        # and the rest are concatenated after it in alphabetical order —
-        # exactly what arduino-cli/the IDE do. #line markers keep compiler
-        # diagnostics pointing at the real file/line of each tab.
-        ino_files = [f for f in files if f['name'].endswith('.ino')]
-        main_content = ''
-        if ino_files:
-            main_ino = next(
-                (f for f in ino_files if f['name'] == 'sketch.ino'),
-                ino_files[0],
-            )
-            rest = sorted(
-                (f for f in ino_files if f is not main_ino),
-                key=lambda f: f['name'],
-            )
-            main_content = '\n'.join(
-                f'#line 1 "{f["name"]}"\n{f["content"]}'
-                for f in [main_ino] + rest
-            )
-        if not main_content and files:
-            main_content = files[0]['content']
+        # The sketch: every .ino tab as one text (see _ino_sketch).
+        main_content, entry_file = _ino_sketch(files)
 
-        # ── QEMU WiFi compatibility ──────────────────────────────────────
-        # QEMU's WiFi AP broadcasts "Velxio-GUEST" on channel 6.
-        # We normalize ANY user SSID → "Velxio-GUEST", enforce channel 6,
-        # and use open auth (empty password) so the connection always works.
+        # ── The networks the simulated radios broadcast ──────────────────
+        # Every radio (the QEMU fork and the in-browser engines) beacons the
+        # open networks in _VIRTUAL_WIFI_NETWORKS. A sketch that names one of
+        # them keeps it; any other SSID becomes _QEMU_WIFI_SSID (Velxio-GUEST,
+        # channel 6), the password is dropped (the networks are open), and the
+        # compile log names every SSID that was swapped. A project with its own
+        # access point parts (custom_wifi_ssids) defines its own airspace:
+        # nothing is rewritten then. Nor for a real board (for_hardware), whose
+        # air carries the network the sketch names: its sources are built as
+        # written, a simulated network's name included.
         # Detect WiFi BEFORE normalization so the flag reflects the original sketch.
         # header -> display name of the library the resolver merged for it.
         # Declared at function scope: the success return reads it for EVERY
@@ -4595,6 +7451,12 @@ class ESPIDFCompiler:
         # UnboundLocalError at the result step (2026-08-05 regression).
         merged_libs_report: dict[str, str] = {}
         _all_text = '\n'.join(f.get('content', '') for f in files)
+        # The SSIDs the normalizers swapped for the default network.
+        wifi_replaced: list[str] = []
+        # Whether the normalizers changed any source: the simulator's build
+        # is then not what a real board should run.
+        wifi_rewritten = False
+        normalize_wifi = not custom_wifi_ssids and not for_hardware
         if pure_idf:
             has_wifi = self._detect_idf_wifi_usage(_all_text)
         else:
@@ -4606,11 +7468,23 @@ class ESPIDFCompiler:
             # The pure-IDF branch above always read every file; this one had
             # been reading only main_content.
             has_wifi = self._detect_wifi_usage(_all_text)
-            # Normalization still rewrites only the entry sketch: it edits
-            # string literals in place, and the SSID that matters is the one
-            # WiFi.begin() is called with.
-            if not custom_wifi_ssids:
-                main_content = self._normalize_wifi_for_qemu(main_content)
+            # Normalization reads every source the build compiles, rewritten
+            # together: the .ino tabs (main_content) and the headers and
+            # .c/.cpp files written beside them. The SSID WiFi.begin() is
+            # given is often defined in another file (a secrets.h); reading
+            # the tabs alone left it untouched (velxio/velxio-prod#191).
+            if normalize_wifi:
+                user_sources = _wifi_user_sources(files)
+                written = [main_content] + [str(f.get('content', '')) for f in user_sources]
+                rewritten = self._normalize_wifi_sources(written, wifi_replaced)
+                wifi_rewritten = rewritten != written
+                main_content = rewritten[0]
+                copies = {
+                    id(f): {**f, 'content': content}
+                    for f, content in zip(user_sources, rewritten[1:])
+                }
+                files = [copies.get(id(f), f) for f in files]
+                entry_file = copies.get(id(entry_file), entry_file)
 
         # Arduino-as-component only when compile() decided so: the core must
         # support the target (esp32c6 needs an arduino-esp32 3.x core the
@@ -4637,10 +7511,13 @@ class ESPIDFCompiler:
                 name = PurePosixPath(str(f.get('name') or '').replace('\\', '/')).name
                 if not name:
                     continue
+                if str(f.get('name') or '') == USER_PARTITIONS_NAME:
+                    continue  # the partition table: see _partition_csv_for
                 content = f.get('content', '')
-                if has_wifi:
-                    if not custom_wifi_ssids:
-                        content = self._normalize_wifi_for_qemu_idf(content)
+                if has_wifi and normalize_wifi:
+                    normalized = self._normalize_wifi_for_qemu_idf(content, wifi_replaced)
+                    wifi_rewritten = wifi_rewritten or normalized != content
+                    content = normalized
                 (main_dir / name).write_text(content, encoding='utf-8')
                 wrote_any = True
             if not wrote_any:
@@ -4659,9 +7536,9 @@ class ESPIDFCompiler:
                     ('.ino', '.cpp', '.c', '.h', '.hpp')
                 )
             )
-            managed_pure = self._detect_managed_components(pure_src)
-            if managed_pure:
-                self._add_managed_components(project_dir, managed_pure)
+            manifest_changed = self._sync_managed_components(
+                project_dir, self._detect_managed_components(pure_src),
+            )
         elif arduino_mode:
             # Arduino-as-component mode: copy sketch as .cpp
             sketch_cpp = project_dir / 'main' / 'sketch.ino.cpp'
@@ -4687,12 +7564,22 @@ class ESPIDFCompiler:
             main_content = generate_ino_prototypes(main_content)
             sketch_cpp.write_text(main_content, encoding='utf-8')
 
-            # Copy additional files (.h, .cpp)
-            for f in files:
-                if not f['name'].endswith('.ino'):
-                    (project_dir / 'main' / f['name']).write_text(
-                        f['content'], encoding='utf-8'
-                    )
+            # Copy additional files (.h, .cpp): flattened into main/, a name the
+            # template owns renamed, a custom app_main() replacing the wrapper.
+            # See _write_arduino_user_files for the 2026-09-15 outage.
+            files_error = _write_arduino_user_files(
+                project_dir / 'main', files, entry_file, progress_callback,
+            )
+            if files_error is not None:
+                return {
+                    'success': False,
+                    'error': files_error,
+                    'stdout': '',
+                    'stderr': '',
+                }
+            if for_hardware:
+                # A real board: loop() back to back, as in the Arduino IDE.
+                _wrapper_for_hardware(project_dir / 'main' / 'main.cpp')
 
             # Remove the pure-C main to avoid conflict
             main_c = project_dir / 'main' / 'main.c'
@@ -4752,36 +7639,37 @@ class ESPIDFCompiler:
                 # Run it off the event loop like cmake/ninja below, or the
                 # loop starves: /compile/start responses never flush and the
                 # client dies on its 30s timeout while the build is fine.
-                component_names, _ = await asyncio.to_thread(
-                    self._resolve_library_components,
-                    ext_headers, arduino_libs, esp32_libs,
-                    arduino_comp_name, user_libs_dir,
-                    allowed_libraries=allowed_libraries,
-                    merged_libs=merged_libs_report,
-                    denied=denied_libraries,
-                    speculative_out=speculative_out,
-                )
+                try:
+                    component_names, _ = await asyncio.to_thread(
+                        self._resolve_library_components,
+                        ext_headers, arduino_libs, esp32_libs,
+                        arduino_comp_name, user_libs_dir,
+                        allowed_libraries=allowed_libraries,
+                        merged_libs=merged_libs_report,
+                        denied=denied_libraries,
+                        speculative_out=speculative_out,
+                        idf_target=idf_target,
+                        idf5=bool(use_idf5),
+                    )
+                except PrecompiledLibraryError as exc:
+                    # A library whose archive cannot link here (#214): say so
+                    # now, instead of a full build ending in linker lines.
+                    return {
+                        'success': False,
+                        'error': str(exc),
+                        'stdout': '',
+                        'stderr': exc.details,
+                    }
 
-            # Patch main/CMakeLists.txt — REQUIRES and INCLUDE_DIRS for user_libs_all.
+            # Patch main/CMakeLists.txt — INCLUDE_DIRS for user_libs_all.
             # The single merged component means one entry covers all external headers.
             if component_names:  # always ['user_libs_all'] when any lib was found
                 cmake_path = project_dir / 'main' / 'CMakeLists.txt'
-                cmake_text = cmake_path.read_text(encoding='utf-8')
-
-                for old_req in [r'REQUIRES ${_arduino_comp_name}', f'REQUIRES {arduino_comp_name}']:
-                    if old_req in cmake_text:
-                        cmake_text = cmake_text.replace(
-                            old_req, f'{old_req} user_libs_all'
-                        )
-                        break
-
-                cmake_text = cmake_text.replace(
-                    'INCLUDE_DIRS "."',
-                    'INCLUDE_DIRS "." "../user_libs/user_libs_all"',
+                cmake_path.write_text(
+                    main_cmake_with_user_libs(cmake_path.read_text(encoding='utf-8')),
+                    encoding='utf-8',
                 )
-
-                cmake_path.write_text(cmake_text, encoding='utf-8')
-                logger.info('[espidf] Patched main CMakeLists: REQUIRES += user_libs_all, INCLUDE_DIRS += user_libs_all')
+                logger.info('[espidf] Patched main CMakeLists: INCLUDE_DIRS += user_libs_all')
 
             # esp_camera.h used to come free: arduino-esp32 2.x shipped a precompiled
             # SDK with esp32-camera bundled under tools/sdk/<target>/include. The 3.x
@@ -4794,33 +7682,17 @@ class ESPIDFCompiler:
                     ('.ino', '.cpp', '.c', '.h', '.hpp')
                 )
             )
-            managed = self._detect_managed_components(sketch_src)
-            if managed:
-                self._add_managed_components(project_dir, managed)
+            manifest_changed = self._sync_managed_components(
+                project_dir,
+                self._without_merged_duplicates(
+                    self._detect_managed_components(sketch_src), merged_libs_report
+                ),
+            )
 
-            # Same idea for components that live in the IDF tree rather than the
-            # registry: they need to be in main's REQUIRES or the sketch cannot
-            # see their headers.
-            idf_comps = self._detect_idf_components(sketch_src)
-            if idf_comps:
-                cmake_path = project_dir / 'main' / 'CMakeLists.txt'
-                cmake_text = cmake_path.read_text(encoding='utf-8')
-                missing = [c for c in idf_comps if c not in cmake_text]
-                if missing:
-                    for old_req in [
-                        r'REQUIRES ${_arduino_comp_name}',
-                        f'REQUIRES {arduino_comp_name}',
-                    ]:
-                        if old_req in cmake_text:
-                            cmake_text = cmake_text.replace(
-                                old_req, old_req + ' ' + ' '.join(missing), 1
-                            )
-                            cmake_path.write_text(cmake_text, encoding='utf-8')
-                            logger.info(
-                                f'[espidf] main REQUIRES += {" ".join(missing)} '
-                                '(IDF components the sketch includes)'
-                            )
-                            break
+            # Components that live in the IDF tree (esp_lcd, esp_mm...) need no
+            # line here any more: main names no REQUIRES, so it depends on every
+            # component in the build and their headers resolve on their own.
+            # _detect_idf_components still feeds the build-dir identity.
         else:
             # Pure ESP-IDF mode (no Arduino component usable for this
             # target). Remove Arduino main.cpp to avoid conflict.
@@ -4836,9 +7708,9 @@ class ESPIDFCompiler:
                     ('.ino', '.cpp', '.c', '.h', '.hpp')
                 )
             )
-            managed_idf = self._detect_managed_components(idf_src)
-            if managed_idf:
-                self._add_managed_components(project_dir, managed_idf)
+            manifest_changed = self._sync_managed_components(
+                project_dir, self._detect_managed_components(idf_src),
+            )
 
             if self._contains_app_main(main_content):
                 # The user's code is already a plain ESP-IDF program —
@@ -4884,10 +7756,111 @@ class ESPIDFCompiler:
         build_dir = project_dir / 'build'
         build_dir.mkdir(exist_ok=True)
 
+        # main/CMakeLists.txt is a configure input too. It came back from the
+        # template at prepare and was patched above (user_libs_all, IDF
+        # components), so its bytes usually equal the previous build's while
+        # its mtime says "new" - and ninja then re-runs the whole configure.
+        # Measured 2026-09-05 on the prod volume: every warm variant with a
+        # library reconfigured on every build (build.ninja 20-40 s younger
+        # than the freshly patched file), so the warm skip only ever paid off
+        # for bare sketches. Hand the file its previous mtime when unchanged.
+        # This runs BEFORE the source-set bump below so that bump still wins.
+        _restore_mtime_if_unchanged(
+            project_dir / 'main' / 'CMakeLists.txt', project_dir / _MAIN_CMAKE_STASH,
+        )
+
+        # The template's main/CMakeLists.txt globs main/*.c and *.cpp without
+        # CONFIGURE_DEPENDS (ESP-IDF evaluates component CMakeLists in script
+        # mode, where it is rejected), so cmake only re-globs on a configure.
+        # Record the set of compilable sources per build; when it differs from
+        # the last build's, bump main/CMakeLists.txt so ninja's RERUN_CMAKE
+        # rule re-runs cmake and the new (or removed) file reaches the graph.
+        main_dir = project_dir / 'main'
+        try:
+            source_set = '\n'.join(sorted(
+                p.name for p in main_dir.iterdir() if p.suffix in ('.c', '.cpp')
+            ))
+        except OSError:
+            source_set = ''
+        source_marker = project_dir / '.velxio-sources'
+        prev_source_set = (
+            source_marker.read_text(encoding='utf-8') if source_marker.exists() else None
+        )
+        if prev_source_set != source_set:
+            source_marker.write_text(source_set, encoding='utf-8')
+            if prev_source_set is not None:
+                try:
+                    os.utime(main_dir / 'CMakeLists.txt', None)
+                except OSError:
+                    pass
+                logger.info('[espidf] source set changed; cmake will re-glob main/')
+
+        # Name every SSID the build swapped for the default network in the
+        # compile log, which the user reads; the MicroPython shim says the same
+        # on the serial monitor. Without it the rewrite reached the backend log
+        # only (velxio/velxio-prod#177).
+        for note in _wifi_rewrite_notes(wifi_replaced):
+            logger.info(f'[espidf] {note.strip()}')
+            if progress_callback is not None:
+                try:
+                    progress_callback(note)
+                except Exception:
+                    pass
+
+        # Last step before cmake/ninja see the tree: every recreated input
+        # whose content changed gets an mtime ninja cannot ignore, and a copy
+        # that moved an unchanged file into the past gets its old mtime back.
+        try:
+            moved = await asyncio.to_thread(_advance_changed_inputs, project_dir)
+            if moved:
+                logger.info(f'[espidf] {moved} changed input(s) given a new mtime')
+        except Exception:
+            logger.exception(f'[espidf] could not check input digests in {project_dir}')
+
+        # A warm build dir skips the explicit configure: ninja re-runs cmake by
+        # itself when any configure input changed (partitions.csv,
+        # velxio_board.cmake, sdkconfig, every CMakeLists.txt, the managed
+        # components' manifests). Measured 2026-09-04: the configure was 18 of
+        # the 25 s of a warm esp32 build under load, and ninja then ran ~10
+        # steps. VELXIO_ESPIDF_ALWAYS_CONFIGURE=1 restores the old behaviour.
+        #
+        # Ninja only knows the inputs the LAST configure saw. A main manifest
+        # that did not exist then (this sketch is the first in the dir to
+        # need a registry component) is invisible to it, so that case runs
+        # the configure explicitly; so does a manifest that went away, since
+        # a missing input is not something to rely on ninja regenerating.
+        if manifest_changed:
+            force_configure = True
+        # A managed component left without its hash file (an interrupted copy,
+        # velxio/velxio-prod#215) fails every configure of this variant until
+        # it is copied again: the explicit configure below removes it first and
+        # has the component manager copy it back.
+        if _broken_managed_components(project_dir):
+            force_configure = True
+        configure_skipped = (
+            not _ALWAYS_CONFIGURE
+            and not force_configure
+            and (build_dir / 'build.ninja').is_file()
+            and (build_dir / 'CMakeCache.txt').is_file()
+        )
+        if (
+            configure_skipped and idf_target == 'esp32p4' and arduino_mode
+            and (project_dir / 'managed_components' / 'espressif__esp_hosted').is_dir()
+            and not (project_dir / 'components' / 'espressif__esp_hosted').is_dir()
+        ):
+            # The first configure fetched esp_hosted but the patched override
+            # was never adopted (an earlier attempt died in between): only the
+            # explicit path below creates and reconfigures it.
+            configure_skipped = False
+
         env = self._build_env(
             idf_target, use_idf5=use_idf5, arduino_mode=arduino_mode,
             pure_idf=pure_idf,
         )
+        if for_hardware:
+            # The objects of this build hold the user's network: ccache
+            # serves the ones it has (the core, the libraries) and keeps none.
+            env['CCACHE_READONLY'] = '1'
 
         # Step 1: cmake configure
         cmake_cmd = [
@@ -4913,8 +7886,6 @@ class ESPIDFCompiler:
         if os.environ.get('IDF_CCACHE_ENABLE', '1') not in ('0', 'false', 'False', ''):
             cmake_cmd.append('-DCCACHE_ENABLE=1')
 
-        logger.info(f'[espidf] cmake: {" ".join(cmake_cmd)}')
-
         # IDF 5.x configure does more work per cold run (component manager,
         # per-target tool checks) — give it more headroom than the 4.4 flow.
         cmake_timeout = 300 if use_idf5 else 120
@@ -4926,60 +7897,134 @@ class ESPIDFCompiler:
                 env=env,
                 timeout=cmake_timeout,
                 progress_callback=progress_callback,
+                nice=cpu_nice,
             )
 
-        try:
-            cmake_result = await asyncio.to_thread(_run_cmake)
-        except subprocess.TimeoutExpired:
-            logger.error(
-                f'[espidf] cmake configure timed out after {cmake_timeout}s '
-                f'in {build_dir}'
-            )
-            return {
-                'success': False,
-                'error': f'ESP-IDF cmake configure timed out ({cmake_timeout}s)',
-                'stdout': '',
-                'stderr': '',
-            }
+        cmake_result = _RunResult(returncode=0, stdout='', stderr='')
+        component_cache = _component_cache_dir(env)
 
-        if cmake_result.returncode != 0:
-            logger.error(f'[espidf] cmake failed:\n{cmake_result.stderr}')
-            return {
-                'success': False,
-                'error': 'ESP-IDF cmake configure failed',
-                'stdout': cmake_result.stdout,
-                'stderr': cmake_result.stderr,
-            }
+        async def _configure() -> dict | None:
+            """The explicit cmake configure, under the component-manager lock
+            when it may fetch (see _component_manager_lock). Returns an error
+            result, or None."""
+            repaired = await asyncio.to_thread(_repair_managed_components, project_dir)
+            if repaired:
+                logger.warning(
+                    f'[espidf] managed component(s) {repaired} in {project_dir} had no '
+                    f'valid .component_hash (an interrupted copy); removed so the '
+                    f'component manager copies them again'
+                )
+                if progress_callback is not None:
+                    try:
+                        progress_callback(
+                            f'[velxio] fetching ESP-IDF component(s) {", ".join(repaired)} '
+                            f'again (an earlier copy was interrupted)\n'
+                        )
+                    except Exception:
+                        pass
+            if _configure_may_fetch(project_dir, build_dir, manifest_changed or bool(repaired)):
+                async with _component_manager_lock(component_cache, progress_callback):
+                    return await _configure_steps(fetch_locked=True)
+            return await _configure_steps(fetch_locked=False)
 
-        # The configure above fetched managed components; give esp32p4 its
-        # patched esp_hosted override, and reconfigure once when it appears
-        # so the build system adopts the components/ dir.
-        if idf_target == 'esp32p4' and arduino_mode:
-            if self._override_esp_hosted_with_race_fix(project_dir):
-                try:
-                    cmake_result = await asyncio.to_thread(_run_cmake)
-                except subprocess.TimeoutExpired:
-                    return {
-                        'success': False,
-                        'error': f'ESP-IDF cmake reconfigure timed out ({cmake_timeout}s)',
-                        'stdout': '',
-                        'stderr': '',
-                    }
-                if cmake_result.returncode != 0:
-                    logger.error(
-                        f'[espidf] reconfigure after esp_hosted override failed:\n'
-                        f'{cmake_result.stderr}'
+        async def _configure_steps(fetch_locked: bool) -> dict | None:
+            nonlocal cmake_result
+            logger.info(f'[espidf] cmake: {" ".join(cmake_cmd)}')
+            configure_t0 = time.monotonic()
+            try:
+                cmake_result = await asyncio.to_thread(_run_cmake)
+            except subprocess.TimeoutExpired:
+                logger.error(
+                    f'[espidf] cmake configure timed out after {cmake_timeout}s '
+                    f'in {build_dir}'
+                )
+                return {
+                    'success': False,
+                    'error': f'ESP-IDF cmake configure timed out ({cmake_timeout}s)',
+                    'stdout': '',
+                    'stderr': '',
+                }
+
+            if cmake_result.returncode != 0:
+                # A managed component left half-copied by an interrupted or
+                # concurrent configure makes the component manager refuse the
+                # whole variant for good ("is corrupted"). The copy in its own
+                # cache is intact, so drop the variant's copies and configure
+                # once more instead of failing every compile of this variant
+                # until the dir is deleted by hand.
+                corrupt = _corrupt_managed_component(cmake_result.stderr)
+                if corrupt and _heal_corrupt_managed_components(project_dir, build_dir):
+                    logger.warning(
+                        f'[espidf] managed component "{corrupt}" corrupted in '
+                        f'{project_dir}; dropped managed_components/ and reconfiguring'
                     )
-                    return {
-                        'success': False,
-                        'error': 'ESP-IDF reconfigure after esp_hosted override failed',
-                        'stdout': cmake_result.stdout,
-                        'stderr': cmake_result.stderr,
-                    }
+                    try:
+                        # The copies are gone: this configure fetches them all.
+                        async with (
+                            contextlib.nullcontext() if fetch_locked
+                            else _component_manager_lock(component_cache, progress_callback)
+                        ):
+                            cmake_result = await asyncio.to_thread(_run_cmake)
+                    except subprocess.TimeoutExpired:
+                        return {
+                            'success': False,
+                            'error': f'ESP-IDF cmake reconfigure timed out ({cmake_timeout}s)',
+                            'stdout': '',
+                            'stderr': '',
+                        }
+            if cmake_result.returncode != 0:
+                logger.error(f'[espidf] cmake failed:\n{cmake_result.stderr}')
+                return {
+                    'success': False,
+                    'error': 'ESP-IDF cmake configure failed',
+                    'stdout': cmake_result.stdout,
+                    'stderr': cmake_result.stderr,
+                }
+
+            # The configure above fetched managed components; give esp32p4 its
+            # patched esp_hosted override, and reconfigure once when it appears
+            # so the build system adopts the components/ dir.
+            if idf_target == 'esp32p4' and arduino_mode:
+                if self._override_esp_hosted_with_race_fix(project_dir):
+                    try:
+                        cmake_result = await asyncio.to_thread(_run_cmake)
+                    except subprocess.TimeoutExpired:
+                        return {
+                            'success': False,
+                            'error': f'ESP-IDF cmake reconfigure timed out ({cmake_timeout}s)',
+                            'stdout': '',
+                            'stderr': '',
+                        }
+                    if cmake_result.returncode != 0:
+                        logger.error(
+                            f'[espidf] reconfigure after esp_hosted override failed:\n'
+                            f'{cmake_result.stderr}'
+                        )
+                        return {
+                            'success': False,
+                            'error': 'ESP-IDF reconfigure after esp_hosted override failed',
+                            'stdout': cmake_result.stdout,
+                            'stderr': cmake_result.stderr,
+                        }
+            _timing_note(configure_ms=int((time.monotonic() - configure_t0) * 1000))
+            return None
+
+        if configure_skipped:
+            logger.info('[espidf] warm build dir: skipping cmake configure')
+            if progress_callback is not None:
+                try:
+                    progress_callback('[velxio] build dir is warm; skipping cmake configure\n')
+                except Exception:
+                    pass
+        else:
+            configure_error = await _configure()
+            if configure_error is not None:
+                return configure_error
+        _timing_note(configure_skipped=configure_skipped)
 
         # Step 2: ninja build
-        ninja_cmd = ['ninja']
-        logger.info('[espidf] Building with ninja...')
+        ninja_cmd = ['ninja'] + _ninja_parallelism_args()
+        logger.info(f'[espidf] Building with {" ".join(ninja_cmd)}...')
 
         # Cold ESP-IDF builds with external Arduino libraries (e.g. Adafruit
         # BMP280 + BusIO + Unified Sensor → ~1480 build steps) regularly take
@@ -4995,10 +8040,51 @@ class ESPIDFCompiler:
                 env=env,
                 timeout=NINJA_TIMEOUT_S,
                 progress_callback=progress_callback,
+                nice=cpu_nice,
             )
 
+        ninja_t0 = time.monotonic()
         try:
             ninja_result = await asyncio.to_thread(_run_ninja)
+            if (
+                configure_skipped
+                and ninja_result.returncode != 0
+                and _ninja_failure_wants_configure(ninja_result)
+            ):
+                # The fast path trusted the warm dir and ninja's own cmake
+                # re-run could not cope (a deleted input, a corrupted managed
+                # component, a stale cache). Do what the slow path would have
+                # done from the start, once, then build again.
+                logger.warning(
+                    '[espidf] ninja could not regenerate the warm build dir; '
+                    'falling back to an explicit configure'
+                )
+                _timing_note(configure_fallback=True)
+                configure_error = await _configure()
+                if configure_error is not None:
+                    return configure_error
+                ninja_result = await asyncio.to_thread(_run_ninja)
+            if (
+                ninja_result.returncode != 0
+                and arduino_mode
+                and (project_dir / 'main' / 'main.cpp').is_file()
+                and _missing_app_main(ninja_result.stdout + '\n' + ninja_result.stderr)
+            ):
+                # The template wrapper is in main/ and still nothing defined
+                # app_main: an object in this shared dir was built from other
+                # content (the 2026-09-15 outage). _advance_changed_inputs
+                # should make that impossible; if it ever happens anyway, drop
+                # the main component's objects and link again, once, instead of
+                # failing every build of the variant until someone deletes them.
+                logger.error(
+                    f'[espidf] wrapper-missing link in {project_dir}; '
+                    'rebuilding the main component'
+                )
+                _timing_note(app_main_heal=True)
+                main_build = build_dir / 'esp-idf' / 'main'
+                shutil.rmtree(main_build / 'CMakeFiles' / '__idf_main.dir', ignore_errors=True)
+                (main_build / 'libmain.a').unlink(missing_ok=True)
+                ninja_result = await asyncio.to_thread(_run_ninja)
         except subprocess.TimeoutExpired:
             # Silent before — a 600s failure left no server-side trace at all,
             # so a slow-box incident (2026-08-17: cold S3 variant, ccache
@@ -5022,6 +8108,7 @@ class ESPIDFCompiler:
                 'stderr': '',
             }
 
+        _timing_note(ninja_ms=int((time.monotonic() - ninja_t0) * 1000))
         all_stdout = cmake_result.stdout + '\n' + ninja_result.stdout
         all_stderr = cmake_result.stderr + '\n' + ninja_result.stderr
 
@@ -5082,8 +8169,22 @@ class ESPIDFCompiler:
             # Put extracted errors in stderr so the console highlights them
             combined_stderr = (extracted + '\n\n' + all_stderr).strip() if extracted else all_stderr
 
-            logger.error(f'[espidf] ninja build failed (stdout):\n{ninja_result.stdout[-4000:]}')
-            logger.error(f'[espidf] ninja build failed (stderr):\n{ninja_result.stderr[-2000:]}')
+            # A build for a real board holds the user's WiFi credentials, and
+            # a diagnostic quotes its source line: the server log gets the
+            # output without the user's text (_log_tail). The user reads it
+            # whole.
+            logger.error(
+                # Dir and mode on the header: a missing app_main in a pure
+                # ESP-IDF build is the user's own error, in Arduino mode it
+                # means a poisoned dir (scripts watching the log tell them apart).
+                f'[espidf] ninja build failed in {project_dir} '
+                f'mode={"arduino" if arduino_mode else "pure-idf"} (stdout):\n'
+                f'{_log_tail(ninja_result.stdout, 4000, user_text=not for_hardware)}'
+            )
+            logger.error(
+                '[espidf] ninja build failed (stderr):\n'
+                + _log_tail(ninja_result.stderr, 2000, user_text=not for_hardware)
+            )
             return {
                 'success': False,
                 'error': summary,
@@ -5149,6 +8250,7 @@ class ESPIDFCompiler:
             'binary_content': binary_b64,
             'binary_type': 'bin',
             'has_wifi': has_wifi,
+            'wifi_rewritten': wifi_rewritten,
             'stdout': all_stdout,
             'stderr': all_stderr,
         }

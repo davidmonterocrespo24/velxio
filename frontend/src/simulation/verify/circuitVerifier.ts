@@ -12,8 +12,9 @@
  *     resistors.
  *   - **Resistor overpower**: I²·R > rated power (1/4 W default). Catches
  *     load resistors that would burn out in the real world.
- *   - **Disconnected indicator**: an LED that's fully wired but carries
- *     zero current — usually means the user forgot a switch / power tie.
+ *   - **Starved or backwards LED**: an LED that conducts forward but far
+ *     too little to light (megaohms in series), or one wired backwards. An
+ *     LED the circuit simply holds off is not a fault and is not reported.
  *
  * Results are split into `errors` (severe enough to block the user with a
  * confirm dialog) and `warnings` (non-blocking — the simulation can proceed).
@@ -21,20 +22,44 @@
  * The verifier never throws; if ngspice fails to converge it returns a
  * single solver-error warning and the rest of the rules are skipped.
  */
-import { buildNetlist } from '../spice/NetlistBuilder';
+import { lineGaps } from '../line/requestLine';
+import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
+import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
+import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
-import { BOARD_PIN_GROUPS, auxRailNetName } from '../spice/boardPinGroups';
-import { isBreadboard } from '../../utils/breadboardNets';
+import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
+import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
 import type { BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
+import { formatFieldValue, readValueField, unreadableValues } from '../spice/valueFields';
+import { formatQuantity } from '../spice/valueParser';
+import { readSpan, spanStats, subtract } from '../spice/waveformStats';
 import { COMPONENT_RATINGS } from './componentRatings';
+import { chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
+import { LED_UNLIMITED_AMPS } from '../ledLimits';
+import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
+import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
+import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
+import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
+import { flagProperty } from '../../utils/flagProperty';
+import type { TimeWaveforms } from '../spice/types';
+
+/**
+ * The pads a chip-backed part takes its supply on, by name: VCC, VDD, VIN and
+ * the rail names (5V, 3V3), numbered or not. Its ground pads are the ones
+ * the netlist grounds (GROUND_PIN_RE).
+ */
+const CHIP_SUPPLY_PAD_RE = /^(vcc|vdd|vin|5v|3v3|3\.3v)([._]?\d+)?$/i;
 
 export type WarningSeverity = 'error' | 'warning';
 export type WarningCode =
   | 'solver-failed'
+  | 'invalid-value'
+  | 'source-conflict'
   | 'unstable-solve'
   | 'short-circuit'
   | 'source-overload'
+  | 'supply-on-rail'
   | 'led-overcurrent'
   | 'over-voltage'
   | 'reverse-polarity'
@@ -43,9 +68,15 @@ export type WarningCode =
   | 'shorted-component'
   | 'resistor-overpower'
   | 'led-no-current'
+  | 'led-reverse-biased'
+  | 'unsupported-sensor'
   | 'unpowered-net'
   | 'no-return-path'
-  | 'voltage-mismatch';
+  | 'voltage-mismatch'
+  | 'bus-off-pins'
+  | 'transistor-overvoltage'
+  | 'transistor-overcurrent'
+  | 'transistor-overpower';
 
 export interface CircuitWarning {
   severity: WarningSeverity;
@@ -78,14 +109,189 @@ export interface VerifierConfig {
   resistorMaxWatts: number;
   /** Below this the LED is "wired but dark" — surface a hint. */
   ledMinAmps: number;
+  /**
+   * Below this forward current an LED is simply off, as the circuit asks:
+   * junction leakage behind a comparator's low output or an off transistor
+   * (picoamperes), or an open contact's 1 GOhm (a few nA at the voltages
+   * circuits use). Between this and ledMinAmps it conducts but is starved by
+   * a resistance of megaohms in series (velxio/velxio-prod#134).
+   */
+  ledOffAmps: number;
+  /**
+   * `${boardId}:${pinName}` of the board sources the PRE-FLIGHT invented
+   * (every wired GPIO assumed HIGH). Only set by verifyCircuitFromStore; the
+   * live solver never synthesizes. Used to word a conflict honestly.
+   */
+  synthesizedPins?: ReadonlySet<string>;
+  /**
+   * A part's datasheet ratings, from its metadata (PartRatings): the
+   * transistors Rule 7 holds to them. verifyCircuitFromStore reads the
+   * component registry; without it, the rule is skipped.
+   */
+  ratingsOf?: RatingsLookup;
+  /**
+   * Whether pad `pinName` of part `componentId` has a board's pad on it
+   * through a socket (a carrier a board is plugged into): one net with no
+   * wire drawn, which the wires alone cannot show. verifyCircuitFromStore
+   * answers it from the canvas (PinTrace boardSeatedOnSocketPad); without
+   * it, a socket pad joins nothing but its wires.
+   */
+  socketSeatedPad?: (componentId: string, pinName: string) => boolean;
 }
+
 
 export const DEFAULT_CONFIG: VerifierConfig = {
   shortCircuitAmps: 0.5,
   ledMaxAmps: 0.02,
   resistorMaxWatts: 0.25,
   ledMinAmps: 1e-6,
+  ledOffAmps: 1e-7,
 };
+
+/**
+ * An LED backwards by more than this is reported as wired backwards: past
+ * any leakage a forward circuit leaves across a dark LED (an LM358's low
+ * output sits a few millivolts from ground).
+ */
+const LED_REVERSE_HINT_VOLTS = 0.5;
+/** The reverse voltage most LEDs are rated to withstand (5 mm LED datasheets: VR = 5 V). */
+const LED_REVERSE_RATED_VOLTS = 5;
+
+// ── What joins a supply pin to ground (power-short) ──────────────────────
+
+/** A breadboard group key as a person finds it on the canvas. */
+function stripLabel(componentId: string, metadataId: string, key: string): string {
+  if (isBreadboard(metadataId)) {
+    const col = /^col(\d+)([tb])$/.exec(key);
+    if (col) return `strip ${col[1]}${col[2]} of breadboard ${componentId} (column ${col[1]}, holes ${col[2] === 't' ? 'a-e' : 'f-j'})`;
+    const rail = /^rail([tb])([pn])$/.exec(key);
+    if (rail) return `the ${rail[1] === 't' ? 'top' : 'bottom'} ${rail[2] === 'p' ? '+' : '−'} rail of breadboard ${componentId}`;
+  }
+  return `the internally joined pins ${key} of ${componentId}`;
+}
+
+/** "lcd1's GND, VCC, SDA and SCL pins", grouped per part in the order met. */
+function pinList(pins: Array<[string, string]>): string {
+  const byPart = new Map<string, string[]>();
+  for (const [comp, pin] of pins) {
+    const list = byPart.get(comp) ?? [];
+    if (!list.includes(pin)) list.push(pin);
+    byPart.set(comp, list);
+  }
+  const and = (xs: string[]): string =>
+    xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+  return and(
+    Array.from(byPart, ([comp, names]) => `${comp}'s ${and(names)} pin${names.length > 1 ? 's' : ''}`),
+  );
+}
+
+/**
+ * The power-short message for `pin` of `boardId`, whose net is ground: what
+ * joins it to a ground pin on the shortest path through the wires, and when
+ * that path runs through a breadboard strip (or a part that joins some of its
+ * own pins), the strip and every part pin it holds. A header pushed down one
+ * strip shorts all its pins, and "the 3V3 pin is wired to ground" alone
+ * named nothing the user could find (velxio/velxio-prod#21).
+ */
+function powerShortMessage(input: BuildNetlistInput, boardId: string, pin: string): string {
+  const fallback = `Power is shorted to ground — the ${pin} supply pin of ${boardId} is wired to ground (GND). Remove that connection; it would dump the full supply current through the wire.`;
+  const meta = new Map<string, string>();
+  for (const c of input.components) meta.set(c.id, c.metadataId);
+  const boardGround = new Map<string, Set<string>>();
+  for (const b of input.boards) boardGround.set(b.id, new Set(b.groundPinNames ?? []));
+  const adj = new Map<string, string[]>();
+  const link = (a: string, b: string) => {
+    (adj.get(a) ?? adj.set(a, []).get(a)!).push(b);
+    (adj.get(b) ?? adj.set(b, []).get(b)!).push(a);
+  };
+  // `group|<comp>|<key>` stands for a strip: every hole of it a wire touches.
+  const groupOf = (comp: string, pinName: string): string | null => {
+    const m = meta.get(comp);
+    if (!m || !hasInternalNets(m)) return null;
+    const key = breadboardGroupKey(m, pinName);
+    return key ? `group|${comp}|${key}` : null;
+  };
+  const holders = new Map<string, Array<[string, string]>>();
+  for (const wire of input.wires) {
+    const a = `${wire.start.componentId}:${wire.start.pinName}`;
+    const b = `${wire.end.componentId}:${wire.end.pinName}`;
+    link(a, b);
+    for (const [end, other] of [
+      [wire.start, wire.end],
+      [wire.end, wire.start],
+    ] as const) {
+      const g = groupOf(end.componentId, end.pinName);
+      if (!g) continue;
+      link(`${end.componentId}:${end.pinName}`, g);
+      if (other.componentId !== end.componentId) {
+        (holders.get(g) ?? holders.set(g, []).get(g)!).push([other.componentId, other.pinName]);
+      }
+    }
+  }
+  const isGround = (key: string): boolean => {
+    if (key.startsWith('group|')) return false;
+    const i = key.indexOf(':');
+    const comp = key.slice(0, i);
+    const name = key.slice(i + 1);
+    const m = meta.get(comp);
+    if (m && (hasInternalNets(m) || m.startsWith('instr-'))) return false;
+    return boardGround.get(comp)?.has(name) === true || GROUND_PIN_RE.test(name);
+  };
+  const start = `${boardId}:${pin}`;
+  const parent = new Map<string, string | null>([[start, null]]);
+  const queue = [start];
+  let hit: string | null = null;
+  while (queue.length && !hit) {
+    const at = queue.shift()!;
+    for (const next of adj.get(at) ?? []) {
+      if (parent.has(next)) continue;
+      parent.set(next, at);
+      if (isGround(next)) {
+        hit = next;
+        break;
+      }
+      queue.push(next);
+    }
+  }
+  if (!hit) return fallback;
+  const strips: string[] = [];
+  for (let at: string | null = hit; at; at = parent.get(at) ?? null) {
+    if (at.startsWith('group|')) strips.unshift(at);
+  }
+  const i = hit.indexOf(':');
+  const ground = `${hit.slice(0, i)}'s ${hit.slice(i + 1)} pin`;
+  if (strips.length === 0) {
+    return `Power is shorted to ground — the ${pin} supply pin of ${boardId} is wired to ground (${ground}). Remove that connection; it would dump the full supply current through the wire.`;
+  }
+  const label = (g: string): string => {
+    const [, comp, key] = g.split('|');
+    return stripLabel(comp, meta.get(comp) ?? '', key);
+  };
+  // Every strip the path crosses, in order: a wire from one strip to another
+  // carries the short on, and naming only the first one (with the supply pin
+  // as all it "joins") pointed at nothing wrong.
+  const last = strips[strips.length - 1];
+  const held = holders.get(last) ?? [];
+  // One pin on the last strip that is the ground pin itself is said already.
+  const where =
+    held.length > 1
+      ? `, which joins ${pinList(held)}`
+      : held.length === 1 && `${held[0][0]}:${held[0][1]}` !== hit
+        ? `, where ${pinList(held)} is`
+        : '';
+  const [, comp] = last.split('|');
+  const onBreadboard = strips.every((g) => isBreadboard(meta.get(g.split('|')[1]) ?? ''));
+  const advice =
+    strips.length > 1
+      ? 'A wire between two strips joins them into one connection: remove the wire that carries the supply across, or move those pins apart.'
+      : onBreadboard
+        ? 'All the holes of a breadboard strip or rail are one connection: put those pins in separate strips, or remove the wire that joins them.'
+        : `${comp} joins those pins itself: remove the wire that brings the supply to them.`;
+  return (
+    `Power is shorted to ground — the ${pin} supply pin of ${boardId} reaches ground (${ground}) through ` +
+    `${strips.map(label).join(', then a wire to ')}${where}. ${advice}`
+  );
+}
 
 // ── Public API ───────────────────────────────────────────────────────────
 
@@ -106,9 +312,119 @@ export async function verifyCircuit(
   // blocking "cannot emulate" fault below.
   const nonFiniteBranches = new Set<string>();
 
+  // ── Line-owning sensors the wired board cannot host (no solve) ────────
+  // A DHT22 or an HC-SR04 asks the board it is wired to for the line
+  // contract when it mounts (simulation/line/requestLine). A board that
+  // cannot honour it refuses with a reason, and that reason is the only thing
+  // standing between the user and a sensor that silently never answers: the
+  // Pi family reads its pins over a serial link, the STM32 worker has no
+  // single-wire handlers, a QEMU engine that does not exist for this chip.
+  // Surfaced here, at Run, next to the electrical checks. Non-blocking: the
+  // rest of the circuit may be fine.
+  for (const gap of lineGaps()) {
+    if (gap.componentId && !input.components.some((c) => c.id === gap.componentId)) continue;
+    warnings.push({
+      severity: 'warning',
+      code: 'unsupported-sensor',
+      componentId: gap.componentId,
+      // A board with no analog input refuses a pot or a joystick the same
+      // way, but "will not answer" is the wrong sentence for it: the part is
+      // fine, the pin cannot measure. Its `why` already names the converter.
+      // ...and an e-paper panel that refreshed blank is wired correctly and
+      // did answer: what is wrong is where the driver sent the picture.
+      message:
+        gap.code === 'no-adc'
+          ? `${gap.sensorType} on GPIO ${gap.pin}: ${gap.why}`
+          : gap.code === 'epaper-old-plane-only'
+            ? `e-paper panel: ${gap.why}`
+            : `${gap.sensorType} on GPIO ${gap.pin} will not answer here: ${gap.why}`,
+    });
+  }
+
+  // ── Fields whose text is not a value (no solve) ───────────────────────
+  // A resistance, a capacitance, a supply voltage or a generator frequency
+  // the value parser cannot read ("4,7k", "1 000", "5 V DC") is simulated
+  // with the field's default, so the circuit on screen is not the one that
+  // runs. Say which field and what it runs with. Before the shared parser
+  // such a text became some other number ("4,7k" was 4k) or NaN, and one
+  // NaN made ngspice reject the whole circuit with a bare "circuit not
+  // parsed" (velxio/velxio-prod#105, #118). Blocking, with Run anyway.
+  //
+  // An EMPTY field says no number the default would contradict: the part
+  // runs with the value a new one has, as it always did for a resistor, so
+  // that is a warning, and the inspector keeps its note under the field. A
+  // field the part's mode does not read (a DC supply's frequency) is never
+  // reported at all (unreadableValues).
+  for (const comp of input.components) {
+    for (const bad of unreadableValues(comp)) {
+      const fallback = formatFieldValue(bad.field.fallback, bad.field.unit);
+      if (bad.empty) {
+        warnings.push({
+          severity: 'warning',
+          code: 'invalid-value',
+          componentId: comp.id,
+          message:
+            `${comp.metadataId} ${comp.id}: its ${bad.field.label} is empty, so it runs with ${fallback}, ` +
+            `the part's default. Type a value to set it.`,
+        });
+        continue;
+      }
+      errors.push({
+        severity: 'error',
+        code: 'invalid-value',
+        componentId: comp.id,
+        message:
+          `${comp.metadataId} ${comp.id}: its ${bad.field.label} "${String(bad.raw)}" is not a value ` +
+          `the simulator can read (${bad.why}). It runs with ${fallback} until the field is fixed.`,
+      });
+    }
+  }
+
+  // ── Buses a Raspberry Pi has only on fixed pins (no solve) ────────────
+  // Same placement as the line gaps above, for the same reason: pure wiring,
+  // reported even when the netlist cannot be built.
+  warnings.push(...piBusPinWarnings(input));
+
+  // Reported BEFORE the netlist is built, on purpose. This loop reads nothing
+  // but input.components, and buildNetlist throws on a canvas the emitter
+  // cannot express — verifyCircuitFromStore then returns null and the toolbar
+  // treats null as "proceed, say nothing". Ordered after it, an unrelated
+  // netlist failure elsewhere on the canvas swallowed the one warning telling
+  // the user their sensor will never answer.
   // Run a forced .op solve so currents are scalar and deterministic.
   const opInput: BuildNetlistInput = { ...input, analysis: { kind: 'op' } };
-  const { netlist, pinNetMap } = buildNetlist(opInput);
+  const { netlist, pinNetMap, nets, partPoweredNets } = buildNetlist(opInput);
+
+  // ── Ideal sources fighting over one net (graph-based, no solve) ────────
+  // Two ideal voltage sources on the same pair of nodes make the .op matrix
+  // singular. ngspice then rejects the whole deck and the live solver publishes
+  // no voltages at all: every meter reads 0 V, every LED goes dark, and until
+  // 2026-09-05 nothing said why (a 7805's VOUT wired into a XIAO's 5V pin was
+  // reported as "my 9 V battery reads 0 V"). Detected from the netlist itself
+  // so both sides get named; blocking, because nothing on the canvas solves.
+  const sourceConflicts = findSourceConflicts(netlist, input, config.synthesizedPins);
+  errors.push(...sourceConflicts);
+  // A board pin driven against a part that powers its net (a bench supply or
+  // a battery behind its own resistance, so the solve has an answer): the
+  // same fight, named the same way, and never as that part's current limit
+  // or short circuit (Rule 1 leaves these parts alone).
+  const pinDriveConflicts = findPinDriveConflicts(
+    input,
+    pinNetMap,
+    partPoweredNets,
+    config.synthesizedPins,
+    new Set(sourceConflicts.map((c) => c.componentId ?? '')),
+  );
+  errors.push(...pinDriveConflicts);
+  const fightingPins = new Set(pinDriveConflicts.map((c) => c.componentId ?? ''));
+
+
+  // Every part's wired pins, by component id. The graph rules read them, and
+  // so does a registered supply's reader (sourceOf): a converter whose input
+  // is not wired is no source at all.
+  const wiredPins = wiredPinsByPart(input);
+  const sourceOf = (comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null =>
+    sourceInfo(comp, wiredPins.get(comp.id) ?? NO_PINS);
 
   // ── Board over-voltage (graph-based, no solve) ─────────────────────────
   // Runs BEFORE the solve so it still reports even when an external source on
@@ -134,7 +450,7 @@ export async function verifyCircuit(
         if (!sp) continue;
         const src = input.components.find((c) => c.id === srcEnd.componentId);
         if (!src) continue;
-        const info = sourceInfo(src);
+        const info = sourceOf(src);
         if (!info || !info.posPins.includes(srcEnd.pinName)) continue;
         if (info.volts > sp.absMaxVoltage) {
           boardWarned.add(board.id);
@@ -155,19 +471,8 @@ export async function verifyCircuit(
 
   // ── Wiring ERC (graph-based, no solve) ─────────────────────────────────
   // Bad-connection checks that don't need a solve, so they run even when the
-  // circuit is too incomplete to solve. Build a per-component set of wired pin
-  // names from the wires first.
-  const wiredPins = new Map<string, Set<string>>();
-  for (const wire of input.wires) {
-    for (const end of [wire.start, wire.end]) {
-      let s = wiredPins.get(end.componentId);
-      if (!s) {
-        s = new Set();
-        wiredPins.set(end.componentId, s);
-      }
-      s.add(end.pinName);
-    }
-  }
+  // circuit is too incomplete to solve. They read the per-component set of
+  // wired pin names built above.
   const pinWired = (set: Set<string> | undefined, name: string): boolean => {
     if (!set) return false;
     if (set.has(name)) return true;
@@ -185,20 +490,80 @@ export async function verifyCircuit(
     if (!rating) continue;
     const set = wiredPins.get(comp.id);
     if (!set || set.size === 0) continue; // not connected yet — not a mistake
+    // A part the simulation feeds from the rail when its pins are left
+    // unwired works on the canvas: say what it runs from, and that a real
+    // one would not (velxio/velxio-prod#252).
+    const railVolts = input.boards[0]?.vcc ?? 5;
     if (!rating.supplyPins.some((sp) => pinWired(set, sp.name))) {
+      const pin = rating.supplyPins[0]?.name ?? 'VCC';
       warnings.push({
         severity: 'warning',
         code: 'missing-connection',
         componentId: comp.id,
-        message: `${rating.label} ${comp.id} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.`,
+        message: rating.railWhenUnwired
+          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation runs it from the ${formatVolts(railVolts)} ${input.boards.length > 0 ? 'board rail' : 'default rail'}, but a real one would have no supply. Wire ${pin} to the supply it should run from.`
+          : `${rating.label} ${comp.id} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.`,
       });
     }
     if (!rating.gndPins.some((g) => pinWired(set, g))) {
+      const pin = rating.gndPins[0] ?? 'GND';
       warnings.push({
         severity: 'warning',
         code: 'missing-connection',
         componentId: comp.id,
-        message: `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
+        message: rating.railWhenUnwired
+          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation ties it to ground, but a real one would have no return. Wire ${pin} to ground (or to the negative supply).`
+          : `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
+      });
+    }
+  }
+
+  // Missing power on a chip-backed part: a catalog chip whose model runs on
+  // the custom-chip host (registerChipBackedPart: the 74HC595, a decoder, a
+  // counter). The host runs the model whether or not the chip's supply is
+  // wired, so the simulation never shows this mistake, and the unpowered-net
+  // rules below only judge the pins that ARE wired: a 74HC595 with VCC left
+  // open passed with no finding at all. The real chip takes its power on
+  // those pads and does nothing without them. Same rule as the rated parts
+  // above, with the pads read from the part's own pin list (CHIP_SUPPLY_PAD_RE,
+  // GROUND_PIN_RE), so a part registered from outside this module is covered
+  // too. A pad counts as connected when it reaches another part or a board,
+  // not merely a breadboard hole: a DIP chip seated in a breadboard has a
+  // seat wire on every pin, its empty VCC column included. The user-programmed
+  // custom chip stays out: it counts as self-powered (isActiveChip below), as
+  // its chip.json need not list a supply at all.
+  let strips: Map<string, string[]> | undefined;
+  for (const comp of input.components) {
+    if (COMPONENT_RATINGS[comp.metadataId]) continue; // the rule above covers it
+    const spec = chipBackedPart(comp.metadataId);
+    if (!spec) continue;
+    const set = wiredPins.get(comp.id);
+    if (!set || set.size === 0) continue; // not connected yet, not a mistake
+    strips ??= wireStripGraph(input);
+    const graph = strips;
+    const connected = (pad: string): boolean =>
+      pinWired(set, pad) && pinReachesAnotherPart(input, graph, comp.id, pad, config.socketSeatedPad);
+    // Wired up = some pin reaches another part: a chip only seated in a
+    // breadboard, nothing else wired yet, is not a mistake either.
+    if (![...set].some(connected)) continue;
+    const pads = chipBackedPinPads(spec).map(([, pad]) => pad);
+    const supplyPads = pads.filter((pad) => CHIP_SUPPLY_PAD_RE.test(pad));
+    const groundPads = pads.filter((pad) => GROUND_PIN_RE.test(pad));
+    const missing: Array<[string[], string, string]> = [
+      [supplyPads, 'power', "the supply its logic runs from, the board's 5V or 3V3 pin"],
+      [groundPads, 'ground', "the board's GND"],
+    ];
+    for (const [group, what, fix] of missing) {
+      if (group.length === 0 || group.some(connected)) continue;
+      const pin = group.join(' or ');
+      warnings.push({
+        severity: 'warning',
+        code: 'missing-connection',
+        componentId: comp.id,
+        message:
+          `${comp.metadataId} ${comp.id} is wired up but its ${pin} pin connects to nothing (no wire, ` +
+          `or a breadboard column with nothing else in it), so the chip has no ${what}: a real one ` +
+          `would do nothing, though the simulation runs it anyway. Wire ${pin} to ${fix}.`,
       });
     }
   }
@@ -220,25 +585,34 @@ export async function verifyCircuit(
     }
   }
 
-  // Power rail tied to ground: a wire directly joining a VCC-type pin and a
-  // GND-type pin shorts the supply to ground. When a board drives the rail and
-  // no battery/signal-generator source is present, the current-based
-  // short-circuit rule (which only inspects those sources) misses it — so name
-  // it structurally here. Blocking error.
+  // Power rail tied to ground: a board supply pin (one the board declares as
+  // its rail or aux rail, or a wired pin named like one) whose net is ground
+  // shorts that supply. When a board drives the rail and no battery/signal-
+  // generator source is present, the current-based short-circuit rule (which
+  // only inspects those sources) misses it — so name it structurally here.
+  // Judged on the nets, not on the pin names of a wire's two ends: those
+  // flagged a potentiometer wired with its power pins swapped, whose 10 kOhm
+  // track sits between the rails and shorts nothing (velxio/velxio-prod#21).
+  // Blocking error.
   const VCC_PIN_RE = /^(vcc|vdd|vcc_rail|5v|3v3|3\.3v)$/i;
-  const GND_PIN_RE = /^(gnd|vss|vee|ground|gnd\.\d+)$/i;
-  let powerShortReported = false;
-  for (const wire of input.wires) {
-    const a = wire.start.pinName;
-    const b = wire.end.pinName;
-    const shorted = (VCC_PIN_RE.test(a) && GND_PIN_RE.test(b)) || (GND_PIN_RE.test(a) && VCC_PIN_RE.test(b));
-    if (shorted && !powerShortReported) {
-      powerShortReported = true;
+  powerShort: for (const board of input.boards) {
+    const supplyPins = new Set([
+      ...(board.vccPinNames ?? []),
+      ...(board.auxVolts !== undefined ? (board.auxPinNames ?? []) : []),
+    ]);
+    for (const wire of input.wires) {
+      for (const end of [wire.start, wire.end]) {
+        if (end.componentId === board.id && VCC_PIN_RE.test(end.pinName)) supplyPins.add(end.pinName);
+      }
+    }
+    for (const pin of supplyPins) {
+      if (pinNetMap.get(`${board.id}:${pin}`) !== '0') continue;
       errors.push({
         severity: 'error',
         code: 'power-short',
-        message: `Power is shorted to ground — a wire connects a VCC pin (${a}) directly to a ground pin (${b}). Remove that connection; it would dump the full supply current through the wire.`,
+        message: powerShortMessage(input, board.id, pin),
       });
+      break powerShort;
     }
   }
 
@@ -287,7 +661,7 @@ export async function verifyCircuit(
     // drive) — never report them or their nets as unpowered.
     const isActiveChip = (metadataId: string): boolean => metadataId === 'custom-chip';
     const dcSourceIds = new Set(
-      input.components.filter((c) => sourceInfo(c) !== null).map((c) => c.id),
+      input.components.filter((c) => sourceOf(c) !== null).map((c) => c.id),
     );
 
     const netOf = (entityId: string, pinName: string): string | undefined =>
@@ -304,11 +678,13 @@ export async function verifyCircuit(
     // sub-circuits and mask dead branches — for POWER reachability these are
     // barriers, for RETURN reachability they are the highway.
     const NEG_PIN_NAMES = ['−', '-', 'GND'];
+    const negPinsOf = (info: SupplySourceInfo): readonly string[] => info.negPins ?? NEG_PIN_NAMES;
     const returnNets = new Set<string>(['0']);
     for (const src of input.components) {
-      if (!dcSourceIds.has(src.id)) continue;
+      const info = dcSourceIds.has(src.id) ? sourceOf(src) : null;
+      if (!info) continue;
       for (const pinName of wiredPins.get(src.id) ?? []) {
-        if (!NEG_PIN_NAMES.includes(pinName)) continue;
+        if (!negPinsOf(info).includes(pinName)) continue;
         const net = netOf(src.id, pinName);
         if (net) returnNets.add(net);
       }
@@ -318,11 +694,12 @@ export async function verifyCircuit(
     // all their wired pins (over-approximating conduction keeps false
     // positives down); transistors only conduct through their channel (a
     // MOSFET gate does not power its drain), and a relay's coil is
-    // galvanically isolated from its contacts.
+    // galvanically isolated from its contacts (each pole from the others).
     const conductionGroups = (metadataId: string, pins: string[]): string[][] => {
       if (/^mosfet-/.test(metadataId)) return [['D', 'S']];
       if (/^bjt-/.test(metadataId)) return [['C', 'E']];
-      if (metadataId === 'relay') return [['COIL+', 'COIL-'], ['COM', 'NO', 'NC']];
+      const relay = relayCoilOf(metadataId);
+      if (relay) return [relay.coil, ...relay.contacts];
       return [pins];
     };
 
@@ -339,8 +716,9 @@ export async function verifyCircuit(
         if (entityId === opts.excludeId) continue;
         if (opts.power && dcSourceIds.has(entityId)) continue;
         const comp = compById.get(entityId);
-        // Breadboard internal connectivity is already folded into the nets.
-        if (comp && isBreadboard(comp.metadataId)) continue;
+        // A part that shorts its own pins (breadboard, carrier board) has
+        // that connectivity already folded into the nets.
+        if (comp && hasInternalNets(comp.metadataId)) continue;
         // Channel-only conduction applies to POWER reachability (a MOSFET
         // gate cannot power the drain rail). For RETURN reachability every
         // pin joins: voltage-driven inputs (BJT base, MOSFET gate) are
@@ -395,7 +773,7 @@ export async function verifyCircuit(
       if (boardVccByKind.has(c.metadataId) || isActiveChip(c.metadataId)) {
         addEntitySourceNets(c.id);
       }
-      const info = sourceInfo(c);
+      const info = sourceOf(c);
       if (!info) continue;
       for (const pinName of wiredPins.get(c.id) ?? []) {
         if (!info.posPins.includes(pinName)) continue;
@@ -418,7 +796,7 @@ export async function verifyCircuit(
       dcSourceIds.has(c.id) ||
       boardVccByKind.has(c.metadataId) ||
       isActiveChip(c.metadataId) ||
-      isBreadboard(c.metadataId) ||
+      hasInternalNets(c.metadataId) ||
       c.metadataId.startsWith('instr-');
 
     const powerRegions = buildRegions({ power: true });
@@ -497,12 +875,12 @@ export async function verifyCircuit(
     // source whose + side never reconnects to its − side, drives nothing —
     // the audited "floating battery" circuit ran with zero findings.
     for (const src of input.components) {
-      const info = sourceInfo(src);
+      const info = sourceOf(src);
       if (!info) continue;
       const set = wiredPins.get(src.id);
       if (!set || set.size === 0) continue; // fully unwired — not a mistake yet
       const posPin = [...set].find((p) => info.posPins.includes(p));
-      const negPin = [...set].find((p) => NEG_PIN_NAMES.includes(p));
+      const negPin = [...set].find((p) => negPinsOf(info).includes(p));
       if (!posPin !== !negPin) {
         const wired = posPin ? 'positive (+)' : 'negative (−)';
         const missing = posPin ? 'negative (−)' : 'positive (+)';
@@ -530,11 +908,15 @@ export async function verifyCircuit(
     }
 
     // ── Rule C: relay coil voltage vs the supply actually feeding it ──────
-    // A 12 V-coil relay on a 5 V rail sits far below its ~60% pull-in
-    // threshold and never actuates (audited case); the reverse overdrives
-    // and burns the coil. Compare coil_voltage against the nominal voltage
-    // of the supply on the coil nets (falling back to the coil's power
-    // region for coils fed through a switch or transistor).
+    // A relay pulls in at 75% of its nominal coil voltage
+    // (RELAY_PULL_IN_FRACTION, the must-operate maximum of its datasheet, and
+    // where the simulated contacts close). A coil fed below it never actuates:
+    // a 12 V coil on a 5 V rail (audited case), and a 5 V coil on a 3.3 V rail
+    // or a GPIO, which the old ~60% threshold let through
+    // (velxio/velxio-prod#108). The reverse overdrives and burns the coil.
+    // Compare the coil's nominal voltage against the nominal voltage of the
+    // supply on the coil nets (falling back to the coil's power region for
+    // coils fed through a switch or transistor).
     const dominantVcc =
       input.boards[0]?.vcc ??
       (() => {
@@ -555,7 +937,7 @@ export async function verifyCircuit(
         }
       }
       for (const c of input.components) {
-        const info = sourceInfo(c);
+        const info = sourceOf(c);
         if (info) {
           for (const pinName of wiredPins.get(c.id) ?? []) {
             if (!info.posPins.includes(pinName)) continue;
@@ -583,11 +965,12 @@ export async function verifyCircuit(
       return best;
     };
     for (const comp of input.components) {
-      if (comp.metadataId !== 'relay') continue;
-      const coilV = Number(comp.properties.coil_voltage ?? 5);
+      const relay = relayCoilOf(comp.metadataId);
+      if (!relay) continue;
+      const coilV = relay.voltageField ? readValueField(comp, relay.voltageField) : relay.volts;
       if (!Number.isFinite(coilV) || coilV <= 0) continue;
       const coilNets = new Set<string>();
-      for (const pinName of ['COIL+', 'COIL-']) {
+      for (const pinName of relay.coil) {
         const net = netOf(comp.id, pinName);
         if (net && !returnNets.has(net)) coilNets.add(net);
       }
@@ -602,13 +985,16 @@ export async function verifyCircuit(
         supplyV = nominalOnNets(reachable);
       }
       if (supplyV === undefined) continue; // unpowered coil — Rule A covers it
-      if (supplyV < coilV * 0.6) {
+      const coilField = relay.voltageField ? ` (${relay.voltageField} = ${coilV})` : '';
+      // The contacts close only ABOVE the pull-in voltage (SW: v > Vt + Vh).
+      if (supplyV <= coilV * RELAY_PULL_IN_FRACTION) {
+        const pct = Math.round(RELAY_PULL_IN_FRACTION * 100);
         warnings.push({
           severity: 'warning',
           code: 'voltage-mismatch',
           componentId: comp.id,
           metric: supplyV,
-          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil (coil_voltage = ${coilV}) but its coil is fed from a ${formatVolts(supplyV)} supply — below the ~60% pull-in threshold, so the relay will never energise. Use a relay with a ${formatVolts(supplyV)} coil, or feed the coil ${formatVolts(coilV)}.`,
+          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${formatVolts(supplyV)} supply — at or under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${formatVolts(supplyV)} coil, or feed the coil ${formatVolts(coilV)}.`,
         });
       } else if (supplyV > coilV * 1.5) {
         warnings.push({
@@ -616,7 +1002,7 @@ export async function verifyCircuit(
           code: 'voltage-mismatch',
           componentId: comp.id,
           metric: supplyV,
-          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil (coil_voltage = ${coilV}) but its coil is fed from ${formatVolts(supplyV)} — far above its rating. A real coil would overheat and burn out; use a ${formatVolts(supplyV)}-rated coil or the matching ${formatVolts(coilV)} supply.`,
+          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from ${formatVolts(supplyV)} — far above its rating. A real coil would overheat and burn out; use a ${formatVolts(supplyV)}-rated coil or the matching ${formatVolts(coilV)} supply.`,
         });
       }
     }
@@ -625,6 +1011,19 @@ export async function verifyCircuit(
   let solve: ElectricalSolveResult | undefined;
   try {
     const cooked = await runSpice(netlist);
+    // ngspice does not throw on a rejected deck: `source` returns 0, the
+    // analysis runs on nothing and the plot is empty. A circuit with nets but
+    // not one v(...) vector is that case — say so instead of waving it through
+    // with zero warnings (which is what the 2026-09-05 report saw in `[verify]`).
+    if (nets.length > 0 && !cooked.variableNames.some((n) => n.startsWith('v('))) {
+      const reason = cooked.warnings[0] ?? 'ngspice returned no node voltages';
+      errors.push({
+        severity: 'error',
+        code: 'solver-failed',
+        message: `The circuit solver rejected this circuit (${reason.trim()}). Nothing on the canvas will solve until it is fixed. Check for voltage sources wired against each other.`,
+      });
+      return { errors, warnings, componentsChecked: 0, solve };
+    }
     // Re-shape into the same flat dictionaries that the live store uses.
     const nodeVoltages: Record<string, number> = { '0': 0 };
     const branchCurrents: Record<string, number> = {};
@@ -662,24 +1061,53 @@ export async function verifyCircuit(
 
   const branchCurrents = solve.branchCurrents;
 
+  // ── What a moving source does over its window ─────────────────────────
+  // The checks below read an operating point: the circuit at t = 0, where a
+  // sine with no offset is 0 V and a square wave sits at its low level. A
+  // 12 V-peak sine across 100 ohm, 0.72 W on average and 2.9x a 1/4 W
+  // rating, passed as 0 W, and an AC supply's current limit was never met
+  // (velxio/velxio-prod#117). A circuit whose source moves on its own is
+  // also solved over the transient window the live simulation runs, and the
+  // source, resistor and capacitor checks take what it does there.
+  const moving = await transientReadings(
+    input,
+    // Rule 7 reads the whole window when the circuit has a rated part.
+    !!config.ratingsOf && input.components.some((c) => config.ratingsOf!(c.metadataId) !== undefined),
+  );
+
   // ── Rule 1: short circuit / power source overload ──────────────────────
-  // Every voltage source (battery / signal-generator / power-supply) emits
-  // a branch current `i(v_<id>)`. SPICE convention: V-source's current is
-  // measured + → − INTERNALLY, so external current draw is the absolute
-  // value.
+  // Every voltage source (battery / signal-generator / power-supply, and a
+  // part registered with registerSupplySource, whose mapper names its source
+  // V_<id> as a battery's does) emits a branch current `i(v_<id>)`. A
+  // registered pack shorted is a short circuit as a 9 V battery is; before,
+  // only the three built-in kinds were read. SPICE convention: V-source's
+  // current is measured + → − INTERNALLY, so external current draw is the
+  // absolute value.
   //
   // power-supply components carry a per-instance `currentLimit` property
-  // that overrides the global short-circuit threshold — that matches what
-  // a real bench supply does: a 100mA-limited supply trips at 100mA, a
-  // 5A-limited supply tolerates up to 5A before flagging fault.
-  const sourceComponents = input.components.filter((c) =>
-    /^(battery|signal-generator|power-supply)/.test(c.metadataId),
-  );
+  // that overrides the global short-circuit threshold. The supply's model
+  // (componentToSpice) holds its voltage up to that limit and then holds the
+  // current, so a supply asked for more sits AT the limit: the reading is
+  // the limit plus a hair (setpoint / gain), or a hair under it from the
+  // solver's tolerance. Flag it from 0.1 % under the limit (#96).
+  //
+  // A supply wired straight onto a board pin that the board's own ideal
+  // source holds (its 3V3 regulator output, a 5 V board's 3.3 V pin) is at
+  // its limit for another reason: the two sources fight over the pin, and
+  // the limit says nothing about the load. That one is named as what it is,
+  // a warning, not an overload (supplyOnRailWarning). A supply wired into a
+  // 3.3 V board's VIN / 5V powers the board and meets no rail there
+  // (NetlistBuilder, poweredInputRails).
+  const rails = boardRailsOf(netlist);
+  const sourceComponents = input.components.filter((c) => isSupplySourceId(c.metadataId));
   for (const src of sourceComponents) {
+    // Fighting a pin the sketch drives: named above as that conflict, and its
+    // current is the fight's, not a load's.
+    if (fightingPins.has(src.id)) continue;
     // A non-finite source current means ngspice could not find a stable
     // operating point — treat it as a blocking "cannot emulate" fault
     // rather than waving the circuit through as 0 A.
-    if (nonFiniteBranches.has(`v_${src.id}`)) {
+    if (nonFiniteBranches.has(branchKey(`v_${src.id}`))) {
       errors.push({
         severity: 'error',
         code: 'unstable-solve',
@@ -688,23 +1116,63 @@ export async function verifyCircuit(
       });
       continue;
     }
-    const i = Math.abs(branchCurrents[`v_${src.id}`] ?? 0);
-    const perInstanceLimit =
-      src.metadataId === 'power-supply'
-        ? Number(src.properties?.currentLimit ?? config.shortCircuitAmps)
-        : config.shortCircuitAmps;
-    const threshold = Number.isFinite(perInstanceLimit) && perInstanceLimit > 0
-      ? perInstanceLimit
-      : config.shortCircuitAmps;
-    if (i >= threshold) {
-      const isPsu = src.metadataId === 'power-supply';
+    const isPsu = src.metadataId === 'power-supply';
+    let i = Math.abs(branchCurrents[branchKey(`v_${src.id}`)] ?? 0);
+    // Over the window of a moving source: a supply's limiter acts on the
+    // current at each instant, so the peak meets it; a short circuit is what
+    // flows, its RMS.
+    const wave = moving?.sourceAmps.get(src.id);
+    const fromWave = wave !== undefined && (isPsu ? wave.peak : wave.rms) > i;
+    if (fromWave) i = isPsu ? wave.peak : wave.rms;
+    // The limit the netlist was built with (valueFields): "500m" is 0.5 A,
+    // and never under the floor the model applies. A registered source with a
+    // rated current (SupplySourceInfo.limitAmps) is held to that instead of
+    // the short-circuit threshold, and above it is overloaded, as the bench
+    // supply is at its limit (its model does not clamp, so strictly above).
+    const ratedLimit = isPsu ? undefined : sourceOf(src)?.limitAmps;
+    const threshold = isPsu
+      ? Math.max(MIN_SUPPLY_LIMIT_A, readValueField(src, 'currentLimit'))
+      : ratedLimit ?? config.shortCircuitAmps;
+    const over = isPsu
+      ? i >= threshold * (1 - 1e-3)
+      : ratedLimit !== undefined
+        ? i > ratedLimit
+        : i >= threshold;
+    if (over) {
+      // A supply on a board's rail is at its limit because the two fight,
+      // whichever reading put it there: an AC supply's peak over the window
+      // comes out a hair above its operating point, and it is the same fight.
+      // The rail check gives way off the rails and for a supply that powers a
+      // board through its input, so a load that clips the supply still blocks.
+      const onRail = isPsu
+        ? supplyOnRailWarning(src, threshold, branchCurrents[branchKey(`v_${src.id}`)] ?? 0, rails, pinNetMap, input)
+        : null;
+      if (onRail) {
+        warnings.push(onRail);
+        continue;
+      }
+      if (ratedLimit !== undefined) {
+        errors.push({
+          severity: 'error',
+          code: 'source-overload',
+          componentId: src.id,
+          message:
+            `${src.metadataId} ${src.id} is delivering ${formatAmps(i)}${fromWave ? ' RMS' : ''}, above the ` +
+            `${formatAmps(ratedLimit)} it is rated for: the load asks for more than it is made to deliver. ` +
+            'Reduce the load, check for power tied to GND, or use a source rated for more current.',
+          metric: i,
+        });
+        continue;
+      }
       errors.push({
         severity: 'error',
         code: isPsu ? 'source-overload' : 'short-circuit',
         componentId: src.id,
         message: isPsu
-          ? `Power supply ${src.id} is being asked for ${formatAmps(i)} — past its ${formatAmps(threshold)} current limit. A real bench supply would foldback or cut out. Raise the currentLimit or add more series resistance to the load.`
-          : `Possible short circuit — ${src.metadataId} ${src.id} is delivering ${formatAmps(i)} (threshold ${formatAmps(threshold)}). Check for power tied directly to GND.`,
+          ? fromWave
+            ? `Power supply ${src.id} reaches its ${formatAmps(threshold)} current limit at the peaks of its waveform: the load asks for more, so the supply holds the current there and its output is clipped (constant current). Raise the currentLimit or add more series resistance to the load.`
+            : `Power supply ${src.id} is at its ${formatAmps(threshold)} current limit: the load asks for more, so the supply holds ${formatAmps(i)} and lets its voltage drop (constant current). Raise the currentLimit or add more series resistance to the load.`
+          : `Possible short circuit — ${src.metadataId} ${src.id} is delivering ${formatAmps(i)}${fromWave ? ' RMS' : ''} (threshold ${formatAmps(threshold)}). Check for power tied directly to GND.`,
         metric: i,
       });
     }
@@ -715,7 +1183,7 @@ export async function verifyCircuit(
   // that source is the LED forward current.
   const leds = input.components.filter((c) => c.metadataId === 'led');
   for (const led of leds) {
-    if (nonFiniteBranches.has(`v_${led.id}_sense`)) {
+    if (nonFiniteBranches.has(senseBranchKey(led.id))) {
       errors.push({
         severity: 'error',
         code: 'unstable-solve',
@@ -724,25 +1192,117 @@ export async function verifyCircuit(
       });
       continue;
     }
-    const i = Math.abs(branchCurrents[`v_${led.id}_sense`] ?? 0);
+    const forward = branchCurrents[senseBranchKey(led.id)] ?? 0;
+    const i = Math.abs(forward);
     if (i > config.ledMaxAmps) {
       errors.push({
         severity: 'error',
         code: 'led-overcurrent',
         componentId: led.id,
-        message: `LED ${led.id} is carrying ${formatAmps(i)} — above the 20 mA absolute maximum. Add or increase the series resistor.`,
+        // Past LED_UNLIMITED_AMPS the figure means nothing: an ideal source
+        // (the pre-flight's GPIO, a bench supply) across a bare LED solves at
+        // trillions of amperes (velxio/velxio-prod#21).
+        message:
+          i > LED_UNLIMITED_AMPS
+            ? `LED ${led.id} has nothing limiting its current (no series resistor) — a real LED would burn out at once. Add a series resistor.`
+            : `LED ${led.id} is carrying ${formatAmps(i)} — above the 20 mA absolute maximum. Add or increase the series resistor.`,
         metric: i,
       });
-    } else if (i > 0 && i < config.ledMinAmps) {
-      warnings.push({
-        severity: 'warning',
-        code: 'led-no-current',
-        componentId: led.id,
-        message: `LED ${led.id} appears wired but is carrying almost no current (${formatAmps(
-          i,
-        )}). It will not light visibly.`,
-        metric: i,
-      });
+    } else if (i < config.ledMinAmps) {
+      // Too little to see, for one of three reasons (velxio/velxio-prod#134).
+      // An LED held off on purpose (a comparator's low output, an off
+      // transistor, an active-low LED whose pin the check drives HIGH, an
+      // open switch or relay contact) conducts leakage only, picoamperes to
+      // a few nanoamperes: that is the circuit working, and a warning there
+      // read as a wiring fault. One wired backwards conducts leakage too, but
+      // its cathode sits above its anode. One starved by megaohms in series
+      // conducts forward, a tenth of a microampere and up.
+      const pinV = (pin: string): number | undefined => {
+        const net = pinNetMap.get(`${led.id}:${pin}`);
+        if (net === undefined) return undefined;
+        const v = net === '0' ? 0 : solve.nodeVoltages[net];
+        return Number.isFinite(v) ? v : undefined;
+      };
+      const anode = pinV('A');
+      const cathode = pinV('C');
+      const bias = anode !== undefined && cathode !== undefined ? anode - cathode : undefined;
+      if (bias !== undefined && bias < -LED_REVERSE_HINT_VOLTS) {
+        warnings.push({
+          severity: 'warning',
+          code: 'led-reverse-biased',
+          componentId: led.id,
+          message:
+            `LED ${led.id} is reverse-biased by ${formatVolts(-bias)}: its cathode (C) is above its anode (A), ` +
+            `so it stays dark. If it should light, it is wired backwards; swap its pins.` +
+            (-bias > LED_REVERSE_RATED_VOLTS
+              ? ` That is also more than the ${LED_REVERSE_RATED_VOLTS} V most LEDs withstand backwards.`
+              : ''),
+          metric: bias,
+        });
+      } else if (forward >= config.ledOffAmps) {
+        warnings.push({
+          severity: 'warning',
+          code: 'led-no-current',
+          componentId: led.id,
+          message:
+            `LED ${led.id} carries only ${formatAmps(i)}: far too little to light visibly. Something in series ` +
+            `with it limits the current; check the value of its series resistor.`,
+          metric: i,
+        });
+      }
+    }
+  }
+  // An RGB LED is three dies, one sense source each (`V_<id>_r_sense` ...):
+  // the same rules, per colour (velxio/velxio-prod#174). A colour whose pin is
+  // not wired has no source and is skipped.
+  for (const rgb of input.components.filter((c) => c.metadataId === 'rgb-led')) {
+    // A common anode (COM on the supply) lights a colour when its pin goes
+    // LOW, and this check drives every wired pin HIGH: its colours are dark
+    // here by construction, so "carrying almost no current" says nothing.
+    const comNet = pinNetMap.get(`${rgb.id}:COM`);
+    const commonAnode =
+      comNet !== undefined &&
+      RGB_LED_CHANNELS.some((c) => netlist.includes(`\n${rgbLedSenseSource(rgb.id, c.pin)} ${comNet} `));
+    for (const ch of RGB_LED_CHANNELS) {
+      const key = rgbLedSenseKey(rgb.id, ch.pin);
+      const what = `RGB LED ${rgb.id}'s ${ch.colour} channel`;
+      if (nonFiniteBranches.has(key)) {
+        errors.push({
+          severity: 'error',
+          code: 'unstable-solve',
+          componentId: rgb.id,
+          message: `${what} could not be solved — its forward current has no stable value. This almost always means that colour is wired with no series resistor. Add a series resistor to its pin.`,
+        });
+        continue;
+      }
+      const raw = branchCurrents[key];
+      if (raw === undefined) continue;
+      const i = Math.abs(raw);
+      if (i > config.ledMaxAmps) {
+        errors.push({
+          severity: 'error',
+          code: 'led-overcurrent',
+          componentId: rgb.id,
+          message:
+            i > LED_UNLIMITED_AMPS
+              ? `${what} has nothing limiting its current (no series resistor) — a real LED would burn out at once. Add a series resistor to its pin.`
+              : `${what} is carrying ${formatAmps(i)} — above its 20 mA absolute maximum. Add or increase its series resistor.`,
+          metric: i,
+        });
+      } else if (!commonAnode && i >= config.ledOffAmps && i < config.ledMinAmps) {
+        // As for a single LED (velxio/velxio-prod#134): below ledOffAmps the
+        // colour is held off on purpose (an open contact, an off transistor)
+        // and conducts leakage only; between the two it is starved.
+        warnings.push({
+          severity: 'warning',
+          code: 'led-no-current',
+          componentId: rgb.id,
+          message:
+            `${what} carries only ${formatAmps(i)}: far too little to light visibly. Something in series ` +
+            `with it limits the current; check the value of its series resistor.`,
+          metric: i,
+        });
+      }
     }
   }
 
@@ -750,7 +1310,10 @@ export async function verifyCircuit(
   // Resistors don't have a built-in sense source, so we recover their
   // current from the voltage drop across their two terminals and the
   // resistance value. Pin → net resolution piggy-backs on the netlist
-  // text via a quick scan of the emitted R_<id> card.
+  // text via a quick scan of the emitted R_<id> card. Every resistor part
+  // is checked, the picker's presets too, against its power property as
+  // the inspector stores it (text) or a project holds it (a number); 1/4 W
+  // when it has none (#104).
   const resistorPattern = /^R_(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/gm;
   let m: RegExpExecArray | null;
   while ((m = resistorPattern.exec(netlist)) !== null) {
@@ -758,16 +1321,17 @@ export async function verifyCircuit(
     // Skip the sense / internal helpers (e.g. R_<comp>_sense).
     if (id.endsWith('_sense') || id.endsWith('_load') || id.endsWith('_esr')) continue;
     const comp = input.components.find((c) => c.id === id);
-    if (!comp || comp.metadataId !== 'resistor') continue;
+    if (!comp || !isRatedResistor(comp.metadataId)) continue;
     const R = parseResistance(valStr);
     if (!Number.isFinite(R) || R <= 0) continue;
     const v1 = solve.nodeVoltages[n1] ?? 0;
     const v2 = solve.nodeVoltages[n2] ?? 0;
-    const power = Math.pow(v1 - v2, 2) / R;
-    const rating =
-      typeof comp.properties.power === 'number'
-        ? (comp.properties.power as number)
-        : config.resistorMaxWatts;
+    // A moving source: the mean power over its window, what heats the part.
+    const atOp = Math.pow(v1 - v2, 2) / R;
+    const onAverage = moving?.resistorWatts.get(id);
+    const averaged = onAverage !== undefined && onAverage > atOp;
+    const power = averaged ? onAverage : atOp;
+    const rating = resistorPowerRating(comp.properties, config.resistorMaxWatts);
     if (power > rating) {
       // Severity 'warning' (not 'error'): SPICE doesn't physically burn the
       // part out, and many teaching-circuit examples deliberately use a
@@ -780,7 +1344,7 @@ export async function verifyCircuit(
         componentId: id,
         message: `Resistor ${id} (${formatResistance(R)}) is dissipating ${formatPower(
           power,
-        )} — above the ${formatPower(rating)} rating. A real ${formatResistance(R)} resistor at this current would overheat; pick a higher-power part or larger resistance.`,
+        )}${averaged ? ' on average' : ''} — above the ${formatPower(rating)} rating. A real ${formatResistance(R)} resistor at this current would overheat; pick a higher power rating in its properties, or a larger resistance.`,
         metric: power,
       });
     }
@@ -827,6 +1391,35 @@ export async function verifyCircuit(
     }
   }
 
+  // ── 5 V on an ESP32 pin (velxio/velxio-prod#175) ──────────────────────
+  // The solve above forces every wired GPIO to the board's 3.3 V, so it cannot
+  // show what the circuit puts on one: gpioOverVoltage reads the wiring, and a
+  // solve of its own with no pad driven. Non-blocking, like the other
+  // over-voltage warnings; a failure there never takes the check down.
+  try {
+    const overs = await gpioOverVoltages(input, sourceOf, async (deck) => {
+      const cooked = await runSpice(deck);
+      const voltagesOf: Record<string, number> = {};
+      for (const name of cooked.variableNames) {
+        if (!name.startsWith('v(')) continue;
+        const v = cooked.dcValue(name);
+        if (Number.isFinite(v)) voltagesOf[name.slice(2, -1)] = v;
+      }
+      return voltagesOf;
+    });
+    for (const o of overs) {
+      warnings.push({
+        severity: 'warning',
+        code: 'over-voltage',
+        componentId: o.boardId,
+        message: o.message,
+        metric: o.volts,
+      });
+    }
+  } catch {
+    /* the rest of the check stands */
+  }
+
   // ── Rule 6: electrolytic capacitor over-voltage / reverse polarity ─────
   // Electrolytic caps have a voltage rating (over it they vent / burst) and a
   // polarity (reverse-biasing destroys them). Their +/- pins are normal nets,
@@ -841,28 +1434,64 @@ export async function verifyCircuit(
     if (vPos === undefined || vNeg === undefined || !Number.isFinite(vPos) || !Number.isFinite(vNeg)) {
       continue; // a terminal net is floating / unsolved
     }
-    const v = vPos - vNeg;
+    // A moving source: the highest and the lowest voltage over its window.
+    const wave = moving?.capVolts.get(c.id);
+    const highest = Math.max(vPos - vNeg, wave?.max ?? -Infinity);
+    const lowest = Math.min(vPos - vNeg, wave?.min ?? Infinity);
+    const peakNote = wave && (wave.max > vPos - vNeg || wave.min < vPos - vNeg) ? ' at its peak' : '';
     const rating = parseVolts(c.properties.voltage) ?? 25;
-    if (v > rating) {
+    if (highest > rating) {
       warnings.push({
         severity: 'warning',
         code: 'over-voltage',
         componentId: c.id,
-        message: `Electrolytic capacitor ${c.id} has ${formatVolts(v)} across it — above its ${formatVolts(
+        message: `Electrolytic capacitor ${c.id} has ${formatVolts(highest)} across it${peakNote} — above its ${formatVolts(
           rating,
         )} rating. A real capacitor would vent or burst; use a higher-voltage part.`,
-        metric: v,
+        metric: highest,
       });
-    } else if (v < -0.5) {
+    } else if (lowest < -0.5) {
       warnings.push({
         severity: 'warning',
         code: 'reverse-polarity',
         componentId: c.id,
         message: `Electrolytic capacitor ${c.id} is reverse-biased (${formatVolts(
-          Math.abs(v),
-        )} backwards). Polarized capacitors are destroyed when connected backwards — swap its + and - terminals.`,
-        metric: v,
+          Math.abs(lowest),
+        )} backwards${peakNote}). Polarized capacitors are destroyed when connected backwards — swap its + and - terminals.`,
+        metric: lowest,
       });
+    }
+  }
+
+  // ── Rule 7: transistors held to their datasheet ratings (#138) ─────────
+  // V_CEO / V_DSS, I_C / I_D and P_D from the part's metadata. The collector
+  // or drain and a bipolar base carry 0 V sense sources (componentToSpice,
+  // transistorSenseKeys), so the solve gives the currents too. On an
+  // operating point this catches a supply above the part's rating, a load
+  // that asks for more current than it takes, or a part left half on that
+  // overheats; over the window of a moving source (a generator into a coil,
+  // with no flyback diode), the kick at every edge. A pin's edges are the
+  // runtime monitor's: this check drives every wired pin HIGH and holds it.
+  // Non-blocking, like the resistor's power rule: the solve stands.
+  if (config.ratingsOf) {
+    for (const comp of input.components) {
+      const part = config.ratingsOf(comp.metadataId);
+      if (!part) continue;
+      const reading = readTransistor(comp.id, part.ratings.kind, pinNetMap, {
+        nodeVoltages: solve.nodeVoltages,
+        branchCurrents,
+        timeWaveforms: moving?.capture ?? undefined,
+      });
+      if (!reading) continue;
+      for (const f of transistorFindings(comp.id, part, reading, flagProperty(comp.properties?.heatsink))) {
+        warnings.push({
+          severity: 'warning',
+          code: `transistor-over${f.rule}` as WarningCode,
+          componentId: comp.id,
+          message: f.message,
+          metric: f.value,
+        });
+      }
     }
   }
 
@@ -874,22 +1503,216 @@ export async function verifyCircuit(
   };
 }
 
-/** Nominal positive-output voltage + positive pin names of a power source. */
+/** What a circuit with a moving source does over its window (transientReadings). */
+interface TransientReadings {
+  /** Rated resistor id -> time-weighted mean of (V1 - V2)^2 / R, W. */
+  resistorWatts: Map<string, number>;
+  /** Power source id (isSupplySourceId) -> its current's RMS and peak, A. */
+  sourceAmps: Map<string, { rms: number; peak: number }>;
+  /** Electrolytic capacitor id -> lowest and highest V(+) - V(-), V. */
+  capVolts: Map<string, { min: number; max: number }>;
+  /** The whole window: every net and every V source (the transistors' sense
+   *  sources among them), for Rule 7; null when no part has ratings. */
+  capture: TimeWaveforms | null;
+}
+
+/**
+ * What a circuit whose source moves on its own (a generator's sine or
+ * square, a supply in AC mode: the transient storeAdapter picks with
+ * `timeVarying`) does over that window, on the span the meters read
+ * (readSpan: whole periods after the start-up), weighted by time
+ * (spanStats): each rated resistor's mean power, each source's RMS and peak
+ * current, each electrolytic capacitor's voltage range. Null for any other
+ * circuit, and when the transient cannot be built or solved: the
+ * operating-point checks still run.
+ */
+async function transientReadings(input: BuildNetlistInput, withCapture = false): Promise<TransientReadings | null> {
+  const analysis = input.analysis;
+  if (analysis.kind !== 'tran' || !analysis.timeVarying) return null;
+  let built: ReturnType<typeof buildNetlist>;
+  let cooked: Awaited<ReturnType<typeof runSpice>>;
+  try {
+    built = buildNetlist(input);
+    cooked = await runSpice(built.netlist);
+  } catch {
+    return null;
+  }
+  const read = (name: string): number[] | null => {
+    try {
+      const v = cooked.vec(name);
+      return v.length > 0 && v.every((x) => typeof x === 'number') ? (v as number[]) : null;
+    } catch {
+      return null;
+    }
+  };
+  const time = read('time');
+  if (!time || time.length < 2) return null;
+  const span = readSpan(time, analysis.period);
+  if (!span) return null;
+  const node = (net: string | undefined): number[] | null =>
+    net === undefined ? null : net === '0' ? new Array<number>(time.length).fill(0) : read(`v(${net})`);
+  const across = (a: string | undefined, b: string | undefined) => {
+    const va = node(a);
+    const vb = node(b);
+    return va && vb ? spanStats(time, subtract(va, vb), span) : null;
+  };
+  let capture: TimeWaveforms | null = null;
+  if (withCapture) {
+    const nodes = new Map<string, number[]>();
+    for (const net of built.nets) {
+      const v = read(`v(${net})`);
+      if (v) nodes.set(net, v);
+    }
+    const branches = new Map<string, number[]>();
+    for (const m of built.netlist.matchAll(/^[ \t]*(V\S+)/gim)) {
+      const name = m[1]!.toLowerCase();
+      const i = read(`i(${name})`);
+      if (i) branches.set(name, i);
+    }
+    capture = { time, nodes, branches, period: analysis.period };
+  }
+  const out: TransientReadings = { resistorWatts: new Map(), sourceAmps: new Map(), capVolts: new Map(), capture };
+  // The resistors as Rule 3 finds them, from their cards.
+  for (const m of built.netlist.matchAll(/^R_(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/gm)) {
+    const [, id, n1, n2, valStr] = m;
+    const comp = input.components.find((c) => c.id === id);
+    if (!comp || !isRatedResistor(comp.metadataId)) continue;
+    const R = parseResistance(valStr!);
+    if (!(R > 0)) continue;
+    const st = across(n1, n2);
+    if (st) out.resistorWatts.set(id!, (st.rms * st.rms) / R);
+  }
+  for (const c of input.components) {
+    if (isSupplySourceId(c.metadataId)) {
+      const samples = read(`i(v_${c.id})`);
+      const st = samples ? spanStats(time, samples, span) : null;
+      if (st) out.sourceAmps.set(c.id, { rms: st.rms, peak: st.peak });
+    } else if (isElectrolyticCap(c.metadataId)) {
+      const pin = (p: string) => built.pinNetMap.get(`${c.id}:${p}`);
+      const st = across(pin('+'), pin('−') ?? pin('-'));
+      if (st) out.capVolts.set(c.id, { min: st.min, max: st.max });
+    }
+  }
+  return out;
+}
+
+/** What the graph rules know of a power source: its positive pins and its
+ *  nominal voltage on them. */
+export interface SupplySourceInfo {
+  posPins: string[];
+  volts: number;
+  /** Its return pins, when they are not named as a battery's (NEG_PIN_NAMES:
+   *  '−', '-', 'GND'), such as a converter's OUT-. */
+  negPins?: string[];
+  /**
+   * The most current the source is made to deliver, in amps: a converter's
+   * current limit, a pack's rated discharge. Rule 1 (short circuit / source
+   * overload) holds a registered source to it instead of the fixed
+   * short-circuit threshold (VerifierConfig.shortCircuitAmps, 0.5 A): above
+   * it the source is reported as overloaded, as the bench supply is at its
+   * currentLimit, and a normal load of 1 or 2 A on a pack rated for more is
+   * no "possible short circuit". Read from `i(v_<id>)`, so the mapper's
+   * source named V_<id> must carry the current this limit is about (the
+   * converter's output current, not its input). Absent, zero or not a finite
+   * number: the fixed threshold, as for a battery.
+   */
+  limitAmps?: number;
+}
+
+/** What the circuit check tells a supply reader of the part's place on the
+ *  canvas, beside the part itself. */
+export interface SupplySourceContext {
+  /** The part's pins that have a wire on them (its pad names). */
+  wiredPins: ReadonlySet<string>;
+}
+
+/**
+ * Reads a registered part as a power source, or null when it is none right
+ * now. A reader that needs nothing but the part's properties (a cell) ignores
+ * `ctx`. One whose output exists only while something feeds it (a converter,
+ * a regulator module) answers null when `ctx.wiredPins` lacks its input pins:
+ * an output with nothing on its input powers nothing, and the loads on it are
+ * then reported as unpowered instead of passing as fed. The reader judges the
+ * wiring only; whether the net on the input is itself powered is not known to
+ * it.
+ */
+export type SupplySourceReader = (
+  comp: BuildNetlistInput['components'][number],
+  ctx: SupplySourceContext,
+) => SupplySourceInfo | null;
+
+// Overlay seam: a private build registers a part it ships outside the OSS tree
+// as a power source (a battery whose voltage is a property, a converter's
+// output), with a reader that takes its positive pins and nominal voltage from
+// the part's properties (and, for a converter, whether its input is wired).
+// The rules that use sourceInfo then treat it as they treat a battery: a board
+// supply pin over its rating, a GPIO over its limit, an unpowered net, a
+// missing return path, a relay coil against its supply. Rule 1 reads its
+// branch current `i(v_<id>)` against `limitAmps` when the reader gives one (a
+// source overload above it), and against the fixed 0.5 A short-circuit
+// threshold when it does not. Empty in a pure OSS build, and consulted after
+// the built-in sources so an OSS part keeps its own reading.
+const registeredSupplies: Record<string, SupplySourceReader> = {};
+
+/** Declare a part a private build ships as a power source (see the note
+ *  above). Registering the same id again replaces its reader. */
+export function registerSupplySource(metadataId: string, read: SupplySourceReader): void {
+  registeredSupplies[metadataId] = read;
+}
+
+/** The power sources the simulator ships, by catalog id prefix. */
+const BUILT_IN_SOURCE_RE = /^(battery|signal-generator|power-supply)/;
+
+/**
+ * True for a part that is a power source by its kind: a battery, the signal
+ * generator, the bench supply, or a part a private build registered with
+ * registerSupplySource. What the current rules ask (Rule 1: a short circuit,
+ * a supply at its limit, also over the window of a moving circuit). A
+ * registered part counts whatever its reader says of it right now: its
+ * branch current is what flows, wired or not.
+ */
+export function isSupplySourceId(metadataId: string): boolean {
+  return BUILT_IN_SOURCE_RE.test(metadataId) || Object.hasOwn(registeredSupplies, metadataId);
+}
+
+/** No pins: a part with no wire on it. */
+const NO_PINS: ReadonlySet<string> = new Set();
+
+/**
+ * Nominal positive-output voltage + positive pin names of a power source.
+ * `wired` is the part's wired pins, which a registered reader is given.
+ */
 function sourceInfo(
   comp: BuildNetlistInput['components'][number],
-): { posPins: string[]; volts: number } | null {
+  wired: ReadonlySet<string>,
+): SupplySourceInfo | null {
+  const builtIn = builtInSourceInfo(comp);
+  if (builtIn) return builtIn;
+  const info = registeredSupplies[comp.metadataId]?.(comp, { wiredPins: wired }) ?? null;
+  if (!info || !Number.isFinite(info.volts)) return null;
+  const limit = info.limitAmps;
+  return {
+    posPins: [...info.posPins],
+    volts: Math.abs(info.volts),
+    ...(info.negPins ? { negPins: [...info.negPins] } : {}),
+    ...(typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? { limitAmps: limit } : {}),
+  };
+}
+
+function builtInSourceInfo(comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null {
   const id = comp.metadataId;
   if (id === 'battery-9v') return { posPins: ['+'], volts: 9 };
   if (id === 'battery-aa') return { posPins: ['+'], volts: 1.5 };
   if (id === 'battery-coin-cell') return { posPins: ['+'], volts: 3 };
+  // The numbers the netlist was built with (valueFields), so "12V" is 12.
   if (id === 'power-supply') {
-    return { posPins: ['+', 'SIG', 'VCC'], volts: Math.abs(Number(comp.properties.voltage ?? 5)) };
+    return { posPins: ['+', 'SIG', 'VCC'], volts: Math.abs(readValueField(comp, 'voltage')) };
   }
   if (id === 'signal-generator') {
-    const off = Number(comp.properties.offset ?? 0);
+    const off = readValueField(comp, 'offset');
     const amp = String(comp.properties.waveform ?? 'sine').toLowerCase() === 'dc'
       ? 0
-      : Number(comp.properties.amplitude ?? 0);
+      : readValueField(comp, 'amplitude');
     return { posPins: ['SIG', '+'], volts: Math.abs(off) + Math.abs(amp) };
   }
   return null;
@@ -933,6 +1756,7 @@ function formatAmps(a: number): string {
   if (a >= 1) return `${a.toFixed(2)} A`;
   if (a >= 1e-3) return `${(a * 1e3).toFixed(1)} mA`;
   if (a >= 1e-6) return `${(a * 1e6).toFixed(1)} µA`;
+  if (a >= 1e-9) return `${(a * 1e9).toFixed(1)} nA`;
   return `${a.toExponential(2)} A`;
 }
 
@@ -963,4 +1787,661 @@ function parseResistance(raw: string): number {
   const mult =
     suffix === 'k' || suffix === 'K' ? 1e3 : suffix === 'M' ? 1e6 : suffix === 'g' || suffix === 'G' ? 1e9 : suffix === 'm' ? 1e-3 : 1;
   return base * mult;
+}
+
+/** Netlist source card: name plus its two nodes (V-sources and B-sources). */
+interface SourceCard {
+  name: string;
+  a: string;
+  b: string;
+}
+
+/**
+ * The netlist's ideal sources, with 0 V sources folded away.
+ *
+ * A `V... DC 0` card fixes no voltage: it is a current sense in series (an
+ * ammeter, an LED, a regulator's output). It behaves as a wire, so its two
+ * nodes are merged and it is not itself a source. Without that, a regulator
+ * (its B source on an internal node, then the sense to VOUT) wired into a
+ * supply rail sat on a different node pair than the rail and the conflict
+ * went unreported. A behavioural source written as a current (`B... I = ...`,
+ * the light-sensor module's DO sink) holds no voltage, as NetlistBuilder
+ * reads it too: another source on its nodes is no conflict, and a board pin
+ * there is not taken.
+ */
+function parseSourceCards(netlist: string): SourceCard[] {
+  const raw: SourceCard[] = [];
+  const parent = new Map<string, string>();
+  const find = (n: string): string => {
+    let r = n;
+    while (parent.has(r)) r = parent.get(r)!;
+    return r;
+  };
+  for (const text of netlist.split('\n')) {
+    const line = text.trim();
+    if (!line || line.startsWith('*') || line.startsWith('.')) continue;
+    const m = /^([VB]\S*)\s+(\S+)\s+(\S+)/.exec(line);
+    if (!m) continue;
+    if (/^B\S*\s+\S+\s+\S+\s+I\s*=/i.test(line)) continue;
+    if (/^V\S*\s+\S+\s+\S+\s+DC\s+0\s*$/i.test(line)) {
+      const x = find(m[2]!);
+      const y = find(m[3]!);
+      if (x !== y) parent.set(x === '0' ? y : x, x === '0' ? x : y);
+      continue;
+    }
+    raw.push({ name: m[1]!, a: m[2]!, b: m[3]! });
+  }
+  return raw.map((c) => ({ name: c.name, a: find(c.a), b: find(c.b) }));
+}
+
+/** The board rails a netlist holds with a source of the board's own, by net. */
+interface BoardRails {
+  /** The net a node sits on once connections are taken as wires. */
+  fold: (net: string) => string;
+  /**
+   * Folded net -> the rail's volts, and whether it is a power input the board
+   * feeds through its USB diode (NetlistBuilder): a part above it powers the
+   * pin, one below it is held off. Otherwise the rail is a regulator's output,
+   * an ideal source either way.
+   */
+  rails: Map<string, { volts: number; input: boolean }>;
+}
+
+/**
+ * The nets the board's own rail sources hold (V_VCC_RAIL, V_AUX_RAIL_*, the
+ * latter behind its D_AUX_RAIL_* diode where a part powers that input), with
+ * connections taken as wires (connectionPairs: sense sources, closed
+ * switches, an ammeter's shunt), so a supply behind an ammeter on a rail is
+ * on that rail.
+ */
+function boardRailsOf(netlist: string): BoardRails {
+  const lines = netlist.split('\n').map((l) => l.trim());
+  const uf = new UnionFind();
+  for (const [a, b] of connectionPairs(lines)) uf.union(a, b);
+  // The board side of a diode-fed input -> the pin it feeds.
+  const through = new Map<string, string>();
+  for (const line of lines) {
+    const diode = /^D_AUX_RAIL_\S+\s+(\S+)\s+(\S+)\s/i.exec(line);
+    if (diode) through.set(diode[1]!, diode[2]!);
+  }
+  const rails = new Map<string, { volts: number; input: boolean }>();
+  for (const line of lines) {
+    const rail = /^V_(?:VCC_RAIL|AUX_RAIL_\S+)\s+(\S+)\s+0\s+DC\s+(\S+)$/i.exec(line);
+    if (!rail || !Number.isFinite(Number(rail[2]))) continue;
+    const pin = through.get(rail[1]!);
+    rails.set(uf.find(pin ?? rail[1]!), { volts: Number(rail[2]), input: pin !== undefined });
+  }
+  return { fold: (net) => uf.find(net), rails };
+}
+
+/**
+ * The warning for a power supply that sits at its limit because a board's own
+ * rail holds the pin it is wired to, or null when no rail does, or when the
+ * limit is a real overload. What the supply does there on hardware depends on
+ * what the pin is, which the board's pin data says (BoardForSpice):
+ * - a regulator's output (a board's 3V3, a 5 V board's 3.3 V pin): the higher
+ *   of the two drives the pin. A supply above it back-feeds the regulator
+ *   (and past the pin's rated maximum it would harm the board, which the
+ *   message says), and one below it is held off and delivers nothing, since a
+ *   bench supply cannot sink current. The netlist keeps the board's ideal
+ *   rail, so the supply's own current is the fight, not a load.
+ * - a 3.3 V board's VIN / 5V: a supply above the board's USB 5 V powers the
+ *   board (NetlistBuilder feeds that 5 V through its diode), so at its limit
+ *   its load really asks for more: an overload. One below it is held off by
+ *   the USB 5 V, the same as above.
+ * - a pin where the board or a bare chip takes its power in, with the range
+ *   it runs from (BoardForSpice.powerInputs: an ATtiny85's VCC, an STM32
+ *   board's 5V): a supply in that range powers it. The netlist still holds
+ *   the pin on the rail the simulated MCU runs at, so the message says that,
+ *   and whether the supply is outside the range.
+ * (velxio/velxio-prod#96)
+ */
+function supplyOnRailWarning(
+  src: BuildNetlistInput['components'][number],
+  limit: number,
+  current: number,
+  rails: BoardRails,
+  pinNetMap: ReadonlyMap<string, string>,
+  input: BuildNetlistInput,
+): CircuitWarning | null {
+  const netOfPin = (...pins: string[]) => {
+    for (const p of pins) {
+      const n = pinNetMap.get(`${src.id}:${p}`);
+      if (n !== undefined) return rails.fold(n);
+    }
+    return undefined;
+  };
+  const posPins = ['+', 'SIG', 'VCC'];
+  const negPins = ['−', '-', 'GND'];
+  const pos = netOfPin(...posPins);
+  const neg = netOfPin(...negPins);
+  const onPos = pos !== undefined && rails.rails.has(pos);
+  const railNet = onPos ? pos : neg !== undefined && rails.rails.has(neg) ? neg : undefined;
+  if (railNet === undefined) return null;
+  const rail = rails.rails.get(railNet)!;
+  const set = readValueField(src, 'voltage');
+  const ac = String(src.properties.mode ?? 'dc').toLowerCase() === 'ac';
+  // Delivering current in the direction of its own setting.
+  const sourcing = current * (set < 0 ? -1 : 1) > 0;
+  if (rail.input && sourcing) return null;
+  const v = (x: number) => formatQuantity(x, 'V');
+  const amps = formatQuantity(limit, 'A');
+
+  // Which board pin the supply meets the rail at, as the person wired it: the
+  // one its own terminal reaches over wires and breadboard strips, else the
+  // first one on that rail.
+  const onRail = (boardId: string, pinName: string) => {
+    const net = pinNetMap.get(`${boardId}:${pinName}`);
+    return net !== undefined && rails.fold(net) === railNet;
+  };
+  const at =
+    nearestBoardPin(input, (onPos ? posPins : negPins).map((p) => `${src.id}:${p}`), onRail) ??
+    firstBoardPin(input, onRail);
+  const board = at ? input.boards.find((b) => b.id === at.boardId) : undefined;
+  const pinName = at?.pinName;
+
+  // A pin where the board takes its power in: the netlist holds it at the
+  // rail the MCU runs from, which is not what a supply there does.
+  const runsFrom = board && pinName !== undefined && !rail.input ? board.powerInputs?.[pinName] : undefined;
+  if (board && pinName !== undefined && runsFrom) {
+    const range = `${v(runsFrom.min)} to ${v(runsFrom.max)}`;
+    const where = `the ${pinName} pin of ${board.id}, its power input (it runs from ${range})`;
+    const held =
+      `the simulation runs ${board.id} from its own ${v(rail.volts)} and holds that pin there, so the supply ` +
+      `sits at its ${amps} current limit and its own current reading means nothing`;
+    const absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
+    const setIt = `Set it between ${v(runsFrom.min)} and ${v(runsFrom.max)}.`;
+    let message: string;
+    if (!onPos) {
+      message = `Power supply ${src.id} has its − wired to ${where}; ${held}.`;
+    } else if (ac) {
+      message =
+        `Power supply ${src.id} is in AC mode and wired to ${where}, which runs from DC; ${held}. ` +
+        `Switch it to DC, between ${v(runsFrom.min)} and ${v(runsFrom.max)}.`;
+    } else if (set > runsFrom.max) {
+      const harm =
+        absMax !== undefined && set > absMax ? `, and above its ${v(absMax)} maximum, which would likely damage it` : '';
+      message =
+        `Power supply ${src.id} is set to ${v(set)} and wired to ${where}: ${v(set)} is above that range${harm}; ` +
+        `${held}. ${setIt}`;
+    } else if (set < runsFrom.min) {
+      message =
+        `Power supply ${src.id} is set to ${v(set)} and wired to ${where}: ${v(set)} is below that range, so on ` +
+        `hardware ${board.id} would not run from it; ${held}. ${setIt}`;
+    } else {
+      message =
+        `Power supply ${src.id} is set to ${v(set)} and wired to ${where}: on hardware it powers ${board.id} at ` +
+        `${v(set)}; ${held}.`;
+    }
+    return { severity: 'warning', code: 'supply-on-rail', componentId: src.id, message };
+  }
+
+  const holder = rail.input
+    ? `where the board's own ${v(rail.volts)} arrives through its USB diode`
+    : `which the board's own supply holds at ${v(rail.volts)}`;
+  let where = `a supply rail the simulator holds at ${v(rail.volts)}`;
+  let inputHint = '';
+  let absMax: number | undefined;
+  if (board && pinName !== undefined) {
+    where = `the ${pinName} pin of ${board.id}, ${holder}`;
+    absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
+    // A 3.3 V board takes power in on its VIN / 5V side.
+    if (!rail.input && board.auxVolts !== undefined && board.auxVolts > board.vcc && board.auxPinNames?.length) {
+      const pins = board.auxPinNames.filter((p) => !/\.\d+$/.test(p));
+      inputHint = `, or wire it to ${board.id}'s ${pins.join(' or ')} pin, where it powers the board`;
+    }
+  }
+
+  const reading =
+    `in the simulation the board's ${v(rail.volts)} holds the pin and the supply sits at its ` +
+    `${amps} current limit, so its own current reading means nothing`;
+  let message: string;
+  if (ac || !onPos) {
+    message = `Power supply ${src.id} is wired to ${where}: the two fight over that pin, and ${reading}.`;
+  } else if (sourcing) {
+    // The board over-voltage check sees only a supply wired straight to the
+    // pin; through a breadboard rail this is the one place that says it.
+    const harm =
+      absMax !== undefined && Math.abs(set) > absMax
+        ? `, above its ${v(absMax)} maximum, which would likely damage the board`
+        : '';
+    message =
+      `Power supply ${src.id} is set to ${v(set)} and wired to ${where}. On hardware it would back-feed that ` +
+      `rail and lift the pin to ${v(set)}${harm}; ${reading}. Set it to ${v(rail.volts)}${inputHint}.`;
+  } else if (rail.input) {
+    message =
+      `Power supply ${src.id} is set to ${v(set)} and wired to ${where} and holds the pin above that. ` +
+      `A bench supply cannot sink current, so on hardware it would deliver nothing while the board has ` +
+      `USB power; ${reading}. Set it above ${v(rail.volts)} to power the board from it, or remove it.`;
+  } else {
+    message =
+      `Power supply ${src.id} is set to ${v(set)} and wired to ${where}, above its setting. A bench supply ` +
+      `cannot sink current, so on hardware it would deliver nothing there; ${reading}. ` +
+      `Set it to ${v(rail.volts)}, or remove it.`;
+  }
+  return { severity: 'warning', code: 'supply-on-rail', componentId: src.id, message };
+}
+
+/**
+ * The first board pin, in wire order, that `accept` takes: how the supply
+ * warnings named the pin a rail meets before nearestBoardPin.
+ */
+function firstBoardPin(
+  input: BuildNetlistInput,
+  accept: (boardId: string, pinName: string) => boolean,
+): { boardId: string; pinName: string } | undefined {
+  for (const board of input.boards) {
+    for (const wire of input.wires) {
+      for (const end of [wire.start, wire.end]) {
+        if (end.componentId === board.id && accept(board.id, end.pinName)) {
+          return { boardId: board.id, pinName: end.pinName };
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The wires as a graph: a `<part>:<pin>` node per wire end, joined to the
+ * other end, and to a `group|<part>|<key>` node for the strip it sits on when
+ * the part joins some of its own pins (a breadboard's columns and rails, a
+ * hub). A part's other pins are not joined: nothing crosses a part.
+ */
+function wireStripGraph(input: BuildNetlistInput): Map<string, string[]> {
+  const meta = new Map(input.components.map((c) => [c.id, c.metadataId] as const));
+  const adj = new Map<string, string[]>();
+  const link = (a: string, b: string) => {
+    (adj.get(a) ?? adj.set(a, []).get(a)!).push(b);
+    (adj.get(b) ?? adj.set(b, []).get(b)!).push(a);
+  };
+  for (const wire of input.wires) {
+    link(
+      `${wire.start.componentId}:${wire.start.pinName}`,
+      `${wire.end.componentId}:${wire.end.pinName}`,
+    );
+    for (const end of [wire.start, wire.end]) {
+      const m = meta.get(end.componentId);
+      const key = m && hasInternalNets(m) ? breadboardGroupKey(m, end.pinName) : null;
+      if (key) link(`${end.componentId}:${end.pinName}`, `group|${end.componentId}|${key}`);
+    }
+  }
+  return adj;
+}
+
+/**
+ * Whether pin `pinName` of part `compId` reaches a pin of another part or a
+ * board over the wires and breadboard strips (`graph` from wireStripGraph).
+ * A strip is crossed, not counted: a pin seated in a breadboard hole has a
+ * seat wire to it, so a chip pushed into a breadboard has every pin wired
+ * even where its column holds nothing else. Its own other pins do not count
+ * either (an MR tied to its own VCC powers nothing). A pad a board is seated
+ * on through a socket (`seated`, VerifierConfig.socketSeatedPad) is reached:
+ * the board's pad is on it, though no wire says so, and a carrier that joins
+ * some of its own pins was crossed like a strip, so a VCC wired to its 3V3
+ * read as connected to nothing.
+ */
+function pinReachesAnotherPart(
+  input: BuildNetlistInput,
+  graph: Map<string, string[]>,
+  compId: string,
+  pinName: string,
+  seated?: (componentId: string, pinName: string) => boolean,
+): boolean {
+  const meta = new Map(input.components.map((c) => [c.id, c.metadataId] as const));
+  const start = `${compId}:${pinName}`;
+  const seen = new Set<string>([start]);
+  const queue = [start];
+  while (queue.length) {
+    const at = queue.shift()!;
+    if (!at.startsWith('group|')) {
+      const i = at.indexOf(':');
+      const owner = at.slice(0, i);
+      if (seated?.(owner, at.slice(i + 1))) return true;
+      const m = meta.get(owner);
+      if (at !== start && owner !== compId && !(m && hasInternalNets(m))) return true;
+    }
+    for (const next of graph.get(at) ?? []) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      queue.push(next);
+    }
+  }
+  return false;
+}
+
+/**
+ * The board pin nearest to `from` (`<part>:<pin>` keys) over wires and the
+ * strips of a breadboard, that `accept` takes. A part is not crossed: the pin
+ * found is the one the person wired the part's terminal to. All of a board's
+ * supply pins on one rail are one net in the netlist, so the net alone cannot
+ * say whether a supply went to an STM32's 5V or its 3V3.
+ */
+function nearestBoardPin(
+  input: BuildNetlistInput,
+  from: readonly string[],
+  accept: (boardId: string, pinName: string) => boolean,
+): { boardId: string; pinName: string } | undefined {
+  const boards = new Set(input.boards.map((b) => b.id));
+  const adj = wireStripGraph(input);
+  const seen = new Set<string>(from);
+  const queue = [...from];
+  while (queue.length) {
+    const at = queue.shift()!;
+    if (!at.startsWith('group|')) {
+      const i = at.indexOf(':');
+      const comp = at.slice(0, i);
+      const pin = at.slice(i + 1);
+      if (boards.has(comp) && accept(comp, pin)) return { boardId: comp, pinName: pin };
+    }
+    for (const next of adj.get(at) ?? []) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      queue.push(next);
+    }
+  }
+  return undefined;
+}
+
+/** The sorted node-pair key findSourceConflicts groups ideal sources by. */
+export function sourcePairKey(a: string, b: string): string {
+  return [a, b].sort().join('|');
+}
+
+/**
+ * Every node pair an ideal source (V or B card) already sits across in this
+ * netlist. The pre-flight consults it BEFORE inventing its worst-case board
+ * sources: a wired GPIO whose pair is already held by a component source is
+ * an input by construction (a sensor module driving its signal pad, a logic
+ * gate's output into a pin the sketch reads), and stamping it HIGH would only
+ * manufacture the very conflict this check exists to report.
+ */
+export function occupiedSourcePairs(netlist: string): Set<string> {
+  const out = new Set<string>();
+  for (const card of parseSourceCards(netlist)) out.add(sourcePairKey(card.a, card.b));
+  return out;
+}
+
+/** Say which canvas item a netlist source card belongs to. */
+function describeSourceCard(
+  card: SourceCard,
+  input: BuildNetlistInput,
+  synthesizedPins?: ReadonlySet<string>,
+): { text: string; componentId?: string } {
+  const lower = card.name.toLowerCase();
+  if (lower === 'v_vcc_rail') return { text: "the board's main supply rail (5V / VCC / 3V3 pins)" };
+  const aux = /^v_aux_rail_(.+)$/.exec(lower);
+  if (aux) return { text: `the board's ${railVolts(aux[1]!)} supply pin` };
+  for (const board of input.boards) {
+    const prefix = `v_${sanitizeSpiceId(board.id)}_`.toLowerCase();
+    if (lower.startsWith(prefix)) {
+      const pin = Object.keys(board.pins ?? {}).find(
+        (p) => `${prefix}${sanitizeSpiceId(p)}`.toLowerCase() === lower,
+      );
+      const pinName = pin ?? lower.slice(prefix.length);
+      // A source the pre-flight itself invented is not "driven by the MCU":
+      // nothing has run yet. Say what it is, so a residual conflict reads as
+      // "the check assumed this pin is an output", which is the true cause.
+      const invented = synthesizedPins?.has(`${board.id}:${pinName}`) ?? false;
+      return {
+        text: invented
+          ? `board ${board.id} pin ${pinName} (assumed HIGH by the circuit check, as an output the sketch may drive)`
+          : `board ${board.id} pin ${pinName} (driven by the MCU)`,
+        componentId: board.id,
+      };
+    }
+  }
+  const body = lower.slice(2); // drop "v_" / "b_"
+  for (const comp of input.components) {
+    const id = sanitizeSpiceId(comp.id).toLowerCase();
+    if (body === id || body.startsWith(`${id}_`)) {
+      const role = comp.metadataId.startsWith('reg-')
+        ? 'output (VOUT)'
+        : comp.metadataId.startsWith('battery') || comp.metadataId === 'power-supply' || comp.metadataId === 'signal-generator'
+          ? 'output'
+          : comp.metadataId.startsWith('instr-')
+            ? 'sense terminal'
+            : 'output';
+      return { text: `${comp.metadataId} ${comp.id} ${role}`, componentId: comp.id };
+    }
+  }
+  return { text: `source ${card.name}` };
+}
+
+/**
+ * Two ideal voltage sources across the same pair of nodes, or one source
+ * between a node and itself: the .op matrix is singular and ngspice rejects
+ * the deck. Exported for tests; `verifyCircuit` runs it before the solve.
+ */
+export function findSourceConflicts(
+  netlist: string,
+  input: BuildNetlistInput,
+  synthesizedPins?: ReadonlySet<string>,
+): CircuitWarning[] {
+  const cards = parseSourceCards(netlist);
+  const byPair = new Map<string, SourceCard[]>();
+  const out: CircuitWarning[] = [];
+  for (const card of cards) {
+    if (card.a === card.b) {
+      const who = describeSourceCard(card, input, synthesizedPins);
+      out.push({
+        severity: 'error',
+        code: 'source-conflict',
+        componentId: who.componentId,
+        message: `${who.text} is wired back onto its own reference (both terminals on net ${card.a}), so the circuit has no solution. Remove the wire that shorts it.`,
+      });
+      continue;
+    }
+    const key = sourcePairKey(card.a, card.b);
+    const list = byPair.get(key) ?? [];
+    list.push(card);
+    byPair.set(key, list);
+  }
+  for (const [, list] of byPair) {
+    if (list.length < 2) continue;
+    const parts = list.map((c) => describeSourceCard(c, input, synthesizedPins));
+    const names = parts.map((p) => p.text);
+    const last = names.pop()!;
+    out.push({
+      severity: 'error',
+      code: 'source-conflict',
+      componentId: parts.find((p) => p.componentId)?.componentId,
+      message: `${names.join(', ')} and ${last} are both driving the same net, so the circuit has no solution: the simulator cannot solve any voltage on the canvas until one of them is removed. Typical cause: a regulator or battery output wired straight into a board supply pin.`,
+    });
+  }
+  return out;
+}
+
+/** How a part that powers a net holds it, for findPinDriveConflicts.
+ *  `wired` is the part's wired pins (sourceInfo). */
+function heldLevel(part: BuildNetlistInput['components'][number], wired: ReadonlySet<string>): string {
+  const v = (x: number) => formatQuantity(x, 'V');
+  if (part.metadataId === 'power-supply') {
+    const set = readValueField(part, 'voltage');
+    return String(part.properties.mode ?? 'dc').toLowerCase() === 'ac'
+      ? `drives that net with a ${v(Math.abs(set))} sine`
+      : `holds that net at ${v(set)}`;
+  }
+  if (part.metadataId === 'signal-generator') {
+    const waveform = String(part.properties.waveform ?? 'sine').toLowerCase();
+    return waveform === 'dc'
+      ? `holds that net at ${v(readValueField(part, 'offset'))}`
+      : `drives that net with its ${waveform} wave`;
+  }
+  const info = sourceInfo(part, wired);
+  return info ? `holds that net at ${v(info.volts)}` : 'holds that net';
+}
+
+/**
+ * A board pin driven as an output on a net a part powers: a bench supply's or
+ * a battery's +, a generator's output or a regulator's VOUT with its return
+ * on ground (NetlistBuilder, partPoweredNets). Two drivers on one net: on
+ * hardware the pin's output stage carries whatever current the part pushes
+ * into it or draws from it. A bench supply holds its pin behind 10 mΩ and a
+ * battery behind its ESR, so findSourceConflicts (ideal sources only) does
+ * not see these, and the solve showed them as the supply at its current
+ * limit ("Raise the currentLimit", which no limit fixes) or as a battery's
+ * short circuit. Named here as the conflict it is, with the pin worded as
+ * findSourceConflicts words it: driven by the MCU, or assumed HIGH by the
+ * pre-flight. The pre-flight leaves a pin a part powers as an input
+ * (verifyFromStore), so this is what a sketch's own output meets. A part in
+ * `named` (one findSourceConflicts reported already) is left to it.
+ * Exported for tests.
+ */
+export function findPinDriveConflicts(
+  input: BuildNetlistInput,
+  pinNetMap: ReadonlyMap<string, string>,
+  partPoweredNets: ReadonlyMap<string, readonly string[]>,
+  synthesizedPins?: ReadonlySet<string>,
+  named: ReadonlySet<string> = new Set(),
+): CircuitWarning[] {
+  const out: CircuitWarning[] = [];
+  if (partPoweredNets.size === 0) return out;
+  const reported = new Set<string>();
+  const wired = wiredPinsByPart(input);
+  for (const board of input.boards) {
+    for (const [pinName, state] of Object.entries(board.pins ?? {})) {
+      if (state.type === 'input') continue;
+      const net = pinNetMap.get(`${board.id}:${pinName}`);
+      if (net === undefined) continue;
+      for (const partId of partPoweredNets.get(net) ?? []) {
+        if (named.has(partId) || reported.has(partId)) continue;
+        const part = input.components.find((c) => c.id === partId);
+        if (!part) continue;
+        reported.add(partId);
+        const pinCard: SourceCard = { name: `V_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`, a: net, b: '0' };
+        const pin = describeSourceCard(pinCard, input, synthesizedPins).text;
+        const who = `${part.metadataId} ${part.id}`;
+        const own = `${who} ${part.metadataId.startsWith('reg-') ? 'output (VOUT)' : 'output'}`;
+        const holds = heldLevel(part, wired.get(part.id) ?? NO_PINS);
+        const driven = synthesizedPins?.has(`${board.id}:${pinName}`)
+          ? `the check assumed the pin is an output the sketch may drive, while ${who} ${holds}`
+          : `the sketch drives the pin as an output while ${who} ${holds}`;
+        out.push({
+          severity: 'error',
+          code: 'source-conflict',
+          componentId: part.id,
+          message:
+            `${own} and ${pin} are both driving the same net: ${driven}. On hardware the two fight, and the ` +
+            `pin's output stage carries whatever current ${who} pushes into it or draws from it, which can ` +
+            `damage it. To read ${who}, leave the pin as an input (analogRead or digitalRead); to drive that ` +
+            `net from the pin, remove ${who}.`,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+
+// ── Raspberry Pi header buses ─────────────────────────────────────────────
+
+/** Header boards of the Pi family; the Pico and the UNIHIKER are not. */
+const PI_HEADER_KIND = /^raspberry-pi-(zero|1|2|3|4|5)\b/;
+
+/** 40-pin header position -> BCM GPIO, for wires that name the pin by number. */
+const PI_HEADER_GPIO: Record<string, number> = {
+  '3': 2, '5': 3, '7': 4, '8': 14, '10': 15, '11': 17, '12': 18, '13': 27, '15': 22,
+  '16': 23, '18': 24, '19': 10, '21': 9, '22': 25, '23': 11, '24': 8, '26': 7, '27': 0,
+  '28': 1, '29': 5, '31': 6, '32': 12, '33': 13, '35': 19, '36': 16, '37': 26, '38': 20,
+  '40': 21,
+};
+const PI_ALIAS_GPIO: Record<string, number> = {
+  SDA: 2, SDA1: 2, SCL: 3, SCL1: 3, MOSI: 10, MISO: 9, SCLK: 11, SCK: 11, CE0: 8, CE1: 7,
+};
+
+/** The BCM number a Pi pin name refers to, or null for power / ground. */
+function piGpioOf(pinName: string): number | null {
+  const m = /^GPIO(\d+)$/i.exec(pinName);
+  if (m) return Number(m[1]);
+  return PI_HEADER_GPIO[pinName] ?? PI_ALIAS_GPIO[pinName.toUpperCase()] ?? null;
+}
+
+interface BusRole {
+  bus: 'I2C' | 'SPI';
+  signal: string;
+  gpio: number;
+  header: number;
+}
+
+const I2C_ROLES: Record<string, BusRole> = {
+  SDA: { bus: 'I2C', signal: 'SDA', gpio: 2, header: 3 },
+  SCL: { bus: 'I2C', signal: 'SCL', gpio: 3, header: 5 },
+};
+const SPI_CLOCK = new Set(['SCK', 'SCLK', 'CLK']);
+const SPI_MOSI = new Set(['MOSI', 'DIN', 'SDI']);
+const SPI_MISO = new Set(['MISO', 'DOUT', 'SDO', 'SO']);
+const SPI_ROLE: Record<'clock' | 'mosi' | 'miso', BusRole> = {
+  clock: { bus: 'SPI', signal: 'SCLK', gpio: 11, header: 23 },
+  mosi: { bus: 'SPI', signal: 'MOSI', gpio: 10, header: 19 },
+  miso: { bus: 'SPI', signal: 'MISO', gpio: 9, header: 21 },
+};
+
+/**
+ * A part on a Pi's I2C or SPI pins that is wired to the wrong GPIO looks
+ * connected and never answers: smbus2 opens /dev/i2c-1 and spidev
+ * /dev/spidev0.x, and those exist only on the header's hardware pins (I2C on
+ * GPIO2/GPIO3, SPI0 on GPIO11/GPIO10/GPIO9). This says which pin the part
+ * needs.
+ *
+ * Deliberately narrow, so it never cries wolf:
+ *   - only wires between a PART pin and a Pi header pin (a Pi wired to
+ *     another board goes through the Interconnect, not a bus);
+ *   - SPI only for a part that looks like SPI, a clock plus a data pin: an
+ *     HX711, a TM1637 or an encoder bit-banging CLK on any GPIO is legitimate;
+ *   - chip selects and the 1-Wire data line are never checked: any GPIO can
+ *     drive a CS by hand, and config.txt moves the w1 pin.
+ */
+export function piBusPinWarnings(input: Pick<BuildNetlistInput, 'boards' | 'components' | 'wires'>): CircuitWarning[] {
+  const piBoards = new Set(
+    input.boards.filter((b) => PI_HEADER_KIND.test(b.boardKind ?? '')).map((b) => b.id),
+  );
+  if (!piBoards.size) return [];
+  const partIds = new Set(input.components.map((c) => c.id));
+
+  // Every (part pin -> Pi GPIO) link, per part.
+  const links = new Map<string, Array<{ pin: string; gpio: number }>>();
+  for (const wire of input.wires) {
+    for (const [a, b] of [
+      [wire.start, wire.end],
+      [wire.end, wire.start],
+    ] as const) {
+      if (!piBoards.has(a.componentId) || !partIds.has(b.componentId)) continue;
+      const gpio = piGpioOf(a.pinName);
+      if (gpio === null) continue;
+      let list = links.get(b.componentId);
+      if (!list) links.set(b.componentId, (list = []));
+      list.push({ pin: b.pinName, gpio });
+    }
+  }
+
+  const out: CircuitWarning[] = [];
+  for (const [componentId, list] of links) {
+    const names = new Set(list.map((l) => l.pin.toUpperCase()));
+    const looksSpi =
+      [...names].some((n) => SPI_CLOCK.has(n)) &&
+      [...names].some((n) => SPI_MOSI.has(n) || SPI_MISO.has(n));
+    const seen = new Set<string>();
+    for (const { pin, gpio } of list) {
+      const n = pin.toUpperCase();
+      const role =
+        I2C_ROLES[n] ??
+        (looksSpi && SPI_CLOCK.has(n) ? SPI_ROLE.clock : undefined) ??
+        (looksSpi && SPI_MOSI.has(n) ? SPI_ROLE.mosi : undefined) ??
+        (looksSpi && SPI_MISO.has(n) ? SPI_ROLE.miso : undefined);
+      if (!role || gpio === role.gpio || seen.has(n)) continue;
+      seen.add(n);
+      const lib = role.bus === 'I2C' ? 'smbus2 on /dev/i2c-1' : 'spidev on /dev/spidev0.x';
+      out.push({
+        severity: 'warning',
+        code: 'bus-off-pins',
+        componentId,
+        message:
+          `${componentId} ${pin} is on GPIO${gpio}, but the Raspberry Pi's ${role.bus} ${role.signal} is ` +
+          `GPIO${role.gpio} (header pin ${role.header}). ${lib} only reaches that pin: move the wire there` +
+          (role.bus === 'SPI' ? ', unless your script bit-bangs the bus on its own pins.' : '.'),
+      });
+    }
+  }
+  return out;
 }

@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "Board zum Ausführen hinzufügen",
         "runMicropython": "MicroPython ausführen",
-        "run": "Ausführen (automatisch kompilieren falls nötig)"
+        "run": "Ausführen (automatisch kompilieren falls nötig)",
+        "runActiveOnly": "Nur {{name}} starten",
+        "options": "Ausführungsoptionen",
+        "verifying": "Schaltung wird geprüft…",
+        "emptyCircuit": "Füge zum Starten ein Board oder Bauteil hinzu",
+        "digitalRunning": "Digitalsimulation läuft",
+        "resumeDigital": "Digitalsimulation fortsetzen"
       },
       "stop": "Stopp",
       "reset": "Zurücksetzen",
@@ -42,7 +48,14 @@
       "uploadFirmwareLabel": "Firmware hochladen",
       "recordLabel": "Simulation aufzeichnen",
       "themeToLight": "Switch to light theme",
-      "themeToDark": "Switch to dark theme"
+      "themeToDark": "Switch to dark theme",
+      "flash": {
+        "label": "Flashen",
+        "title": "Auf ein echtes Board per USB flashen",
+        "pick": "Welches Board flashen?",
+        "active": "aktiv"
+      },
+      "dismissError": "Fehler schließen"
     },
     "fileExplorer": {
       "workspace": "ARBEITSBEREICH",
@@ -178,9 +191,18 @@
         "mpy": "MicroPython installieren (falls nötig) und dieses Projekt auf ein echtes, per USB angeschlossenes Board laden",
         "mpyUnavailable": "MicroPython-Projekte können von hier aus nicht geflasht werden: nur Arduino-Sketches",
         "ready": "Den kompilierten Sketch auf ein echtes, per USB angeschlossenes Board flashen",
-        "willCompile": "Den Sketch kompilieren und auf ein echtes, per USB angeschlossenes Board flashen"
+        "willCompile": "Den Sketch kompilieren und auf ein echtes, per USB angeschlossenes Board flashen",
+        "uf2Download": "Sketch kompilieren und die .uf2 fuer das USB-Laufwerk des Boards herunterladen"
       },
-      "wifiPanel": "WLAN-Panel"
+      "wifiPanel": "WLAN-Panel",
+      "dock": {
+        "sdFiles": "Dateien auf der SD-Karte: eigene hochladen, vom Sketch geschriebene herunterladen",
+        "settings": "Board-Einstellungen",
+        "rotate": "Drehen (R)",
+        "copy": "Board kopieren (Strg+C)",
+        "paste": "Einfügen (Strg+V)"
+      },
+      "circuitCanvas": "Schaltungsfläche"
     },
     "componentPicker": {
       "title": "Komponente hinzufügen",
@@ -249,7 +271,23 @@
       "clear": "Löschen",
       "noChannels": "Keine Kanäle hinzugefügt.",
       "noChannelsHint": "Klicken Sie auf „+ Kanal hinzufügen“, um einen Pin zu überwachen.",
-      "removeChannel": "{{label}} entfernen"
+      "removeChannel": "{{label}} entfernen",
+      "probeLost": "Der gemessene Punkt ist nicht mehr in der Schaltung",
+      "noData": "keine Daten",
+      "hwBusNotDrawn": "{{controller}} {{signal}}: Die Engine dieses Boards bewegt bei einer Hardware-{{bus}}-Übertragung keinen Pin, daher bleibt die Kurve flach, auch wenn der Bus belegt ist. Ein per Software (Bit-Banging) erzeugter Bus wird angezeigt.",
+      "hwBusDefaultNotDrawn": "Dieser Pin ist der Standard-{{controller}}-{{signal}} des Boards. Nutzt der Sketch ihn für Hardware-{{bus}} (Wire, SPI), werden die Übertragungen nicht gezeichnet: Die Engine dieses Boards bewegt dabei keinen Pin, daher bleibt die Kurve flach, auch wenn der Bus belegt ist. Ein per Software (Bit-Banging) erzeugter Bus wird angezeigt.",
+      "voltsDiv": "V/Teil:",
+      "vChannelTitle": "Analogkanal, auf den V/Teil, Offset und Kopplung wirken",
+      "voltsDivTitle": "Volt pro Teilung. Auto passt jede Aufnahme an; ein Wert legt die Skala fest.",
+      "auto": "Auto",
+      "offset": "Offset:",
+      "offsetTitle": "Spannung in der Mitte der Zeile. Ein hier eingegebener Wert legt die Skala fest.",
+      "couplingTitle": "Kopplung: DC zeigt das Signal mit seiner Vorspannung, AC zieht den Mittelwert ab, um eine kleine Welligkeit auf einer Vorspannung zu zeigen",
+      "triggerLevel": "Pegel:",
+      "triggerLevelTitle": "Spannung, die der analoge Triggerkanal kreuzen muss. Leer: die Mitte jeder Aufnahme.",
+      "circuitNets": "Netze der Schaltung",
+      "noNetsYet": "Starten Sie die Schaltung, um ihre Netze hier aufzulisten, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“.",
+      "noChannelsHintCircuit": "Klicken Sie auf „+ Kanal hinzufügen“, um ein Netz der Schaltung zu wählen, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“."
     },
     "componentProps": {
       "close": "Schließen",
@@ -264,9 +302,10 @@
       "rotate": "Drehen",
       "delete": "Löschen",
       "cancel": "Abbrechen",
-      "keyboardKey": "Tastaturtaste",
-      "assignKey": "Taste zuweisen",
-      "pressAKey": "Taste drücken…",
+      "keyboardKey": "Tastatursteuerung",
+      "assignKey": "Klicken, dann eine Taste drücken",
+      "pressAKey": "Jetzt eine Taste drücken (Esc bricht ab)",
+      "keyboardHint": "Während die Simulation läuft, drückt das Halten dieser Taste den Knopf.",
       "clearKey": "Tastenzuweisung entfernen",
       "keyInUse": "Auch einem anderen Button zugewiesen — beide werden zusammen gedrückt."
     },
@@ -378,6 +417,9 @@
         "both": "Beides NL & CR"
       }
     },
+    "format": {
+      "failed": "Die Datei konnte nicht formatiert werden"
+    },
     "menu": {
       "file": "Datei",
       "edit": "Bearbeiten",
@@ -390,6 +432,7 @@
       "save": "Projekt speichern",
       "undo": "Rückgängig",
       "redo": "Wiederholen",
+      "formatDocument": "Dokument formatieren",
       "centerView": "Canvas-Ansicht zentrieren",
       "toggleExplorer": "Datei-Explorer",
       "toggleConsole": "Ausgabekonsole",
@@ -405,14 +448,24 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "Ausschneiden",
+      "copy": "Kopieren",
+      "paste": "Einfügen",
+      "find": "Suchen",
+      "replace": "Ersetzen"
     },
     "inspector": {
       "propertiesTab": "Eigenschaften",
       "datasheetTab": "Datenblatt",
       "examplesTitle": "Beispielprojekte",
       "productPage": "Produktseite",
-      "datasheetPage": "Specifications"
+      "datasheetPage": "Specifications",
+      "sensorValues": "Sensorwerte",
+      "sensorValuesHint": "Mit diesen Werten startet der Sensor in der Simulation, und Reset setzt ihn darauf zurück. Den Regler während der Simulation zu bewegen ändert sie nicht.",
+      "valueComma": "Dezimalstellen mit Punkt schreiben (4.7k, nicht 4,7k).",
+      "valueInvalid": "Kein gültiger Wert: z. B. 4.7k, 4k7, 100n oder 1M schreiben.",
+      "valueSimulatesAs": "Simuliert mit"
     },
     "flash": {
       "title": "{{board}} flashen",
@@ -440,6 +493,7 @@
       "flashingOn": "Flashe auf {{port}}...",
       "success": "Erfolgreich geflasht in {{seconds}} s",
       "compileFailed": "Kompilierung fehlgeschlagen: Fehler unten beheben und erneut versuchen. {{error}}",
+      "sourcesChanged": "Der Sketch hat sich während des Kompilierens geändert, dieser Build ist also veraltet. Kompiliere neu, um den aktuellen Code zu flashen.",
       "noOutput": "(noch keine Ausgabe)",
       "dontUnplug": "Board während des Flashens nicht abziehen.",
       "startOver": "Neu anfangen",
@@ -454,7 +508,59 @@
       "log": {
         "compiling": "Sketch wird vor dem Flashen kompiliert...",
         "recompiling": "Code seit dem letzten Build geändert: wird vor dem Flashen neu kompiliert...",
-        "compiled": "Build OK in {{seconds}} s. Flashen startet..."
+        "compiled": "Build OK in {{seconds}} s. Flashen startet...",
+        "compilingRevision": "Build fuer {{revision}} (nur zum Flashen; der Simulator behaelt seinen eigenen Build)..."
+      },
+      "downloadUf2": ".uf2 herunterladen",
+      "downloadUf2Hint": "Lieber selbst kopieren? Speichere die .uf2 und lege sie auf das USB-Laufwerk des Boards (RPI-RP2 oder RP2350).",
+      "downloadOnlyIntro": "Dieser Browser kann nicht per USB flashen (Web Serial und WebUSB gibt es nur in Chrome und Edge). Du kannst die kompilierte .uf2 trotzdem herunterladen und auf das Board kopieren.",
+      "downloadOnlyHint": "Halte BOOTSEL beim Einstecken gedrueckt: das Board erscheint als USB-Laufwerk. Lege die Datei dort ab, und das Board startet mit deinem Sketch neu.",
+      "compileDownload": "Kompilieren und .uf2 herunterladen",
+      "downloaded": "{{file}} gespeichert. Kopiere die Datei auf das USB-Laufwerk des Boards.",
+      "noUf2": "Der Build hat keine .uf2 fuer dieses Board erzeugt. Kompiliere gegen den aktuellen Server neu und versuche es erneut.",
+      "bootloader": {
+        "title": "Board nicht im Bootloader-Modus?",
+        "manual": "Halte die BOOTSEL-Taste beim Einstecken gedrueckt und lasse sie dann los. Das Board erscheint als USB-Laufwerk namens RPI-RP2 oder RP2350.",
+        "automatic": "Per USB in den Bootloader neu starten",
+        "rebooting": "Board wird in den Bootloader-Modus neu gestartet...",
+        "rebooted": "Fertig. Das Board ist im Bootloader-Modus: klicke auf Flashen.",
+        "failed": "Das Board konnte nicht neu gestartet werden: {{error}}"
+      },
+      "revision": "Revision des echten Boards",
+      "saveToDrive": "Auf das Laufwerk des Boards kopieren",
+      "savedToDrive": "{{file}} nach {{drive}} kopiert. Das Board startet mit deinem Sketch neu.",
+      "settings": {
+        "title": "Board-Einstellungen",
+        "sourceProject": "Mit diesem Projekt gespeichert",
+        "sourceDefaults": "Standardwerte dieses Boards",
+        "change": "Ändern",
+        "changeLabel": "Board-Einstellungen ändern",
+        "flashValue": "{{size}}, {{mode}} mit {{freq}} MHz",
+        "psramNone": "Kein PSRAM",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Oktal (OPI)",
+        "suggestion": "Vorgeschlagene Einstellungen für dein Board",
+        "suggestionAgent": "Der Agent schlägt diese Einstellungen für dein Board vor",
+        "useSuggestion": "Diese verwenden",
+        "keepCurrent": "Aktuelle behalten",
+        "rebuild": "Einstellungen gespeichert. Das Programm wird damit neu kompiliert, bevor es geflasht wird.",
+        "erase": "Zuerst den ganzen Flash löschen",
+        "eraseHint": "Löscht auch, was das Board gespeichert hat: WLAN-Daten, Dateien und Einstellungen. Dauert bis zu einer Minute länger.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partitionen",
+          "flashSize": "Flash-Größe",
+          "flashMode": "Flash-Modus",
+          "flashFreqMHz": "Flash-Takt",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} für das Programm",
+          "appOta": "{{size}} für das Programm, mit OTA-Updates",
+          "files": "{{size}} {{type}} für Dateien",
+          "noFiles": "kein Platz für Dateien"
+        }
       }
     }
   },
@@ -468,14 +574,14 @@
       "p1": "Velxio begann als persönliche Erkundung, wie Mikrocontroller-Emulatoren intern funktionieren – CPU-Befehle, Speicherverwaltung, Peripherie-Timing und Low-Level-Architektur. Was als Lernprojekt während eines Urlaubs begann, wuchs schnell zu etwas Größerem heran.",
       "p2": "Die Idee war einfach: <strong>Was wäre, wenn jeder Arduino-, ESP32- und Raspberry-Pi-Boards direkt im Browser simulieren könnte, ohne Hardware zu kaufen, ohne Toolchains zu installieren, ohne Cloud-Konten?</strong>",
       "p3": "Velxio v1 startete auf Product Hunt und Hacker News und unterstützte Arduino Uno und Raspberry Pi Pico. Das Feedback der Maker- und Embedded-Community war unglaublich – und trieb das Projekt voran.",
-      "p4": "<strong>Velxio 2.0</strong> wurde mit ESP32-Emulation über QEMU (unter Verwendung des lcgamboa-Forks), einem Raspberry Pi 3 mit echtem Linux, RISC-V-Unterstützung für ESP32-C3 und CH32V003, realistischer Sensor-Simulation (DHT22, HC-SR04, WS2812B NeoPixel) und 19 Boards auf 5 CPU-Architekturen ausgeliefert – alle mit echtem kompiliertem Code.",
+      "p4": "<strong>Velxio 2.0</strong> wurde mit ESP32-Emulation über QEMU (unter Verwendung des lcgamboa-Forks), einem Raspberry Pi 3 mit echtem Linux, RISC-V-Unterstützung für ESP32-C3, realistischer Sensor-Simulation (DHT22, HC-SR04, WS2812B NeoPixel) und 19 Boards auf 5 CPU-Architekturen ausgeliefert – alle mit echtem kompiliertem Code.",
       "p5": "Der v2-Start erreichte die <strong>Titelseite von Hacker News für über 20 Stunden</strong> und erreichte fast 600 GitHub-Sterne und Tausende von Besuchern in weniger als 24 Stunden. Es wird jetzt von Studenten, Professoren und Makern auf der ganzen Welt genutzt."
     },
     "howItWorks": {
       "heading": "Wie es funktioniert",
       "avrRp2040Body": "Zyklengenaue Emulation läuft vollständig im Browser mit avr8js und rp2040js. Für die Simulation wird kein Backend benötigt.",
       "esp32Body": "Xtensa ESP32 und ESP32-S3 laufen auf Backend-QEMU (lcgamboa-Fork) mit echten Flash-Images, GPIO, ADC und Timern.",
-      "riscvBody": "ESP32-C3 (DevKit, XIAO, SuperMini) und CH32V003 werden über den QEMU lcgamboa-Fork mit libqemu-riscv32 emuliert, dem gleichen Backend-Muster wie Xtensa ESP32.",
+      "riscvBody": "ESP32-C3 (DevKit, XIAO, SuperMini) werden über den QEMU lcgamboa-Fork mit libqemu-riscv32 emuliert, dem gleichen Backend-Muster wie Xtensa ESP32.",
       "raspiBody": "Vollständiges ARM Cortex-A53 Linux über QEMU raspi3b – startet echtes Raspberry Pi OS und führt Python mit RPi.GPIO aus."
     },
     "openSource": {

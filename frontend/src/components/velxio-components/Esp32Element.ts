@@ -4,6 +4,9 @@
  * Uses board SVG assets for realistic rendering.
  * Pin positions are in mm × 5 px/mm.
  *
+ * The on-board LEDs are drawn as overlays on the picture (ONBOARD_LED_FOOTPRINTS
+ * below) and lit through the `onboardLeds` property the React wrapper sets.
+ *
  * Supports three variants via the `board-kind` attribute:
  *   - esp32        → ESP32 DevKit V1      (141 × 265 px)
  *   - esp32-s3     → ESP32-S3 DevKitC-1   (128 × 350 px)
@@ -28,10 +31,14 @@ const aitewinC3SvgUrl = '/boards/esp32c3-supermini.svg';
 
 // ESP32 DevKit V1: 28.2 mm × 53 mm → 141 × 265 px
 // Left col: x = 1.27 mm → 6 px  |  Right col: x = 26.8 mm → 134 px
+// EN, VP (GPIO36), VN (GPIO39), 34 down the left header, as on the board and
+// its picture (ESP32-WROOM-32 datasheet table 2: pins 3-6 are EN, SENSOR_VP,
+// SENSOR_VN, IO34). wokwi-boards' board.json has VN and VP the other way
+// round, which put the pad printed VP on GPIO39 (velxio/velxio-prod#172).
 const PINS_ESP32 = [
   { name: 'EN', x: 6, y: 29 },
-  { name: 'VN', x: 6, y: 42 },
-  { name: 'VP', x: 6, y: 54 },
+  { name: 'VP', x: 6, y: 42 },
+  { name: 'VN', x: 6, y: 54 },
   { name: '34', x: 6, y: 67 },
   { name: '35', x: 6, y: 80 },
   { name: '32', x: 6, y: 93 },
@@ -249,7 +256,7 @@ const PINS_WEMOS_LOLIN32 = [
 
 // Seeed XIAO ESP32-S3: 18.1 mm × 23.4 mm → 91 × 117 px
 // Left col: x = 1.43 mm → 7 px  |  Right col: x = 16.51 mm → 83 px
-const PINS_XIAO_ESP32_S3 = [
+const PINS_XIAO_HEADER = [
   { name: 'D0', x: 7, y: 25 },
   { name: 'D1', x: 7, y: 37 },
   { name: 'D2', x: 7, y: 50 },
@@ -301,8 +308,24 @@ const PINS_ARDUINO_NANO_ESP32 = [
   { name: 'VIN', x: 202, y: 84 },
 ];
 
-// Seeed XIAO ESP32-C3: 18.1 mm × 23.4 mm → 91 × 117 px (same form as XIAO ESP32-S3)
-const PINS_XIAO_ESP32_C3 = PINS_XIAO_ESP32_S3;
+/**
+ * The JTAG pads on the BACK of the XIAO ESP32-S3, plain GPIOs when JTAG is not
+ * in use (Seeed's pin map: MTMS 42, MTDI 41, MTCK 39, MTDO 40). No header pin,
+ * so no socket and no breadboard takes them; a XIAO that is seated on a shield
+ * reaches a second module through them. Below the module, off both header
+ * columns.
+ */
+const BACK_PADS_XIAO_ESP32_S3 = [
+  { name: 'MTMS', x: 27, y: 111, description: 'back pad' },
+  { name: 'MTDI', x: 39, y: 111, description: 'back pad' },
+  { name: 'MTCK', x: 51, y: 111, description: 'back pad' },
+  { name: 'MTDO', x: 63, y: 111, description: 'back pad' },
+];
+const PINS_XIAO_ESP32_S3 = [...PINS_XIAO_HEADER, ...BACK_PADS_XIAO_ESP32_S3];
+
+// Seeed XIAO ESP32-C3: 18.1 mm × 23.4 mm → 91 × 117 px (same form as XIAO ESP32-S3).
+// Its back pads are the GPIOs of D2 to D5 again, so they are not listed.
+const PINS_XIAO_ESP32_C3 = PINS_XIAO_HEADER;
 
 // Aitewinrobot ESP32-C3 SuperMini: 18.0 mm × 24.576 mm → 90 × 123 px
 // Left col: x = 1.46 mm → 7 px  |  Right col: x = 16.70 mm → 84 px
@@ -325,69 +348,64 @@ const PINS_AITEWIN_C3 = [
   { name: '0', x: 84, y: 105 },
 ];
 
-// ─── ADC pin map: GPIO → { adc bank, channel within bank, qemu chn index } ──────
-// chn is the index passed to qemu_picsimlab_set_apin():
-//   0-7  → ADC1 channels 0-7  (GPIO 36,37,38,39,32,33,34,35)
-//   8-17 → ADC2 channels 0-9  (GPIO 4,0,2,15,13,12,14,27,25,26)
-export const ESP32_ADC_PIN_MAP: Record<number, { adc: 1 | 2; ch: number; chn: number }> = {
-  36: { adc: 1, ch: 0, chn: 0 },
-  37: { adc: 1, ch: 1, chn: 1 },
-  38: { adc: 1, ch: 2, chn: 2 },
-  39: { adc: 1, ch: 3, chn: 3 },
-  32: { adc: 1, ch: 4, chn: 4 },
-  33: { adc: 1, ch: 5, chn: 5 },
-  34: { adc: 1, ch: 6, chn: 6 },
-  35: { adc: 1, ch: 7, chn: 7 },
-  4: { adc: 2, ch: 0, chn: 8 },
-  0: { adc: 2, ch: 1, chn: 9 },
-  2: { adc: 2, ch: 2, chn: 10 },
-  15: { adc: 2, ch: 3, chn: 11 },
-  13: { adc: 2, ch: 4, chn: 12 },
-  12: { adc: 2, ch: 5, chn: 13 },
-  14: { adc: 2, ch: 6, chn: 14 },
-  27: { adc: 2, ch: 7, chn: 15 },
-  25: { adc: 2, ch: 8, chn: 16 },
-  26: { adc: 2, ch: 9, chn: 17 },
-};
+// ─── On-board LED footprints ──────────────────────────────────────────────────
 
-// ─── ADC pin map per CHIP ──────────────────────────────────────────────────────
-// The map above is the CLASSIC ESP32's, and it was being applied to every board in
-// the family. That is wrong twice over, and the second way is the nasty one:
-//
-//   * ESP32-S3: its ADC pins are GPIO1..20, none of which appear above, so the
-//     lookup returned undefined and the potentiometer's listener was never even
-//     attached — the knob did nothing at all.
-//   * ESP32-C3/C6: GPIO0 IS in the classic map, as ADC2_CH1 → chn 9. But on those
-//     chips GPIO0 is ADC1_CH0, and their engines take a plain ADC1 channel index
-//     (0..4). So the value was pushed to channel 9, out of range, silently dropped
-//     while the firmware read channel 0. A wrong answer instead of no answer.
-//
-// `chn` is what reaches the bridge's setAdc(): the flat qemu index on the classic
-// ESP32, and the ADC1 channel index on the RISC-V parts and the S3 (whose engines
-// expose setChannel/setAdcChannel over ADC1).
-export type AdcPinInfo = { adc: 1 | 2; ch: number; chn: number };
-
-/** ESP32-C3 / C6: ADC1 channels 0..4 are GPIO0..4 (ADC2 is not modelled). */
-const RISCV_C_ADC_PIN_MAP: Record<number, AdcPinInfo> = {
-  0: { adc: 1, ch: 0, chn: 0 },
-  1: { adc: 1, ch: 1, chn: 1 },
-  2: { adc: 1, ch: 2, chn: 2 },
-  3: { adc: 1, ch: 3, chn: 3 },
-  4: { adc: 1, ch: 4, chn: 4 },
-};
-
-/** ESP32-S3: ADC1 channels 0..9 are GPIO1..10. (ADC2 = GPIO11..20 shares the same
- *  channel indices in the engine, so it is left out rather than aliased wrongly.) */
-const ESP32S3_ADC_PIN_MAP: Record<number, AdcPinInfo> = Object.fromEntries(
-  Array.from({ length: 10 }, (_, ch) => [ch + 1, { adc: 1 as const, ch, chn: ch }]),
-);
-
-/** The ADC map for a board kind. Unknown kinds fall back to the classic ESP32. */
-export function adcPinMapFor(boardKind: string): Record<number, AdcPinInfo> {
-  if (boardKind.includes('c3') || boardKind.includes('c6')) return RISCV_C_ADC_PIN_MAP;
-  if (boardKind.includes('s3')) return ESP32S3_ADC_PIN_MAP;
-  return ESP32_ADC_PIN_MAP;
+/**
+ * Where an LED of BOARD_ONBOARD_LEDS (types/board.ts) sits on the picture, in
+ * element px (5 px/mm), and how it glows. Keyed by the same LED id; a test
+ * keeps the two tables in step.
+ *
+ * Every centre was measured on the SVG the element draws (a flood fill of the
+ * LED body at 10x, not the eye), except the XIAO ESP32S3's: its SVG draws
+ * the B button and no LED, so that one is placed where Seeed's front pinout
+ * picture has USER_LED, right of the B button. `size` is the lit dot's
+ * diameter, about the LED body; the glow is drawn around it.
+ */
+interface LedFootprint {
+  x: number;
+  y: number;
+  size: number;
+  /** The LED's colour; an RGB LED takes it from the pixel instead. */
+  color?: string;
 }
+
+const LED_BLUE = '#58a6ff';
+
+const ONBOARD_LED_FOOTPRINTS: Record<string, Record<string, LedFootprint>> = {
+  // The right of the two LED bodies below the module (wokwi's element draws
+  // its led1 there and ledPower on the left one).
+  esp32: { led: { x: 94.5, y: 149, size: 8, color: LED_BLUE } },
+  // The big white flash LED bottom right ("- +" marks), the small LED1 body
+  // bottom left.
+  'esp32-cam': {
+    flash: { x: 120, y: 156.3, size: 14, color: '#fff6d5' },
+    led: { x: 22.1, y: 155.2, size: 7, color: '#ff3b30' },
+  },
+  // The rect in the SVG's own "led" layer, next to the 22 pad.
+  'wemos-lolin32-lite': { led: { x: 105.8, y: 43, size: 8, color: LED_BLUE } },
+  // The 5050 body under the "RGB" silk.
+  'esp32-s3': { rgb: { x: 37.9, y: 200.1, size: 12 } },
+  'xiao-esp32-s3': { led: { x: 82.5, y: 15, size: 6, color: '#ffb020' } },
+  // The 0603 at the corner by the D13 pad (Arduino's top view puts
+  // LED_BUILTIN at that corner of the USB-C), the 5050 dome right of the
+  // connector for the RGB.
+  'arduino-nano-esp32': {
+    led: { x: 12.3, y: 68, size: 6, color: '#ffc400' },
+    rgb: { x: 58.5, y: 40.8, size: 10 },
+  },
+  // The 5050 body under the "GPIO8" silk.
+  'esp32-c3': { rgb: { x: 96.5, y: 106.6, size: 12 } },
+  // The body titled "IO8 LED" in the SVG.
+  'aitewinrobot-esp32c3-supermini': { led: { x: 68, y: 64.3, size: 6, color: LED_BLUE } },
+};
+
+/** The LED ids this element can draw for a kind (for the table test). */
+export function esp32LedFootprintIds(boardKind: string): string[] {
+  return Object.keys(ONBOARD_LED_FOOTPRINTS[boardKind] ?? {});
+}
+
+/** Lit or not for a single-colour LED, the colour for an RGB one. */
+export type OnboardLedVisual = boolean | { r: number; g: number; b: number };
 
 // ─── Board config by variant ──────────────────────────────────────────────────
 
@@ -395,7 +413,7 @@ interface BoardConfig {
   svgUrl: string;
   w: number;
   h: number;
-  pins: { name: string; x: number; y: number }[];
+  pins: { name: string; x: number; y: number; description?: string }[];
 }
 
 const BOARD_CONFIGS: Record<string, BoardConfig> = {
@@ -426,12 +444,35 @@ const BOARD_CONFIGS: Record<string, BoardConfig> = {
   },
 };
 
+/** Back pads as seen through the board: a dashed outline with its name, because
+ *  the copper is on the other face. */
+function backPads({ w, h, pins }: BoardConfig): string {
+  const pads = pins.filter((p) => p.description === 'back pad');
+  if (!pads.length) return '';
+  return (
+    `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" ` +
+    `style="position:absolute;left:0;top:0;pointer-events:none">` +
+    pads
+      .map(
+        (p) =>
+          `<rect x="${p.x - 3.6}" y="${p.y - 3.6}" width="7.2" height="7.2" rx="1.4" ` +
+          `fill="#c8a02e" fill-opacity="0.55" stroke="#ffd766" stroke-width="0.7" stroke-dasharray="1.6 1"/>` +
+          `<text x="${p.x}" y="${p.y - 5}" font-size="3.6" font-family="monospace" fill="#e8e8ec" ` +
+          `text-anchor="middle">${p.name}</text>`,
+      )
+      .join('') +
+    `</svg>`
+  );
+}
+
 // ─── Custom element ───────────────────────────────────────────────────────────
 
 class Esp32Element extends HTMLElement {
   static get observedAttributes() {
     return ['board-kind'];
   }
+
+  private _leds: Record<string, OnboardLedVisual> = {};
 
   constructor() {
     super();
@@ -450,16 +491,70 @@ class Esp32Element extends HTMLElement {
     return BOARD_CONFIGS[kind] ?? BOARD_CONFIGS['esp32'];
   }
 
+  private get kind(): string {
+    const kind = this.getAttribute('board-kind') ?? 'esp32';
+    return BOARD_CONFIGS[kind] ? kind : 'esp32';
+  }
+
   get pinInfo() {
     return this.config.pins;
+  }
+
+  /**
+   * The on-board LEDs' visual state, keyed by LED id (BOARD_ONBOARD_LEDS):
+   * true/false for a single-colour LED, {r,g,b} for an RGB one. The canvas
+   * applies the board's polarity before it gets here, so `true` always means
+   * "lit". Set by the React wrapper (Esp32.tsx) the way the Arduino wrappers
+   * set led13; an id this kind has no footprint for is ignored.
+   */
+  set onboardLeds(v: Record<string, OnboardLedVisual> | undefined) {
+    this._leds = v ?? {};
+    this.applyLeds();
+  }
+  get onboardLeds(): Record<string, OnboardLedVisual> {
+    return this._leds;
+  }
+
+  private applyLeds() {
+    const footprints = ONBOARD_LED_FOOTPRINTS[this.kind];
+    if (!footprints || !this.shadowRoot) return;
+    for (const [id, fp] of Object.entries(footprints)) {
+      const el = this.shadowRoot.getElementById(`led-${id}`);
+      if (!el) continue;
+      const visual = this._leds[id];
+      const color = ledVisualColor(visual, fp.color);
+      if (!color) {
+        el.style.opacity = '0';
+        continue;
+      }
+      // A white-hot core inside the LED's colour and a halo around the
+      // body: at the zoom people work at (0.5 to 1) the body alone is a few
+      // px and reads as "slightly different grey", the halo is what says
+      // lit. The halo never shrinks below an 8 px body's, so a 0603 (the
+      // SuperMini's, the XIAO's) glows as wide as the DevKit V1's.
+      const glow = Math.max(8, fp.size);
+      el.style.background = `radial-gradient(circle, #ffffff 0%, ${color} 45%, ${color} 100%)`;
+      el.style.boxShadow = `0 0 ${glow}px ${Math.round(glow / 2)}px ${color}`;
+      el.style.opacity = '1';
+    }
   }
 
   private render() {
     if (!this.shadowRoot) return;
     const { svgUrl, w, h } = this.config;
+    const footprints = ONBOARD_LED_FOOTPRINTS[this.kind] ?? {};
+    const ledDivs = Object.entries(footprints)
+      .map(
+        ([id, fp]) =>
+          `<div id="led-${id}" data-onboard-led="${id}" style="position:absolute;` +
+          `left:${fp.x - fp.size / 2}px;top:${fp.y - fp.size / 2}px;` +
+          `width:${fp.size}px;height:${fp.size}px;border-radius:50%;` +
+          `opacity:0;transition:opacity 40ms linear;pointer-events:none;"></div>`,
+      )
+      .join('');
     this.shadowRoot.innerHTML = `
       <style>
-        :host { display: inline-block; line-height: 0; }
+        :host { display: inline-block; line-height: 0; position: relative; }
         img   { display: block; }
       </style>
       <img
@@ -469,8 +564,32 @@ class Esp32Element extends HTMLElement {
         draggable="false"
         alt="ESP32 board"
       />
+      ${backPads(this.config)}
+      ${ledDivs}
     `;
+    // A re-render (board-kind change) rebuilds the dots dark; put back what
+    // the wrapper last set.
+    this.applyLeds();
   }
+}
+
+/**
+ * The CSS colour a visual lights the LED with, or null for dark. An RGB
+ * value is normalised to full brightness: an addressable LED driven at the
+ * core's default RGB_BRIGHTNESS (64 of 255) is plainly lit on a bench, and a
+ * dot at 25% alpha on the canvas would not be.
+ */
+export function ledVisualColor(
+  visual: OnboardLedVisual | undefined,
+  own: string | undefined,
+): string | null {
+  if (visual === undefined || visual === false) return null;
+  if (visual === true) return own ?? '#ffffff';
+  const m = Math.max(visual.r, visual.g, visual.b);
+  if (m <= 0) return null;
+  const k = 255 / m;
+  const c = (v: number) => Math.min(255, Math.round(v * k));
+  return `rgb(${c(visual.r)}, ${c(visual.g)}, ${c(visual.b)})`;
 }
 
 if (!customElements.get('velxio-esp32')) {

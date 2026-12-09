@@ -7,6 +7,11 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+import { LineSensorHub } from '../simulation/line/LineSensorHub';
+import type { LineHostPort } from '../simulation/line/LineHost';
+import { INITIAL_PAD, type PadEvent, type PadState } from '../simulation/line/padEvent';
+import { clearLineGaps, lineGaps } from '../simulation/line/requestLine';
+import { installPartTimeout } from '../simulation/parts/partUtils';
 
 // Side-effect imports — register all parts
 import '../simulation/parts/BasicParts';
@@ -147,6 +152,37 @@ describe('pir-motion-sensor — attachEvents', () => {
     expect(clearTimeout).toHaveBeenCalled(); // timer is now non-null → cleared
   });
 
+  it('times its pulse through partTimeout, so an overlay can count it on the board clock', () => {
+    const asked: Array<[unknown, number]> = [];
+    let cancelled = 0;
+    installPartTimeout((simulator, _cb, ms) => {
+      asked.push([simulator, ms]);
+      return () => {
+        cancelled++;
+      };
+    });
+    try {
+      const logic = PartSimulationRegistry.get('pir-motion-sensor');
+      const el = makeElement();
+      const sim = makeSimulator();
+      const cleanup = logic!.attachEvents!(el, sim as any, pinMap({ OUT: 7 }));
+      const clickCb = (el.addEventListener as ReturnType<typeof vi.fn>).mock.calls.find(
+        ([event]: [string]) => event === 'click',
+      )![1] as () => void;
+      clickCb();
+      expect(asked).toEqual([[sim, 3000]]);
+      // A second motion during the pulse cancels the first end and starts its 3 s again.
+      clickCb();
+      expect(cancelled).toBe(1);
+      expect(asked).toHaveLength(2);
+      cleanup();
+      expect(cancelled).toBe(2);
+      expect(setTimeout).not.toHaveBeenCalled();
+    } finally {
+      installPartTimeout(null);
+    }
+  });
+
   it('returns no-op when OUT pin is not connected', () => {
     const logic = PartSimulationRegistry.get('pir-motion-sensor');
     const el = makeElement();
@@ -182,119 +218,153 @@ describe('ks2e-m-dc5 — onPinStateChange', () => {
 
 // ─── hc-sr04 ──────────────────────────────────────────────────────────────────
 
-describe('hc-sr04 — attachEvents', () => {
-  it('sets ECHO LOW on init and watches TRIG pin', () => {
-    const logic = PartSimulationRegistry.get('hc-sr04');
-    const el = makeElement();
-    const sim = makeSimulator();
-    logic!.attachEvents!(el, sim as any, pinMap({ TRIG: 2, ECHO: 3 }));
+describe('hc-sr04 — attachEvents (the line contract)', () => {
+  function makeLineSim() {
+    const listeners = new Map<number, Set<(e: PadEvent) => void>>();
+    const port: LineHostPort & { edges: Array<[number, boolean, number]>; rests: Array<[number, boolean, boolean]> } = {
+      edges: [],
+      rests: [],
+      now: () => 5_000,
+      clockHz: () => 16e6,
+      scheduleEdge: (pin, level, at) => port.edges.push([pin, level, at]),
+      onPad: (pin, cb) => {
+        if (!listeners.has(pin)) listeners.set(pin, new Set());
+        listeners.get(pin)!.add(cb);
+        return () => listeners.get(pin)!.delete(cb);
+      },
+      restPad: (pin, level, driven) => port.rests.push([pin, level, driven]),
+    };
+    const hub = new LineSensorHub(port);
+    const sim = {
+      ...makeSimulator(),
+      lineSupport: () => ({ mode: 'local' as const }),
+      lineHub: () => hub,
+      guest(pin: number, drive: PadState['drive'], prevDrive: PadState['drive'] = 'z') {
+        const prev: PadState = { ...INITIAL_PAD, drive: prevDrive };
+        const next: PadState = { drive, pull: 0, level: drive !== 'low', cycle: 5_000 };
+        listeners.get(pin)?.forEach((cb) => cb({ pin, ...next, prev }));
+      },
+    };
+    return { sim, hub, port };
+  }
 
-    expect(sim.setPinState).toHaveBeenCalledWith(3, false); // ECHO initially LOW
-    expect(sim.pinManager.onPinChange).toHaveBeenCalledWith(2, expect.any(Function));
+  it('asks the board to host it, rests ECHO low, and owns ECHO', () => {
+    const logic = PartSimulationRegistry.get('hc-sr04');
+    const { sim, hub, port } = makeLineSim();
+    logic!.attachEvents!(makeElement(), sim as any, pinMap({ TRIG: 2, ECHO: 3 }), 'sr04-1');
+    expect(port.rests).toEqual([[3, false, true]]);
+    expect(hub.ownsPin(3)).toBe(true);
+    expect(hub.ownsPin(2)).toBe(false);
   });
 
-  it('fires ECHO HIGH pulse when TRIG goes HIGH', () => {
+  it('answers a TRIG rise with the two-edge ECHO pulse', () => {
     const logic = PartSimulationRegistry.get('hc-sr04');
-    const el = makeElement();
-    const sim = makeSimulator();
-    logic!.attachEvents!(el, sim as any, pinMap({ TRIG: 2, ECHO: 3 }));
-
-    // Extract the onPinChange callback for TRIG
-    const trigCb = (sim.pinManager.onPinChange as ReturnType<typeof vi.fn>).mock.calls.find(
-      ([pin]: [number]) => pin === 2,
-    )![1] as (_: number, state: boolean) => void;
-
-    trigCb(2, true); // TRIG HIGH
-    expect(setTimeout).toHaveBeenCalledWith(expect.any(Function), 1);
+    const { sim, port } = makeLineSim();
+    logic!.attachEvents!(makeElement(), sim as any, pinMap({ TRIG: 2, ECHO: 3 }), 'sr04-2');
+    sim.guest(2, 'high', 'low');
+    expect(port.edges).toEqual([
+      [3, true, 5_000 + 16 * 600],
+      [3, false, 5_000 + 16 * 600 + Math.round((10 / 17150) * 16e6)],
+    ]);
   });
 
   it('returns no-op when TRIG or ECHO is not connected', () => {
     const logic = PartSimulationRegistry.get('hc-sr04');
-    const el = makeElement();
-    const sim = makeSimulator();
-    const cleanup = logic!.attachEvents!(el, sim as any, noPins);
-    expect(sim.pinManager.onPinChange).not.toHaveBeenCalled();
+    const { sim, hub } = makeLineSim();
+    const cleanup = logic!.attachEvents!(makeElement(), sim as any, noPins, 'sr04-3');
+    expect(hub.size).toBe(0);
     expect(() => cleanup()).not.toThrow();
+  });
+
+  it('refuses out loud on a board with no line support', () => {
+    clearLineGaps();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const logic = PartSimulationRegistry.get('hc-sr04');
+    const sim = makeSimulator();
+    logic!.attachEvents!(makeElement(), sim as any, pinMap({ TRIG: 2, ECHO: 3 }), 'sr04-4');
+    expect(sim.setPinState).not.toHaveBeenCalled();
+    expect(lineGaps().map((g) => g.sensorType)).toEqual(['hc-sr04']);
+    warn.mockRestore();
   });
 });
 
 // ─── membrane-keypad ──────────────────────────────────────────────────────────
 
+// The matrix itself is a line model, tested against the real avr8js and
+// rp2040js engines in simulation/line/__tests__/matrixKeypad.test.ts and
+// against the real Keypad library in membrane-keypad-real-firmware.test.ts.
+// What belongs here is the part: which wires it declares and what it sends.
 describe('membrane-keypad — attachEvents', () => {
-  it('registers onPinChange for each connected row and button-press/release', () => {
+  const ALL_PINS = { R1: 2, R2: 3, R3: 4, R4: 5, C1: 6, C2: 7, C3: 8, C4: 9 };
+
+  function attach(pins: Record<string, number>) {
     const logic = PartSimulationRegistry.get('membrane-keypad');
     const el = makeElement();
-    const sim = makeSimulator();
-    logic!.attachEvents!(
-      el,
-      sim as any,
-      pinMap({ R1: 2, R2: 3, R3: 4, R4: 5, C1: 6, C2: 7, C3: 8, C4: 9 }),
-    );
+    const sim = {
+      ...makeSimulator(),
+      lineSupport: () => ({ mode: 'hosted' as const }),
+      registerSensor: vi.fn().mockReturnValue(true),
+      updateSensor: vi.fn(),
+      unregisterSensor: vi.fn(),
+    };
+    const cleanup = logic!.attachEvents!(el, sim as any, pinMap(pins), 'keypad-1');
+    return { el, sim, cleanup };
+  }
 
-    // 4 row pin change listeners
-    expect(sim.pinManager.onPinChange).toHaveBeenCalledTimes(4);
-    // button-press and button-release listeners
-    expect(el.addEventListener).toHaveBeenCalledWith('button-press', expect.any(Function));
-    expect(el.addEventListener).toHaveBeenCalledWith('button-release', expect.any(Function));
-  });
-
-  it('drives COL LOW when ROW is LOW and matching key is pressed', () => {
-    const logic = PartSimulationRegistry.get('membrane-keypad');
-    const el = makeElement();
-    const sim = makeSimulator();
-    logic!.attachEvents!(
-      el,
-      sim as any,
-      pinMap({ R1: 2, R2: 3, R3: 4, R4: 5, C1: 6, C2: 7, C3: 8, C4: 9 }),
-    );
-
-    // Simulate key '1' press (row=0, col=0) via button-press event
-    const pressHandler = (el.addEventListener as ReturnType<typeof vi.fn>).mock.calls.find(
-      ([ev]: [string]) => ev === 'button-press',
+  const handler = (el: HTMLElement, name: string) =>
+    (el.addEventListener as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([ev]: [string]) => ev === name,
     )![1] as (e: Event) => void;
-    pressHandler(new CustomEvent('button-press', { detail: { key: '1', row: 0, column: 0 } }));
 
-    // Simulate row R1 going LOW (scanned by Arduino)
-    const rowCb = (sim.pinManager.onPinChange as ReturnType<typeof vi.fn>).mock.calls.find(
-      ([pin]: [number]) => pin === 2, // R1
-    )![1] as (_: number, state: boolean) => void;
-    rowCb(2, false); // R1 LOW
-
-    // C1 (pin 6) should be driven LOW
-    expect(sim.setPinState).toHaveBeenCalledWith(6, false);
+  it('asks the board for the matrix, naming every wire in order', () => {
+    const { sim } = attach(ALL_PINS);
+    expect(sim.registerSensor).toHaveBeenCalledWith(
+      'matrix-keypad',
+      2, // the first wired pin is the record's anchor
+      expect.objectContaining({ rows: [2, 3, 4, 5], cols: [6, 7, 8, 9] }),
+    );
   });
 
-  it('releases COL HIGH when ROW returns HIGH', () => {
-    const logic = PartSimulationRegistry.get('membrane-keypad');
-    const el = makeElement();
-    const sim = makeSimulator();
-    logic!.attachEvents!(
-      el,
-      sim as any,
-      pinMap({ R1: 2, R2: 3, R3: 4, R4: 5, C1: 6, C2: 7, C3: 8, C4: 9 }),
+  it('an unwired row or column is declared as such, not skipped out of position', () => {
+    // The model indexes rows and columns by position: dropping R2 would make
+    // every key below it read one row too high.
+    const { sim } = attach({ R1: 2, R3: 4, R4: 5, C1: 6, C2: 7, C3: 8, C4: 9 });
+    expect(sim.registerSensor).toHaveBeenCalledWith(
+      'matrix-keypad',
+      2,
+      expect.objectContaining({ rows: [2, -1, 4, 5], cols: [6, 7, 8, 9] }),
     );
-
-    // Scan R1 low (no keys pressed)
-    const rowCb = (sim.pinManager.onPinChange as ReturnType<typeof vi.fn>).mock.calls.find(
-      ([pin]: [number]) => pin === 2,
-    )![1] as (_: number, state: boolean) => void;
-    rowCb(2, false); // R1 LOW
-    rowCb(2, true); // R1 HIGH
-
-    // All cols must have been set HIGH at some point
-    expect(sim.setPinState).toHaveBeenCalledWith(6, true);
   });
 
-  it('cleans up all listeners on cleanup', () => {
-    const logic = PartSimulationRegistry.get('membrane-keypad');
-    const el = makeElement();
-    const sim = makeSimulator();
-    const cleanup = logic!.attachEvents!(
-      el,
-      sim as any,
-      pinMap({ R1: 2, R2: 3, R3: 4, R4: 5, C1: 6, C2: 7, C3: 8, C4: 9 }),
+  it('sends the held keys, and only those, on press and release', () => {
+    const { el, sim } = attach(ALL_PINS);
+    handler(el, 'button-press')(
+      new CustomEvent('button-press', { detail: { key: '1', row: 0, column: 0 } }),
     );
+    expect(sim.updateSensor).toHaveBeenLastCalledWith(2, expect.objectContaining({ pressed: [[0, 0]] }));
+    handler(el, 'button-press')(
+      new CustomEvent('button-press', { detail: { key: '6', row: 1, column: 2 } }),
+    );
+    expect(sim.updateSensor).toHaveBeenLastCalledWith(
+      2,
+      expect.objectContaining({ pressed: [[0, 0], [1, 2]] }),
+    );
+    handler(el, 'button-release')(
+      new CustomEvent('button-release', { detail: { key: '1', row: 0, column: 0 } }),
+    );
+    expect(sim.updateSensor).toHaveBeenLastCalledWith(2, expect.objectContaining({ pressed: [[1, 2]] }));
+  });
+
+  it('asks for nothing when no wire reaches a board', () => {
+    const { sim, el } = attach({});
+    expect(sim.registerSensor).not.toHaveBeenCalled();
+    expect(el.addEventListener).not.toHaveBeenCalledWith('button-press', expect.any(Function));
+  });
+
+  it('releases the line and its listeners on cleanup', () => {
+    const { el, sim, cleanup } = attach(ALL_PINS);
     cleanup();
+    expect(sim.unregisterSensor).toHaveBeenCalledWith(2);
     expect(el.removeEventListener).toHaveBeenCalledWith('button-press', expect.any(Function));
     expect(el.removeEventListener).toHaveBeenCalledWith('button-release', expect.any(Function));
   });

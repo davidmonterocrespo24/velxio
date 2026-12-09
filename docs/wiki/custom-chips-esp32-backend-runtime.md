@@ -14,7 +14,9 @@
 >
 > See also:
 > [`docs/wiki/esp32-i2c-slave-simulation.md`](./esp32-i2c-slave-simulation.md) — the
-> doc that established this pattern for hardcoded sensors.
+> doc that established this pattern for hardcoded sensors;
+> [`docs/wiki/custom-chips-chip-nets.md`](./custom-chips-chip-nets.md) — chip-to-chip
+> nets, the cross-worker bridge and the UART binding.
 
 ---
 
@@ -56,7 +58,7 @@
   │           runtime = WasmChipRuntime(wasm_bytes, attrs, _emit)          │
   │           runtime.run_chip_setup()       ← chip declares pins+I2C addr │
   │           slave = WasmChipI2CSlave(runtime.i2c_address, runtime)       │
-  │           _i2c_slaves[runtime.i2c_address] = slave                     │
+  │           _i2c_add(gpio, s, slave, runtime.i2c_addresses)              │
   │                                                                        │
   │   QEMU calls _on_i2c_event(addr, event)  [SYNC, in QEMU thread]        │
   │      → slave.handle_event(event)                                       │
@@ -138,11 +140,21 @@ Inside `esp32_worker.py`, the existing sensor-registration loop gains a new bran
 elif sensor_type == 'custom-chip':
     runtime = WasmChipRuntime(base64.b64decode(s['wasm_b64']),
                               s.get('attrs', {}), _emit)
-    runtime.run_chip_setup()          # populates runtime.i2c_address
+    runtime.run_chip_setup()          # populates runtime.i2c_address and runtime.i2c_addresses
     if runtime.i2c_address is not None:
+        # One slave for every address the chip attached: the table hands
+        # each event the address it names.
         slave = WasmChipI2CSlave(runtime.i2c_address, runtime)
-        _i2c_slaves[runtime.i2c_address] = slave
+        _i2c_add(gpio, s, slave, runtime.i2c_addresses)
 ```
+
+`_i2c_table` is an `I2cBusTable` (`backend/app/services/i2c_bus_table.py`,
+board-buses F5): a registration is an identity, never an address, it holds
+every address the chip attached, and it answers only on the controller the
+tab's bus map (`bus_map.i2c`) says the chip's SDA is wired to (or, when the
+map names a board pin, the one the live GPIO matrix routes there). Two chips
+at one address on one controller both ACK and reads are their wired-AND, with
+an `i2c-address-conflict` diagnostic, as on the bench.
 
 `WasmChipRuntime` uses `wasmtime` to load the WASM with our host imports
 (matching `velxio-chip.h`). Calling `run_chip_setup()` invokes the chip's
@@ -150,17 +162,18 @@ elif sensor_type == 'custom-chip':
 
 - Calls `vx_pin_register` for each pin → handles allocated in Python state
 - Calls `vx_i2c_attach(&cfg)` → host parses the 32-byte config struct from
-  WASM memory and stores `i2c_address` plus the four callback indices
-  (function table indices for `on_connect`/`on_read`/`on_write`/`on_stop`)
+  WASM memory and stores the address plus the four callback indices
+  (function table indices for `on_connect`/`on_read`/`on_write`/`on_stop`);
+  one `vx_i2c_attach` per address a chip answers
 
 ### 3. QEMU dispatches I2C events synchronously
 
 When firmware does `Wire.beginTransmission(0x50)`, QEMU calls:
 
 ```python
-# In _on_i2c_event, after the existing built-in slaves:
-slave = _i2c_slaves.get(addr)        # ← finds our WasmChipI2CSlave
-return slave.handle_event(event)     # SYNC — no thread hop, no WS
+# In _on_i2c_event (bus_id is the controller the guest clocked, I2C0 or I2C1):
+found = _i2c_table.targets(bus_id, addr)             # the slaves on THAT controller at addr
+return _i2c_table.event(bus_id, addr, event, found)  # SYNC: no thread hop, no WS
 ```
 
 `WasmChipI2CSlave.handle_event` decodes the picsimlab op code:
@@ -198,11 +211,9 @@ firmware's critical path.
 | `backend/app/services/wasm_chip_slave.py` | `WasmChipI2CSlave` — implements the same `handle_event(event) -> int` contract as the hardcoded slaves |
 | `backend/app/services/esp32_worker.py` | Hooked at `_init_sensors` to instantiate runtime + slave on `sensor_type == 'custom-chip'` |
 | `frontend/src/simulation/parts/CustomChipPart.ts` | Detects ESP32 sim → calls `registerSensor('custom-chip', …)` instead of running WASM in the browser |
-| `test/test_chip_backend_runtime/test_wasm_runtime.py` | Unit tests: load chip WASM in pure Python, exercise GPIO / I2C / UART / SPI / pin_watch / timers without QEMU (11 tests) |
-| `test/test_custom_chips_boards/test_esp32_chip_i2c.py` | E2E: ESP32 sketch with `Wire.h` ↔ chip 24C01 (I2C round-trip) |
-| `test/test_custom_chips_boards/test_esp32_chip_uart.py` | E2E: ESP32 sketch ↔ chip ROT13 (UART round-trip) |
-| `test/test_custom_chips_boards/test_esp32_chip_spi.py` | E2E: ESP32 sketch ↔ chip 74HC595 (SPI byte → RCLK pin_watch → 8 GPIO outputs) |
-| `test/test_custom_chips_boards/sketches/esp32_*/` | Arduino sketches used by the E2E tests |
+| `test/backend/unit/test_chip_nets.py`, `test_chip_uart_binding.py` | Unit tests (no QEMU): the chip net bus and the UART binding on two real chips compiled on demand (`chip_fixtures.py`) |
+| velxio-prod checkout, `test/test_chip_backend_runtime/test_wasm_runtime.py` | Unit tests: GPIO / I2C / UART / SPI / pin_watch / timers in pure Python (pruned from OSS in `cd3fdded`) |
+| velxio-prod checkout, `test/test_custom_chips_boards/test_esp32_chip_{i2c,uart,spi}.py` | E2E: ESP32 sketch ↔ chip over I2C (24C01), UART (ROT13), SPI (74HC595), with their sketches |
 
 ---
 
@@ -218,12 +229,24 @@ firmware's critical path.
 - ✅ **`vx_pin_read` → live QEMU GPIO state** via the worker's `_pin_state`
   cache (updated from every `_on_pin_change` event).
 - ✅ `vx_attr_register` / `vx_attr_read` (frontend pushes attrs into the sensor payload)
-- ✅ `vx_i2c_attach` with the 4 callbacks → registers as a `_i2c_slaves[addr]` entry
-- ✅ **`vx_uart_attach` / `vx_uart_write`** — the chip is wired into UART0:
-  firmware's `Serial.print()` triggers the chip's `on_rx_byte` synchronously
-  via `_on_uart_tx`; chip's `vx_uart_write` injects bytes back via
-  `qemu_picsimlab_uart_receive` (acquiring the IO-thread lock). ROT13-style
-  chips work end-to-end with `Serial.write` / `Serial.read`.
+- `vx_i2c_attach` with the 4 callbacks: registers in the `I2cBusTable` by
+  (controller, address), every address the chip attaches, on the controller
+  its SDA is wired to
+- **`vx_uart_attach` / `vx_uart_write`**: the chip is on the guest UART the
+  worker's `uart_bus_table` resolves from the wiring (the live GPIO matrix
+  of the pad its RX leg is on, else the tab's `bus_map.uart`); a chip on no
+  controller hears nothing and is heard by nobody. There is no default unit,
+  neither UART0 (the serial monitor) nor Serial1. Firmware writes on that
+  UART trigger the chip's `on_rx_byte` synchronously via `_on_uart_tx`; the
+  chip's `vx_uart_write` injects bytes back via `qemu_picsimlab_uart_receive`
+  (acquiring the IO-thread lock). See
+  [custom-chips-chip-nets.md](./custom-chips-chip-nets.md#uart-binding) and
+  [board-buses.md](./board-buses.md).
+- ✅ **Chip-to-chip nets** — a chip pin wired only to another chip's pin is
+  carried by the worker's `ChipNetBus` (`nets` in the payload), and a net
+  whose members live in two ESP32 workers is bridged through the frontend
+  interconnect. Details, measured latency and limits in
+  [custom-chips-chip-nets.md](./custom-chips-chip-nets.md).
 - ✅ **`vx_spi_attach` / `vx_spi_start` / `vx_spi_stop`** — `_on_spi_event`
   routes byte exchanges to the chip synchronously. The buffer-based model
   matches the JS runtime's `SPIBus`. The re-arm pattern (chip calls
@@ -241,7 +264,7 @@ firmware's critical path.
   via `vx_pin_write` in the same critical section. Used by the 74HC595 to
   latch on RCLK rising edge.
 - ✅ `vx_log` and `printf` via WASI `fd_write` → `chip_log` WS events
-- ✅ `vx_sim_now_nanos` (anchored at runtime instantiation)
+- ✅ `vx_sim_now_nanos` and the timers on the guest's virtual clock (`QEMU_CLOCK_VIRTUAL`; 0 at the chip's creation, the timer's deadline inside its callback)
 
 ### Deferred (clear extension paths)
 
@@ -260,7 +283,7 @@ on ESP32.
 ## How to extend it
 
 Every supported peripheral follows the same shape — pick the matching list
-from the worker (`_chip_i2c_*`, `_chip_uart_runtimes`, `_chip_spi_runtimes`,
+from the worker (`_i2c_table`, `_uart_table`, `_chip_spi_runtimes`,
 `_chip_pin_watch_runtimes`, `_chip_timer_runtimes`), and the runtime exposes
 a public dispatch method that the worker calls synchronously from the QEMU
 thread. To add a new peripheral:
@@ -278,7 +301,8 @@ thread. To add a new peripheral:
    `_lock_iothread` (see `_chip_uart_writer` for the "only acquire if not
    already locked" pattern).
 3. **Tests** — add a runtime unit test in
-   `test/test_chip_backend_runtime/test_wasm_runtime.py` that exercises the
+   `test/backend/unit/` (or, in the velxio-prod checkout,
+   `test/test_chip_backend_runtime/test_wasm_runtime.py`) that exercises the
    chain in pure Python, then a `test_esp32_chip_*.py` E2E with a real Arduino
    sketch.
 
@@ -302,10 +326,12 @@ self-contained host-import block in `_define_velxio`.
 
 ## Verification
 
-- **Unit tests** (no QEMU, no firmware): `pytest test/test_chip_backend_runtime/ -v`
+- **Unit tests in this repository** (no QEMU, no firmware): `pytest test/backend/unit/test_chip_*.py -v`
+  → compiles the SX1262 and KQ-130F models and drives them over a net and a UART. **15/15 pass in ~2 s** where a wasi-sdk is installed (the Docker image).
+- **Unit tests, velxio-prod checkout** (no QEMU, no firmware): `pytest test/test_chip_backend_runtime/ -v`
   → loads `eeprom-24c01.wasm` and `eeprom-24lc256.wasm` directly, drives I2C events,
   verifies state. **5/5 pass in ~0.3 s.**
-- **E2E** (full QEMU + sketch): `pytest test/test_custom_chips_boards/test_esp32_chip_i2c.py`
+- **E2E, velxio-prod checkout** (full QEMU + sketch): `pytest test/test_custom_chips_boards/test_esp32_chip_i2c.py`
   → compiles `eeprom-24c01.c` to WASM, compiles `esp32_eeprom_demo.ino` to firmware,
   boots them together, asserts the 4-byte round-trip. **1/1 passes in ~1.5 min.**
 - **Sandbox regression**: `cd test/test_custom_chips && npm test` → **70/70 still pass**.

@@ -30,6 +30,13 @@ export interface ComponentRating {
   supplyPins: SupplyPin[];
   /** Ground reference pin name(s); falls back to circuit ground if none wired. */
   gndPins: string[];
+  /**
+   * The simulation runs the part with its supply pins unwired: from the
+   * board's logic rail and ground (the op-amps, whose pins came after the
+   * circuits drawn without them). The missing-connection warning then says
+   * so instead of "it won't work" (velxio/velxio-prod#252).
+   */
+  railWhenUnwired?: boolean;
 }
 
 // Keyed by component metadataId OR board boardKind (both are checked).
@@ -61,6 +68,13 @@ export const COMPONENT_RATINGS: Record<string, ComponentRating> = {
   mpu6050: { label: 'MPU6050 IMU', supplyPins: [{ name: 'VCC', absMaxVoltage: 6 }], gndPins: ['GND'] },
   servo: { label: 'servo motor', supplyPins: [{ name: 'V+', absMaxVoltage: 7.2 }], gndPins: ['GND'] },
   neopixel: { label: 'NeoPixel', supplyPins: [{ name: 'VDD', absMaxVoltage: 6 }], gndPins: ['VSS', 'GND'] },
+  // Op-amps: the supply across V+ and V- (V- unwired is circuit ground), from
+  // the datasheets' absolute maximum ratings: 32 V single supply for the
+  // LM358 / LM324, ±18 V (36 V) for the LM741 and TL072.
+  'opamp-lm358': { label: 'LM358 op-amp', supplyPins: [{ name: 'V+', absMaxVoltage: 32 }], gndPins: ['V-'], railWhenUnwired: true },
+  'opamp-lm324': { label: 'LM324 op-amp', supplyPins: [{ name: 'V+', absMaxVoltage: 32 }], gndPins: ['V-'], railWhenUnwired: true },
+  'opamp-lm741': { label: 'LM741 op-amp', supplyPins: [{ name: 'V+', absMaxVoltage: 36 }], gndPins: ['V-'], railWhenUnwired: true },
+  'opamp-tl072': { label: 'TL072 op-amp', supplyPins: [{ name: 'V+', absMaxVoltage: 36 }], gndPins: ['V-'], railWhenUnwired: true },
 
   // ── Boards (checked against their own supply pins) ─────────────────────────
   // Each board self-drives its VCC rail to its logic voltage, so normal use

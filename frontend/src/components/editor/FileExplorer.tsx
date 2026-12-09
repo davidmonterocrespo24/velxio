@@ -4,9 +4,11 @@ import type { TFunction } from 'i18next';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
 import type { AutoSaveState } from '../../hooks/useAutoSaveProject';
 import type { WorkspaceFile } from '../../store/useEditorStore';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { useSimulatorStore, keepWireShapes } from '../../store/useSimulatorStore';
+import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { installChipFileSync, ensureChipWasm, flushChipFileSync } from '../../services/chipFiles';
 import { getChipActions, getChipActionsVersion, subscribeChipActions } from '../../lib/chipActions';
+import { fileIconFor, getFileIconsVersion, subscribeFileIcons } from '../../lib/fileIcons';
 import type { BoardKind } from '../../types/board';
 import { boardDisplayName, isKnownBoardKind, isPiBoardKind } from '../../types/board';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
@@ -338,9 +340,50 @@ const BOARD_COLOR: Record<BoardKind, string> = {
   'stm32-netduino2': '#ce93d8',
 };
 
+/** A web page: the file outline with a pair of code brackets. */
+const IcoHtml = () => (
+  <svg
+    width="22"
+    height="22"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <polyline points="14 2 14 8 20 8" />
+    <polyline points="10 12 8 14.5 10 17" />
+    <polyline points="14 12 16 14.5 14 17" />
+  </svg>
+);
+
 function FileIcon({ name }: { name: string }) {
+  // Re-render when an extension registers its icons (lib/fileIcons).
+  useSyncExternalStore(subscribeFileIcons, getFileIconsVersion, getFileIconsVersion);
+  const rule = fileIconFor(name);
+  if (rule) {
+    return (
+      <svg
+        width="22"
+        height="22"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={rule.color ?? 'currentColor'}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {rule.paths.map((d) => (
+          <path key={d} d={d} />
+        ))}
+      </svg>
+    );
+  }
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   if (['h', 'hpp'].includes(ext)) return <IcoHeader />;
+  if (['html', 'htm'].includes(ext)) return <IcoHtml />;
   return <IcoFile />;
 }
 
@@ -458,6 +501,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
         const { setComponents, setWires, setBoardType, setBoardPosition, stopSimulation } =
           useSimulatorStore.getState();
         stopSimulation();
+        // As in the toolbar's importer: the old circuit's scope channels would
+        // follow the new one's same-named pins (velxio/velxio-prod#119).
+        useOscilloscopeStore.getState().resetChannels();
         // Same rule as the toolbar's importer: an unknown board kind is left
         // alone, not coerced into an Uno (#268).
         // Same as the toolbar's importer: put the board on the canvas (an
@@ -496,6 +542,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
             ? retargetBoardWires(result.wires, result.boardType, boardId)
             : result.wires,
         );
+        keepWireShapes(useSimulatorStore.getState().wires);
         if (result.files.length > 0) loadFiles(result.files);
         if (result.libraries.length > 0) {
           console.warn(

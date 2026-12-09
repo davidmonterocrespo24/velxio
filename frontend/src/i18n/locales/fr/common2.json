@@ -11,7 +11,13 @@
       "run": {
         "addBoard": "Ajouter une carte à exécuter",
         "runMicropython": "Exécuter MicroPython",
-        "run": "Exécuter (auto-compilation si nécessaire)"
+        "run": "Exécuter (auto-compilation si nécessaire)",
+        "runActiveOnly": "Exécuter uniquement {{name}}",
+        "options": "Options d’exécution",
+        "verifying": "Vérification du circuit…",
+        "emptyCircuit": "Ajoutez une carte ou un composant pour lancer la simulation",
+        "digitalRunning": "Simulation numérique en cours",
+        "resumeDigital": "Reprendre la simulation numérique"
       },
       "stop": "Arrêter",
       "reset": "Réinitialiser",
@@ -42,7 +48,14 @@
       "uploadFirmwareLabel": "Téléverser le firmware",
       "recordLabel": "Enregistrer la simulation",
       "themeToLight": "Switch to light theme",
-      "themeToDark": "Switch to dark theme"
+      "themeToDark": "Switch to dark theme",
+      "flash": {
+        "label": "Flasher",
+        "title": "Flasher sur une vraie carte via USB",
+        "pick": "Quelle carte flasher ?",
+        "active": "active"
+      },
+      "dismissError": "Fermer l’erreur"
     },
     "fileExplorer": {
       "workspace": "ESPACE DE TRAVAIL",
@@ -178,9 +191,18 @@
         "mpy": "Installer MicroPython (si besoin) et envoyer ce projet vers une carte réelle branchée en USB",
         "mpyUnavailable": "Les projets MicroPython ne peuvent pas être flashés depuis ici : sketches Arduino uniquement",
         "ready": "Flasher le sketch compilé sur une carte réelle branchée en USB",
-        "willCompile": "Compiler le sketch et le flasher sur une carte réelle branchée en USB"
+        "willCompile": "Compiler le sketch et le flasher sur une carte réelle branchée en USB",
+        "uf2Download": "Compiler le sketch et telecharger le .uf2 pour le lecteur USB de la carte"
       },
-      "wifiPanel": "Panneau WiFi"
+      "wifiPanel": "Panneau WiFi",
+      "dock": {
+        "sdFiles": "Fichiers de la carte SD : importez les vôtres, téléchargez ce que le sketch a écrit",
+        "settings": "Paramètres de la carte",
+        "rotate": "Pivoter (R)",
+        "copy": "Copier la carte (Ctrl+C)",
+        "paste": "Coller (Ctrl+V)"
+      },
+      "circuitCanvas": "Zone du circuit"
     },
     "componentPicker": {
       "title": "Ajouter un composant",
@@ -249,7 +271,23 @@
       "clear": "Effacer",
       "noChannels": "Aucun canal ajouté.",
       "noChannelsHint": "Cliquez sur \"+ Ajouter un canal\" pour surveiller une broche.",
-      "removeChannel": "Supprimer {{label}}"
+      "removeChannel": "Supprimer {{label}}",
+      "probeLost": "Le point mesuré n'est plus dans le circuit",
+      "noData": "pas de données",
+      "hwBusNotDrawn": "{{controller}} {{signal}} : le moteur de cette carte ne bouge aucune broche pendant un transfert {{bus}} matériel, la trace reste donc plate même quand le bus est occupé. Un bus logiciel (bit-bang) s'affiche.",
+      "hwBusDefaultNotDrawn": "Cette broche est le {{controller}} {{signal}} par défaut de la carte. Si le sketch l'utilise pour le {{bus}} matériel (Wire, SPI), les transferts ne sont pas tracés : le moteur de cette carte ne bouge aucune broche pendant ceux-ci, la trace reste donc plate même quand le bus est occupé. Un bus logiciel (bit-bang) s'affiche.",
+      "voltsDiv": "V/div :",
+      "vChannelTitle": "Canal analogique réglé par V/div, décalage et couplage",
+      "voltsDivTitle": "Volts par division. Auto ajuste chaque capture ; une valeur fixe l'échelle.",
+      "auto": "Auto",
+      "offset": "Décalage :",
+      "offsetTitle": "Tension au centre de la ligne. Une valeur saisie ici fixe l'échelle.",
+      "couplingTitle": "Couplage : DC montre le signal avec sa polarisation, AC retire la moyenne pour montrer une petite ondulation sur une polarisation",
+      "triggerLevel": "Niveau :",
+      "triggerLevelTitle": "Tension que le canal de déclenchement analogique doit franchir. Vide : le milieu de chaque capture.",
+      "circuitNets": "Nœuds du circuit",
+      "noNetsYet": "Lancez le circuit pour lister ses nœuds ici, ou faites un clic droit sur un fil et choisissez \"Add to scope\".",
+      "noChannelsHintCircuit": "Cliquez sur \"+ Ajouter un canal\" pour choisir un nœud du circuit, ou faites un clic droit sur un fil et choisissez \"Add to scope\"."
     },
     "componentProps": {
       "close": "Fermer",
@@ -264,9 +302,10 @@
       "rotate": "Pivoter",
       "delete": "Supprimer",
       "cancel": "Annuler",
-      "keyboardKey": "Touche du clavier",
-      "assignKey": "Assigner une touche",
-      "pressAKey": "Appuyez sur une touche…",
+      "keyboardKey": "Contrôle au clavier",
+      "assignKey": "Cliquez puis appuyez sur une touche",
+      "pressAKey": "Appuyez sur une touche (Échap annule)",
+      "keyboardHint": "Pendant la simulation, maintenir cette touche appuie sur le bouton.",
       "clearKey": "Supprimer le raccourci",
       "keyInUse": "Aussi assignée à un autre bouton — les deux seront pressés ensemble."
     },
@@ -378,6 +417,9 @@
         "both": "NL et CR"
       }
     },
+    "format": {
+      "failed": "Impossible de formater le fichier"
+    },
     "menu": {
       "file": "Fichier",
       "edit": "Édition",
@@ -390,6 +432,7 @@
       "save": "Enregistrer le projet",
       "undo": "Annuler",
       "redo": "Rétablir",
+      "formatDocument": "Formater le document",
       "centerView": "Centrer la vue du canevas",
       "toggleExplorer": "Explorateur de fichiers",
       "toggleConsole": "Console de sortie",
@@ -405,14 +448,24 @@
       "appearance": "Appearance",
       "themeDark": "Dark",
       "themeLight": "Light",
-      "themeSystem": "Match system"
+      "themeSystem": "Match system",
+      "cut": "Couper",
+      "copy": "Copier",
+      "paste": "Coller",
+      "find": "Rechercher",
+      "replace": "Remplacer"
     },
     "inspector": {
       "propertiesTab": "Propriétés",
       "datasheetTab": "Fiche technique",
       "examplesTitle": "Projets d’exemple",
       "productPage": "Page produit",
-      "datasheetPage": "Specifications"
+      "datasheetPage": "Specifications",
+      "sensorValues": "Valeurs du capteur",
+      "sensorValuesHint": "Les valeurs avec lesquelles le capteur démarre la simulation, et auxquelles Reset le ramène. Déplacer son curseur pendant la simulation ne les modifie pas.",
+      "valueComma": "Utilisez un point pour les décimales (4.7k, pas 4,7k).",
+      "valueInvalid": "Valeur illisible : écrivez par exemple 4.7k, 4k7, 100n ou 1M.",
+      "valueSimulatesAs": "Simulé avec"
     },
     "flash": {
       "title": "Flasher {{board}}",
@@ -440,6 +493,7 @@
       "flashingOn": "Flash sur {{port}}...",
       "success": "Flash réussi en {{seconds}} s",
       "compileFailed": "La compilation a échoué : corrigez les erreurs ci-dessous et réessayez. {{error}}",
+      "sourcesChanged": "Le sketch a changé pendant la compilation : ce build est donc périmé. Recompilez pour flasher le code actuel.",
       "noOutput": "(pas encore de sortie)",
       "dontUnplug": "Ne débranchez pas la carte pendant le flash.",
       "startOver": "Recommencer",
@@ -454,7 +508,59 @@
       "log": {
         "compiling": "Compilation du sketch avant le flash...",
         "recompiling": "Le code a changé depuis la dernière compilation : recompilation avant le flash...",
-        "compiled": "Compilation OK en {{seconds}} s. Démarrage du flash..."
+        "compiled": "Compilation OK en {{seconds}} s. Démarrage du flash...",
+        "compilingRevision": "Compilation pour {{revision}} (flash seulement ; le simulateur garde sa propre compilation)..."
+      },
+      "downloadUf2": "Telecharger le .uf2",
+      "downloadUf2Hint": "Vous preferez copier le fichier vous-meme ? Enregistrez le .uf2 et deposez-le sur le lecteur USB de la carte (RPI-RP2 ou RP2350).",
+      "downloadOnlyIntro": "Ce navigateur ne peut pas flasher par USB (Web Serial et WebUSB n'existent que dans Chrome et Edge). Vous pouvez tout de meme telecharger le .uf2 compile et le copier sur la carte.",
+      "downloadOnlyHint": "Maintenez BOOTSEL en branchant la carte : elle apparait comme un lecteur USB. Deposez-y le fichier et la carte redemarre avec votre sketch.",
+      "compileDownload": "Compiler et telecharger le .uf2",
+      "downloaded": "{{file}} enregistre. Copiez-le sur le lecteur USB de la carte.",
+      "noUf2": "La compilation n'a produit aucun .uf2 pour cette carte. Recompilez avec le serveur actuel et reessayez.",
+      "bootloader": {
+        "title": "La carte n'est pas en mode bootloader ?",
+        "manual": "Maintenez le bouton BOOTSEL en branchant la carte, puis relachez-le. Elle apparait comme un lecteur USB nomme RPI-RP2 ou RP2350.",
+        "automatic": "Redemarrer en mode bootloader par USB",
+        "rebooting": "Redemarrage de la carte en mode bootloader...",
+        "rebooted": "Termine. La carte est en mode bootloader : cliquez sur le bouton de flash.",
+        "failed": "Impossible de redemarrer la carte : {{error}}"
+      },
+      "revision": "Revision de la carte reelle",
+      "saveToDrive": "Copier sur le lecteur de la carte",
+      "savedToDrive": "{{file}} copie sur {{drive}}. La carte redemarre avec votre sketch.",
+      "settings": {
+        "title": "Réglages de la carte",
+        "sourceProject": "Enregistrés avec ce projet",
+        "sourceDefaults": "Réglages par défaut de cette carte",
+        "change": "Modifier",
+        "changeLabel": "Modifier les réglages de la carte",
+        "flashValue": "{{size}}, {{mode}} à {{freq}} MHz",
+        "psramNone": "Aucune",
+        "psramQuad": "Quad (QSPI)",
+        "psramOpi": "Octale (OPI)",
+        "suggestion": "Réglages suggérés pour votre carte",
+        "suggestionAgent": "L'agent suggère ces réglages pour votre carte",
+        "useSuggestion": "Utiliser ceux-ci",
+        "keepCurrent": "Garder les actuels",
+        "rebuild": "Réglages enregistrés. Le programme est recompilé avec eux avant d'être flashé.",
+        "erase": "Effacer toute la flash d'abord",
+        "eraseHint": "Efface aussi ce que la carte a gardé : WiFi enregistré, fichiers et préférences. Jusqu'à une minute de plus.",
+        "key": {
+          "flash": "Flash",
+          "psram": "PSRAM",
+          "partitionScheme": "Partitions",
+          "flashSize": "Taille de la flash",
+          "flashMode": "Mode de la flash",
+          "flashFreqMHz": "Vitesse de la flash",
+          "cpuFreqMHz": "CPU"
+        },
+        "partition": {
+          "app": "{{size}} pour le programme",
+          "appOta": "{{size}} pour le programme, avec mises à jour OTA",
+          "files": "{{size}} {{type}} pour les fichiers",
+          "noFiles": "pas d'espace pour les fichiers"
+        }
       }
     }
   },
@@ -468,14 +574,14 @@
       "p1": "Velxio a commencé comme une exploration personnelle du fonctionnement interne des émulateurs de microcontrôleurs — instructions CPU, gestion de la mémoire, temporisation des périphériques et architecture bas niveau. Ce qui a commencé comme un projet d'apprentissage pendant des vacances a rapidement grandi.",
       "p2": "L'idée était simple : <strong>et si n'importe qui pouvait simuler des cartes Arduino, ESP32 et Raspberry Pi directement dans le navigateur, sans acheter de matériel, sans installer de chaînes d'outils, sans comptes cloud ?</strong>",
       "p3": "Velxio v1 a été lancé sur Product Hunt et Hacker News, prenant en charge Arduino Uno et Raspberry Pi Pico. Les retours de la communauté maker et embarquée ont été incroyables — et ont poussé le projet vers l'avant.",
-      "p4": "<strong>Velxio 2.0</strong> a apporté l'émulation ESP32 via QEMU (en utilisant le fork lcgamboa), un Raspberry Pi 3 faisant tourner du vrai Linux, le support RISC-V pour ESP32-C3 et CH32V003, la simulation réaliste de capteurs (DHT22, HC-SR04, WS2812B NeoPixel), et 19 cartes sur 5 architectures CPU — le tout exécutant du code compilé réel.",
+      "p4": "<strong>Velxio 2.0</strong> a apporté l'émulation ESP32 via QEMU (en utilisant le fork lcgamboa), un Raspberry Pi 3 faisant tourner du vrai Linux, le support RISC-V pour ESP32-C3, la simulation réaliste de capteurs (DHT22, HC-SR04, WS2812B NeoPixel), et 19 cartes sur 5 architectures CPU — le tout exécutant du code compilé réel.",
       "p5": "Le lancement de v2 a atteint la <strong>première page de Hacker News pendant plus de 20 heures</strong>, atteignant près de 600 étoiles GitHub et des milliers de visiteurs en moins de 24 heures. Il est maintenant utilisé par des étudiants, des professeurs et des makers du monde entier."
     },
     "howItWorks": {
       "heading": "Comment ça marche",
       "avrRp2040Body": "L'émulation précise au cycle près s'exécute entièrement dans votre navigateur en utilisant avr8js et rp2040js. Aucun backend nécessaire pour la simulation.",
       "esp32Body": "Les Xtensa ESP32 et ESP32-S3 tournent sur le backend QEMU (fork lcgamboa) avec de vraies images flash, GPIO, ADC et temporisateurs.",
-      "riscvBody": "Les ESP32-C3 (DevKit, XIAO, SuperMini) et CH32V003 sont émulés via le fork QEMU lcgamboa avec libqemu-riscv32, le même modèle backend que Xtensa ESP32.",
+      "riscvBody": "Les ESP32-C3 (DevKit, XIAO, SuperMini) sont émulés via le fork QEMU lcgamboa avec libqemu-riscv32, le même modèle backend que Xtensa ESP32.",
       "raspiBody": "Linux ARM Cortex-A53 complet via QEMU raspi3b — démarre un vrai Raspberry Pi OS et exécute Python avec RPi.GPIO."
     },
     "openSource": {

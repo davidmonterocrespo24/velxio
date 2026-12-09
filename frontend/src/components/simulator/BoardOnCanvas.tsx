@@ -2,7 +2,7 @@ import React from 'react';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { isBoardSeated } from '../../utils/socketSnap';
 import { getProBoard } from '../../lib/proBoardRegistry';
-import type { BoardInstance } from '../../types/board';
+import type { BoardInstance, BoardLedVisuals } from '../../types/board';
 import { ArduinoUno } from '../velxio-components/ArduinoUno';
 import { ArduinoNano } from '../velxio-components/ArduinoNano';
 import { ArduinoMega } from '../velxio-components/ArduinoMega';
@@ -18,7 +18,7 @@ import { RaspberryPi4 } from '../velxio-components/RaspberryPi4';
 import { RaspberryPi5 } from '../velxio-components/RaspberryPi5';
 import { Esp32 } from '../velxio-components/Esp32';
 import { Attiny85 } from '../velxio-components/Attiny85';
-import { PiPicoW } from '../velxio-components/PiPicoW';
+import { PiPico, PiPicoW } from '../velxio-components/PiPicoW';
 import {
   Stm32BluePill,
   Stm32BlackPill,
@@ -31,57 +31,17 @@ import {
 } from '../velxio-components/Stm32BluePill';
 import { PinOverlay } from './PinOverlay';
 
-// Board visual dimensions (width × height) for the drag-overlay sizing.
-// ESP32 sizes match the wokwi-boards SVG rendered at 5 px/mm.
-export const BOARD_SIZE: Record<string, { w: number; h: number }> = {
-  // wokwi-elements: rendered at 96 dpi — 1mm = 3.7795px
-  'arduino-uno': { w: 274, h: 202 }, // 72.58mm × 53.34mm
-  'arduino-nano': { w: 170, h: 67 }, // 44.9mm  × 17.8mm
-  'arduino-mega': { w: 388, h: 192 }, // 102.66mm × 50.80mm
-  // Pi Pico physical board is 51mm × 21mm vertical-narrow. The render
-  // uses velxio's <velxio-pi-pico-w>, same Web Component as 'pi-pico-w'
-  // because the Pico and Pico W are pin-compatible. Used to render the
-  // wokwi-nano-rp2040-connect (168×68) — that was a completely different
-  // board with D2-D13 pin labels, so wires in pico examples that
-  // referenced GP10/GP18/etc. landed at (0,0). The render now matches
-  // the boardKind name.
-  'raspberry-pi-pico': { w: 105, h: 264 },
-  // Zero/1/2 render through the Pi-3 element (same 40-pin header art); the
-  // backend picks their QEMU CPU/memory profile from the boardKind.
-  'raspberry-pi-zero': { w: 250, h: 160 },
-  'raspberry-pi-1': { w: 250, h: 160 },
-  'raspberry-pi-2': { w: 250, h: 160 },
-  'raspberry-pi-3': { w: 250, h: 160 }, // RaspberryPi3Element: PI_WIDTH=250 PI_HEIGHT=160
-  'raspberry-pi-4': { w: 330, h: 215 }, // RaspberryPi4Element — real board photo (925×602 @ scale)
-  'raspberry-pi-5': { w: 330, h: 220 }, // RaspberryPi5Element — real board photo (1024×681 @ scale)
-  esp32: { w: 141, h: 265 }, // esp32-devkit-v1: 28.2 × 53 mm
-  'esp32-s3': { w: 128, h: 350 }, // esp32-s3-devkitc-1: 25.5 × 70 mm
-  'esp32-c3': { w: 127, h: 215 }, // esp32-c3-devkitm-1: 25.4 × 42.9 mm
-  'pi-pico-w': { w: 105, h: 264 },
-  'esp32-devkit-c-v4': { w: 140, h: 283 },
-  'esp32-cam': { w: 136, h: 202 },
-  'wemos-lolin32-lite': { w: 128, h: 250 },
-  'xiao-esp32-s3': { w: 91, h: 117 },
-  'arduino-nano-esp32': { w: 217, h: 90 },
-  'xiao-esp32-c3': { w: 91, h: 117 },
-  'aitewinrobot-esp32c3-supermini': { w: 90, h: 123 },
-  'stm32-bluepill': { w: 114, h: 271 }, // 22.855 × 54.193 mm (wokwi-boards SVG)
-  'stm32-blackpill': { w: 103, h: 266 }, // 20.695 × 53.125 mm (wokwi-boards SVG)
-  'stm32-bluepill-f103cb': { w: 114, h: 271 }, // reuses Blue Pill SVG
-  'stm32-blackpill-f401': { w: 103, h: 266 }, // reuses Black Pill SVG
-  // Inline-rendered boards — sizes match Stm32BoardElement.inlineConfig()
-  // (INLINE_W=158; h = 24 + rows*13 + 16).
-  'stm32-f4-discovery': { w: 158, h: 235 }, // 15 rows per side
-  'stm32-olimex-h405': { w: 158, h: 196 }, // 12 rows per side
-  'stm32-netduino-plus2': { w: 158, h: 196 }, // 12 rows per side
-  'stm32-netduino2': { w: 158, h: 196 }, // 12 rows per side
-  attiny85: { w: 160, h: 132 },
-};
+// The size table lives in utils/boardGeometry (the store needs it too, for
+// rotated pin positions); re-exported for existing importers.
+export { BOARD_SIZE } from '../../utils/boardGeometry';
+import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../../utils/boardGeometry';
 
 interface BoardOnCanvasProps {
   board: BoardInstance;
   running: boolean;
-  led13?: boolean;
+  /** The on-board LEDs' visual state, keyed by LED id (BOARD_ONBOARD_LEDS),
+   * polarity already applied: `led: true` is a lit user LED. */
+  onboardLeds?: BoardLedVisuals;
   isActive?: boolean;
   /** When false, the pin overlay is hidden — keeps the canvas uncluttered when
    * the user isn't hovering, isn't selecting, and isn't actively wiring. */
@@ -100,7 +60,7 @@ interface BoardOnCanvasProps {
 export const BoardOnCanvas = ({
   board,
   running,
-  led13 = false,
+  onboardLeds,
   isActive = false,
   showPins = true,
   wiring = false,
@@ -112,7 +72,15 @@ export const BoardOnCanvas = ({
   zoom = 1,
 }: BoardOnCanvasProps) => {
   const { id, boardKind, x, y } = board;
-  const size = BOARD_SIZE[boardKind] ?? getProBoard(boardKind)?.size ?? { w: 300, h: 200 };
+  // The AVR elements take one boolean for their single LED.
+  const led13 = onboardLeds?.led === true;
+  const size = boardSize(boardKind);
+  const rotation = normalizeRotation(board.rotation);
+  // 1 except for a board seated on a breadboard (utils/boardSeat.ts), drawn
+  // at the breadboard's real scale about the same centre as the rotation.
+  const scale = normalizeScale(board.scale);
+  // Canvas-space box of the rotated board (status dot anchors to it).
+  const box = boardBox(board);
   // Seated on a socket component (Round Display back header)? Decides the
   // stacking below. Recomputed on every position change; the check is a few
   // pad lookups over the component list, cheap at render rate.
@@ -135,6 +103,26 @@ export const BoardOnCanvas = ({
     () => isBoardSeated(id, boardKind, x, y, components),
     [id, boardKind, x, y, components, seatEpoch],
   );
+  // A board saved as plugged into a breadboard normally arrives with its
+  // seat wires; when a save path dropped them (or its breadboard is gone),
+  // repair the seat once the element can be read. A board with no seatedOn
+  // is never touched, so older projects load exactly as before. Asked on the
+  // next frame and once more later, like the socket check above, because the
+  // custom element may upgrade after the first render.
+  const seatedOnBreadboard = board.seatedOn;
+  // Every bulk replace of the canvas (an import, a load) bumps hydrationSeq:
+  // a seat whose wires such a replace dropped is re-checked then too.
+  const hydrationSeq = useSimulatorStore((st) => st.hydrationSeq);
+  React.useEffect(() => {
+    if (!seatedOnBreadboard) return;
+    const repair = () => useSimulatorStore.getState().repairBoardSeat(id);
+    const raf = requestAnimationFrame(repair);
+    const t = setTimeout(repair, 400);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [id, seatedOnBreadboard, hydrationSeq]);
   // Drag-to-front rank: 0 = never dragged (static layering applies).
   const zRaise = useSimulatorStore((st) => st.zOrders[id] ?? 0);
 
@@ -164,10 +152,12 @@ export const BoardOnCanvas = ({
       // 'raspberry-pi-pico' used to render <NanoRP2040> (a wokwi-nano-
       // rp2040-connect element with D2-D13 pin labels). That was a
       // misnaming bug — the Nano RP2040 Connect is a different board.
-      // Use the same Pico Web Component as 'pi-pico-w' so the pins are
-      // labeled GP0..GP28, 3V3, VBUS, etc. — matching the FQBN
-      // (rp2040:rp2040:rpipico) and every Pi-Pico sketch's #defines.
+      // The Pico and the Pico W share one pin table (GP0..GP28, 3V3, VBUS,
+      // matching rp2040:rp2040:rpipico and every Pico sketch's #defines),
+      // and each draws as itself: the Pico W's wireless module is not on a
+      // plain Pico (issue #429).
       case 'raspberry-pi-pico':
+        return <PiPico id={id} x={x} y={y} />;
       case 'pi-pico-w':
         return <PiPicoW id={id} x={x} y={y} />;
       // Each Pi draws as itself. Zero/1/2 used to borrow the Pi 3's picture
@@ -198,7 +188,7 @@ export const BoardOnCanvas = ({
       case 'esp32-c3':
       case 'xiao-esp32-c3':
       case 'aitewinrobot-esp32c3-supermini':
-        return <Esp32 id={id} x={x} y={y} boardKind={boardKind} />;
+        return <Esp32 id={id} x={x} y={y} boardKind={boardKind} onboardLeds={onboardLeds} />;
       case 'stm32-bluepill':
         return <Stm32BluePill id={id} x={x} y={y} />;
       case 'stm32-blackpill':
@@ -256,6 +246,25 @@ export const BoardOnCanvas = ({
       // without covering the board (its buttons/screen stay interactive).
       onContextMenu={onContextMenu}
     >
+      {/* The board, its selection ring and its drag surface turn (and, when
+          seated on a breadboard, scale) together about the footprint centre.
+          Pins (PinOverlay below) stay outside and transform their positions
+          instead, so their hover labels read upright. A plain board emits no
+          transform at all, exactly as before scale existed. */}
+      <div
+        data-board-rotation={rotation}
+        data-board-scale={scale}
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          transform:
+            rotation || scale !== 1
+              ? `${rotation ? `rotate(${rotation}deg)` : ''}${rotation && scale !== 1 ? ' ' : ''}${scale !== 1 ? `scale(${scale})` : ''}`
+              : undefined,
+          transformOrigin: `${x + size.w / 2}px ${y + size.h / 2}px`,
+        }}
+      >
       {boardEl}
 
       {/* Active board highlight ring */}
@@ -274,24 +283,6 @@ export const BoardOnCanvas = ({
           }}
         />
       )}
-
-      {/* Status dot — top-right corner */}
-      <div
-        style={{
-          position: 'absolute',
-          left: x + size.w - 10,
-          top: y - 6,
-          width: 12,
-          height: 12,
-          borderRadius: '50%',
-          background: statusColor,
-          border: '2px solid #1e1e1e',
-          pointerEvents: 'none',
-          zIndex: 10,
-          transition: 'background 0.3s',
-        }}
-        title={board.running ? 'Running' : board.compiledProgram ? 'Compiled' : 'Idle'}
-      />
 
       {/* Drag overlay — hidden during simulation */}
       {!running && (
@@ -314,6 +305,30 @@ export const BoardOnCanvas = ({
         />
       )}
 
+      </div>
+
+      {/* Status dot — top-right corner */}
+      <div
+        style={{
+          position: 'absolute',
+          left: box.left + box.w - 10,
+          top: box.top - 6,
+          width: 12,
+          height: 12,
+          borderRadius: '50%',
+          background: statusColor,
+          border: '2px solid #1e1e1e',
+          pointerEvents: 'none',
+          zIndex: 10,
+          transition: 'background 0.3s',
+        }}
+        title={board.running ? 'Running' : board.compiledProgram ? 'Compiled' : 'Idle'}
+      />
+
+      {/* The board's controls (SD, camera, mic, sensors, edit actions) are
+          its BoardDock, drawn by SimulatorCanvas in a layer above components
+          and wires so a part placed under the board cannot cover them. */}
+
       {/* Pin overlay for wire connections */}
       <PinOverlay
         componentId={id}
@@ -323,6 +338,9 @@ export const BoardOnCanvas = ({
         showPins={showPins}
         wrapperOffsetX={0}
         wrapperOffsetY={0}
+        rotation={rotation}
+        pivotBox={size}
+        scale={scale}
         zoom={zoom}
         wiring={wiring}
       />

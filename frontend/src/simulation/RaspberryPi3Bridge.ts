@@ -19,15 +19,87 @@
  *         config?:  Record<string, unknown>,
  *     }}
  *     { type: 'pi_detach_slave', data: { bus_kind, bus_num, address?|cs? } }
+ *     { type: 'pi_bus_reply',  data: { rid: number, line: string | null } }
+ *     { type: 'pi_sensor_attach', data: { sensor_type, pin, ...record } }
+ *     { type: 'pi_sensor_update', data: { pin, ...changed } }
+ *     { type: 'pi_sensor_detach', data: { pin } }
  *
  *   Backend → Frontend
  *     { type: 'serial_output', data: { data: string } }
  *     { type: 'gpio_change',   data: { pin: number, state: 0 | 1 } }
+ *     { type: 'gpio_setup',    data: { pin: number, direction: 'in'|'out', pull: 'pud_up'|'pud_down'|'pud_off' } }
+ *     { type: 'pi_bus_request', data: { rid: number, line: string } }
  *     { type: 'system',        data: { event: string, ... } }
+ *         event 'sensor_refused': { sensor_type, pin, component_id, why } —
+ *         a line sensor this guest cannot model (simulation/line).
+ *     { type: 'system',        data: { event: 'bus_relay' } }
  *     { type: 'error',         data: { message: string } }
+ *
+ * `pi_bus_request` / `pi_bus_reply` carry one bus operation each (an I2C
+ * transaction, an SPI transfer, a 1-Wire op) as a request line the guest's
+ * shim libraries wrote; the board's simulator shim answers it against the
+ * device models on the canvas (see simulation/PiBridgeShim). A request the
+ * frontend cannot answer is replied with `line: null` so the backend never
+ * waits on it.
  */
 
 import { getTabSessionId } from './Esp32Bridge';
+import type { RemoteSpiMapEntry } from './buses/registry';
+
+/**
+ * What the board publishes to the backend about its bus (`pi_bus_topology`).
+ * `regs` is the device's 256 registers as hex when it can export them (the
+ * backend then answers reads from that copy with no round trip), null when
+ * the device has to be asked each time.
+ */
+export interface PiBusTopology {
+  /**
+   * 2: this tab answers a numbered write (a request line that ends in
+   * `#<seq>`) with the device's registers and that number. The backend only
+   * numbers its writes, and only holds a copy back until they are answered,
+   * for a tab that says so; a tab that published version 1 gets neither.
+   */
+  version: 2;
+  /**
+   * `ask_writes`: a device that can NAK while present (I2cTarget.mayNak).
+   * The backend asks this tab for the ACK of its writes instead of giving it
+   * itself, so a NAK reaches the guest. Absent = the backend ACKs.
+   *
+   * `seq`: the number of the last write the backend sent to this device that
+   * `regs` includes. Absent = none was numbered yet.
+   *
+   * `volatile_reads`: with `regs`, the registers a read changes or time does
+   * (I2cTarget.volatileReads). The backend asks this tab for every read that
+   * touches one instead of answering from its copy. Absent = none; a backend
+   * from before the field answers them from its copy, as it always did.
+   *
+   * `pointer_stays`: with `regs`, the registers the chip's pointer does not
+   * move past (I2cTarget.pointerStays); the backend's pointer stays there
+   * too. Absent = none.
+   *
+   * `pointer_wraps_after`: with `regs`, the register after which the chip's
+   * pointer wraps to 0x00 (I2cTarget.pointerWrapsAfter): 0x3F on a DS1307,
+   * 0x12 on a DS3231. Absent = after 0xFF, which is also what a backend from
+   * before the field does.
+   */
+  i2c: Array<{
+    bus: number;
+    addr: number;
+    regs: string | null;
+    ask_writes?: true;
+    seq?: number;
+    volatile_reads?: number[];
+    pointer_stays?: number[];
+    pointer_wraps_after?: number;
+  }>;
+  /**
+   * `responders` are the SPI devices with a portable model (the bus map an
+   * ESP32 or STM32 worker gets, entry for entry): the backend runs them beside
+   * the guest, by chip enable, and answers their transfers without asking this
+   * tab (project board-buses-2026-09, F4). Absent = none.
+   */
+  spi: { attached: boolean; responders?: RemoteSpiMapEntry[] };
+}
 
 const API_BASE = (): string => {
   // The desktop shell injects the sidecar URL at runtime (random port) via
@@ -54,9 +126,23 @@ export class RaspberryPi3Bridge {
   // Callbacks wired up by useSimulatorStore
   onSerialData: ((char: string) => void) | null = null;
   onPinChange: ((gpioPin: number, state: boolean) => void) | null = null;
+  /** The guest programmed a pin's internal pull (from its GPIO_SETUP):
+   * 0 = none, 1 = pull-up, 2 = pull-down. Wired to the store's pull handler
+   * so the netlist stamps the resistor and the pin rests at its level. */
+  onPinPull: ((gpioPin: number, pull: 0 | 1 | 2) => void) | null = null;
+  /** One bus operation the guest is waiting on (`pi_bus_request`). Return
+   * the reply line, or null when there is nothing to say; either way a
+   * `pi_bus_reply` with the same `rid` goes back. */
+  onBusRequest: ((rid: number, line: string) => string | null) | null = null;
+  /** The backend announced (`system` event `bus_relay`) that it answers the
+   * guest's bus from the canvas: publish the bus map now. Its own slot so it
+   * never competes with whoever owns onSystemEvent. */
+  onBusRelay: ((version: number) => void) | null = null;
   onConnected: (() => void) | null = null;
   onDisconnected: (() => void) | null = null;
-  onError: ((msg: string) => void) | null = null;
+  /** Backend refused or lost the session. `code` is the server's
+   *  machine-readable reason when it sent one (a gate, a full box). */
+  onError: ((msg: string, code?: string) => void) | null = null;
   onSystemEvent: ((event: string, data: Record<string, unknown>) => void) | null = null;
   /** Guest display command (opaque base64 payload from the DISP protocol
    * op). Overlay boards with built-in screens render it on their element. */
@@ -64,6 +150,13 @@ export class RaspberryPi3Bridge {
   /** Bytes the guest wrote to its HEADER UART (not the console): another
    * board wired to those pads is the destination. Decoded text. */
   onUartTx: ((text: string) => void) | null = null;
+  /**
+   * The same bytes, raw, for the board's UART controller port (the
+   * PiBridgeShim owns this slot; project board-buses-2026-09, F6). Its own
+   * slot rather than a chain on onUartTx: a byte above 0x7f does not survive
+   * the text decode, and a fingerprint reader's frames are made of them.
+   */
+  onUartTxBytes: ((bytes: Uint8Array) => void) | null = null;
   /** Guest PWM activity (PWM_START / PWM_CHANGE / PWM_STOP). Overlay boards
    * use it for built-in buzzers/speakers. */
   onGpioPwm:
@@ -173,7 +266,38 @@ export class RaspberryPi3Bridge {
           this.onPinChange?.(pin, state);
           break;
         }
+        case 'gpio_setup': {
+          const pin = msg.data.pin as number;
+          const pull = msg.data.pull === 'pud_up' ? 1 : msg.data.pull === 'pud_down' ? 2 : 0;
+          if (typeof pin === 'number') this.onPinPull?.(pin, pull);
+          break;
+        }
+        case 'pi_bus_request': {
+          const rid = msg.data.rid as number;
+          const line = msg.data.line;
+          if (typeof rid !== 'number' || typeof line !== 'string') break;
+          let reply: string | null = null;
+          try {
+            reply = this.onBusRequest?.(rid, line) ?? null;
+          } catch (e) {
+            // A model that throws must not hang the guest on its timeout:
+            // answer nothing, say why here. The line comes from the guest,
+            // so it goes in as an argument, never as the format string, and
+            // quoted: a newline in it cannot forge a second log entry.
+            console.warn('[%s] bus request failed: %s', this.boardId, JSON.stringify(line.slice(0, 200)), e);
+          }
+          // A write the guest did not wait for (a display frame, a config
+          // register) is applied and not answered: the backend holds no
+          // request open for it.
+          if (msg.data.noreply !== true) {
+            this._send({ type: 'pi_bus_reply', data: { rid, line: reply } });
+          }
+          break;
+        }
         case 'system':
+          if (msg.data.event === 'bus_relay') {
+            this.onBusRelay?.(Number(msg.data.version) || 1);
+          }
           this.onSystemEvent?.(msg.data.event as string, msg.data);
           break;
         case 'display':
@@ -183,11 +307,9 @@ export class RaspberryPi3Bridge {
           const b64 = (msg.data.data as string) ?? '';
           if (b64) {
             try {
-              this.onUartTx?.(
-                new TextDecoder().decode(
-                  Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0)),
-                ),
-              );
+              const raw = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+              this.onUartTxBytes?.(raw);
+              this.onUartTx?.(new TextDecoder().decode(raw));
             } catch {
               /* malformed payload — never kill the session over it */
             }
@@ -203,7 +325,7 @@ export class RaspberryPi3Bridge {
           );
           break;
         case 'error':
-          this.onError?.(msg.data.message as string);
+          this.onError?.(msg.data.message as string, msg.data.code as string | undefined);
           break;
       }
     };
@@ -354,6 +476,28 @@ export class RaspberryPi3Bridge {
   }
 
   /**
+   * A line-owning sensor whose MODEL runs on the far side of this socket
+   * (simulation/line, `mode: 'hosted'`).
+   *
+   * The browser says what is wired and what the canvas is doing to it; the
+   * host answers the guest's reads, and refuses what it has no model for with
+   * a `system` `sensor_refused` event. It has to be that way round on a Linux
+   * guest: a read is answered from the backend's own pin table, so a level
+   * computed in the browser would arrive after the read it belongs to.
+   */
+  sendSensorAttach(sensorType: string, pin: number, properties: Record<string, unknown>): void {
+    this._send({ type: 'pi_sensor_attach', data: { sensor_type: sensorType, pin, ...properties } });
+  }
+
+  sendSensorUpdate(pin: number, properties: Record<string, unknown>): void {
+    this._send({ type: 'pi_sensor_update', data: { pin, ...properties } });
+  }
+
+  sendSensorDetach(pin: number): void {
+    this._send({ type: 'pi_sensor_detach', data: { pin } });
+  }
+
+  /**
    * Attach an I2C/SPI/UART slave model to the running Pi. The backend
    * pro overlay turns this into a PiSlaveRegistry entry that the
    * protocol dispatcher consults on each guest read. OSS images
@@ -377,6 +521,29 @@ export class RaspberryPi3Bridge {
     cs?: number;
   }): void {
     this._send({ type: 'pi_detach_slave', data: spec });
+  }
+
+  /** The I2C / SPI parts wired to this board, for the backend relay to
+   * answer the guest from (`pi_bus_topology`). */
+  sendBusTopology(topology: PiBusTopology): void {
+    this._send({ type: 'pi_bus_topology', data: topology });
+  }
+
+  /** A hosted SPI responder's live inputs changed (`pi_bus_attrs`): the
+   *  backend applies them to the model it runs for `owner`. */
+  sendBusAttrs(owner: string, attrs: Record<string, number>): void {
+    this._send({ type: 'pi_bus_attrs', data: { owner, attrs } });
+  }
+
+  /**
+   * A register-file device's registers (`pi_bus_regs`). `seq` is the number of
+   * the last write the backend sent to the device that these registers
+   * include, when it numbered one: the backend tells by it a push computed
+   * before a guest's write from the one that answers that write. A backend
+   * that numbers nothing never reads it.
+   */
+  sendBusRegs(bus: number, address: number, regsHex: string, seq?: number): void {
+    this._send({ type: 'pi_bus_regs', data: { bus, addr: address, regs: regsHex, seq } });
   }
 
   private _send(payload: unknown): void {

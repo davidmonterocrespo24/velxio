@@ -10,7 +10,9 @@
  *
  * Files are persisted on the component as `properties.sdFiles`
  * (`{ name, contentB64 }[]`), so they travel with the project (.vlx) and feed
- * `buildProjectSdImage` on the next run.
+ * `buildProjectSdImage` on the next run. `name` is a card PATH: "Add folder"
+ * keeps the picked folder's tree ("MUSIC/tracklist.txt"), the Wokwi model,
+ * so a sketch that opens a file inside a directory finds it.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -18,21 +20,30 @@ import {
   SD_UPLOAD_MAX_BYTES,
   type UploadedSdFile,
 } from '../../utils/sdCardFiles';
-import { readFat16Image, type FatDirFile } from '../../utils/fatImage';
+import { normalizeSdPath, readFat16Image, type FatDirFile } from '../../utils/fatImage';
 import { sdCardUploadAllowed, triggerSdCardUpgradePrompt } from '../../lib/proSdCardGate';
-import { getEsp32Bridge, useSimulatorStore } from '../../store/useSimulatorStore';
+import {
+  getEsp32Bridge,
+  readCanvasSdCardImage,
+  readSdCardImage,
+  useSimulatorStore,
+} from '../../store/useSimulatorStore';
 
 interface SdCardPanelProps {
   files: UploadedSdFile[];
   onChange: (next: UploadedSdFile[]) => void;
-  /** Board whose bridge mounts the card (the board inspector passes its own
-   *  id; the standalone card component leaves it unset and the active board
-   *  is used). Enables the live "Card contents" listing below the uploads. */
+  /** Board whose slot holds the card (the board inspector passes its own id;
+   *  the standalone card component leaves it unset). Enables the live "Card
+   *  contents" listing below the uploads. */
   boardId?: string | null;
+  /** The card component this panel was opened on, when it is a part on the
+   *  canvas. Its own model publishes what is on the card. */
+  componentId?: string | null;
 }
 
 function fileBytes(f: UploadedSdFile): number {
-  const b = f.contentB64;
+  // An entry with no bytes (named by url and not fetched) weighs nothing.
+  const b = f.contentB64 ?? '';
   const pad = b.endsWith('==') ? 2 : b.endsWith('=') ? 1 : 0;
   return Math.max(0, Math.floor((b.length * 3) / 4) - pad);
 }
@@ -43,27 +54,55 @@ function humanSize(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export const SdCardPanel: React.FC<SdCardPanelProps> = ({ files, onChange, boardId }) => {
+export const SdCardPanel: React.FC<SdCardPanelProps> = ({
+  files,
+  onChange,
+  boardId,
+  componentId,
+}) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const total = files.reduce((s, f) => s + fileBytes(f), 0);
+  // Whether THIS user may upload. Read at render so the panel can say so
+  // before the click: a "Paid" tag alone left people clicking "Add files"
+  // and only then learning it was gated, with no word about the free way
+  // (a data file in the project workspace lands on the card by itself).
+  const canUpload = sdCardUploadAllowed();
 
   // ── Live card contents: what is ON the card right now, including files
-  //    the running sketch wrote (photos, logs). Read back from the bridge's
-  //    card image and parsed with the same FAT16 layout the builder emits.
-  //    null = no card mounted yet (never run).
+  //    the running sketch wrote (photos, logs), parsed with the same FAT16
+  //    layout the builder emits. null = no card mounted yet (never run).
+  //
+  //    Read from whoever OWNS the card the guest is talking to, in that
+  //    order: the card component on the canvas (its model is the card, on
+  //    every engine family), the slot of the board this panel was opened on,
+  //    and only then an engine bridge - which holds a card only for a board
+  //    with a built-in slot, and, after Stop, the dump it kept at disconnect.
+  //    Going to the bridge first was how this listing worked when every
+  //    engine built its own second card for a canvas part; that card is gone,
+  //    and with it the bridge's answer for a card on the canvas.
   const [live, setLive] = useState<FatDirFile[] | null>(null);
   const running = useSimulatorStore((st) => st.running);
 
   const refreshLive = useCallback(() => {
-    type SdBridge = { readSdImage?: () => Uint8Array | null };
-    let bridge = boardId ? (getEsp32Bridge(boardId) as SdBridge | undefined) : undefined;
-    if (!bridge?.readSdImage) {
-      const activeId = useSimulatorStore.getState().activeBoardId;
-      bridge = activeId ? (getEsp32Bridge(activeId) as SdBridge | undefined) : undefined;
+    // Named owners first. The last resort is for the property dialog, which
+    // opens on a card without saying which component it is: with exactly one
+    // card on the canvas there is nothing to confuse it with, and it is only
+    // asked when this panel belongs to no named owner at all - a board's slot
+    // panel must never end up listing the card component's files.
+    let img = readSdCardImage(componentId) ?? readSdCardImage(boardId);
+    if (!img && !componentId && !boardId) img = readCanvasSdCardImage();
+    if (!img) {
+      type SdBridge = { readSdImage?: () => Uint8Array | null };
+      let bridge = boardId ? (getEsp32Bridge(boardId) as SdBridge | undefined) : undefined;
+      if (!bridge?.readSdImage) {
+        const activeId = useSimulatorStore.getState().activeBoardId;
+        bridge = activeId ? (getEsp32Bridge(activeId) as SdBridge | undefined) : undefined;
+      }
+      img = bridge?.readSdImage?.() ?? null;
     }
-    const img = bridge?.readSdImage?.() ?? null;
     setLive(img ? readFat16Image(img) : null);
-  }, [boardId]);
+  }, [boardId, componentId]);
 
   // Read on open and whenever the run state flips (start mounts the card,
   // stop freezes its final contents).
@@ -77,20 +116,23 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({ files, onChange, board
     const url = URL.createObjectURL(new Blob([new Uint8Array(f.data)]));
     const a = document.createElement('a');
     a.href = url;
-    a.download = f.name;
+    a.download = f.name.split('/').pop() ?? f.name; // a path is not a download name
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
-  const openPicker = (): void => {
+  const openPicker = (which: 'files' | 'folder'): void => {
     // Gate the PAID action: a non-paid user gets the upgrade prompt instead.
     if (!sdCardUploadAllowed()) {
       triggerSdCardUpgradePrompt();
       return;
     }
-    inputRef.current?.click();
+    (which === 'folder' ? folderInputRef : inputRef).current?.click();
   };
 
+  // A folder pick keeps each file's path under the picked folder
+  // (webkitRelativePath, "MUSIC/tracklist.txt"); a plain file pick has no
+  // path and lands in the root.
   const handlePick = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = '';
@@ -98,16 +140,25 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({ files, onChange, board
     const next = [...files];
     let running = total;
     for (const file of picked) {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      const name = normalizeSdPath(rel || file.name);
+      if (!name) continue;
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (running + bytes.length > SD_UPLOAD_MAX_BYTES) continue; // skip oversize
       running += bytes.length;
-      const entry: UploadedSdFile = { name: file.name, contentB64: bytesToB64(bytes) };
-      const idx = next.findIndex((f) => f.name.toLowerCase() === file.name.toLowerCase());
+      const entry: UploadedSdFile = { name, contentB64: bytesToB64(bytes) };
+      const idx = next.findIndex((f) => f.name.toLowerCase() === name.toLowerCase());
       if (idx >= 0) next[idx] = entry;
       else next.push(entry);
     }
     onChange(next);
   };
+
+  // The directory picker is a non-standard attribute React's typings do not
+  // know; set it on the element itself.
+  useEffect(() => {
+    folderInputRef.current?.setAttribute('webkitdirectory', '');
+  }, []);
 
   const remove = (name: string): void => onChange(files.filter((f) => f.name !== name));
 
@@ -116,11 +167,19 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({ files, onChange, board
       <div className="sd-card-label">
         SD Card files <span className="sd-card-paid">Paid</span>
       </div>
-      {files.length === 0 && (
+      {files.length === 0 && canUpload && (
         <div className="sd-card-hint">
-          Upload your own files (images, audio, data). The project's data files
-          are added automatically; source files (.ino, .h, .cpp, .py) stay off
-          the card.
+          Upload your own files (images, audio, data), or a whole folder to keep
+          its tree on the card. The project's data files are added automatically;
+          source files (.ino, .h, .cpp, .py) stay off the card.
+        </div>
+      )}
+      {!canUpload && (
+        <div className="sd-card-hint">
+          Uploading your own files or folders (images, audio, data) to the card
+          is part of the paid plans. On the free plan, any data file you add to
+          the project workspace (a .txt, .csv, .json...) is copied onto the card
+          automatically; source files (.ino, .h, .cpp, .py) stay off it.
         </div>
       )}
       {files.map((f) => (
@@ -139,15 +198,39 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({ files, onChange, board
         </div>
       ))}
       <div className="sd-card-footer">
-        <button className="sd-card-add" onClick={openPicker}>
-          + Add files
-        </button>
+        <span className="sd-card-add-group">
+          <button
+            className="sd-card-add"
+            onClick={() => openPicker('files')}
+            title={canUpload ? undefined : 'Uploading files to the card needs a paid plan'}
+          >
+            {canUpload ? '+ Add files' : '+ Add files (paid)'}
+          </button>
+          <button
+            className="sd-card-add sd-card-add--secondary"
+            onClick={() => openPicker('folder')}
+            title={
+              canUpload
+                ? 'Upload a folder; its files keep their paths on the card'
+                : 'Uploading folders to the card needs a paid plan'
+            }
+          >
+            + Add folder
+          </button>
+        </span>
         <span className="sd-card-total">
           {humanSize(total)} / {humanSize(SD_UPLOAD_MAX_BYTES)}
         </span>
       </div>
       <input
         ref={inputRef}
+        type="file"
+        multiple
+        style={{ display: 'none' }}
+        onChange={handlePick}
+      />
+      <input
+        ref={folderInputRef}
         type="file"
         multiple
         style={{ display: 'none' }}

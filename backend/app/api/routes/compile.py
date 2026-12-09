@@ -9,10 +9,15 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 
 from app.core.hooks import (
+    compile_admission,
+    scope_fingerprint,
+    scope_retry_allowed,
+    scope_stats,
     compile_priority,
     get_current_user_id,
     get_project_libraries,
@@ -20,6 +25,7 @@ from app.core.hooks import (
     record_compile,
 )
 from app.services import build_queue
+from app.services import espidf_compiler as espidf_compiler_module
 from app.services.arduino_cli import ArduinoCLIService
 from app.services.espidf_compiler import espidf_compiler
 
@@ -50,17 +56,52 @@ JOB_TTL_S = 1800  # purge results 30 min after completion
 ARTIFACT_CACHE_DIR = Path(
     os.environ.get("VELXIO_ARTIFACT_CACHE", "/var/lib/velxio-build/artifacts")
 )
-ARTIFACT_CACHE_MAX_ENTRIES = 400
+
+
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        value = int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        logger.warning("[compile] %s is not an integer; using %d", name, default)
+        return default
+    return max(lo, min(hi, value))
+
+
+# Entries are bimodal — a 2 KB AVR hex or a 5 MB merged ESP32 flash image —
+# so the cache is capped both by count and by bytes. 400 entries turned over
+# in under five hours of velxio.dev traffic; the deployment raises it (see
+# docker-compose.yml). 0 bytes = no byte cap.
+ARTIFACT_CACHE_MAX_ENTRIES = _env_int("VELXIO_ARTIFACT_CACHE_MAX_ENTRIES", 400, 10, 100_000)
+ARTIFACT_CACHE_MAX_BYTES = _env_int("VELXIO_ARTIFACT_CACHE_MAX_BYTES", 0, 0, 1 << 40)
 ARTIFACT_CACHE_MAX_AGE_S = 14 * 24 * 3600
+# A store walks the whole directory to prune; with thousands of entries that
+# is ~100 ms of stat calls, so it runs off the event loop and only every so
+# many stores. The cap is therefore soft by up to this many entries.
+_ARTIFACT_PRUNE_EVERY = 25
+_artifact_stores_since_prune = 0
+
+# A request carrying this header with the deployment's token skips the
+# artifact cache LOOKUP (the result is still stored). It exists for the
+# nightly example smoke, which must exercise the compiler rather than read
+# yesterday's binaries back. Unset (the OSS default) = the header is ignored.
+_CACHE_BYPASS_TOKEN = os.environ.get("VELXIO_CACHE_BYPASS_TOKEN", "").strip()
 
 
 def _toolchain_epoch() -> str:
-    """Fingerprint the code that TURNS a request into build flags.
+    """Fingerprint everything that TURNS a request into build flags.
 
     A cached binary is only valid while the sdkconfig/CLI generation behind it
     is unchanged — flipping CONFIG_SPIRAM_MEMTEST off, say, must not keep
     serving images built with it on. Hashing the two service modules makes the
     invalidation automatic: edit them, every key changes.
+
+    The CONFIG_* lines themselves do NOT live in those modules: they live in
+    the esp-idf-template tree (sdkconfig.defaults.in, the CMakeLists, main.cpp,
+    partitions.csv), which the compiler renders and builds. A template-only
+    change used to leave the epoch untouched, so every sketch already in the
+    cache kept its stale image forever — measured when turning FatFs long
+    names on reached only sketches nobody had compiled before (2026-09-06).
+    Hash that tree too, path and bytes, in a stable order.
     """
     h = hashlib.sha256()
     here = Path(__file__).resolve().parents[2] / "services"
@@ -69,6 +110,13 @@ def _toolchain_epoch() -> str:
             h.update((here / name).read_bytes())
         except OSError:
             h.update(b"?")
+    template_dir = here / "esp-idf-template"
+    try:
+        for path in sorted(p for p in template_dir.rglob("*") if p.is_file()):
+            h.update(str(path.relative_to(template_dir)).encode())
+            h.update(path.read_bytes())
+    except OSError:
+        h.update(b"?")
     return h.hexdigest()[:16]
 
 
@@ -85,44 +133,91 @@ def _artifact_load(key: str) -> dict | None:
     try:
         if not path.is_file():
             return None
-        if time.time() - path.stat().st_mtime > ARTIFACT_CACHE_MAX_AGE_S:
+        data = json.loads(path.read_text())
+        if not isinstance(data, dict):
+            return None
+        # Age from when it was BUILT, not from the last read: touch-on-read
+        # (kept below, it is what the LRU prune orders on) made a popular
+        # artifact immortal and served bytes built against libraries that had
+        # since changed. Entries stored before built_at existed age by mtime.
+        built_at = data.get("built_at") or path.stat().st_mtime
+        if time.time() - float(built_at) > ARTIFACT_CACHE_MAX_AGE_S:
             path.unlink(missing_ok=True)
             return None
-        data = json.loads(path.read_text())
         os.utime(path, None)  # LRU: touch on read
-        return data if isinstance(data, dict) else None
+        return data
     except Exception:
         logger.warning("[compile] artifact cache read failed", exc_info=True)
         return None
 
 
-def _artifact_store(key: str, result: dict) -> None:
+_SIZE_LINE = re.compile(r"^\s*(Sketch uses .*|Global variables use .*)$", re.MULTILINE)
+
+
+def _size_summary(stdout: str) -> list[str]:
+    """arduino-cli's two size lines ("Sketch uses ..." / "Global variables
+    use ..."), as the build printed them."""
+    return [m.group(1).rstrip() for m in _SIZE_LINE.finditer(stdout)]
+
+
+def _artifact_store_sync(key: str, result: dict) -> None:
     """Persist a SUCCESSFUL build. Failures are never cached — a compile error
-    is usually the user's half-written code, and they will edit and retry."""
+    is usually the user's half-written code, and they will edit and retry.
+
+    Blocking: json.dumps of a 5 MB image plus the write plus (every so many
+    stores) the prune walk. Call through `_artifact_store` from the loop.
+    """
+    global _artifact_stores_since_prune
     if not result.get("success"):
         return
     try:
         ARTIFACT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         # The build log is per-run noise and can be hundreds of KB; a cache hit
         # says so in its place rather than replaying someone else's ninja run.
+        # The size summary is the build's, not the run's: it rides along, so a
+        # cache hit still says how much flash and RAM the sketch takes
+        # (velxio/velxio-prod#256).
         slim = dict(result)
-        slim["stdout"] = "[served from the build cache - identical sources]"
+        slim["stdout"] = "\n".join(
+            ["[served from the build cache - identical sources]", *_size_summary(result.get("stdout") or "")]
+        )
+        slim["built_at"] = time.time()
         tmp = _artifact_path(key).with_suffix(".tmp")
         tmp.write_text(json.dumps(slim))
         tmp.replace(_artifact_path(key))
-        _artifact_prune()
+        _artifact_stores_since_prune += 1
+        if _artifact_stores_since_prune >= _ARTIFACT_PRUNE_EVERY:
+            _artifact_stores_since_prune = 0
+            _artifact_prune()
     except Exception:
         logger.warning("[compile] artifact cache write failed", exc_info=True)
 
 
+async def _artifact_store(key: str, result: dict) -> None:
+    await asyncio.to_thread(_artifact_store_sync, key, result)
+
+
 def _artifact_prune() -> None:
-    """Keep the newest ARTIFACT_CACHE_MAX_ENTRIES files (LRU by mtime)."""
+    """Keep the newest ARTIFACT_CACHE_MAX_ENTRIES files (LRU by mtime), and
+    within ARTIFACT_CACHE_MAX_BYTES when a byte cap is set."""
     try:
-        files = sorted(
-            ARTIFACT_CACHE_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True
-        )
-        for stale in files[ARTIFACT_CACHE_MAX_ENTRIES:]:
-            stale.unlink(missing_ok=True)
+        entries = []
+        with os.scandir(ARTIFACT_CACHE_DIR) as it:
+            for entry in it:
+                if entry.name.endswith(".json") and entry.is_file():
+                    st = entry.stat()
+                    entries.append((st.st_mtime, st.st_size, entry.path))
+        entries.sort(reverse=True)  # newest first
+        total = 0
+        for idx, (_mtime, size, path) in enumerate(entries):
+            total += size
+            over_count = idx >= ARTIFACT_CACHE_MAX_ENTRIES
+            over_bytes = ARTIFACT_CACHE_MAX_BYTES > 0 and total > ARTIFACT_CACHE_MAX_BYTES
+            if over_count or over_bytes:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
     except Exception:
         pass
 
@@ -133,15 +228,21 @@ def _artifact_prune() -> None:
 # RP2040, STM32...): seconds each, so they get their own slots and never queue
 # behind an ESP-IDF cold build. Before the split a single Semaphore(2) gated
 # both, and a Uno blink could sit "compiling" for minutes while two ESP32 builds
-# ran. Concurrent compiles to the SAME ESP-IDF target would corrupt the
-# persistent build dir, so those are serialized with a per-target lock layered
-# on top.
+# ran.
 #
 # BuildQueue replaced the two semaphores when velxio.dev started queueing for
 # real: a semaphore is FIFO and anonymous, so a paid build could not get past a
 # wall of gallery clicks and the route had nothing to tell the waiting user. The
 # queue is unbounded on purpose — a build is never refused, only delayed.
-_TARGET_LOCKS: dict[str, asyncio.Lock] = {}
+#
+# There is NO per-target lock here any more. There used to be one, taken
+# INSIDE the lane slot, keyed on (idf_target, arduino variant): with 78% of
+# heavy builds on esp32:esp32:esp32 the second heavy slot spent whole hours
+# holding a slot while blocked on it (2026-09-02 12:00: one slot 3647 s of
+# build, the other 943 s, queue p50 43 min). The shared resource is the
+# persistent build DIRECTORY, and espidf_compiler serialises on exactly that
+# (`_variant_lock`, one per variant or replica); arduino-cli builds in a fresh
+# temp dir per call and never needed a lock.
 
 
 def _is_heavy_compile(board_fqbn: str) -> bool:
@@ -152,9 +253,11 @@ def _is_heavy_compile(board_fqbn: str) -> bool:
 def _build_identity(board_fqbn: str) -> str:
     """The identity of the persistent BUILD DIRECTORY this FQBN compiles in.
 
-    The lock below has to be keyed on the shared resource, and that resource is
-    the build dir — which `_prepare_persistent_project_dir` keys on
-    (idf_target, variant), NOT on the FQBN. Several FQBNs map to one variant:
+    Used to key the per-target duration estimate (`_estimate_key`). It was
+    also the key of a route-level build lock until 2026-09; the compiler now
+    serialises on its own per-variant locks. The identity is still the build
+    dir's, which `_prepare_persistent_project_dir` keys on (idf_target,
+    variant), NOT on the FQBN. Several FQBNs map to one variant:
     arduino-esp32's boards.txt gives both `esp32` and `esp32cam`
     `build.variant=esp32`, so they land in the SAME directory.
 
@@ -183,18 +286,6 @@ def _build_identity(board_fqbn: str) -> str:
         return f"{target}::{variant}"
     except Exception:  # noqa: BLE001 - identity is best-effort; FQBN is a safe fallback
         return board_fqbn
-
-
-def _target_lock(board_fqbn: str) -> asyncio.Lock:
-    """Lazy-initialised lock so concurrent compiles that SHARE A BUILD DIR
-    serialise. Boards with genuinely different build dirs still run in
-    parallel up to the semaphore cap."""
-    key = _build_identity(board_fqbn)
-    lock = _TARGET_LOCKS.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _TARGET_LOCKS[key] = lock
-    return lock
 
 
 # ── Progress + duration estimation ───────────────────────────────────────────
@@ -332,22 +423,34 @@ def _job_display_fields(job_id: str) -> dict[str, Any]:
     }
 
 
-async def _resolve_queue_priority(user_id: str | None) -> tuple[int, str]:
-    """(priority, display tier) for a compile. OSS default: everyone equal.
+async def _resolve_queue_priority(
+    user_id: str | None, http_request: Request | None = None
+) -> tuple[int, str, int | None]:
+    """(priority, display tier, cpu_nice) for a compile. OSS default: everyone equal.
 
     The tier string only ever reaches the client as a label ('pro' shows a
     priority badge, 'free' shows the upgrade line). 'local' means no plan
     vocabulary applies — a self-hosted OSS build — and the UI shows neither.
+
+    `cpu_nice` is the nice level for this build's compiler processes (None =
+    inherit). It only ranks CPU time between builds that are ALREADY running;
+    nobody is stopped or refused. Without an overlay every build inherits.
     """
-    info = await compile_priority(user_id)
+    info = await compile_priority(user_id, http_request)
     if not isinstance(info, dict):
-        return build_queue.PRIORITY_STANDARD, "local"
+        return build_queue.PRIORITY_STANDARD, "local", None
     try:
         priority = int(info.get("priority", build_queue.PRIORITY_STANDARD))
     except (TypeError, ValueError):
         priority = build_queue.PRIORITY_STANDARD
     tier = str(info.get("tier") or "standard")
-    return priority, tier
+    cpu_nice: int | None
+    try:
+        raw_nice = info.get("cpu_nice")
+        cpu_nice = None if raw_nice is None else max(0, min(19, int(raw_nice)))
+    except (TypeError, ValueError):
+        cpu_nice = None
+    return priority, tier, cpu_nice
 
 
 def _job_key(
@@ -359,9 +462,17 @@ def _job_key(
     owner_id: str | None = None,
     language: str | None = None,
     custom_wifi_ssids: list[str] | None = None,
+    scope_fingerprint: str | None = None,
+    for_hardware: bool = False,
 ) -> str:
     """Stable content hash of (files, board, options, spiffs, libraries, owner)
     used as the deduplication key.
+
+    `scope_fingerprint`, when the overlay provides one, REPLACES the library
+    names and the owner in the key: it is a content-addressed digest of the
+    bytes the manifest resolves to, so a version bump, a re-upload or an
+    evicted sibling changes the key while two users with the same resolved
+    bytes share one build. Without it (OSS) the names are hashed as before.
 
     Excludes project_id (analytics-only — different projects with identical
     code should still dedup to one build). File order is normalised so the
@@ -408,13 +519,17 @@ def _job_key(
             h.update(b"\0")
             h.update(f["content_b64"].encode())
             h.update(b"\0")
-    if libraries:
+    if scope_fingerprint is not None:
+        h.update(b"\0scope-fp\0")
+        h.update(scope_fingerprint.encode())
+        h.update(b"\0")
+    elif libraries:
         # Manifest changes the resolved library set → different binary, so it
         # must not dedup to a job built with a different manifest.
         for name in sorted(libraries):
             h.update(name.encode())
             h.update(b"\0")
-    if owner_id:
+    if scope_fingerprint is None and owner_id:
         # Per-owner custom-lib disambiguation (see docstring). Only set when a
         # manifest is present, so it never perturbs the owner-independent
         # index-only case.
@@ -428,6 +543,12 @@ def _job_key(
         h.update(b"lang:")
         h.update(language.encode())
         h.update(b"\0")
+    if for_hardware:
+        # The image for a real board, where it differs from the simulator's
+        # (the caller says so, see compile_start): the emulator must never be
+        # handed this one, nor a board the other. Guarded so a simulator build
+        # keeps the key it always had.
+        h.update(b"for-hardware\0")
     return h.hexdigest()
 
 
@@ -453,15 +574,72 @@ def _purge_expired_jobs() -> None:
                 JOB_BY_KEY.pop(key, None)
 
 
+# A character a build reads as syntax in a file or folder name
+# (velxio/velxio-prod#223). arduino-cli puts each sketch source into a
+# recipe's quoted "{source_file}": a double quote closes it, and a {property}
+# reference in the name is expanded before the recipe is split (the
+# pre-quoted {includes} brings double quotes back in), so either turns the
+# rest of the name into compiler arguments. The ESP-IDF build globs the
+# sketch's sources into a CMake list, where ';' separates elements; '$' and a
+# backslash are CMake syntax as well (the same characters the generator
+# refuses in a library's names, _CMAKE_UNSAFE_NAME). A control character or a
+# Unicode line/paragraph separator breaks a line of a recipe or a log. The
+# hosted product's compile guard refuses this same set before the route
+# runs; on a self-host this is the check.
+_FILE_NAME_SYNTAX = re.compile(r'[\x00-\x1f\x7f"\\$;{}\u0085\u2028\u2029]')
+
+
+def _checked_file_name(value: str) -> str:
+    """Refuse a client file name that could point outside a build dir, or that
+    a build would read as syntax.
+
+    Folder prefixes ('src/helper.cpp') are fine; each lane lays them out its
+    own way. A NUL, an absolute path or a '..' component is refused here, once,
+    instead of trusting every compiler lane to re-check it: the ESP-IDF
+    Arduino-mode writer and the SPIFFS writer did not (2026-09-15), and the
+    backend runs as root next to build dirs every user shares.
+
+    So is a character in _FILE_NAME_SYNTAX, for every lane alike. A single
+    quote, spaces, parentheses, brackets, '&', '@' and '+' are plain
+    characters to both builds and stay allowed. The message shows the name
+    with repr(), so no raw line break reaches the editor or a log.
+    """
+    if '\x00' in value:
+        raise ValueError('file names cannot contain a NUL byte')
+    if value.startswith(('/', '\\')) or re.match(r'^[A-Za-z]:', value):
+        raise ValueError(f'absolute file names are not allowed: {value!r}')
+    if '..' in value.replace('\\', '/').split('/'):
+        raise ValueError(f"'..' is not allowed in file names: {value!r}")
+    found = _FILE_NAME_SYNTAX.search(value)
+    if found:
+        raise ValueError(
+            f'file names cannot contain {found.group()!r}, which a build reads as '
+            'syntax (a double quote, a backslash, $, ;, a curly brace, a line '
+            f'break or another control character): {value!r}. Rename the file '
+            'using letters, digits, spaces, dots, dashes and underscores.'
+        )
+    return value
+
+
 class SketchFile(BaseModel):
     name: str
     content: str
+
+    @field_validator('name')
+    @classmethod
+    def _name_stays_inside(cls, value: str) -> str:
+        return _checked_file_name(value)
 
 
 class SpiffsFileBody(BaseModel):
     """One file destined for the SPIFFS partition image, base64-encoded."""
     name: str
     content_b64: str
+
+    @field_validator('name')
+    @classmethod
+    def _name_stays_inside(cls, value: str) -> str:
+        return _checked_file_name(value)
 
 
 class CompileRequest(BaseModel):
@@ -508,6 +686,15 @@ class CompileRequest(BaseModel):
     # 'agent' = the AI assistant's compile_sketch tool. Metrics overlays
     # use it to keep agent activity distinguishable from the user's own.
     initiated_by: str | None = None
+    # Build the firmware for a real board instead of the simulator: what the
+    # compilers put in for the emulator alone is left out (the RP2040 family's
+    # `#define Serial Serial1`, without which a flashed board prints on its
+    # USB port as its user expects; on an ESP32 the WiFi normalization, so the
+    # board joins the network the sketch names with the password it gives).
+    # Set by the flash path only; everything else, the emulators first of
+    # all, needs the simulator's build. Honoured only where the two builds
+    # can differ (_for_hardware_build): elsewhere it is the simulator's.
+    for_hardware: bool = False
 
 
 class CompileResponse(BaseModel):
@@ -515,7 +702,18 @@ class CompileResponse(BaseModel):
     hex_content: str | None = None
     binary_content: str | None = None  # base64-encoded .bin for RP2040
     binary_type: str | None = None     # 'bin' or 'uf2'
+    # RP2040 / RP2350 only: base64 of the .uf2 picotool built next to the
+    # .bin. The hardware-flash paths (BOOTSEL drive, desktop picotool,
+    # browser download) need this one; the emulator keeps loading the .bin.
+    uf2_content: str | None = None
     has_wifi: bool = False             # True when sketch uses WiFi (ESP32 only)
+    # ESP32 only: this build's WiFi credentials were rewritten for the
+    # simulated networks, so a real board must not be flashed with it: the
+    # flash asks for a build of its own (`for_hardware`). False for such a
+    # build, for a sketch the normalization leaves as written, and for a
+    # project with its own access points. Said by the compiler of the build
+    # it made, and the only word on it. A flag, never the SSIDs.
+    wifi_rewritten: bool = False
     stdout: str
     stderr: str
     error: str | None = None
@@ -526,10 +724,70 @@ class CompileResponse(BaseModel):
     # can be auto-completed (P2.4) or the user prompted to add the lib.
     manifest_incomplete: bool = False
     manifest_suggested_libraries: dict | None = None
+    # How the libraries resolved (scope_kind, scope_src, locked_miss, lock_sha,
+    # ambiguous_headers, ...). Filled by the compilers from what the overlay's
+    # materialiser reported; None on OSS. Recorded with the compile event.
+    scope: dict | None = None
+    # A stable class for the failure: missing_library | core_install_failed |
+    # linker_error | syntax_error | compile_error | unknown. Filled in below
+    # from stderr, so every caller gets it without grepping compiler output,
+    # and every construction site gets it without remembering to. None when
+    # the build succeeded.
+    #
+    # It already existed for analytics; agents were the one caller that had to
+    # re-derive the failure class from the log on every retry, which is the
+    # one place where the distinction decides what to do next:
+    # core_install_failed is the build server's problem and rewriting the
+    # sketch cannot fix it.
+    error_kind: str | None = None
+
+    @model_validator(mode="after")
+    def _classify(self) -> "CompileResponse":
+        if self.success:
+            self.error_kind = None
+        elif not self.error_kind:
+            self.error_kind = _classify_compile_error(self.stderr, self.error)
+        return self
+
+
+_SCOPE_RESULT_KEYS = (
+    "scope_kind", "scope_src", "scope_retry", "gallery_scope_miss", "locked_miss",
+    "pinned_miss", "pin_fallback", "shadowed_by_upload", "ambiguous_headers", "lock_sha",
+    "scope_retry_headers",
+)
+
+
+def _scope_of(result: dict) -> dict | None:
+    # What the overlay's materialiser reported for this compile (hooks
+    # scope_stats): the result's own keys win, the report fills the rest.
+    reported = scope_stats.get() or {}
+    out = {k: reported[k] for k in _SCOPE_RESULT_KEYS if k in reported and reported[k]}
+    out.update({k: result[k] for k in _SCOPE_RESULT_KEYS if k in result})
+    # manifest_incomplete is ALSO set on a plain scan-all build that merged
+    # libraries (the client uses it to suggest a manifest), so it cannot mean
+    # "the scoped attempt failed and the retry ran". The compilers say that
+    # explicitly with scope_retry_failed / a retry that succeeded.
+    if result.get("scope_retry_failed"):
+        out.setdefault("scope_retry", True)
+    # A retry that SUCCEEDED marks the result manifest_incomplete; when a
+    # scoped attempt preceded it (the overlay reported one) that is a scoped
+    # miss rescued by scan-all, and the headers the compiler suggested
+    # libraries for are the ones the scope lacked.
+    if result.get("manifest_incomplete") and reported:
+        out.setdefault("scope_retry", True)
+        suggested = result.get("manifest_suggested_libraries")
+        if isinstance(suggested, dict) and suggested:
+            out.setdefault("scope_retry_headers", sorted(suggested))
+    return out or None
 
 
 def _classify_compile_error(stderr: str, error: str | None) -> str:
-    """Map raw compiler output to a stable error_kind for analytics."""
+    """Map raw compiler output to a stable error_kind.
+
+    Rides CompileResponse.error_kind (so every API caller gets it) and the
+    compile analytics event. The vocabulary is closed on purpose: callers
+    branch on it.
+    """
     haystack = f"{error or ''}\n{stderr or ''}".lower()
     if "no such file or directory" in haystack or "fatal error:" in haystack:
         return "missing_library"
@@ -544,6 +802,58 @@ def _classify_compile_error(stderr: str, error: str | None) -> str:
     return "unknown"
 
 
+def _for_hardware_build(request: CompileRequest) -> bool:
+    """Whether this request gets the build for a real board: it asked for
+    one, and that build can differ from the simulator's.
+
+    Decided once per request, before the job key: the key, the artifact
+    stored under it and the compiler all take THIS answer (the request is
+    copied with it), so an image filed as the simulator's was never built for
+    hardware, and a board whose firmware is the simulator's shares its job.
+    Mirrors _run_compile's choice of compiler.
+
+    An ESP32 built by the ESP-IDF service is taken at its word: the board's
+    image differs from the simulator's for every Arduino sketch (the
+    simulator's wrapper sleeps a tick after each loop(), the board's runs it
+    back to back) and, when the result says `wifi_rewritten`, by the WiFi
+    the sketch names too. Nothing here reads the sources to guess: the answer
+    could disagree with what the compiler then does, and a key that says
+    "the simulator's" over an image built for a board is the one mistake this
+    exists to prevent. Without that service arduino-cli builds the ESP32 and
+    changes nothing: one build for both.
+    """
+    if not request.for_hardware:
+        return False
+    if request.board_fqbn.startswith("esp32:") and espidf_compiler.available:
+        return True
+    return arduino_cli.hardware_build_differs(request.board_fqbn)
+
+
+def _holds_wifi_credentials(request: CompileRequest) -> bool:
+    """Whether this build's image carries the password of the user's network.
+
+    An ESP32 build for a real board may (the sketch's own network, which the
+    simulator's build replaces), and its result is not written to the
+    artifact cache: nobody but the requester has a use for it, and the
+    dialog that asked for it holds it.
+
+    That is the one copy this keeps off the disk for good. The finished job
+    stays in memory (COMPILE_JOBS) until it is purged, for the client to
+    fetch; the compiler removes the sources, objects and images from its
+    shared build dir when the build ends and stores none of its objects in
+    ccache (espidf_compiler._forget_hardware_build).
+    """
+    return request.for_hardware and request.board_fqbn.startswith("esp32:")
+
+
+def _with_hardware_decided(request: CompileRequest) -> CompileRequest:
+    """The request with `for_hardware` set to what will be built."""
+    hardware = _for_hardware_build(request)
+    if hardware == request.for_hardware:
+        return request
+    return request.model_copy(update={"for_hardware": hardware})
+
+
 def _resolve_files(request: CompileRequest) -> list[dict[str, str]]:
     """Normalise the multi-file vs legacy single-file request bodies."""
     if request.files:
@@ -556,11 +866,85 @@ def _resolve_files(request: CompileRequest) -> list[dict[str, str]]:
     )
 
 
-def _bare_lib_names(names) -> set[str] | None:
-    """Strip a trailing @version (or @wokwi:hash) from each manifest name and
-    drop empties. None if nothing remains. See _resolve_compile_scope (P2.1h)."""
-    out = {n.split("@", 1)[0].strip() for n in names if n and n.split("@", 1)[0].strip()}
-    return out or None
+def _manifest_specs(names) -> set[str] | None:
+    """The manifest as sent, three-state. None (no field) -> no manifest, the
+    compilers scan every installed library. [] -> a manifest that declares
+    nothing: an empty set, handed to the overlay as such (it decides whether
+    that is a closed scope). Otherwise the specs, trimmed, empties dropped.
+
+    Specs KEEP their pin ("Lib@1.2.3", "Lib@1.2.3-<sha12>", "Lib@wokwi:<hash>")
+    since 2026-09-11. The overlay's resolver reads the pin and the ESP-IDF
+    name filter splits the base name itself; stripping it here (P2.1h) is
+    what made a manifest fix the SET of libraries but never their BYTES."""
+    if names is None:
+        return None
+    out: set[str] = set()
+    for n in names:
+        n = (n or "").strip()
+        if not n:
+            continue
+        # A Wokwi-hosted custom library is "Lib@wokwi:<hash>": that suffix is
+        # its install spec, not a pin, and the cache publishes the entry under
+        # the bare name (P2.2b). Keep the name, drop the spec.
+        if "@wokwi:" in n:
+            n = n.split("@wokwi:", 1)[0].strip()
+        if n:
+            out.add(n)
+    return out
+
+
+async def _admit_compile(
+    request: CompileRequest,
+    files: list[dict[str, str]],
+    allowed_libraries: set[str] | None,
+    owner_id: str | None,
+    requester_id: str | None,
+) -> tuple[set[str] | None, bool, dict | None, JSONResponse | None]:
+    """One question to the overlay before a compile is queued or run: may it
+    proceed, and with which scope. Returns (allowed_libraries, retry_allowed,
+    gallery, refusal). `refusal` is a ready-to-return response shaped like a
+    CompileResult (the client casts any 4xx/5xx body to one) and the refusal
+    has already been recorded as a compile event, so 0 refusals and 400 do
+    not look alike. OSS: the overlay is absent, nothing changes."""
+    decision = compile_admission(
+        files=files, board_fqbn=request.board_fqbn, example_id=request.example_id,
+        client_manifest=request.libraries, allowed_libraries=allowed_libraries,
+        owner_id=owner_id, requester_id=requester_id,
+    )
+    if not decision:
+        return allowed_libraries, True, None, None
+    refuse = decision.get("refuse")
+    if refuse:
+        body = {"success": False, "stderr": "", **refuse}
+        status = int(decision.get("http_status") or 422)
+        # /compile/start answers a job id on 2xx; a refusal carries none, so it
+        # must be an error status or the client polls a job that never existed.
+        if status < 400:
+            status = 422
+        await record_compile(
+            user_id=requester_id,
+            project_id=request.project_id,
+            board_fqbn=request.board_fqbn,
+            success=False,
+            duration_ms=0,
+            error_kind=str(decision.get("error_kind") or "refused"),
+            extra={
+                "file_count": len(files),
+                "refused": True,
+                "http_status": status,
+                "initiated_by": request.initiated_by,
+                "board_kind": request.board_kind,
+                "example_id": request.example_id,
+                **{k: v for k, v in refuse.items() if k not in ("success", "error", "stderr")},
+            },
+        )
+        return (
+            allowed_libraries, True, None,
+            JSONResponse(status_code=status, content=body, headers=decision.get("headers") or None),
+        )
+    if "allowed_libraries" in decision:
+        allowed_libraries = decision["allowed_libraries"]
+    return allowed_libraries, bool(decision.get("retry_allowed", True)), decision.get("gallery"), None
 
 
 async def _resolve_compile_scope(
@@ -602,12 +986,12 @@ async def _resolve_compile_scope(
     # which the client sends in request.libraries) is the path that still carries
     # @version. We don't version-pin today, so the bare name is what resolves.
     allowed_libraries: set[str] | None = None
-    if request.libraries:
-        allowed_libraries = _bare_lib_names(request.libraries)
+    if request.libraries is not None:
+        allowed_libraries = _manifest_specs(request.libraries)
     elif gated_owner is not None:
         project_libs = await get_project_libraries(request.project_id)
         if project_libs:
-            allowed_libraries = _bare_lib_names(project_libs)
+            allowed_libraries = _manifest_specs(project_libs)
 
     owner_id = gated_owner if gated_owner is not None else requester_id
     return allowed_libraries, owner_id
@@ -619,6 +1003,7 @@ async def _run_compile(
     progress_callback: Any = None,
     requester_id: str | None = None,
     scope: tuple[set[str] | None, str | None] | None = None,
+    cpu_nice: int | None = None,
 ) -> CompileResponse:
     """Do the actual compile (ESP-IDF for esp32:*, arduino-cli otherwise).
 
@@ -654,6 +1039,8 @@ async def _run_compile(
             error="ESP-IDF toolchain is not available on this server.",
         )
 
+    # One report per compile: never inherit the previous job's.
+    scope_stats.set(None)
     if request.board_fqbn.startswith("esp32:") and espidf_compiler.available:
         logger.info(
             f"[compile] Using ESP-IDF for {request.board_fqbn}"
@@ -663,6 +1050,7 @@ async def _run_compile(
             [f.model_dump() for f in request.spiffs_files]
             if request.spiffs_files else None
         )
+        espidf_compiler_module.build_timing.set({})
         result = await espidf_compiler.compile(
             files, request.board_fqbn,
             progress_callback=progress_callback,
@@ -672,18 +1060,23 @@ async def _run_compile(
             owner_id=owner_id,
             pure_idf=pure_idf,
             custom_wifi_ssids=request.custom_wifi_ssids,
+            cpu_nice=cpu_nice,
+            for_hardware=request.for_hardware,
         )
         return CompileResponse(
             success=result["success"],
             hex_content=result.get("hex_content"),
             binary_content=result.get("binary_content"),
             binary_type=result.get("binary_type"),
+            uf2_content=result.get("uf2_content"),
             has_wifi=result.get("has_wifi", False),
+            wifi_rewritten=result.get("wifi_rewritten", False),
             stdout=result.get("stdout", ""),
             stderr=result.get("stderr", ""),
             error=result.get("error"),
             manifest_incomplete=result.get("manifest_incomplete", False),
             manifest_suggested_libraries=result.get("manifest_suggested_libraries"),
+            scope=_scope_of(result),
         )
 
     # AVR, RP2040, and ESP32 fallback: use arduino-cli
@@ -706,12 +1099,14 @@ async def _run_compile(
     result = await arduino_cli.compile(
         files, request.board_fqbn, board_options=request.board_options,
         allowed_libraries=allowed_libraries, owner_id=owner_id,
+        for_hardware=request.for_hardware,
     )
     return CompileResponse(
         success=result["success"],
         hex_content=result.get("hex_content"),
         binary_content=result.get("binary_content"),
         binary_type=result.get("binary_type"),
+        uf2_content=result.get("uf2_content"),
         stdout=result.get("stdout", ""),
         stderr=result.get("stderr", ""),
         error=result.get("error"),
@@ -720,6 +1115,7 @@ async def _run_compile(
         # scan-all retry — signals the project's velxio.json manifest is
         # incomplete (a needed / transitive lib not declared).
         manifest_incomplete=result.get("manifest_incomplete", False),
+        scope=_scope_of(result),
     )
 
 
@@ -759,9 +1155,16 @@ async def _compile_job(
     user_id: str | None,
     scope: tuple[set[str] | None, str | None] | None = None,
     priority: int = build_queue.PRIORITY_STANDARD,
+    cpu_nice: int | None = None,
+    retry_allowed: bool = True,
+    gallery: dict | None = None,
 ) -> None:
-    """Background worker: acquire a build slot + per-target lock, run the
-    compile, store result in COMPILE_JOBS.
+    """Background worker: acquire a build slot, run the compile (which takes
+    its own build-dir lock), store result in COMPILE_JOBS.
+
+    `retry_allowed` is the overlay's admission decision (an unmodified gallery
+    compile gets no scan-all retry); it is set on the context variable INSIDE
+    this task so it cannot leak into another request.
 
     `scope` is the (allowed_libraries, owner_id) already resolved by
     compile_start for the dedup key — threaded through so the build uses the
@@ -822,28 +1225,32 @@ async def _compile_job(
             "automatically, and is never dropped.\n"
         )
 
+    slot_acquired = started
+    compiler_timing: dict[str, Any] = {}
     try:
         async with lane.slot(priority=priority, key=job_id, on_queued=on_queued):
-            async with _target_lock(request.board_fqbn):
-                # Job may have been purged or replaced while we were queued.
-                # Re-fetch and bail out if so.
-                if COMPILE_JOBS.get(job_id) is None:
-                    logger.info(f"[compile] job {job_id} purged before run; skipping")
-                    return
-                COMPILE_JOBS[job_id]["state"] = "running"
-                COMPILE_JOBS[job_id]["stage"] = "preparing"
-                # Progress and ETA are measured from HERE, not from the moment
-                # the job was queued — otherwise every build that waited would
-                # render as already half-finished the instant it starts.
-                COMPILE_JOBS[job_id]["run_started_at"] = time.time()
-                COMPILE_JOBS[job_id]["estimate_s"] = _estimated_seconds(
-                    lane_name, request.board_fqbn
-                )
-                build_started = time.monotonic()
-                response = await _run_compile(
-                    request, files, progress_callback=on_progress_line,
-                    requester_id=user_id, scope=scope,
-                )
+            slot_acquired = time.monotonic()
+            # Job may have been purged or replaced while we were queued.
+            # Re-fetch and bail out if so.
+            if COMPILE_JOBS.get(job_id) is None:
+                logger.info(f"[compile] job {job_id} purged before run; skipping")
+                return
+            COMPILE_JOBS[job_id]["state"] = "running"
+            COMPILE_JOBS[job_id]["stage"] = "preparing"
+            # Progress and ETA are measured from HERE, not from the moment
+            # the job was queued — otherwise every build that waited would
+            # render as already half-finished the instant it starts.
+            COMPILE_JOBS[job_id]["run_started_at"] = time.time()
+            COMPILE_JOBS[job_id]["estimate_s"] = _estimated_seconds(
+                lane_name, request.board_fqbn
+            )
+            build_started = time.monotonic()
+            scope_retry_allowed.set(retry_allowed)
+            response = await _run_compile(
+                request, files, progress_callback=on_progress_line,
+                requester_id=user_id, scope=scope, cpu_nice=cpu_nice,
+            )
+            compiler_timing = dict(espidf_compiler_module.build_timing.get() or {})
         if response.success:
             _record_duration(
                 lane_name, request.board_fqbn, time.monotonic() - build_started
@@ -856,17 +1263,17 @@ async def _compile_job(
             "finished_at": time.time(),
             "result": response.model_dump(),
             "key": job_key,
+            # The overlay's classification of a gallery compile, kept on the
+            # finished record: the nightly reads it from the status payload.
+            "gallery": gallery,
             # Preserve the streamed buffer post-completion so a late poll
             # still has access to the live log (clients usually display
             # result.stdout once state=done, but having both costs nothing).
             "stdout_buffer": COMPILE_JOBS.get(job_id, {}).get("stdout_buffer", ""),
         }
-        if job_key:
-            _artifact_store(job_key, response.model_dump())
-        error_kind = (
-            None if response.success
-            else _classify_compile_error(response.stderr, response.error)
-        )
+        if job_key and not _holds_wifi_credentials(request):
+            await _artifact_store(job_key, response.model_dump())
+        error_kind = response.error_kind
         await _record_async_metric(
             user_id=user_id,
             project_id=request.project_id,
@@ -881,6 +1288,10 @@ async def _compile_job(
                 "initiated_by": request.initiated_by,
                 "board_kind": request.board_kind,
                 "example_id": request.example_id,
+                "gallery": gallery,
+                # scope_kind / scope_src / locked_miss / lock_sha ... whatever
+                # the compilers learned about how the libraries resolved.
+                **(response.scope or {}),
                 "partition_scheme": (request.board_options or {}).get("partitionScheme"),
                 "spiffs_file_count": len(request.spiffs_files or []),
                 # duration_ms is queue + build, which it always was (the old
@@ -888,8 +1299,23 @@ async def _compile_job(
                 # tells the operator whether a slow week means slow builds or a
                 # deep queue — i.e. whether to buy CPU or raise the lane caps.
                 "queue_ms": int((build_started - started) * 1000),
+                # queue_ms used to bundle the wait for a build slot with the
+                # wait for the build DIRECTORY (the old per-target lock). They
+                # answer different questions: slot_ms says the lane is full,
+                # variant_wait_ms says one variant is hot. Kept separate.
+                "slot_ms": int((slot_acquired - started) * 1000),
+                "variant_wait_ms": compiler_timing.get("variant_wait_ms"),
+                "configure_skipped": compiler_timing.get("configure_skipped"),
+                "configure_ms": compiler_timing.get("configure_ms"),
+                "ninja_ms": compiler_timing.get("ninja_ms"),
+                "replica": compiler_timing.get("replica"),
+                # target/variant-hash of the build dir, so a failure can be
+                # traced to the shared dir it came from.
+                "variant": compiler_timing.get("variant"),
+                "app_main_heal": compiler_timing.get("app_main_heal"),
                 "lane": lane_name,
                 "priority": priority,
+                "cpu_nice": cpu_nice,
             },
         )
     except Exception as exc:
@@ -902,6 +1328,7 @@ async def _compile_job(
             "finished_at": time.time(),
             "error": str(exc)[:500],
             "key": job_key,
+            "gallery": gallery,
             "stdout_buffer": COMPILE_JOBS.get(job_id, {}).get("stdout_buffer", ""),
         }
         await _record_async_metric(
@@ -933,21 +1360,30 @@ async def compile_sketch(
     Auto-installs the required board core if not present.
     """
     files = _resolve_files(request)
+    request = _with_hardware_decided(request)
     started = time.monotonic()
 
-    priority, _tier = await _resolve_queue_priority(user_id)
+    priority, _tier, cpu_nice = await _resolve_queue_priority(user_id, http_request)
     lane = build_queue.lane_for(_is_heavy_compile(request.board_fqbn))
 
+    sync_allowed, sync_owner = await _resolve_compile_scope(request, user_id)
+    sync_allowed, sync_retry, _sync_gallery, sync_refusal = await _admit_compile(
+        request, files, sync_allowed, sync_owner, user_id,
+    )
+    if sync_refusal is not None:
+        return sync_refusal
+
     async def _gated_compile() -> CompileResponse:
-        # This path used to call _run_compile directly — no build slot and, far
-        # worse, no per-target lock, so a sync compile could run inside the
-        # same persistent ESP-IDF build dir as an async one and hand back the
-        # other sketch's firmware (the failure _build_identity documents). It
-        # also meant an API caller bypassed the queue entirely while everyone
-        # in the editor waited.
+        # This path used to call _run_compile directly with no build slot, so
+        # an API caller bypassed the queue entirely while everyone in the
+        # editor waited. The build dir itself is protected inside the
+        # compiler (per-variant lock), the same as for the async path.
         async with lane.slot(priority=priority):
-            async with _target_lock(request.board_fqbn):
-                return await _run_compile(request, files, requester_id=user_id)
+            scope_retry_allowed.set(sync_retry)
+            return await _run_compile(
+                request, files, requester_id=user_id, cpu_nice=cpu_nice,
+                scope=(sync_allowed, sync_owner),
+            )
 
     try:
         # Shielded: when the client (or a proxy timeout - nginx 504s a cold
@@ -992,7 +1428,7 @@ async def compile_sketch(
         board_fqbn=request.board_fqbn,
         success=response.success,
         duration_ms=duration_ms,
-        error_kind=None if response.success else _classify_compile_error(response.stderr, response.error),
+        error_kind=response.error_kind,
         extra={
             "file_count": len(files),
             "has_wifi": response.has_wifi,
@@ -1031,6 +1467,9 @@ class CompileStatusResponse(BaseModel):
     #   linking / packaging — the tail end of the build
     #   done       — finished, successfully or not
     stage: str = "preparing"
+    # The overlay's classification of a gallery compile ({example_id,
+    # unmodified, reason}), echoed so the nightly can assert it. None on OSS.
+    gallery: dict | None = None
     # 0..1, or null when there is nothing honest to draw (a queued job).
     # Measured from ninja's [done/total] where available, estimated from this
     # server's own recent build times otherwise.
@@ -1055,6 +1494,7 @@ class CompileStatusResponse(BaseModel):
 @router.post("/start", response_model=CompileStartResponse)
 async def compile_start(
     request: CompileRequest,
+    http_request: Request,
     user_id: str | None = Depends(get_current_user_id),
 ):
     """
@@ -1072,6 +1512,7 @@ async def compile_start(
     failure mode.
     """
     files = _resolve_files(request)
+    request = _with_hardware_decided(request)
     _purge_expired_jobs()
 
     spiffs_dicts = (
@@ -1087,7 +1528,7 @@ async def compile_start(
     # Where this build sits in the queue. Resolved once, here, so a single
     # plan lookup covers the whole job and the tier the UI displays is the
     # same one the queue actually ordered on.
-    priority, tier = await _resolve_queue_priority(user_id)
+    priority, tier, cpu_nice = await _resolve_queue_priority(user_id, http_request)
     heavy = _is_heavy_compile(request.board_fqbn)
     queue_fields = {
         "tier": tier,
@@ -1096,12 +1537,22 @@ async def compile_start(
     }
 
     allowed_libraries, owner_id = await _resolve_compile_scope(request, user_id)
+    allowed_libraries, retry_allowed, gallery, refusal = await _admit_compile(
+        request, files, allowed_libraries, owner_id, user_id,
+    )
+    if refusal is not None:
+        return refusal
+    fingerprint = scope_fingerprint(allowed_libraries, owner_id)
     key = _job_key(
         files, request.board_fqbn, request.board_options, spiffs_dicts,
         sorted(allowed_libraries) if allowed_libraries else None,
         owner_id if allowed_libraries else None,
         language=request.language,
         custom_wifi_ssids=request.custom_wifi_ssids,
+        scope_fingerprint=fingerprint,
+        # Already narrowed to where the build differs (_with_hardware_decided):
+        # a board whose real firmware is the simulator's shares its build.
+        for_hardware=request.for_hardware,
     )
     existing_id = JOB_BY_KEY.get(key)
     if existing_id is not None:
@@ -1130,7 +1581,11 @@ async def compile_start(
 
     # Same sources, same flags, already built: hand the stored artifact back as
     # an already-finished job so the client's normal poll loop just sees `done`.
-    cached = _artifact_load(key)
+    bypass_cache = bool(
+        _CACHE_BYPASS_TOKEN
+        and http_request.headers.get("x-velxio-cache-bypass", "") == _CACHE_BYPASS_TOKEN
+    )
+    cached = None if bypass_cache else _artifact_load(key)
     if cached is not None:
         job_id = uuid.uuid4().hex
         now = time.time()
@@ -1143,6 +1598,7 @@ async def compile_start(
             "run_started_at": now,
             "result": cached,
             "key": key,
+            "gallery": gallery,
             "stdout_buffer": cached.get("stdout", ""),
         }
         logger.info("[compile] artifact cache hit — skipping the build")
@@ -1160,6 +1616,10 @@ async def compile_start(
                 "initiated_by": request.initiated_by,
                 "board_kind": request.board_kind,
                 "example_id": request.example_id,
+                "gallery": gallery,
+                # The bytes this hit was built from, so a cached compile reads
+                # like a built one in the usage rows.
+                **(cached.get("scope") or {}),
             },
         )
         return CompileStartResponse(job_id=job_id)
@@ -1174,6 +1634,7 @@ async def compile_start(
         "stage": "queued",
         "started_at": time.time(),
         "key": key,
+        "gallery": gallery,
     }
     JOB_BY_KEY[key] = job_id
 
@@ -1185,6 +1646,9 @@ async def compile_start(
             user_id=user_id,
             scope=(allowed_libraries, owner_id),
             priority=priority,
+            cpu_nice=cpu_nice,
+            retry_allowed=retry_allowed,
+            gallery=gallery,
         ),
     )
     return CompileStartResponse(job_id=job_id)
@@ -1224,6 +1688,7 @@ async def compile_status(job_id: str):
         tier=job.get("tier", "local"),
         priority=int(job.get("priority", build_queue.PRIORITY_STANDARD))
         < build_queue.STANDARD_THRESHOLD,
+        gallery=job.get("gallery"),
     )
 
 

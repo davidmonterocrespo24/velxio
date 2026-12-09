@@ -8,17 +8,18 @@
  *
  *   1. Subscribes to each board's PinManager for every pin referenced
  *      by a wire (i.e., pins that appear in the SPICE netlist).
- *   2. Coalesces edges per pin (last-state-wins inside a 16 ms
- *      window) so kHz toggles don't drown the solver.
- *   3. Calls `service.handleMcuEdge(boardId, pinName, state, vcc)`
- *      which alters the corresponding V source + re-resolves +
- *      publishes the new electrical snapshot.
+ *   2. Hands every edge to `service.handleMcuEdge(boardId, pinName,
+ *      state, vcc, guestMs)` as it happens, stamped with the board's own
+ *      clock when the engine has one.
  *
- * Why batching here and not in the service:
- *   - The service is solver-rate (limited by ngspice solve time).
- *   - PinManager events fire at MCU clock rate (16 MHz simulated).
- *   - Throttling at the source matches event rates; throttling at the
- *     service would still queue O(N) edges per ms.
+ * Nothing is coalesced here any more. Until 2026-10 this module kept the
+ * last state per pin for 16 ms and the service queued last-state-wins on
+ * top of that, and between the two a level that lasted less than a solve
+ * plus a gap was never seen by the solver: a 50 ms step of a 16-LED scan
+ * lit only the LEDs at the turnarounds. The service's PadTimeline now
+ * integrates every edge in time and bounds the solver by solving each
+ * distinct pad state once per window, so the right place for an edge is
+ * the timeline, at once, with its time.
  *
  * Lifecycle: mount alongside the service in EditorPage.  Re-subscribes
  * when boards change (board lifecycle = new PinManager instance).
@@ -26,6 +27,7 @@
 import {
   useSimulatorStore,
   getBoardPinManager,
+  getBoardSimulator,
 } from '../../store/useSimulatorStore';
 import { stm32LinearToPinName, stm32PinNameToLinear } from '../Stm32Bridge';
 import { isStm32BoardKind, isPiBoardKind } from '../../types/board';
@@ -34,11 +36,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { boardPinGroupFor } from './boardPinGroups';
 import { pinNameToArduinoPin } from './collectPinStates';
 import type { CircuitSimulationService } from './CircuitSimulationService';
-
-/** How long edges per pin coalesce.  16 ms ≈ 60 fps, well below any
- *  human-perceptible MCU update rate and above the solver's per-edge
- *  cost (~5-15 ms for typical netlists). */
-const COALESCE_WINDOW_MS = 16;
+import { guestMsOf } from './guestClock';
 
 /**
  * Wire MCU pin transitions to the service.  Returns an unsubscribe
@@ -48,32 +46,6 @@ const COALESCE_WINDOW_MS = 16;
 export function connectMcuEdgesToService(service: CircuitSimulationService): () => void {
   // Per-board, per-pin subscriptions (Arduino pin number → unsubscribe).
   const boardSubs = new Map<string, Map<number, () => void>>();
-  // Pending coalesced state per pin.
-  const pending = new Map<string, { state: boolean; vcc: number; pinName: string; timer: ReturnType<typeof setTimeout> | null }>();
-
-  function pinKey(boardId: string, pinName: string): string {
-    return `${boardId}|${pinName}`;
-  }
-
-  function flushPin(boardId: string, pinName: string): void {
-    const key = pinKey(boardId, pinName);
-    const entry = pending.get(key);
-    if (!entry) return;
-    pending.delete(key);
-    void service.handleMcuEdge(boardId, pinName, entry.state, entry.vcc);
-  }
-
-  function schedulePin(boardId: string, pinName: string, state: boolean, vcc: number): void {
-    const key = pinKey(boardId, pinName);
-    const existing = pending.get(key);
-    if (existing) {
-      existing.state = state; // last-state-wins
-      return;
-    }
-    const timer = setTimeout(() => flushPin(boardId, pinName), COALESCE_WINDOW_MS);
-    pending.set(key, { state, vcc, pinName, timer });
-  }
-
   function arduinoPinToName(arduinoPin: number, boardKind: string): string | null {
     // Reverse of pinNameToArduinoPin in subscribeToStore.ts.  Both
     // need to live until subscribeToStore is deleted; trade-off
@@ -179,6 +151,7 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
       }
     }
 
+    const sim = getBoardSimulator(boardId);
     for (const { pin, pinName } of listenPins) {
       const unsub = pm.onPinChange(pin, (_p, state) => {
         // Suppress digital edges when the pin has active PWM. The OCR-based
@@ -190,7 +163,7 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
         // making `analogWrite(pin, 128)` look like a binary blink instead
         // of a steady 2.5 V (Fade-LED example regression).
         if (pm.getPwmValue(pin) > 0) return;
-        schedulePin(boardId, pinName, state, vcc);
+        void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim));
       });
       pinSubs.set(pin, unsub);
 
@@ -202,6 +175,9 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
       // Fade-LED example, well within this budget).
       let pwmTickPending = false;
       const unsubPwm = pm.onPwmChange(pin, () => {
+        // The new duty starts now on the board's clock, not when the
+        // rebuild gets to it (a reactive circuit steps from here).
+        service.notePadChange(boardId, guestMsOf(sim));
         if (pwmTickPending) return;
         pwmTickPending = true;
         setTimeout(() => {
@@ -255,9 +231,5 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
       for (const unsub of pinSubs.values()) unsub();
     }
     boardSubs.clear();
-    for (const entry of pending.values()) {
-      if (entry.timer) clearTimeout(entry.timer);
-    }
-    pending.clear();
   };
 }

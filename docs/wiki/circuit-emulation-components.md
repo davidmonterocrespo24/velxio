@@ -183,7 +183,7 @@ For flip-flops / latches, pair the above with a voltage-controlled switch (`S-el
 | Sensor | Modeling approach |
 |---|---|
 | NTC temperature | `NTCThermistor` (β-model) — parameterized by host code from UI |
-| Photoresistor / LDR | Resistor with `R(lux) = R_dark / (1 + k·lux)` — user/UI sets resistance |
+| Photoresistor / LDR | Power law `R = rl10 · (10 / lux)^gamma`, capped at the dark resistance (a GL5528 by default, `spice/ldrModel.ts`). The 4-pin module puts the LDR between AO and GND under a 10 kΩ from VCC, as the real board and Wokwi do, so AO falls as the light rises |
 | Pushbutton | `Switch` toggled between open/closed |
 | Potentiometer | `Potentiometer` with UI-driven `wiperPos` |
 | Microphone / piezo | `CurrentSource` or `VoltageSource` with PWL waveform |
@@ -276,7 +276,7 @@ All op-amps use a behavioral `B_out = max(vLo, min(vHi, A · (V+ − V−)))` wi
 
 | metadataId | Topology |
 |---|---|
-| `relay` | R + L in parallel for the coil + ngspice `S` switches for NO/NC contacts with native Vt/Vh hysteresis + B-source inverter to implement the normally-closed switch (ngspice SW has no "NC" mode). Optional integrated flyback diode (cathode on COIL+, anode on COIL−). Configurable via `coil_voltage`, `coil_resistance`, `include_flyback` properties. |
+| `relay` | Coil = R (`coil_resistance`) in series with L 20 mH; ngspice `S` switches for the NO/NC contacts, controlled by the voltage across the coil with native Vt/Vh hysteresis: pull-in at 75% of `coil_voltage`, drop-out at 45% (the hysteresis only acts inside one `.tran`; every `.op` re-solve is memoryless and leaves the band open, so live MCU-driven circuits switch at the 75% edge both ways). With a fixed R, coil voltage and coil current are proportional, so `coil_resistance` sets the coil current (Vnom / R, 71 mA for the 5 V / 70 Ω default) and shows through an ammeter in series or any drive with resistance of its own (series resistor, transistor, divider), never in the contact state of a coil fed straight from an ideal rail at Vnom (issue #373). B-source inverter implements the normally-closed switch (ngspice SW has no "NC" mode). Optional integrated flyback diode (cathode on COIL+, anode on COIL-). |
 
 #### Optocouplers
 

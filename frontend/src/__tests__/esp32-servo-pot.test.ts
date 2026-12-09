@@ -133,6 +133,8 @@ function makeEsp32Shim() {
         }),
       updatePwm: vi.fn(),
       triggerPinChange: vi.fn(),
+      // The real PinManager's side table: 0 until an engine reports a frequency.
+      getPwmFreq: vi.fn().mockReturnValue(0),
     },
     setPinState: vi.fn(),
     isRunning: vi.fn().mockReturnValue(true),
@@ -319,6 +321,39 @@ describe('Servo — RP2040 timing-based measurement', () => {
 
     // RP2040 path sets onPinChangeWithTime
     expect(rp.onPinChangeWithTime).toBeTypeOf('function');
+  });
+
+  /** One servo pulse of `us` microseconds on `pin`, starting at `atMs`. */
+  const pulse = (rp: any, pin: number, atMs: number, us: number) => {
+    rp.onPinChangeWithTime(pin, true, atMs);
+    rp.onPinChangeWithTime(pin, false, atMs + us / 1000);
+  };
+
+  it('two servos on one Pico both follow their own pin, and the scope keeps its edges', () => {
+    const rp = new RP2040Simulator({} as never) as any; // the mock ignores its PinManager
+    const scope = vi.fn();
+    rp.onPinChangeWithTime = scope; // the store puts the oscilloscope's sink here
+    const a = makeElement() as any;
+    const b = makeElement() as any;
+    const offA = logic().attachEvents!(a, rp, pinMap({ PWM: 2 }), 'servo-a');
+    const offB = logic().attachEvents!(b, rp, pinMap({ PWM: 3 }), 'servo-b');
+
+    pulse(rp, 2, 0, 1472); // 90 degrees
+    pulse(rp, 3, 5, 544); // 0 degrees
+    pulse(rp, 3, 25, 2400); // 180 degrees
+    expect({ a: a.angle, b: b.angle }).toEqual({ a: 90, b: 180 });
+    expect(scope).toHaveBeenCalledTimes(6);
+
+    // Removing one leaves the other measuring, and the scope fed.
+    offA!();
+    pulse(rp, 3, 45, 1472);
+    pulse(rp, 2, 65, 544);
+    expect({ a: a.angle, b: b.angle }).toEqual({ a: 90, b: 90 });
+    expect(scope).toHaveBeenCalledTimes(10);
+
+    // The last one gone, the slot is the scope's again, not null.
+    offB!();
+    expect(rp.onPinChangeWithTime).toBe(scope);
   });
 });
 
@@ -732,3 +767,48 @@ describe('LEDC polling — data format', () => {
   });
 });
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Servo pulse width follows the PWM frequency the engine reports
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('ESP32 servo: pulse width = duty / frequency', () => {
+  const logic = () => PartSimulationRegistry.get('servo')!;
+
+  function attachAt(freqHz: number) {
+    const shim = makeEsp32Shim();
+    (shim.pinManager.getPwmFreq as ReturnType<typeof vi.fn>).mockReturnValue(freqHz);
+    const el = makeElement() as any;
+    logic().attachEvents!(el, shim as any, pinMap({ PWM: 14 }), `servo-${freqHz}`);
+    return { el, cb: shim._getPwmCallback()! };
+  }
+
+  it('reads a 1500 us pulse at 330 Hz (49.5 % duty) as mid travel', () => {
+    // ESP32Servo's Multiple-Servo example runs servo3 at 330 Hz.
+    const { el, cb } = attachAt(330);
+    cb(14, 1500e-6 * 330);
+    expect(el.angle).toBe(Math.round(((1500 - 544) / (2400 - 544)) * 180));
+  });
+
+  it('reads a 2400 us pulse at 200 Hz as full travel', () => {
+    const { el, cb } = attachAt(200);
+    cb(14, 2400e-6 * 200);
+    expect(el.angle).toBe(180);
+  });
+
+  it('assumes 50 Hz when the engine never reported a frequency', () => {
+    const { el, cb } = attachAt(0);
+    cb(14, 1500 / 20000);
+    expect(el.angle).toBe(Math.round(((1500 - 544) / (2400 - 544)) * 180));
+  });
+
+  it('ignores pulses no RC servo accepts', () => {
+    const { el, cb } = attachAt(1000);
+    cb(14, 0.5); // 500 us at 1 kHz: a valid pulse, sets the angle
+    const settled = el.angle;
+    cb(14, 0.1); // 100 us: below any servo's range
+    expect(el.angle).toBe(settled);
+    cb(14, 0.0); // output off
+    expect(el.angle).toBe(settled);
+  });
+});

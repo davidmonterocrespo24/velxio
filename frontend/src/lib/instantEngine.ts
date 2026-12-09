@@ -54,6 +54,52 @@ export function subscribeInstantEngine(cb: () => void): () => void {
   return () => listeners.delete(cb);
 }
 
+/*
+ * An engine the overlay is still loading.
+ *
+ * The overlay registers its engine from an async import that can land
+ * seconds after the editor has painted (behind the example chunks on a cold
+ * page). A Run pressed in that window found no engine and booted the Linux
+ * guest: ~90 s, and a trial session, for a script the browser would have run
+ * in two. The overlay announces the load here; a start of a Pi board waits
+ * for it. Nothing is announced in the OSS build, so nothing ever waits.
+ */
+let loading: Promise<unknown> | null = null;
+const waiting = new Set<string>();
+
+/** Longest a start waits for an announced engine before it goes on without. */
+export const INSTANT_ENGINE_WAIT_MS = 20_000;
+
+/** The overlay is loading an engine; `load` settles once it has registered
+ *  it (or failed to). */
+export function expectInstantEngine(load: Promise<unknown>): void {
+  loading = load;
+}
+
+/**
+ * True when the start of `boardId` is put off until the announced engine has
+ * loaded, failed to, or INSTANT_ENGINE_WAIT_MS has passed: `start` runs then,
+ * once, however many times the board was started meanwhile. False, with
+ * nothing scheduled, when an engine is registered or none is being loaded.
+ */
+export function deferUntilInstantEngine(boardId: string, start: () => void): boolean {
+  if (engine || !loading) return false;
+  if (waiting.has(boardId)) return true;
+  waiting.add(boardId);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, INSTANT_ENGINE_WAIT_MS);
+  });
+  void Promise.race([loading.then(() => undefined, () => undefined), timeout]).then(() => {
+    clearTimeout(timer);
+    // Loaded, failed or late: either way the next start does not wait again.
+    loading = null;
+    waiting.delete(boardId);
+    start();
+  });
+  return true;
+}
+
 /**
  * Which engine should run this board, honouring a user override.
  *

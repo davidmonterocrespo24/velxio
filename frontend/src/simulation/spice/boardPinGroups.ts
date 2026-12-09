@@ -7,6 +7,7 @@
  */
 import type { BoardKind } from '../../types/board';
 import { getProBoard } from '../../lib/proBoardRegistry';
+import { FAMILIES } from '../LogicFamilies';
 
 export interface BoardPinGroup {
   /** Supply voltage (V). */
@@ -23,6 +24,96 @@ export interface BoardPinGroup {
    * clamped to the board's logic voltage.
    */
   aux?: { volts: number; pins: string[] };
+  /**
+   * Supply pins where the board, or a bare chip, takes its power in rather
+   * than gives it out, with the range of voltages it runs from: a bare
+   * chip's VCC, the 5 V pin a board's 3.3 V regulator is fed from. The
+   * netlist holds them on their rail all the same (the simulated MCU runs at
+   * the rail's voltage); the circuit check reads this to say what a supply
+   * wired there does on hardware. Every other supply pin is the output of
+   * the board's own regulator or USB supply. A 3.3 V board's VIN / 5V (an
+   * `aux` rail above `vcc`) is an input by that alone and needs no entry.
+   */
+  powerInputs?: Record<string, PowerInputRange>;
+  /**
+   * Pins that load their net to ground inside the chip, pin name -> ohms: an
+   * ADC's external reference input (an ATmega's AREF, 32 kOhm). The netlist
+   * stamps the load on a wired pin; the pin is not a supply pin.
+   */
+  pinLoads?: Record<string, number>;
+  /**
+   * The output pins' driver (velxio/velxio-prod#140): the netlist puts each
+   * driven pin's source behind `ohms`, and the run checks the pins' currents
+   * against the chip's ratings (simulation/verify/pinCurrent.ts). Absent, a
+   * pin is an ideal source and nothing checks it: the boards whose datasheet
+   * figures this table does not carry yet.
+   */
+  pinDrive?: PinDrive;
+  /**
+   * What a GPIO pad takes at most: the datasheet's absolute maximum for an
+   * I/O pin (VCC + 0.5 V on an ATmega or an ATtiny, IOVDD + 0.5 V on the
+   * RP2040), with the chip and the rule the circuit check's warning names
+   * when the circuit puts more on a GPIO (verify/gpioOverVoltage). An
+   * Espressif chip needs no entry (VDD + 0.3 V, from its family). Absent
+   * otherwise, nothing is checked: an STM32's 5 V-tolerant (FT) pads sit
+   * beside pads that are not, and telling them apart takes per-pin data.
+   */
+  gpioMax?: GpioPadMax;
+}
+
+/** A board's output pins as their datasheet gives them. */
+export interface PinDrive {
+  /** Series output impedance of one pin, ohms. */
+  ohms: number;
+  /** The current a pin's output levels are specified at, A: above it, a warning. */
+  ratedA: number;
+  /** Absolute maximum DC current of one I/O pin, A: above it, an error. */
+  absMaxA: number;
+  /** Absolute maximum current through the chip's VCC and GND pins, A: the pins' total each way. */
+  supplyMaxA: number;
+  /** The chip, for the messages. */
+  chip: string;
+}
+
+/**
+ * ATmega328P and ATmega2560 at 5 V. Absolute maximum ratings: 40 mA per I/O
+ * pin and 200 mA through the VCC and GND pins (ATmega328P datasheet 7810D
+ * section 28.1, ATmega2560 section 31.1); the DC characteristics are
+ * specified at 20 mA (VOH >= 4.1 V, VOL <= 0.8 V, section 28.2). A pin sags
+ * about 0.5 V at 20 mA (DS40002061B Figure 31-355), about 25 ohms, the AVR
+ * family's output impedance in LogicFamilies.
+ */
+const atmegaDrive = (chip: string): PinDrive => ({
+  // Read when used, not when this table is built: LogicFamilies reads this
+  // module's boardPinGroupFor, so either can be imported first.
+  get ohms() {
+    return FAMILIES.AVR_HC.output_impedance_ohm;
+  },
+  ratedA: 0.02,
+  absMaxA: 0.04,
+  supplyMaxA: 0.2,
+  chip,
+});
+
+/** A board's GPIO limit (BoardPinGroup.gpioMax). */
+export interface GpioPadMax {
+  /** Volts. */
+  volts: number;
+  /** The chip whose pads these are: "ATmega328P". */
+  chip: string;
+  /** How its datasheet gives the limit: "VCC + 0.5 V". */
+  rule: string;
+}
+
+/** An ATmega's or an ATtiny's pins: VCC + 0.5 V on a 5 V board. */
+const avrPads = (chip: string): GpioPadMax => ({ volts: 5.5, chip, rule: 'VCC + 0.5 V' });
+/** The RP2040's pins: IOVDD + 0.5 V with its IO on 3.3 V; none is 5 V tolerant. */
+const RP2040_PADS: GpioPadMax = { volts: 3.8, chip: 'RP2040', rule: 'IOVDD + 0.5 V' };
+
+/** The supply voltages a power input runs from, V (datasheet operating range). */
+export interface PowerInputRange {
+  min: number;
+  max: number;
 }
 
 /**
@@ -45,31 +136,64 @@ const STM32_GROUP: BoardPinGroup = {
   vcc: 3.3,
   gnd: ['GND', 'GND.1', 'GND.2', 'GND.3', 'GND.4'],
   vcc_pins: ['3V3', '3V3.1', '3V3.2', '5V', 'VBAT', 'VB'],
+  // The 5V pin is the USB 5 V side, which the board's 3.3 V low-dropout
+  // regulator is fed from (RT9193 or XC6206 on the Blue Pill, ME6211 on the
+  // Black Pill, LD3985 on the F4 Discovery): about 3.6 V of input keeps
+  // 3.3 V out, and the smallest of them takes 5.5 V. Velxio keeps the pin on
+  // the 3.3 V rail.
+  powerInputs: { '5V': { min: 3.6, max: 5.5 } },
 };
 
 export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   default: { vcc: 5, gnd: ['GND', 'GND.1', 'GND.2'], vcc_pins: ['5V', 'VCC'] },
 
-  // AREF stays on the main 5 V rail — it is VCC-referenced by default.
+  // AREF is the ADC's external reference input, not a supply pin: with
+  // analogReference(EXTERNAL) the ADC converts against the voltage wired
+  // there (connectAnalogInputsToMcu), and the pin loads its net with the
+  // reference's 32 kOhm input resistance (ATmega328P datasheet Table 29-15;
+  // Arduino's analogReference: "an internal 32K resistor on the AREF pin").
+  // It used to sit on the 5 V rail, which pinned a divider or a reference
+  // wired there to the ideal 5 V source (velxio/velxio-prod#154).
+  // An ATmega's pins take VCC + 0.5 V at most (datasheet, absolute maximum
+  // ratings: "Voltage on any Pin except RESET").
   'arduino-uno': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND'],
-    vcc_pins: ['5V', 'VCC', 'AREF'],
+    vcc_pins: ['5V', 'VCC'],
     aux: { volts: 3.3, pins: ['3.3V'] },
+    pinLoads: { AREF: 32_000 },
+    pinDrive: atmegaDrive('ATmega328P'),
+    gpioMax: avrPads('ATmega328P'),
   },
   'arduino-nano': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND'],
-    vcc_pins: ['5V', 'VCC', 'AREF'],
-    aux: { volts: 3.3, pins: ['3V3'] },
+    vcc_pins: ['5V', 'VCC'],
+    // The wokwi Nano names its 3.3 V pad '3.3V' (as the Uno does); with only
+    // '3V3' listed the pad fell to the VCC fallback and sat at 5 V.
+    aux: { volts: 3.3, pins: ['3.3V', '3V3'] },
+    pinLoads: { AREF: 32_000 },
+    pinDrive: atmegaDrive('ATmega328P'),
+    gpioMax: avrPads('ATmega328P'),
   },
   'arduino-mega': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND'],
-    vcc_pins: ['5V', 'VCC', 'AREF'],
+    vcc_pins: ['5V', 'VCC'],
     aux: { volts: 3.3, pins: ['3.3V'] },
+    pinLoads: { AREF: 32_000 },
+    pinDrive: atmegaDrive('ATmega2560'),
+    gpioMax: avrPads('ATmega2560'),
   },
-  attiny85: { vcc: 5, gnd: ['GND'], vcc_pins: ['VCC'] },
+  // A bare chip: VCC is its only supply pin, and the ATtiny85 runs from
+  // 2.7 V to 5.5 V (datasheet, operating voltage). Velxio runs it at 5 V.
+  attiny85: {
+    vcc: 5,
+    gnd: ['GND'],
+    vcc_pins: ['VCC'],
+    powerInputs: { VCC: { min: 2.7, max: 5.5 } },
+    gpioMax: avrPads('ATtiny85'),
+  },
 
   // STM32 family — 3.3 V logic. Bluepill silkscreens repeat bare GND/3V3.
   'stm32-bluepill': STM32_GROUP,
@@ -81,22 +205,33 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'stm32-netduino-plus2': STM32_GROUP,
   'stm32-netduino2': STM32_GROUP,
 
+  // ADC_VREF is the ADC reference, the 3.3 V supply through a filter.
+  // The RP2040's pins take IOVDD + 0.5 V at most (datasheet, absolute
+  // maximum ratings): none is 5 V tolerant.
   'raspberry-pi-pico': {
     vcc: 3.3,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND'],
-    vcc_pins: ['3V3'],
+    vcc_pins: ['3V3', 'ADC_VREF'],
     aux: { volts: 5, pins: ['VBUS', 'VSYS'] },
+    gpioMax: RP2040_PADS,
   },
   'pi-pico-w': {
     vcc: 3.3,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND'],
-    vcc_pins: ['3V3'],
+    vcc_pins: ['3V3', 'ADC_VREF'],
     aux: { volts: 5, pins: ['VBUS', 'VSYS'] },
+    gpioMax: RP2040_PADS,
   },
   'raspberry-pi-3': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
   'raspberry-pi-4': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
   'raspberry-pi-5': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
 
+  // The older Pis share the 40-pin header's power layout with the Pi 3 (the
+  // Pi 1's 26-pin header has the same names on the pins it keeps). Absent
+  // from this table they fell to `default` and their 3V3 pin floated.
+  'raspberry-pi-zero': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
+  'raspberry-pi-1': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
+  'raspberry-pi-2': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
   esp32: {
     vcc: 3.3,
     gnd: ['GND', 'GND.1', 'GND.2'],
@@ -134,7 +269,9 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
     vcc: 3.3,
     gnd: ['GND'],
     vcc_pins: ['3V3'],
-    aux: { volts: 5, pins: ['5V', 'VUSB'] },
+    // The board's pads are VBUS (USB 5 V) and VIN; '5V' / 'VUSB' are kept for
+    // projects wired by those names.
+    aux: { volts: 5, pins: ['5V', 'VUSB', 'VBUS', 'VIN'] },
   },
   'esp32-c3': {
     vcc: 3.3,
@@ -176,4 +313,14 @@ export function boardPinGroupFor(kind: string): BoardPinGroup {
   const pro = getProBoard(kind)?.power;
   if (pro) return pro;
   return BOARD_PIN_GROUPS.default;
+}
+
+/**
+ * Human form of an aux-rail tag: "5" -> "5 V", "3v3" -> "3.3 V" (the net name
+ * spells the dot as "v"). Used by the messages that name a rail to the user.
+ */
+export function railVolts(tag: string): string {
+  const m = /^(\d+)(?:v(\d+))?$/.exec(tag);
+  if (!m) return `${tag} V`;
+  return m[2] ? `${m[1]}.${m[2]} V` : `${m[1]} V`;
 }

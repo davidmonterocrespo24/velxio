@@ -24,6 +24,7 @@ from typing import Annotated, Any
 
 from mcp.server.fastmcp import FastMCP
 
+from app.mcp.vlx import build_vlx, parse_vlx
 from app.mcp.wokwi import (
     format_wokwi_diagram,
     generate_arduino_sketch,
@@ -62,6 +63,12 @@ async def compile_project(
         "Arduino board FQBN, e.g. 'arduino:avr:uno' or 'rp2040:rp2040:rpipico'. "
         "Defaults to 'arduino:avr:uno'.",
     ] = "arduino:avr:uno",
+    for_hardware: Annotated[
+        bool,
+        "Build for a real board instead of the simulator. On RP2040/RP2350 the simulator's "
+        "build prints Serial on UART0; a board you flash should get a build with this set, "
+        "which prints on its USB port.",
+    ] = False,
 ) -> dict[str, Any]:
     """
     Compile one or more Arduino sketch files and return the compiled artifact.
@@ -71,6 +78,7 @@ async def compile_project(
       - hex_content (str | null)    Intel HEX for AVR boards
       - binary_content (str | null) Base-64 .bin/.uf2 for RP2040
       - binary_type (str | null)    'bin' or 'uf2'
+      - uf2_content (str | null)   Base-64 .uf2 for RP2040/RP2350 (hardware flash)
       - stdout (str)
       - stderr (str)
       - error (str | null)
@@ -85,7 +93,7 @@ async def compile_project(
             }
 
     try:
-        result = await _arduino.compile(files, board)
+        result = await _arduino.compile(files, board, for_hardware=for_hardware)
         return result
     except Exception as exc:  # pragma: no cover
         return {
@@ -184,6 +192,22 @@ async def export_wokwi_json(
         return {"error": "circuit must be a JSON object."}
 
     return format_wokwi_diagram(circuit, author=author)
+
+
+@mcp.tool()
+async def export_vlx(circuit: dict[str, Any], files: list[dict[str, str]],
+                     name: str | None = None, language_mode: str | None = None) -> str:
+    """Serialize a create_circuit result and name/content files as native .vlx JSON."""
+    return build_vlx(circuit, files, name, language_mode)
+
+
+@mcp.tool()
+async def import_vlx(vlx_json: str) -> dict[str, Any]:
+    """Read .vlx JSON into a single MCP circuit and its active source files."""
+    try:
+        return parse_vlx(vlx_json)
+    except (KeyError, ValueError, TypeError, AttributeError) as exc:
+        return {"error": f"Invalid VLX project: {exc}"}
 
 
 # ---------------------------------------------------------------------------

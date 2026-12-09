@@ -128,6 +128,12 @@ Inside it the chip:
 1. **Allocates state** — typically one `malloc(sizeof(chip_state_t))` per instance.
 2. **Registers pins** with `vx_pin_register(name, mode)`.
 3. **Attaches peripherals** if needed: `vx_i2c_attach`, `vx_uart_attach`, `vx_spi_attach`.
+   The attach is what puts the chip on a bus: the pins named in the config
+   are walked through the wires to a board, and the chip is on the SPI bus
+   of its SCK net, the I2C bus of its SDA net, the UART wires of its RX and
+   TX legs, on whichever board and controller those reach. A chip wired to
+   nothing is on no bus; a chip with its `cs` wired receives SPI bytes only
+   while selected. See [board buses](./wiki/board-buses.md).
 4. **Subscribes to events** with `vx_pin_watch` and/or `vx_timer_create` + `vx_timer_start`.
 5. Returns. **No event loop.** The chip is purely reactive.
 
@@ -203,6 +209,55 @@ Each is fully explained in
 
 ---
 
+## A catalog part on a chip model
+
+A part of the catalog can run a chip model too, under its own id and with its
+own element: `registerChipBackedPart(metadataId, spec)` in
+[`simulation/parts/CustomChipPart.ts`](../frontend/src/simulation/parts/CustomChipPart.ts)
+puts it on the same host as a custom chip. It runs in the tab on every board,
+the QEMU ESP32 and STM32 boards included, where a custom chip goes to the
+board's worker instead: a pin a chip writes in a worker reaches only the
+board's GPIOs and the other chips in that worker, never the canvas, so an LED
+or a 7-segment on a chip-backed part's output would never move there. A part
+may set `hostInWorker: true` to run in the worker like a custom chip (an I2C
+or SPI device that must answer the guest within its transfer), but only when
+all its outputs go to board pins or a bus: in the worker it drives no net of
+the canvas, `onOutput` is not called and no blob is kept. A chip-to-chip net
+between a part in the tab and a custom chip in a worker is not carried.
+`spec` names the WASM (base64, inlined in the bundle so the chip is on its pins
+before the firmware's first instruction), the chip's pins, `pinRename` for the
+pins the element names differently, and `outputs`, the pads the chip drives.
+Everything that treats a custom chip as a chip then treats the part as one:
+its outputs move the nets they are on (LEDs, the next chip, the SPICE solve),
+the solve feeds its inputs back, and two chip pads wired to each other share
+one key ([`customChips/chipBackedParts.ts`](../frontend/src/simulation/customChips/chipBackedParts.ts)).
+
+A part with memory of its own (an EEPROM, a flash) declares `blobs`: by blob
+name, its size in bytes, the component property that keeps it as base64, and
+the byte an erased cell reads. The chip finds it through `vx_blob_size` /
+`vx_blob_read` / `vx_blob_write`, and what it writes goes back into that
+property while it runs and at Stop, so the next Run (and the saved project)
+starts from it ([`customChips/chipBlobs.ts`](../frontend/src/simulation/customChips/chipBlobs.ts)).
+This is the tab's host only: a part that runs in a board's worker
+(`hostInWorker`) is given no blob there, and `vx_blob_size` answers 0. What a
+chip writes is kept only in the project it was attached in: a project loaded
+while it still had unsaved writes does not receive them, whatever its parts'
+ids.
+
+Unlike a custom chip, which the Run check treats as self-powered, a
+chip-backed part is a load that needs its supply wired. Once it is wired up,
+a supply pad (VCC, VDD, VIN, 5V, 3V3) or a ground pad (GND, VSS) that reaches
+no other part is reported as a missing connection, read from the pads `spec`
+lists, so name them as the datasheet does. A pad seated in an empty
+breadboard column counts as open; one wired to a pad of a socket a board is
+plugged into counts as connected, the board's pad being right there.
+
+The 74HC595 is the first one: the element `velxio-74hc595` keeps its pin
+names (DS, SHCP, STCP, MR, Q7S) and runs the gallery's `sn74hc595.c`, rebuilt
+into the bundle by `simulation/parts/chipModels/build.sh`.
+
+---
+
 ## Where to read next
 
 | If you want to … | Read |
@@ -211,15 +266,18 @@ Each is fully explained in
 | See the 11 chip examples worked through | [Examples walkthrough](./wiki/custom-chips-examples.md) |
 | Set up the toolchain or write tests | [Build & test guide](./wiki/custom-chips-build-and-test.md) |
 | Run custom chips on ESP32 (backend runtime architecture) | [ESP32 backend runtime](./wiki/custom-chips-esp32-backend-runtime.md) |
+| Wire two chips to each other on ESP32 boards, or across two boards | [Chip-to-chip nets](./wiki/custom-chips-chip-nets.md) |
+| Understand which bus, board and controller a chip lands on, chip select, addresses, the diagnostics | [Board buses](./wiki/board-buses.md) |
+| Write a canvas part (not a chip) that talks SPI, I2C or UART | [Part author guide](./wiki/board-buses-part-authoring.md) |
 | Know which boards support which protocols | [Board support matrix](../test/autosearch/07_multi_board_support.md) |
 
 ### Quick links to source
 
 - C SDK header — [`backend/sdk/velxio-chip.h`](../backend/sdk/velxio-chip.h)
 - Frontend runtime — [`frontend/src/simulation/customChips/`](../frontend/src/simulation/customChips/)
-- Example chips — [`test/test_custom_chips/sdk/examples/`](../test/test_custom_chips/sdk/examples/)
+- Example chips — [`frontend/src/components/customChips/examples/`](../frontend/src/components/customChips/examples/) (the ones the designer offers) and [`test/fixtures/chip-nets/`](../test/fixtures/chip-nets/) (two radio-style models with a chip-to-chip net)
 - Backend compile service — [`backend/app/services/chip_compile.py`](../backend/app/services/chip_compile.py)
-- Sandbox test suite — [`test/test_custom_chips/`](../test/test_custom_chips/)
+- Tests — [`frontend/src/__tests__/`](../frontend/src/__tests__/) (`chip*.test.ts`) and [`test/backend/unit/`](../test/backend/unit/) (`test_chip_*.py`); the Node sandbox suite moved to the maintainers' checkout, see the [build & test guide](./wiki/custom-chips-build-and-test.md#tests-in-this-repository)
 
 ---
 

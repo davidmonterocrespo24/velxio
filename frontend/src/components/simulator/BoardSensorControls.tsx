@@ -20,7 +20,8 @@
  * movement produces — a held tilt reads zero rotation.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { getEsp32Bridge } from '../../store/useSimulatorStore';
+import { getBoardBridge, getBoardSimulator, getEsp32Bridge } from '../../store/useSimulatorStore';
+import { usePopoverInView } from './popoverPlacement';
 
 interface SensorBridge {
   setImuAcceleration?: (x: number, y: number, z: number) => void;
@@ -70,15 +71,41 @@ export const BoardSensorControls: React.FC<BoardSensorControlsProps> = ({
   const [pitch, setPitch] = useState(0);
   const [batteryMv, setBatteryMv] = useState(4000);
   const padRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const place = usePopoverInView(open, rootRef, popoverRef, boardId);
   const draggingRef = useRef(false);
   /** Previous angles + timestamp, so a drag can be turned into a rotation rate. */
   const lastRef = useRef<{ roll: number; pitch: number; t: number } | null>(null);
   const gyroStopRef = useRef<number | null>(null);
 
-  const bridge = useCallback(
-    () => (boardId ? (getEsp32Bridge(boardId) as SensorBridge | undefined) : undefined),
-    [boardId],
-  );
+  /**
+   * Where the tilt and battery go.
+   *
+   * The ESP32 bridge first, because that is what most boards with an IMU run
+   * on. But a board can carry one without being an ESP32 - an overlay board
+   * emulated in the browser has a simulator, not a bridge - and resolving only
+   * the bridge rendered the pad and the slider for those boards and sent their
+   * values nowhere. So: whichever of the two implements the method, chosen by
+   * asking rather than by a list of board kinds.
+   */
+  const bridge = useCallback(() => {
+    if (!boardId) return undefined;
+    const esp32 = getEsp32Bridge(boardId) as SensorBridge | undefined;
+    if (typeof esp32?.setImuAcceleration === 'function' || typeof esp32?.setBatteryVoltage === 'function') {
+      return esp32;
+    }
+    const sim = getBoardSimulator(boardId) as SensorBridge | undefined;
+    if (typeof sim?.setImuAcceleration === 'function' || typeof sim?.setBatteryVoltage === 'function') {
+      return sim;
+    }
+    // A Linux board's Pi bridge, when its overlay builtins give it the methods.
+    const pi = getBoardBridge(boardId) as SensorBridge | undefined;
+    if (typeof pi?.setImuAcceleration === 'function' || typeof pi?.setBatteryVoltage === 'function') {
+      return pi;
+    }
+    return esp32;
+  }, [boardId]);
 
   // Push the current attitude whenever it changes — including on mount and on
   // every re-run, since a fresh bridge starts back at flat-on-table.
@@ -165,7 +192,7 @@ export const BoardSensorControls: React.FC<BoardSensorControlsProps> = ({
   const battPct = Math.round(((batteryMv - BATT_MIN_MV) / (BATT_MAX_MV - BATT_MIN_MV)) * 100);
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div ref={rootRef} style={{ position: 'relative' }}>
       <button
         onClick={() => setOpen((v) => !v)}
         disabled={!boardId}
@@ -201,10 +228,9 @@ export const BoardSensorControls: React.FC<BoardSensorControlsProps> = ({
 
       {open && (
         <div
+          ref={popoverRef}
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            right: 0,
+            ...place,
             zIndex: 40,
             background: 'var(--wb-5)',
             border: '1px solid var(--wb-6)',

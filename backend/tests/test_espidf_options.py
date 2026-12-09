@@ -4,6 +4,8 @@ toolchain or QEMU involvement — so they run anywhere pytest does.
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from app.services.espidf_compiler import ESPIDFCompiler
@@ -195,6 +197,23 @@ def test_render_sdkconfig_enables_mbedtls_psk(compiler: ESPIDFCompiler) -> None:
     assert 'CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y' in text
 
 
+def test_render_sdkconfig_enables_fatfs_long_names(compiler: ESPIDFCompiler) -> None:
+    # ESP-IDF's FatFs defaults to 8.3 names only. The Arduino IDE's core
+    # (esp32-arduino-lib-builder defconfig.common) turns long names on, so a
+    # sketch doing SD.open("/MUSIC/tracklist.txt") works on the board and
+    # must work here: the microSD card image stores that file as
+    # TRACKL~1.TXT + VFAT long-name entries, which only an LFN-aware FatFs
+    # matches by its real name.
+    from app.services.espidf_compiler import _TEMPLATE_DIR
+    for target in ('esp32', 'esp32s3', 'esp32c3'):
+        opts = compiler._normalize_options(None, idf_target=target)
+        text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR)
+        assert 'CONFIG_FATFS_LFN_STACK=y' in text
+        assert 'CONFIG_FATFS_API_ENCODING_UTF_8=y' in text
+        assert 'CONFIG_FATFS_CODEPAGE_850=y' in text
+        assert 'CONFIG_FATFS_USE_LABEL=y' in text
+
+
 def test_render_sdkconfig_debug_level_verbose(compiler: ESPIDFCompiler) -> None:
     from app.services.espidf_compiler import _TEMPLATE_DIR
     opts = compiler._normalize_options(
@@ -212,6 +231,19 @@ def test_render_sdkconfig_arduino_running_core(compiler: ESPIDFCompiler) -> None
     text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR)
     assert 'CONFIG_ARDUINO_RUNNING_CORE=0' in text
     assert 'CONFIG_ARDUINO_EVENT_RUNNING_CORE=0' in text
+    # The integers above are derived (no prompt): Kconfig ignores them. The
+    # choice symbols are what put setup()/loop() and the events on core 0.
+    assert 'CONFIG_ARDUINO_RUN_CORE0=y' in text
+    assert 'CONFIG_ARDUINO_EVENT_RUN_CORE0=y' in text
+    assert 'CONFIG_ARDUINO_RUN_CORE1=y' not in text
+
+
+def test_render_sdkconfig_arduino_running_core_default_is_core_1(compiler: ESPIDFCompiler) -> None:
+    from app.services.espidf_compiler import _TEMPLATE_DIR
+    text = compiler._render_sdkconfig(compiler._normalize_options(None, idf_target='esp32s3'), _TEMPLATE_DIR,
+                                      idf_target='esp32s3', use_idf5=True, arduino_mode=True)
+    assert 'CONFIG_ARDUINO_RUN_CORE1=y' in text
+    assert 'CONFIG_ARDUINO_EVENT_RUN_CORE1=y' in text
 
 
 # ── _parse_partition_csv ──────────────────────────────────────────────────
@@ -241,6 +273,213 @@ def test_find_filesystem_partition_prefers_spiffs(compiler: ESPIDFCompiler) -> N
     assert fs is not None
     assert fs['name'] == 'spiffs'
     assert fs['offset'] == 0x290000
+
+
+# ── A partitions.csv among the project files (issue #437) ─────────────────
+
+_USER_TABLE = (
+    '# Name,   Type, SubType, Offset,  Size\n'
+    'nvs,      data, nvs,     ,        20K\n'
+    'otadata,  data, ota,     0xe000,  0x2000\n'
+    'app0,     app,  ota_0,   0x10000, 3584K   # one big app\n'
+    'storage,  data, spiffs,  ,        0x70000\n'
+)
+
+
+def _sketch_with(table: str) -> list[dict]:
+    return [
+        {'name': 'sketch.ino', 'content': 'void setup(){}\nvoid loop(){}\n'},
+        {'name': 'partitions.csv', 'content': table},
+    ]
+
+
+def test_user_partitions_csv_wins_over_the_scheme(compiler: ESPIDFCompiler) -> None:
+    options = compiler._normalize_options({'partitionScheme': 'default'}, idf_target='esp32')
+    notes: list[str] = []
+    csv = compiler._partition_csv_for(_sketch_with(_USER_TABLE), options, notes.append)
+    assert csv != compiler._render_partition_csv('default')
+    entries = {e['name']: e for e in compiler._parse_partition_csv(csv)}
+    assert list(entries) == ['nvs', 'otadata', 'app0', 'storage']
+    # Suffixes and empty offsets resolved: the rest of the build reads hex.
+    assert entries['nvs']['offset'] == 0x9000 and entries['nvs']['size'] == 0x5000
+    assert entries['app0']['offset'] == 0x10000 and entries['app0']['size'] == 0x380000
+    assert entries['storage']['offset'] == 0x390000
+    # The uploaded files go where the user's table has its file system.
+    fs = compiler._find_filesystem_partition(csv)
+    assert fs is not None and fs['name'] == 'storage' and fs['size'] == 0x70000
+    assert any('partitions.csv' in n for n in notes)
+
+
+def test_no_user_partitions_csv_keeps_the_scheme_table(compiler: ESPIDFCompiler) -> None:
+    options = compiler._normalize_options({'partitionScheme': 'no_ota'}, idf_target='esp32')
+    files = [{'name': 'sketch.ino', 'content': ''}, {'name': 'data/partitions.csv', 'content': _USER_TABLE}]
+    assert compiler._partition_csv_for(files, options) == compiler._render_partition_csv('no_ota')
+    assert compiler._partition_csv_for(None, options) == compiler._render_partition_csv('no_ota')
+
+
+@pytest.mark.parametrize('table, why', [
+    ('', 'no app partition'),
+    ('this is not a table\n', 'expected name'),
+    ('nvs, data, nvs, 0x9000, 0x5000\n', 'no app partition'),
+    # Past the end of a 4 MB flash.
+    ('app0, app, ota_0, 0x10000, 0x400000\n', 'flash size'),
+    # Overlaps the partition before it.
+    ('nvs, data, nvs, 0x9000, 0x8000\napp0, app, ota_0, 0x10000, 0x100000\n', 'overlaps'),
+    # Over the partition table itself.
+    ('boot, data, phy, 0x8000, 0x1000\napp0, app, ota_0, 0x10000, 0x100000\n', 'overlaps'),
+    # The simulator reads the app at 0x10000.
+    ('nvs, data, nvs, 0x9000, 0x10000\napp0, app, factory, 0x20000, 0x100000\n', '0x10000'),
+    ('app0, app, ota_0, 0x10000, lots\n', 'size'),
+    ('app0, app, ota_0, 0x10000, 0x100000, $(reboot)\n', 'flag'),
+    ('app 0; rm, app, ota_0, 0x10000, 0x100000\n', 'name'),
+    ('app0, bootloader, primary, 0x10000, 0x100000\n', 'type'),
+])
+def test_invalid_user_partitions_csv_falls_back_to_the_scheme(
+    compiler: ESPIDFCompiler, table: str, why: str,
+) -> None:
+    options = compiler._normalize_options({'partitionScheme': 'min_spiffs'}, idf_target='esp32')
+    notes: list[str] = []
+    csv = compiler._partition_csv_for(_sketch_with(table), options, notes.append)
+    assert csv == compiler._render_partition_csv('min_spiffs')
+    assert len(notes) == 1 and 'not used' in notes[0] and why in notes[0], notes
+
+
+def test_user_partitions_csv_is_checked_against_the_selected_flash_size(
+    compiler: ESPIDFCompiler,
+) -> None:
+    table = 'app0, app, ota_0, 0x10000, 0x600000\n'
+    small = compiler._normalize_options({'flashSize': '4MB'}, idf_target='esp32')
+    large = compiler._normalize_options({'flashSize': '8MB'}, idf_target='esp32')
+    assert compiler._partition_csv_for(_sketch_with(table), small) == compiler._render_partition_csv('huge_app')
+    assert '0x600000' in compiler._partition_csv_for(_sketch_with(table), large)
+
+
+def test_user_partitions_csv_is_not_copied_among_the_sources(tmp_path) -> None:
+    from app.services import espidf_compiler as mod
+
+    files = _sketch_with(_USER_TABLE) + [{'name': 'pins.h', 'content': '#define LED 2\n'}]
+    assert mod._write_arduino_user_files(tmp_path, files, None) is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['pins.h']
+
+
+# Tables gen_esp32part refuses. Accepted here, each would fail the build deep
+# in cmake/ninja, where it reads as a build-system fault.
+@pytest.mark.parametrize('table, why', [
+    ('app0, app, foo, 0x10000, 0x100000\n', 'subtype'),
+    ('app0, app, , 0x10000, 0x100000\n', 'subtype'),
+    ('app0, app, 0x99, 0x10000, 0x100000\n', 'subtype'),
+    ('app0, app, ota_16, 0x10000, 0x100000\n', 'subtype'),
+    ('app0, app, ota_0, 0x10000, 0x100000\nd, data, zzz, , 0x1000\n', 'subtype'),
+    ('app0, app, ota_0, 0x10000, 0x100000\nd, data, 300, , 0x1000\n', 'subtype'),
+    ('app0, app, ota_0, 0x10000, 0x100000\nd, 0x40, spiffs, , 0x1000\n', 'subtype'),
+    ('o1, data, ota, 0x9000, 0x2000\no2, data, ota, 0xb000, 0x2000\n'
+     'app0, app, ota_0, 0x10000, 0x100000\n', 'one otadata'),
+    ('o1, data, ota, 0x9000, 0x2000\no2, data, 0x00, 0xb000, 0x2000\n'
+     'app0, app, ota_0, 0x10000, 0x100000\n', 'one otadata'),
+    ('otadata, data, ota, 0x9000, 0x1000\napp0, app, ota_0, 0x10000, 0x100000\n', '0x2000'),
+    ('otadata, data, ota, 0x9000, 0x4000\napp0, app, ota_0, 0x10000, 0x100000\n', '0x2000'),
+    ('otadata, data, ota, 0x9000, 0x2000, readonly\napp0, app, ota_0, 0x10000, 0x100000\n', 'read-only'),
+    ('nvs, data, nvs, 0x9000, 0x2000\napp0, app, ota_0, 0x10000, 0x100000\n', '0x3000'),
+    ('app0, 2, 0, 0x10000, 0x100000\n', 'type'),
+    ('app0, 0xFF, 0, 0x10000, 0x100000\n', 'type'),
+    ('app0, partition_table, primary, 0x10000, 0x100000\n', 'type'),
+])
+def test_user_partitions_csv_that_gen_esp32part_refuses_falls_back(
+    compiler: ESPIDFCompiler, table: str, why: str,
+) -> None:
+    options = compiler._normalize_options(None, idf_target='esp32')
+    notes: list[str] = []
+    csv = compiler._partition_csv_for(_sketch_with(table), options, notes.append)
+    assert csv == compiler._render_partition_csv('huge_app')
+    assert len(notes) == 1 and 'not used' in notes[0] and why in notes[0], notes
+    assert compiler._user_partition_token(_sketch_with(table), options) == ''
+
+
+def test_user_partitions_csv_subtypes_by_number_and_case(compiler: ESPIDFCompiler) -> None:
+    table = (
+        'nvs,  DATA, 0x02,  0x9000,  0x3000\n'
+        'ro,   data, nvs,   ,        0x1000, readonly\n'
+        'app0, 0,    0x10,  0x10000, 1M\n'
+        'fs,   1,    0x82,  ,        0x10000\n'
+        'misc, data, ,      ,        0x1000\n'
+        'mine, 0x40, 7,     ,        0x1000\n'
+    )
+    options = compiler._normalize_options(None, idf_target='esp32')
+    csv = compiler._partition_csv_for(_sketch_with(table), options)
+    rows = {e['name']: (e['type'], e['subtype']) for e in compiler._parse_partition_csv(csv)}
+    assert rows == {
+        'nvs': ('data', 'nvs'), 'ro': ('data', 'nvs'), 'app0': ('app', 'ota_0'),
+        'fs': ('data', 'spiffs'), 'misc': ('data', 'undefined'), 'mine': ('0x40', '0x07'),
+    }
+    # A file system named by its number is still where the uploaded files go.
+    assert compiler._find_filesystem_partition(csv)['name'] == 'fs'
+
+
+# A project with its own table builds in its own variant dir: partitions.csv
+# is a configure input, and swapping it inside a shared dir re-runs cmake for
+# that build and for the next ordinary one.
+
+def test_user_partition_token_is_empty_unless_a_table_is_used(compiler: ESPIDFCompiler) -> None:
+    options = compiler._normalize_options(None, idf_target='esp32')
+    plain = [{'name': 'sketch.ino', 'content': ''}]
+    assert compiler._user_partition_token(plain, options) == ''
+    assert compiler._user_partition_token(None, options) == ''
+    assert compiler._user_partition_token(_sketch_with('not a table\n'), options) == ''
+    token = compiler._user_partition_token(_sketch_with(_USER_TABLE), options)
+    assert len(token) == 12
+    # The same layout spelled differently is the same variant.
+    respelled = (
+        'nvs,data,nvs,0x9000,0x5000\n'
+        'otadata,data,ota,0xE000,8K\n'
+        'app0,app,0x10,0x10000,0x380000\n'
+        'storage,data,0x82,0x390000,448K\n'
+    )
+    assert compiler._user_partition_token(_sketch_with(respelled), options) == token
+    other = _USER_TABLE.replace('3584K', '3520K')
+    assert compiler._user_partition_token(_sketch_with(other), options) not in ('', token)
+    # Refused for a 4 MB flash, used for an 8 MB one.
+    big = 'app0, app, ota_0, 0x10000, 0x600000\n'
+    assert compiler._user_partition_token(_sketch_with(big), options) == ''
+    large = compiler._normalize_options({'flashSize': '8MB'}, idf_target='esp32')
+    assert compiler._user_partition_token(_sketch_with(big), large) != ''
+
+
+def test_user_partition_table_gets_its_own_build_variant(monkeypatch, tmp_path) -> None:
+    import asyncio
+
+    from app.services import espidf_compiler as mod
+
+    variants: list[str] = []
+
+    def _prepare_dir(_target, eff_hash, *_a):
+        variants.append(eff_hash)
+        return tmp_path / 'v' / 'project'
+
+    async def _in_dir(self, *_a, **_kw):
+        return {'success': True}
+
+    monkeypatch.setattr(mod, '_USE_PERSISTENT_DIR', True)
+    monkeypatch.setattr(mod, '_BUILD_ROOT', tmp_path)
+    monkeypatch.setattr(mod, '_prepare_persistent_project_dir', _prepare_dir)
+    monkeypatch.setattr(mod.ESPIDFCompiler, 'available', property(lambda self: True))
+    monkeypatch.setattr(mod.ESPIDFCompiler, '_compile_in_dir', _in_dir)
+    monkeypatch.setattr(mod.ESPIDFCompiler, '_pick_replica', staticmethod(lambda *_a: (0, None)))
+    compiler = mod.ESPIDFCompiler()
+    sketch = [{'name': 'sketch.ino', 'content': 'void setup(){}\nvoid loop(){}\n'}]
+    for files in (
+        sketch,
+        _sketch_with('not a table\n'),
+        _sketch_with(_USER_TABLE),
+        _sketch_with(_USER_TABLE.replace('3584K', '0x380000')),
+        _sketch_with(_USER_TABLE.replace('3584K', '3520K')),
+    ):
+        result = asyncio.run(compiler.compile(files, 'esp32:esp32:esp32'))
+        assert result['success'], result
+    plain, refused, own, own_respelled, another = variants
+    assert refused == plain          # the scheme's table: the shared warm dir
+    assert own != plain
+    assert own_respelled == own
+    assert another not in (plain, own)
 
 
 # ── ESP32-C6 target support ───────────────────────────────────────────────
@@ -421,6 +660,8 @@ def test_render_sdkconfig_idf5_arduino_keeps_component_symbols(
         _TEMPLATE_DIR, idf_target='esp32c6', use_idf5=True, arduino_mode=True,
     )
     assert 'CONFIG_ARDUINO_RUNNING_CORE' not in c6
+    assert 'CONFIG_ARDUINO_RUN_CORE' not in c6  # CORE1 depends on !FREERTOS_UNICORE
+    assert 'CONFIG_ARDUINO_EVENT_RUN_CORE' not in c6
     assert 'CONFIG_AUTOSTART_ARDUINO=n' in c6
     assert 'CONFIG_SPIRAM' not in c6  # no PSRAM controller on C6
 
@@ -504,3 +745,115 @@ def test_menu_override_default_keeps_boards_txt_value(
     base = {'board': 'ESP32C3_DEV', 'cdc_on_boot': False}
     assert compiler._apply_menu_overrides(base, {'CDCOnBoot': 'default'}) is base
     assert compiler._apply_menu_overrides(base, {}) is base
+
+
+# ── Warm build dir: managed components + configure inputs under main/ ──────
+#
+# The persistent build dir skips the cmake configure when build.ninja exists,
+# trusting ninja's RERUN_CMAKE rule to re-run it when an input changed. That
+# rule only lists the inputs the LAST configure saw, so a main/idf_component.yml
+# written for the first camera sketch in a dir is invisible to it: the managed
+# component is never fetched and the build dies on "esp_camera.h: No such file
+# or directory" right after logging that the dependency was declared
+# (2026-09-05, XIAO ESP32S3). These tests drive the prepare -> sync sequence
+# of consecutive builds in one dir.
+
+CAMERA_SKETCH = '#include "esp_camera.h"\nvoid setup() {}\nvoid loop() {}\n'
+BARE_SKETCH = '#include <WiFi.h>\nvoid setup() {}\nvoid loop() {}\n'
+_OLD_MTIME = 1_600_000_000
+
+
+def _prepare(tmp_path, monkeypatch, key: str = 'variant'):
+    from app.services import espidf_compiler as mod
+
+    monkeypatch.setattr(mod, '_BUILD_ROOT', tmp_path / 'build-root')
+    return mod._prepare_persistent_project_dir('esp32s3', key)
+
+
+def test_component_graph_token_marks_camera_sketch(compiler: ESPIDFCompiler) -> None:
+    assert compiler._component_graph_token(BARE_SKETCH) == ''
+    token = compiler._component_graph_token(CAMERA_SKETCH)
+    assert token.startswith('mc:espressif/esp32-camera')
+    # A commented-out include is not an include.
+    assert compiler._component_graph_token('// #include "esp_camera.h"\n') == ''
+
+
+def test_sync_managed_components_forces_configure_when_manifest_is_new(
+    compiler: ESPIDFCompiler, tmp_path, monkeypatch,
+) -> None:
+    camera = compiler._detect_managed_components(CAMERA_SKETCH)
+    assert camera == {'espressif/esp32-camera': '^2.0.4'}
+
+    # Build 1: a bare sketch configures the dir; no manifest anywhere.
+    project_dir = _prepare(tmp_path, monkeypatch)
+    manifest = project_dir / 'main' / 'idf_component.yml'
+    assert compiler._sync_managed_components(project_dir, {}) is False
+    assert not manifest.exists()
+
+    # Build 2: the first camera sketch in this dir. The manifest is new, so
+    # the configure must run explicitly - ninja does not know the file.
+    project_dir = _prepare(tmp_path, monkeypatch)
+    assert compiler._sync_managed_components(project_dir, camera) is True
+    assert 'espressif/esp32-camera: "^2.0.4"' in manifest.read_text(encoding='utf-8')
+    os.utime(manifest, (_OLD_MTIME, _OLD_MTIME))  # "the configure ran after this"
+
+    # Build 3: same camera sketch. Same bytes -> previous mtime handed back so
+    # ninja sees nothing new, and no forced configure.
+    project_dir = _prepare(tmp_path, monkeypatch)
+    assert not manifest.exists(), 'prepare restores main/ from the template'
+    assert compiler._sync_managed_components(project_dir, camera) is False
+    assert int(manifest.stat().st_mtime) == _OLD_MTIME
+
+    # Build 4: another registry component joins -> changed.
+    more = dict(camera, **{'lvgl/lvgl': '*'})
+    project_dir = _prepare(tmp_path, monkeypatch)
+    assert compiler._sync_managed_components(project_dir, more) is True
+    text = manifest.read_text(encoding='utf-8')
+    assert 'espressif/esp32-camera' in text and 'lvgl/lvgl' in text
+
+    # Build 5: a bare sketch again -> the manifest went away, changed.
+    project_dir = _prepare(tmp_path, monkeypatch)
+    assert compiler._sync_managed_components(project_dir, {}) is True
+    assert not manifest.exists()
+
+    # Build 6: still bare -> nothing changed.
+    project_dir = _prepare(tmp_path, monkeypatch)
+    assert compiler._sync_managed_components(project_dir, {}) is False
+
+
+def test_prepare_hands_back_main_cmake_mtime_when_unchanged(
+    tmp_path, monkeypatch,
+) -> None:
+    """main/CMakeLists.txt is patched per build (user_libs_all, IDF components).
+    Same bytes as the previous build must not look new to ninja, or every
+    warm variant with a library reconfigures on every build."""
+    from app.services import espidf_compiler as mod
+
+    project_dir = _prepare(tmp_path, monkeypatch)
+    cmake = project_dir / 'main' / 'CMakeLists.txt'
+    stash = project_dir / mod._MAIN_CMAKE_STASH
+    template_text = cmake.read_text(encoding='utf-8')
+    patched = template_text.replace(
+        'INCLUDE_DIRS "."', 'INCLUDE_DIRS "." "../user_libs/user_libs_all"', 1,
+    )
+    assert patched != template_text
+
+    # Build 1 patches the file; pretend the configure ran afterwards.
+    cmake.write_text(patched, encoding='utf-8')
+    os.utime(cmake, (_OLD_MTIME, _OLD_MTIME))
+    assert not stash.exists()
+
+    # Build 2: prepare stashes build 1's file, the template comes back fresh.
+    project_dir = _prepare(tmp_path, monkeypatch)
+    assert stash.read_text(encoding='utf-8') == patched
+    assert cmake.read_text(encoding='utf-8') == template_text
+    cmake.write_text(patched, encoding='utf-8')
+    assert int(cmake.stat().st_mtime) != _OLD_MTIME
+    assert mod._restore_mtime_if_unchanged(cmake, stash) is False
+    assert int(cmake.stat().st_mtime) == _OLD_MTIME
+
+    # Build 3: a different patch (an IDF component joined REQUIRES) IS new.
+    project_dir = _prepare(tmp_path, monkeypatch)
+    cmake.write_text(patched.replace('driver', 'driver esp_lcd', 1), encoding='utf-8')
+    assert mod._restore_mtime_if_unchanged(cmake, stash) is True
+    assert int(cmake.stat().st_mtime) != _OLD_MTIME

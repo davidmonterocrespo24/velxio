@@ -9,6 +9,12 @@
  * Routes with `seoMeta` get prerendered HTML at build time.
  */
 
+// Extra indexable routes from the pro overlay (the per-board simulator
+// landings). Resolves to an empty list in OSS builds (src/__pro_stub__), the
+// same seam data/examples.ts uses for proExamples. scripts/generate-sitemap.mjs
+// parses the overlay file by text, so keep PRO_SEO_ROUTES a literal array.
+import { PRO_SEO_ROUTES } from '@pro/seoRoutes';
+
 const DOMAIN = 'https://velxio.dev';
 
 export interface SeoMeta {
@@ -33,7 +39,7 @@ export function getSeoMeta(path: string): SeoMeta | undefined {
   return SEO_ROUTES.find((r) => r.path === path)?.seoMeta;
 }
 
-export const SEO_ROUTES: SeoRoute[] = [
+const OSS_SEO_ROUTES: SeoRoute[] = [
   // ── Main pages
   {
     path: '/',
@@ -43,7 +49,7 @@ export const SEO_ROUTES: SeoRoute[] = [
       title:
         'Velxio — Free Online Circuit & Arduino Simulator | SPICE · ESP32 · RP2040 · ATtiny85 · Custom Chips',
       description:
-        'Velxio is a free, open-source online circuit simulator. Real-time SPICE analog simulation (ngspice-WASM) wired to 19 boards: Arduino Uno/Mega/ATtiny85 (AVR8), ESP32 (Xtensa QEMU), ESP32-C3/CH32V003 (RISC-V via QEMU libqemu-riscv32), Raspberry Pi Pico (RP2040), Raspberry Pi 3 (Linux). Build custom chips in C/Rust. 100+ components, oscilloscope, voltmeter, ammeter — no cloud.',
+        'Velxio is a free, open-source online circuit simulator. Real-time SPICE analog simulation (ngspice-WASM) wired to 19 boards: Arduino Uno/Mega/ATtiny85 (AVR8), ESP32 (Xtensa QEMU), ESP32-C3 (RISC-V via QEMU libqemu-riscv32), Raspberry Pi Pico (RP2040), Raspberry Pi 3 (Linux). Build custom chips in C/Rust. 100+ components, oscilloscope, voltmeter, ammeter — no cloud.',
       url: `${DOMAIN}/`,
     },
   },
@@ -71,6 +77,17 @@ export const SEO_ROUTES: SeoRoute[] = [
       description:
         'Browse 100+ interactive examples — Arduino, ESP32, RP2040, ATtiny85 sketches plus 40+ analog SPICE circuits (op-amp amplifiers, RC filters, transistor switches, full-wave rectifiers). Runs in your browser — free, no install.',
       url: `${DOMAIN}/examples`,
+    },
+  },
+  {
+    path: '/tools/image-to-code',
+    priority: 0.7,
+    changefreq: 'monthly',
+    seoMeta: {
+      title: 'Image to C Array Converter for OLED Displays (SSD1306) | Velxio',
+      description:
+        'Free image2cpp-style converter: drop a picture and get a monochrome C byte array for SSD1306 and other 1-bit OLEDs. Threshold, dithering, invert, flip, Adafruit GFX or page-buffer layout, previewed live on a simulated 128x64 panel.',
+      url: `${DOMAIN}/tools/image-to-code`,
     },
   },
 
@@ -205,7 +222,7 @@ export const SEO_ROUTES: SeoRoute[] = [
     seoMeta: {
       title: 'Free ESP32-C3 & RISC-V Simulator — QEMU Emulation | Velxio',
       description:
-        'Simulate ESP32-C3 RISC-V code via the QEMU lcgamboa backend (libqemu-riscv32) at 160 MHz. 48+ components, Serial Monitor. Also supports CH32V003. Free and open-source.',
+        'Simulate ESP32-C3 RISC-V code via the QEMU lcgamboa backend (libqemu-riscv32) at 160 MHz. 48+ components, Serial Monitor. Free and open-source.',
       url: `${DOMAIN}/esp32-c3-simulator`,
     },
   },
@@ -225,9 +242,12 @@ export const SEO_ROUTES: SeoRoute[] = [
     priority: 0.85,
     changefreq: 'monthly',
     seoMeta: {
-      title: 'Free Raspberry Pi 3 Simulator — Full Linux Emulation in Your Browser | Velxio',
+      // Not "free": Raspberry Pi Linux emulation is a paid feature of
+      // velxio.dev and Velxio Desktop (2026-09-06). The page still targets
+      // the same query, it just stops promising a price it does not have.
+      title: 'Raspberry Pi 3 Simulator — Full Linux Emulation in Your Browser | Velxio',
       description:
-        'Simulate Raspberry Pi 3 for free. Full ARM Cortex-A53 Linux emulation via QEMU — run Python, bash, RPi.GPIO in your browser. No Raspberry Pi hardware needed.',
+        'Simulate a Raspberry Pi 3 online. Full ARM Cortex-A53 Linux emulation via QEMU — run Python, bash and RPi.GPIO in your browser. No Raspberry Pi hardware needed.',
       url: `${DOMAIN}/raspberry-pi-simulator`,
     },
   },
@@ -309,3 +329,5 @@ export const SEO_ROUTES: SeoRoute[] = [
   { path: '/register', noindex: true },
   { path: '/admin', noindex: true },
 ];
+
+export const SEO_ROUTES: SeoRoute[] = [...OSS_SEO_ROUTES, ...PRO_SEO_ROUTES];

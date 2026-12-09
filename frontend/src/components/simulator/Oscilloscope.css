@@ -1,6 +1,9 @@
 /* ── Oscilloscope panel ─────────────────────────────────────────────────── */
 
 .osc-container {
+  /* The channel label column, and the ruler's cell under it, so the ruler's
+     ticks fall on the traces' time divisions (velxio/velxio-prod#115). */
+  --osc-label-width: 72px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -87,6 +90,27 @@
 
 .osc-select:focus {
   border-color: var(--color-action-primary);
+}
+
+/* A voltage typed in the header (offset, trigger level). */
+.osc-input {
+  background: var(--wb-2);
+  border: 1px solid var(--wb-7);
+  color: var(--wb-12);
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-family: inherit;
+  width: 56px;
+  outline: none;
+}
+
+.osc-input:focus {
+  border-color: var(--color-action-primary);
+}
+
+.osc-input::placeholder {
+  color: var(--wb-8);
 }
 
 /* ── Channel picker dropdown ── */
@@ -196,9 +220,16 @@
 /* ── Waveform area ── */
 .osc-waveforms {
   flex: 1;
+  /* The rows share the panel's height (velxio/velxio-prod#271): each grows
+     from 60 px, and past what fits they keep 60 px and scroll. */
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
   background: var(--wb-0);
+  /* The ruler row reserves the same gutter, so a scrollbar never makes the
+     traces narrower than the ruler under them. */
+  scrollbar-gutter: stable;
 }
 
 .osc-empty {
@@ -216,11 +247,12 @@
   display: flex;
   align-items: stretch;
   border-bottom: 1px solid var(--wb-1);
-  height: 60px;
+  flex: 1 0 60px;
+  min-height: 60px;
 }
 
 .osc-channel-label {
-  width: 72px;
+  width: var(--osc-label-width);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -244,6 +276,26 @@
 .osc-channel-name {
   font-size: 11px;
   font-weight: 700;
+}
+
+/* A hardware I2C or SPI line the board's engine does not draw
+   (velxio/velxio-prod#160): the reason is in the title. */
+.osc-channel-hwbus {
+  font-size: 8px;
+  line-height: 1.2;
+  padding: 0 3px;
+  margin-top: 1px;
+  border-radius: 3px;
+  border: 1px solid var(--color-feedback-warning);
+  color: var(--color-feedback-warning);
+  white-space: nowrap;
+  cursor: help;
+}
+
+/* The probed pin left the circuit: the row stays, blank, until it is back. */
+.osc-channel-lost .osc-channel-name {
+  text-decoration: line-through;
+  opacity: 0.6;
 }
 
 .osc-channel-remove {
@@ -275,13 +327,29 @@
   height: 100%;
 }
 
-/* ── Time ruler ── */
+/* ── Time ruler ──
+   A row like the channels': a cell as wide as their label column, then the
+   drawing area, with the channel list's scrollbar gutter. */
 .osc-ruler {
+  display: flex;
   height: 20px;
   flex-shrink: 0;
   background: var(--wb-1);
   border-top: 1px solid var(--wb-3);
+  overflow-y: hidden;
+  scrollbar-gutter: stable;
+}
+
+.osc-ruler-spacer {
+  width: var(--osc-label-width);
+  flex-shrink: 0;
+  border-right: 1px solid var(--wb-3);
+}
+
+.osc-ruler-canvas-wrap {
+  flex: 1;
   position: relative;
+  overflow: hidden;
 }
 
 .osc-ruler-canvas {
@@ -328,4 +396,16 @@
 @keyframes osc-pulse-armed {
   0%, 100% { opacity: 0.6; }
   50%      { opacity: 1; }
+}
+
+/* No board: the circuit's nets, named by their pins (#274). Wider cells. */
+.osc-picker-nets {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.osc-picker-note {
+  color: var(--wb-10);
+  font-size: 11px;
+  padding: 6px 4px;
+  max-width: 260px;
 }

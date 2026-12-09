@@ -1,6 +1,6 @@
 /**
  * proBoardRegistry — runtime registration seam for boards a private overlay
- * (velxio.com) ships outside the OSS tree.
+ * (velxio.dev) ships outside the OSS tree.
  *
  * The OSS BoardKind union and its compiler-enforced Record maps stay exactly
  * as they are for the open boards. An overlay calls registerProBoards() at
@@ -36,9 +36,40 @@ export interface ProBoardSimulator {
   readonly isProBoardSimulator: true;
   onSerialData: ((ch: string) => void) | null;
   onPinChangeWithTime: ((pin: number, state: boolean, time: number) => void) | null;
+  /** The line the console is clocking (see store/serialWire.ts); optional — a
+   *  simulator that does not report one leaves the monitor making no claim. */
+  onBaudRateChange?:
+    | ((baudRate: number, link: import('../store/serialWire').SerialLink) => void)
+    | null;
   stop(): void;
   detachPioPeripheral?(): void;
 }
+
+/**
+ * A microSD slot the board carries itself.
+ *
+ * The BUS is what the host has to model. An SPI slot shares SCK/MOSI/MISO with
+ * whatever else sits on that bus, so the bridge needs the CS pin to know when
+ * the card is the one being addressed (a standalone SD component on the canvas
+ * still overrides this to un-gated). An SDMMC slot is its own controller with
+ * no chip select at all — declaring a CS pin for it would be a fiction, which
+ * is why this is a union and not an optional number.
+ *
+ * What both have in common is the part the user sees: a place to put files.
+ * That is why the board's properties panel offers the same upload panel a card
+ * component gets, and why the run path builds the card image either way.
+ */
+export type BuiltInSdSlot =
+  /**
+   * A slot on an SPI bus. The chip select is what puts the card panel on the
+   * board's context menu; the other three wires are the same hardware fact and
+   * say WHICH bus the slot is on, which is what a host outside this tab needs
+   * to be told (project board-buses-2026-09, F4). A board whose builtins
+   * already register the slot themselves may leave them out.
+   */
+  | { bus: 'spi'; csPin: number; sck?: number; mosi?: number; miso?: number }
+  /** A slot on the chip's own SDMMC host: no bus to share, no select to gate. */
+  | { bus: 'sdmmc' };
 
 export interface ProBoardDef {
   /** The board id — behaves like a BoardKind everywhere at runtime. */
@@ -53,6 +84,15 @@ export interface ProBoardDef {
   tag: string;
   /** True pixel size of the element (selection ring + pin overlays). */
   size: { w: number; h: number };
+  /** The board plugs into a breadboard: two parallel rows of header pins on
+   *  the 0.1 inch grid (utils/boardSeat.ts derives the rows, the pitch and
+   *  the seat scale from pinInfo). Only set it for a board whose real
+   *  counterpart is a breadboard board. */
+  breadboard?: boolean;
+  /** Attributes the picker sets on the thumbnail element. A tag shared by
+   *  several boards (one element, a `variant` attribute) otherwise previews
+   *  its default look for every one of them. */
+  thumbnailAttrs?: Record<string, string>;
   supportsMicroPython?: boolean;
   /** Board can run pure ESP-IDF projects (app_main entry, no Arduino
    *  core). Registers the kind into BOARD_SUPPORTS_ESPIDF, which is what
@@ -130,13 +170,15 @@ export interface ProBoardDef {
     gnd: string[];
     vcc_pins: string[];
     aux?: { volts: number; pins: string[] };
+    /** What a GPIO pad takes at most, its chip and its rule (BoardPinGroup.gpioMax). */
+    gpioMax?: { volts: number; chip: string; rule: string };
   };
   /** In-browser simulator factory (e.g. the RP2350/Hazard3 emulator). The pm
    *  argument is the store's PinManager instance. */
   createSimulator?: (pm: unknown) => ProBoardSimulator;
   /** Load compiled firmware into a createSimulator() instance at run time —
-   *  the overlay owns the whole sequence (PIO attach, binary load, demo I2C
-   *  devices, ...). `program` is the compiled artifact exactly as the store
+   *  the overlay owns the whole sequence (PIO attach, binary load, the
+   *  board's own I2C chips, ...). `program` is the compiled artifact exactly as the store
    *  holds it (base64/hex string, same value RP2040Simulator.loadBinary gets). */
   loadFirmware?: (
     sim: ProBoardSimulator,
@@ -146,9 +188,8 @@ export interface ProBoardDef {
   /** Built-in bridge sensors registered without wiring (e.g. an on-board I2C
    *  keyboard): pushed into the ESP32 bridge's sensor config on every run. */
   builtInSensors?: Array<{ sensor_type: string; pin: number; addr?: number }>;
-  /** Built-in microSD on a shared SPI bus: the CS pin the bridge must gate.
-   *  (A standalone SD card component still overrides this to un-gated.) */
-  builtInSdCsPin?: number;
+  /** A microSD slot the board carries itself — see BuiltInSdSlot. */
+  builtInSd?: BuiltInSdSlot;
   /** Board carries an on-board microphone whose bridge implements
    *  setMicrophoneSource (I2S RX sample injection): shows the canvas-header
    *  Mic toggle that streams the computer's microphone into it. */
@@ -184,11 +225,7 @@ export interface ProBoardDef {
    *  Called shortly after run start with the board's DOM element plus its
    *  simulator shim and ESP32 bridge (either may be null depending on the run
    *  path); must return a cleanup that detaches everything. */
-  attachBuiltins?: (ctx: {
-    el: HTMLElement;
-    sim: unknown;
-    bridge: unknown;
-  }) => () => void;
+  attachBuiltins?: (ctx: { el: HTMLElement; sim: unknown; bridge: unknown }) => () => void;
 
   /**
    * Seed code a freshly placed board starts with, per language mode.
@@ -207,7 +244,10 @@ export interface ProBoardDef {
    * (piFamily) boards, whose seed is the guest script.
    */
   defaultFiles?: Partial<
-    Record<'arduino' | 'micropython' | 'espidf' | 'python', Array<{ name: string; content: string }>>
+    Record<
+      'arduino' | 'micropython' | 'espidf' | 'python',
+      Array<{ name: string; content: string }>
+    >
   >;
   /** Library manifest seeded together with `defaultFiles.arduino` — the seed
    *  sketch includes the vendor library, so the board must declare it or the
@@ -273,6 +313,25 @@ export function getProBoard(kind: string): ProBoardDef | undefined {
   return registry.get(kind);
 }
 
+// Has the overlay had its chance to register boards? main.tsx flips this when
+// the overlay's import settles (mountPro has registered every board it will),
+// or right away when no overlay is configured. Until then a board kind the
+// open-source tree does not know may still arrive, and the store waits for it
+// instead of guessing a simulator (velxio/velxio-prod#209); after it, such a
+// kind is not available in this build. Same contract as markProRoutesSettled.
+let settled = false;
+
+export function markProBoardsSettled(): void {
+  if (settled) return;
+  settled = true;
+  version++;
+  for (const l of listeners) l();
+}
+
+export function areProBoardsSettled(): boolean {
+  return settled;
+}
+
 // ── Guest setup lines for boards the OSS tree already owns ───────────────
 //
 // A QEMU-Linux board that is NOT overlay-registered (the Raspberry Pi
@@ -295,6 +354,32 @@ export function getGuestSetup(kind: string): string | undefined {
   return registry.get(kind)?.guestSetup ?? guestSetups.get(kind);
 }
 
+// ── Extra request ops for a Linux board's guest ─────────────────────────
+//
+// A Linux guest asks the canvas for things through one grammar of request
+// lines (`I2C ...`, `SPI ...`, `W1 ...`), answered by the board's shim in the
+// browser whether the script runs in the tab or in a guest behind the relay.
+// The grammar is the open-source tree's; what hangs off a board is not always:
+// a camera on the CSI ribbon has no pins and no bus, and whoever provides the
+// camera needs a way to answer `CAM ...` without the shim learning what a
+// camera is. An op registered here is consulted for any first token the
+// built-in grammar does not know. Return the reply line, or null for none.
+export type PiBusOpHandler = (boardId: string, tokens: string[]) => string | null;
+
+const piBusOps = new Map<string, PiBusOpHandler>();
+
+/** Returns the function that removes it again. */
+export function registerPiBusOp(op: string, handler: PiBusOpHandler): () => void {
+  piBusOps.set(op, handler);
+  return () => {
+    if (piBusOps.get(op) === handler) piBusOps.delete(op);
+  };
+}
+
+export function getPiBusOp(op: string): PiBusOpHandler | undefined {
+  return piBusOps.get(op);
+}
+
 // ── Built-in peripheral attachment for boards the OSS tree already owns ──
 //
 // Same reasoning as the guest setups above: an overlay may need to wire
@@ -302,11 +387,7 @@ export function getGuestSetup(kind: string): string | undefined {
 // built-in screen, but an overlay can route the guest's display frames to
 // a panel wired on the canvas. Carrying that through a stub ProBoardDef
 // would take over the board's artwork, so it gets its own registry.
-type BuiltinsAttach = (ctx: {
-  el: HTMLElement;
-  sim: unknown;
-  bridge: unknown;
-}) => () => void;
+type BuiltinsAttach = (ctx: { el: HTMLElement; sim: unknown; bridge: unknown }) => () => void;
 
 const boardBuiltins = new Map<string, BuiltinsAttach>();
 
@@ -318,6 +399,35 @@ export function registerBoardBuiltins(kind: string, attach: BuiltinsAttach): voi
  *  own `attachBuiltins` first, then anything registered for an OSS kind. */
 export function getBoardBuiltins(kind: string): BuiltinsAttach | undefined {
   return registry.get(kind)?.attachBuiltins ?? boardBuiltins.get(kind);
+}
+
+// ── Line-owning sensor support per board kind (simulation/line) ────────────
+// A board that hosts a line-owning sensor (DHT22, HC-SR04) a way the generic
+// simulator shim cannot see declares it here. The Raspberry Pi family reads
+// its pins over a serial link and models no timed edges, so it defaults to a
+// refusal; the UNIHIKER serves those two sensors as named slider values (a
+// hosted model, like the ESP32 QEMU worker), so the overlay registers a
+// `hosted` declaration for it. Kept as a per-kind registry rather than a
+// ProBoardDef field so an OSS-rendered kind can carry it without a stub def —
+// the same seam as registerBoardBuiltins / registerGuestSetup above.
+//
+// Typed structurally so this OSS module does not import the line contract's
+// types: `mode` is 'local' | 'hosted' | 'none', with the fields each carries.
+export type BoardLineSupport =
+  | { mode: 'local' }
+  | { mode: 'hosted'; models: readonly string[] }
+  | { mode: 'none'; why: string };
+
+const boardLineSupport = new Map<string, BoardLineSupport>();
+
+export function registerBoardLineSupport(kind: string, support: BoardLineSupport): void {
+  boardLineSupport.set(kind, support);
+}
+
+/** The line-support declaration an overlay registered for a board kind, or
+ *  undefined when none — the caller applies its own default. */
+export function getBoardLineSupport(kind: string): BoardLineSupport | undefined {
+  return boardLineSupport.get(kind);
 }
 
 /**

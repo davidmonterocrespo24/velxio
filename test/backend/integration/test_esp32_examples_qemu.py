@@ -506,6 +506,34 @@ class TestEsp32CompileSuccess(unittest.TestCase):
                         f"LEDC RGB never booted; events={out['all_events'][:5]}")
 
 
+SKETCH_LEDC_HALF = r"""
+void setup() {
+  Serial.begin(115200);
+  ledcAttach(2, 5000, 8);
+  ledcWrite(2, 128);
+  Serial.println("LEDC 128/256");
+}
+void loop() { delay(100); }
+"""
+
+
+@unittest.skipUnless(_toolchain_available(), 'ESP-IDF toolchain or libqemu not available')
+class TestEsp32LedcDuty(unittest.TestCase):
+    """The LEDC duty is value / 2^N, as the chip counts it (velxio/velxio-prod#262).
+
+    libqemu up to 1.2.11 divided by 2^N - 1: 128 at 8 bits read 50.2 %.
+    """
+
+    def test_128_of_256_is_half(self):
+        fw = _compile_via_espidf(SKETCH_LEDC_HALF)
+        # The first duty arrives 5-7 s after the worker starts (measured on
+        # libqemu 1.2.11 and 1.2.12 alike): leave it room.
+        out = _run_worker(fw, run_seconds=12)
+        duties = [e.get('duty_pct') for e in out['all_events'] if e.get('type') == 'ledc_duty']
+        self.assertTrue(duties, f"no ledc_duty event; sys events: {out['sys_events'][:10]}")
+        self.assertAlmostEqual(duties[-1], 50.0, places=2)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Regression — WiFi sketches still associate after the sdkconfig changes
 # ─────────────────────────────────────────────────────────────────────────────

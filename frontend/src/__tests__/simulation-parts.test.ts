@@ -8,7 +8,7 @@
  * - PartSimulationRegistry lookup
  * - LED, Pushbutton, Pushbutton-6mm, Slide-switch, DIP-switch-8
  * - LED-bar-graph, 7segment
- * - RGB LED (digital + PWM)
+ * - RGB LED (digital + PWM, before a solve)
  * - Potentiometer, Slide-potentiometer, Photoresistor-sensor, Analog-joystick
  * - Servo (OCR register polling via RAF)
  * - Buzzer (Web Audio API mock)
@@ -629,6 +629,117 @@ describe('7segment — attachEvents', () => {
   });
 });
 
+describe('7segment — common anode (lit on LOW)', () => {
+  // element.values is written at most every 8 ms (SEVEN_SEG_FLUSH_GAP_MS);
+  // settle() lets the trailing write land.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const settle = () => vi.advanceTimersByTime(20);
+
+  /** Attach through the pinManager path; returns each segment pin's change callback by pin number. */
+  function attachDirect(el: HTMLElement, map: Record<string, number>) {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const sim = makeSimulator();
+    const callbacks = new Map<number, (pin: number, state: boolean) => void>();
+    sim.pinManager.onPinChange.mockImplementation(
+      (pin: number, cb: (pin: number, state: boolean) => void) => {
+        callbacks.set(pin, cb);
+        return () => {};
+      },
+    );
+    logic.attachEvents!(el, sim as any, pinMap(map), '7seg-direct');
+    return (pin: number, state: boolean) => {
+      callbacks.get(pin)!(pin, state);
+      settle();
+    };
+  }
+
+  it('a project saved before the property is common cathode: lit on HIGH, dark on LOW', () => {
+    const el = makeElement({ values: new Array(8).fill(0) });
+    const drive = attachDirect(el, { A: 2 });
+    drive(2, true);
+    expect((el as any).values[0]).toBe(1);
+    drive(2, false);
+    expect((el as any).values[0]).toBe(0);
+  });
+
+  it("common: 'anode' lights a segment while its pin is LOW (an active-low driver sinking it)", () => {
+    const el = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    const drive = attachDirect(el, { A: 2, B: 3 });
+    drive(2, false); // A sunk: lit
+    drive(3, true); // B held HIGH: dark
+    expect((el as any).values.slice(0, 3)).toEqual([1, 0, 0]);
+    drive(2, true);
+    expect((el as any).values[0]).toBe(0);
+  });
+
+  it('on the resolver path: LOW lights, HIGH and a floating pin do not; unwired segments stay dark', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const el = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    const sim = makeSimulator();
+    const listeners = new Map<string, (s: string) => void>();
+    const initial: Record<string, string> = { A: 'LOW', B: 'HIGH', C: 'FLOATING' };
+    const getPinResolver = (pin: string) =>
+      pin in initial
+        ? {
+            getCurrentState: () => initial[pin],
+            onChange: (cb: (s: string) => void) => {
+              listeners.set(pin, cb);
+              return () => {};
+            },
+          }
+        : null;
+    logic.attachEvents!(el, sim as any, noPins, '7seg-anode', getPinResolver as any);
+    settle();
+    // Seeded from the current levels: A lit; B, C and the unwired D..DP dark.
+    expect((el as any).values).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    listeners.get('C')!('LOW');
+    listeners.get('A')!('FLOATING');
+    settle();
+    expect((el as any).values.slice(0, 3)).toEqual([0, 0, 1]);
+  });
+
+  it('a board that reports pins by name (onPinStateChange) follows the same rule', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const anode = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    logic.onPinStateChange!('A', false, anode);
+    expect((anode as any).values[0]).toBe(1);
+    const cathode = makeElement({ values: new Array(8).fill(0), common: 'cathode' });
+    logic.onPinStateChange!('A', false, cathode);
+    expect((cathode as any).values[0]).toBe(0);
+  });
+
+  it('the colon (CLN) shares the common: lit on LOW for an anode, on HIGH by default', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const anode = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    const driveAnode = attachDirect(anode, { CLN: 7 });
+    driveAnode(7, false);
+    expect((anode as any).colonValue).toBe(true);
+    driveAnode(7, true);
+    expect((anode as any).colonValue).toBe(false);
+
+    const old = makeElement({ values: new Array(8).fill(0) });
+    const driveOld = attachDirect(old, { CLN: 7 });
+    driveOld(7, true);
+    expect((old as any).colonValue).toBe(true);
+    driveOld(7, false);
+    expect((old as any).colonValue).toBe(false);
+
+    const byName = makeElement({ values: new Array(8).fill(0), common: 'anode' });
+    logic.onPinStateChange!('CLN', false, byName);
+    expect((byName as any).colonValue).toBe(true);
+  });
+
+  it('the property dialog offers the two values the part reads, cathode by default', async () => {
+    const { default: metadata } = await import('../../public/components-metadata.json');
+    const seg = (metadata as { components: any[] }).components.find((c) => c.id === '7segment');
+    const common = seg.properties.find((p: { name: string }) => p.name === 'common');
+    expect(common).toMatchObject({ control: 'select', defaultValue: 'cathode' });
+    expect(common.options).toEqual(['cathode', 'anode']);
+    expect(seg.defaultValues.common).toBe('cathode');
+  });
+});
+
 // ─── RGB LED ──────────────────────────────────────────────────────────────────
 
 describe('RGB LED — attachEvents', () => {
@@ -643,7 +754,11 @@ describe('RGB LED — attachEvents', () => {
     expect(sim.pinManager.onPwmChange.mock.calls.length).toBe(3);
   });
 
-  it('sets ledRed to 255 on digital HIGH, 0 on LOW', () => {
+  // Before the first solve a colour follows its pin's level, on the element's
+  // 0-1 brightness scale (velxio/velxio-prod#174: it used to write 0-255, which
+  // wokwi-rgb-led draws as full brightness for any duty). Once the circuit is
+  // solved, each colour's current decides (rgb-led-circuit.test.ts).
+  it('sets ledRed to 1 on digital HIGH, 0 on LOW (COM on GND)', () => {
     const logic = PartSimulationRegistry.get('rgb-led')!;
     const el = makeElement({ ledRed: 0, ledGreen: 0, ledBlue: 0 });
     const sim = makeSimulator();
@@ -657,14 +772,14 @@ describe('RGB LED — attachEvents', () => {
     );
     sim.pinManager.onPwmChange.mockReturnValue(() => {});
 
-    logic.attachEvents!(el, sim as any, pinMap({ R: 9 }));
+    logic.attachEvents!(el, sim as any, pinMap({ R: 9, COM: -1 }));
     digitalCbs[9](9, true);
-    expect((el as any).ledRed).toBe(255);
+    expect((el as any).ledRed).toBe(1);
     digitalCbs[9](9, false);
     expect((el as any).ledRed).toBe(0);
   });
 
-  it('sets ledGreen via PWM duty cycle (0.5 → 128)', () => {
+  it('sets ledGreen via PWM duty cycle (0.5 → 0.5)', () => {
     const logic = PartSimulationRegistry.get('rgb-led')!;
     const el = makeElement({ ledRed: 0, ledGreen: 0, ledBlue: 0 });
     const sim = makeSimulator();
@@ -678,12 +793,12 @@ describe('RGB LED — attachEvents', () => {
       },
     );
 
-    logic.attachEvents!(el, sim as any, pinMap({ G: 10 }));
+    logic.attachEvents!(el, sim as any, pinMap({ G: 10, COM: -1 }));
     pwmCbs[10](10, 0.5);
-    expect((el as any).ledGreen).toBe(128); // Math.round(0.5 * 255)
+    expect((el as any).ledGreen).toBe(0.5); // the element's 0-1 brightness
   });
 
-  it('sets ledBlue via PWM full brightness (1.0 → 255)', () => {
+  it('sets ledBlue via PWM full brightness (1.0 → 1)', () => {
     const logic = PartSimulationRegistry.get('rgb-led')!;
     const el = makeElement({ ledBlue: 0 });
     const sim = makeSimulator();
@@ -697,9 +812,9 @@ describe('RGB LED — attachEvents', () => {
       },
     );
 
-    logic.attachEvents!(el, sim as any, pinMap({ B: 11 }));
+    logic.attachEvents!(el, sim as any, pinMap({ B: 11, COM: -1 }));
     pwmCbs[11](11, 1.0);
-    expect((el as any).ledBlue).toBe(255);
+    expect((el as any).ledBlue).toBe(1);
   });
 
   it('cleanup unsubscribes all 6 listeners', () => {
@@ -810,17 +925,20 @@ describe('Slide-potentiometer — attachEvents', () => {
 // ─── Photoresistor Sensor ────────────────────────────────────────────────────
 
 describe('Photoresistor-sensor — attachEvents', () => {
-  it('injects initial 2.5V (moderate light) on the AO pin immediately', () => {
+  // Before any solve the part writes the module's divider for its light (a
+  // GL5528 under 10 kOhm on the board's 5 V): 0.627 V at the default 500 lux.
+  // It used to write (lux / 1000) * 5 V, 2.5 V (velxio/velxio-prod#188).
+  it('injects the module divider at the default 500 lux on the AO pin immediately', () => {
     const logic = PartSimulationRegistry.get('photoresistor-sensor')!;
     const adc = makeADC();
     const el = makeElement();
     const sim = makeSimulator(adc);
 
-    logic.attachEvents!(el, sim as any, pinMap({ AO: 14 }));
-    expect(adc.channelValues[0]).toBeCloseTo(2.5, 1);
+    logic.attachEvents!(el, sim as any, pinMap({ AO: 14 }), 'ldr-sp1');
+    expect(adc.channelValues[0]).toBeCloseTo(0.627, 2);
   });
 
-  it('updates ADC voltage to 5V on input event (full light)', () => {
+  it('moves AO down on an input event at full light (1000 lux: 0.43 V, not 5 V)', () => {
     const logic = PartSimulationRegistry.get('photoresistor-sensor')!;
     const adc = makeADC();
     const el = makeElement({ value: 1023 });
@@ -833,18 +951,23 @@ describe('Photoresistor-sensor — attachEvents', () => {
       },
     );
 
-    logic.attachEvents!(el, sim as any, pinMap({ AO: 14 }));
+    logic.attachEvents!(el, sim as any, pinMap({ AO: 14 }), 'ldr-sp2');
     inputHandler();
-    expect(adc.channelValues[0]).toBeCloseTo(5.0, 1);
+    expect(adc.channelValues[0]).toBeCloseTo(0.432, 2);
   });
 
-  it('registers DO indicator listener when digital output pin is connected', () => {
+  // DO is the module's comparator, not a copy of the board pin: at the
+  // default 500 lux it is light, so DO is LOW and its LED lights
+  // (velxio/velxio-prod#227; photoresistor-module-do.test.ts).
+  it('drives DO from its comparator and lights the DO LED in the light', () => {
     const logic = PartSimulationRegistry.get('photoresistor-sensor')!;
     const el = makeElement({ ledDO: false });
     const sim = makeSimulator(makeADC());
 
     logic.attachEvents!(el, sim as any, pinMap({ AO: 14, DO: 4 }));
-    expect(sim.pinManager.onPinChange.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect((el as unknown as { ledDO: boolean }).ledDO).toBe(true);
+    expect(sim.setPinState).toHaveBeenCalledWith(4, false);
+    expect(sim.pinManager.onPinChange).not.toHaveBeenCalled();
   });
 });
 

@@ -10,7 +10,6 @@
       "editor": "编辑器",
       "about": "关于",
       "pricing": "价格",
-      "download": "下载",
       "blog": "博客",
       "github": "GitHub",
       "discord": "Discord",
@@ -55,7 +54,7 @@
       },
       "engines": {
         "title": "5 种仿真引擎",
-        "desc": "AVR8（ATmega328P、ATmega2560、ATtiny85）、RP2040（ARM Cortex-M0+）、RV32IMC（ESP32-C3、CH32V003 通过 QEMU）、Xtensa LX6/LX7（ESP32 通过 QEMU）和 ARM Cortex-A53（Raspberry Pi 3 Linux）。"
+        "desc": "AVR8（ATmega328P、ATmega2560、ATtiny85）、RP2040（ARM Cortex-M0+）、RV32IMC（ESP32-C3 通过 QEMU）、Xtensa LX6/LX7（ESP32 通过 QEMU）和 ARM Cortex-A53（Raspberry Pi 3 Linux）。"
       },
       "customChips": {
         "title": "自定义芯片",
@@ -132,7 +131,7 @@
         "maker": {
           "name": "Maker",
           "tagline": "面向用 AI 帮助构建真实电路的创客。",
-          "f1": "每日 500 AI 信用额度（每月最多 15,000）",
+          "f1": "每日 1,500 AI 信用额度（每月最多 15,000）",
           "f2": "未列出的项目 + Velxio Desktop（离线）",
           "f3": "ESP32、STM32 和 Raspberry Pi 模拟时长无限制",
           "cta": "开始 Maker"
@@ -140,7 +139,7 @@
         "pro": {
           "name": "Pro",
           "tagline": "私人项目、GitHub 同步与 BOM 导出。",
-          "f1": "每日 2,000 AI 信用额度（每月最多 60,000）",
+          "f1": "每日 5,000 AI 信用额度（每月最多 60,000）",
           "f2": "私人项目 + BOM CSV + 原理图 PNG",
           "f3": "GitHub 同步 + 无水印嵌入",
           "cta": "订阅 Pro"

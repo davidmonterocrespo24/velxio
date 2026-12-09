@@ -157,7 +157,7 @@ SimulatorCanvas: ícono WiFi cambia a verde ✓
 
 Cuando tu sketch ejecuta un WebServer en el ESP32, Velxio crea un proxy HTTP reverso para que puedas acceder desde tu navegador:
 
-1. QEMU inicia con `hostfwd=tcp::{puerto}-192.168.4.15:80`
+1. QEMU inicia con `hostfwd=tcp:127.0.0.1:{puerto}-192.168.4.15:80`
 2. El backend asigna un puerto dinámico libre
 3. Un proxy en `/api/gateway/{client_id}/` reenvía peticiones al ESP32
 4. Tu navegador puede interactuar con el servidor del ESP32
@@ -226,6 +226,38 @@ I (1200) esp_netif_handlers: sta ip: 192.168.4.15, mask: 255.255.255.0
 Conectado!
 IP: 192.168.4.15
 ```
+
+### Grabar en una placa real
+
+El build del simulador reescribe las credenciales WiFi del sketch: un SSID que
+las radios simuladas no emiten pasa a ser `Velxio-GUEST`, la contraseña se
+quita y se agrega el canal. Una placa real grabada con esa imagen buscaría
+`Velxio-GUEST` y no entraría a la red del usuario.
+
+Por eso el resultado de la compilación dice `wifi_rewritten` cuando el build
+fue reescrito, y el diálogo de grabación pide entonces un build propio
+(`for_hardware: true` en la petición), que deja el sketch tal como está
+escrito, también si nombra `Velxio-GUEST` a propósito. Ese build se queda en
+el diálogo: el emulador sigue con el suyo. Un sketch sin WiFi, o uno que la
+normalización no cambia, se graba con la misma imagen que corre el simulador,
+sin compilar otra vez.
+
+Ese build lleva la contraseña de la red del usuario, y el servidor lo trata
+aparte:
+
+- su resultado no se escribe en la caché de artefactos en disco;
+- al terminar, y antes de soltar el directorio de build que comparte con otros
+  usuarios, se borran de ahí sus fuentes (`main/`), los objetos y el archivo
+  del componente `main`, la imagen enlazada y la imagen unida;
+- no guarda objetos en ccache (`CCACHE_READONLY`) y no se usa para calentar
+  una réplica del directorio;
+- el log del servidor de un build fallido recibe la salida del compilador sin
+  el texto del usuario (las líneas de código que cita GCC, y todo lo que sigue
+  a la primera comilla de cualquier otra línea).
+
+Lo que queda: el resultado en memoria (`COMPILE_JOBS`) hasta 30 minutos, para
+que el cliente lo recoja, y la salida completa del compilador, que el propio
+usuario ve.
 
 ### Servidor HTTP
 
@@ -435,7 +467,7 @@ El canvas del simulador muestra íconos de estado para WiFi y BLE junto al board
 | Gateway | `192.168.4.2` |
 | DNS | Proporcionado por slirp |
 | BSSID | `42:13:37:55:aa:01` |
-| MAC ESP32 | `24:0a:c4:00:01:10` (default) |
+| MAC ESP32 | `24:0a:c4:00:01:10`, la misma en QEMU y en el motor del navegador |
 
 ### Redes adicionales visibles en scan
 
@@ -465,7 +497,7 @@ El canvas del simulador muestra íconos de estado para WiFi y BLE junto al board
 | **SSID fijo** | Debes usar `"Velxio-GUEST"` (sin contraseña). No puedes crear tu propio AP ni usar otro SSID para conectar. |
 | **Sin WPA/WPA2** | La red es abierta. El firmware puede intentar cifrado pero no se verificará. |
 | **Sin ICMP (ping)** | `ping` no funciona — es una limitación de slirp. Usa TCP/HTTP para verificar conectividad. |
-| **MAC fija** | Todas las instancias usan `24:0a:c4:00:01:10` por defecto. Configurable vía eFuse emulado pero no expuesto en UI. |
+| **MAC fija** | Todas las instancias, de todos los usuarios, usan `24:0a:c4:00:01:10`. El worker de QEMU carga una imagen de eFuse con esa MAC (la del motor del navegador); el eFuse por defecto del fork daría `10:01:00:c4:0a:24`, los mismos bytes al revés. Un identificador derivado de la MAC (un client ID de MQTT, un tema) es igual para todos: añádele algo propio en un broker público. No se configura desde la UI. |
 | **Sin modo AP** | El ESP32 no puede crear su propio Access Point — solo modo Station (STA). |
 | **Sin ESP-NOW** | Comunicación peer-to-peer entre ESP32s no soportada. |
 | **Sin mDNS funcional** | `mDNS.begin("esp32")` puede compilar pero no resuelve nombres en la red emulada. |
@@ -594,9 +626,9 @@ python -m pytest tests/test_esp32_wifi.py tests/test_esp32c3_wifi.py tests/test_
 - Ejemplo: `http.begin("http://httpbin.org/get")` funciona, `ping google.com` no
 
 ### La compilación falla
-- **ESP-IDF (producción)**: Los sketches ESP32 se compilan ahora con ESP-IDF 4.4.7 en lugar de arduino-cli. El backend traduce automáticamente Arduino WiFi/WebServer a ESP-IDF C nativo. Verifica que `IDF_PATH` esté configurado.
-- **Fallback arduino-cli**: Si ESP-IDF no está disponible, se usa arduino-cli. Instala el core:
+- **ESP-IDF (producción)**: Los sketches ESP32 se compilan con ESP-IDF 5.5.4 y el core arduino-esp32 3.3.10 en lugar de arduino-cli (lo mismo que velxio.dev). El backend traduce automáticamente Arduino WiFi/WebServer a ESP-IDF C nativo. Verifica que `IDF_PATH` esté configurado.
+- **Fallback arduino-cli**: Si ESP-IDF no está disponible, se usa arduino-cli. Instala el core 3.x:
   ```bash
-  arduino-cli core install esp32:esp32@2.0.17
+  arduino-cli core install esp32:esp32@3.3.9
   ```
 - El FQBN correcto es `esp32:esp32:esp32` (no `esp32:esp32:esp32dev`)

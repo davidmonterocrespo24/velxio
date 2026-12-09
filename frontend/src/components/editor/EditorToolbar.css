@@ -121,6 +121,32 @@
   color: var(--color-feedback-error);
 }
 
+/* Flash to real board — labelled on purpose: as an icon in a context menu
+   nobody found it. Same accent as Compile; the label drops in compact mode. */
+.tb-btn-flash {
+  width: auto;
+  min-width: 28px;
+  gap: 4px;
+  padding: 0 5px;
+  /* The accent colour, like Compile, sets it apart from the grey Reset; no
+     resting background: a filled square is how this strip says "toggled on"
+     (the 3D view button), and the first version read exactly like that. */
+  color: var(--color-action-primary);
+  font-size: 12px;
+  font-family: inherit;
+  font-weight: 600;
+}
+.tb-btn-flash:hover:not(:disabled) {
+  background: var(--color-accent-soft);
+  color: var(--color-action-primary-hover);
+}
+.tb-btn-flash:active:not(:disabled) {
+  background: var(--color-accent-soft-strong);
+}
+.unified-toolbar.unified-toolbar--compact .tb-flash-label {
+  display: none;
+}
+
 /* Reset */
 .tb-btn-reset:hover:not(:disabled) {
   background: var(--wb-4);
@@ -464,6 +490,17 @@
   background: var(--color-wash-hover);
   color: var(--wb-13);
 }
+.tb-run-menu-title {
+  padding: 4px 10px 6px;
+  font-size: 11px;
+  color: var(--wb-10);
+}
+.tb-run-menu-tag {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 11px;
+  color: var(--wb-10);
+}
 .tb-run-menu-item:disabled {
   opacity: 0.5;
   cursor: default;
@@ -476,14 +513,56 @@
 
 /* ── Error detail bar (for long compiler errors) ── */
 .toolbar-error-detail {
-  background: var(--color-feedback-error-soft);
-  border-bottom: 1px solid var(--color-feedback-error-border);
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  inline-size: min(25rem, 100%);
+  padding: 8px;
+  border: 1px solid var(--color-feedback-error-border);
+  border-radius: 8px;
+  background: var(--wb-3);
   color: var(--color-feedback-error);
-  font-size: 11px;
-  font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
-  padding: 4px 12px;
-  max-height: 80px;
-  overflow-y: auto;
+  box-shadow: var(--shadow-2);
+}
+
+.toolbar-error-detail > svg {
+  margin-block-start: 2px;
+}
+
+.toolbar-error-detail p {
+  max-block-size: min(12rem, 35dvh);
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--wb-13);
+  font: 12px/1.45 var(--font-mono);
   white-space: pre-wrap;
-  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.toolbar-error-detail button {
+  display: grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--wb-11);
+  cursor: pointer;
+}
+
+.toolbar-error-detail button:hover {
+  background: var(--wb-5);
+  color: var(--wb-13);
+}
+
+.editor-toolbar-wrapper {
+  position: relative;
 }

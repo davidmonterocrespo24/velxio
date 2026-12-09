@@ -8,6 +8,7 @@
  */
 import type { SolverPort } from './ports/SolverPort';
 import { NgSpiceWorkerAdapter } from './adapters/NgSpiceWorkerAdapter';
+import { transientShortfall } from './transientShortfall';
 
 export interface ComplexNumber {
   real: number;
@@ -21,6 +22,8 @@ export interface SpiceResult {
   dcValue(name: string): number;
   vAtLast(name: string): VectorValue;
   findVar(name: string): number;
+  /** ngspice stderr from the analysis (convergence warnings, rejected deck). */
+  warnings: string[];
 }
 
 let singleton: SolverPort | null = null;
@@ -49,14 +52,17 @@ async function getAdapter(): Promise<SolverPort> {
 
 function detectAnalysis(netlist: string):
   | { kind: 'op' }
-  | { kind: 'tran'; step: string; stop: string }
+  | { kind: 'tran'; step: string; stop: string; start?: string }
   | { kind: 'ac'; sweep: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number } {
   for (const line of netlist.split('\n')) {
     const trimmed = line.trim().toLowerCase();
-    if (trimmed.startsWith('.op')) return { kind: 'op' };
+    if (/^\.op\b(?!t)/.test(trimmed)) return { kind: 'op' };
     if (trimmed.startsWith('.tran ')) {
       const parts = trimmed.split(/\s+/);
-      return { kind: 'tran', step: parts[1] ?? '1u', stop: parts[2] ?? '1m' };
+      // `.tran tstep tstop [tstart]`: a deck that settles first stores from tstart.
+      return parts[3]
+        ? { kind: 'tran', step: parts[1] ?? '1u', stop: parts[2] ?? '1m', start: parts[3] }
+        : { kind: 'tran', step: parts[1] ?? '1u', stop: parts[2] ?? '1m' };
     }
     if (trimmed.startsWith('.ac ')) {
       const parts = trimmed.split(/\s+/);
@@ -152,15 +158,18 @@ export async function runNetlist(netlist: string): Promise<SpiceResult> {
     if (!mergedVectors.has(ngKey)) mergedVectors.set(ngKey, v);
   }
 
+  const timeAxis =
+    analysis.kind === 'tran' ? mergedVectors.get('time')?.real ?? new Float64Array(0) : new Float64Array(0);
+  // A transient ngspice gave up on still hands back its samples: say where it
+  // stopped, as the live service does, or a caller reads the instant it
+  // stopped at as the end of the run (velxio/velxio-prod#145).
+  const shortfall = transientShortfall(analysis, timeAxis);
   const result = {
     analysis,
     vectors: mergedVectors,
-    timeAxis:
-      analysis.kind === 'tran'
-        ? mergedVectors.get('time')?.real ?? new Float64Array(0)
-        : new Float64Array(0),
+    timeAxis,
     solveMs: 0,
-    warnings: [] as string[],
+    warnings: [...((solved.warnings ?? []) as string[]), ...(shortfall ? [shortfall] : [])],
   };
   const rawVecs = all.rawNames;
 
@@ -184,6 +193,7 @@ export async function runNetlist(netlist: string): Promise<SpiceResult> {
   };
   return {
     variableNames,
+    warnings: result.warnings,
     findVar(name) {
       const l = name.toLowerCase();
       let idx = variableNames.indexOf(l);

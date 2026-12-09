@@ -17,20 +17,21 @@ class RaspberryPi3Element extends HTMLElement {
     const startY = 10;
     const pinSpacing = 10;
 
-    // 40-pin header (2 rows of 20)
+    // 40-pin header (2 rows of 20). As on the real board (pi40PinHeader.ts):
+    // the even pins run along the board edge, the odd ones on the inner row.
     for (let i = 0; i < 20; i++) {
-      // Row 1 (odd pins 1, 3, 5...)
+      // Inner row (odd pins 1, 3, 5...)
       pins.push({
         name: `${i * 2 + 1}`,
         x: startX + i * pinSpacing,
-        y: startY,
+        y: startY + pinSpacing,
         signals: [],
       });
-      // Row 2 (even pins 2, 4, 6...)
+      // Edge row (even pins 2, 4, 6...)
       pins.push({
         name: `${i * 2 + 2}`,
         x: startX + i * pinSpacing,
-        y: startY + pinSpacing,
+        y: startY,
         signals: [],
       });
     }

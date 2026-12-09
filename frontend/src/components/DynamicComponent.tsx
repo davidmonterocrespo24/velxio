@@ -15,9 +15,8 @@ import React, { useRef, useEffect, useCallback, useReducer } from 'react';
 import type { ComponentMetadata } from '../types/component-metadata';
 import {
   useSimulatorStore,
-  getBoardBridge,
-  getBoardPinManager,
   getBoardSimulator,
+  replayProjectSensorValuesOnAttach,
 } from '../store/useSimulatorStore';
 import { useElectricalStore } from '../store/useElectricalStore';
 import { useEditorStore } from '../store/useEditorStore';
@@ -32,12 +31,16 @@ import {
   configFromLogicFamily,
   type PinResolver,
 } from '../simulation/PinResolver';
-import { BOARD_PIN_GROUPS } from '../simulation/spice/boardPinGroups';
+import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
 import { traceDetailed } from '../simulation/PinTrace';
 import { withPartPinOwnership, releasePartPins } from '../simulation/partPinOwnership';
 import { getMixedModeScheduler } from '../simulation/spice/MixedModeScheduler';
 import { getBoardLogicFamily } from '../simulation/LogicFamilies';
 import { getSensorControlForComponent } from '../simulation/sensorControlConfig';
+import { mountReseatPolicy } from '../utils/mountReseatPolicy';
+import { tagOwnsPointer } from '../utils/partOwnsPointer';
+import { flagProperty } from '../utils/flagProperty';
+import { elementValueOf } from '../simulation/spice/valueFields';
 
 // Side-effect imports: register every web component we'll create at runtime.
 // `@wokwi/elements` covers the upstream catalog; `../velxio-elements` adds
@@ -63,10 +66,29 @@ interface DynamicComponentProps {
   onMouseDown?: (e: React.MouseEvent) => void;
   /** Right click: the canvas opens the properties + pins dialog here. */
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** The on-canvas shortcut some parts show (the microSD card's "SD files"
+   *  chip) asks the canvas to open the same inspector, left-click, any mode. */
+  onOpenInspector?: (e: React.MouseEvent) => void;
   onDoubleClick?: (e: React.MouseEvent) => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   onPinInfoReady?: (pinInfo: any[]) => void;
+}
+
+/**
+ * Every part asks for a full wire recalculation the moment its pinInfo is
+ * readable, and a project's parts become readable together: 71 parts meant
+ * 71 back-to-back passes of the wire router on load. One pass per burst is
+ * enough, so the requests of the same moment share a single one.
+ */
+let wireRecalcQueued = false;
+function queueWireRecalc(): void {
+  if (wireRecalcQueued) return;
+  wireRecalcQueued = true;
+  setTimeout(() => {
+    wireRecalcQueued = false;
+    useSimulatorStore.getState().recalculateAllWirePositions();
+  }, 30);
 }
 
 export const DynamicComponent: React.FC<DynamicComponentProps> = ({
@@ -79,6 +101,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
   isHovered = false,
   onMouseDown,
   onContextMenu,
+  onOpenInspector,
   onDoubleClick,
   onMouseEnter,
   onMouseLeave,
@@ -144,6 +167,11 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
     const t = setTimeout(bumpControlHint, 150);
     return () => clearTimeout(t);
   }, [interactionRunning, metadata.id, chipWasmFingerprint]);
+  // Parts with a file store the inspector manages (metadata.sdSlot marks a
+  // part with its own TF slot, the Round Display; the standalone card is
+  // keyed by id like everywhere else in the SD path).
+  const hasSdShortcut =
+    Boolean(onOpenInspector) && (metadata.id === 'microsd-card' || metadata.sdSlot === true);
   const showControlHint =
     interactionRunning &&
     metadata.id === 'custom-chip' &&
@@ -184,10 +212,15 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
           if (typeof def === 'number' && value.trim() !== '' && !Number.isNaN(Number(value))) {
             coerced = Number(value);
           } else if (typeof def === 'boolean') {
-            coerced = value === 'true' || value === '1';
+            // The same reading the circuit uses (componentToSpice), so a
+            // part drawn released is open in the solve too.
+            coerced = flagProperty(value);
           }
         }
-        (elementRef.current as any)[key] = coerced;
+        // A number field the drawing shows (a resistor's colour bands) goes to
+        // the element as the number the simulation uses, not as the text
+        // (velxio/velxio-prod#230); the change check below stays on the text.
+        (elementRef.current as any)[key] = elementValueOf(metadata.id, key, coerced);
         if (appliedPropsRef.current[key] !== coerced) {
           appliedPropsRef.current[key] = coerced;
           changed = true;
@@ -259,7 +292,10 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       try {
         const pinInfo = (elementRef.current as any)?.pinInfo;
         if (pinInfo && Array.isArray(pinInfo) && pinInfo.length > 0) {
-          useSimulatorStore.getState().reseatComponentOnBreadboard(id);
+          // The overlay may keep the seats the part has, or wait (utils/mountReseatPolicy).
+          const policy = mountReseatPolicy(id, pinInfo.map((p: { name: string }) => p.name));
+          if (policy === 'wait') return false;
+          if (policy === 'reseat') useSimulatorStore.getState().reseatComponentOnBreadboard(id);
           return true;
         }
       } catch {
@@ -279,7 +315,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       try {
         const el = document.getElementById(id) as (HTMLElement & { pinInfo?: unknown[] }) | null;
         if (el && Array.isArray(el.pinInfo) && el.pinInfo.length > 0) {
-          useSimulatorStore.getState().recalculateAllWirePositions();
+          queueWireRecalc();
           return true;
         }
       } catch {
@@ -370,24 +406,21 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // attachEvents but no internal pointer handler, so clicks on them
       // SHOULD bubble. With the broad guard, those dialogs never opened.
       //
-      // The whitelist below is tight on purpose: only add a tag name when
-      // the wokwi element actually has its own pointerdown handler that
-      // the user needs to reach. If a new interactive part is added,
-      // append its tag here.
+      // The whitelist (utils/partOwnsPointer.ts) is tight on purpose: only
+      // add a tag name when the wokwi element actually has its own
+      // pointerdown handler that the user needs to reach. Its test scans
+      // @wokwi/elements and fails when such an element is missing.
       const target = e.target as HTMLElement;
+      // The part's own shortcut chip (SD files) is a button: it must neither
+      // start a drag nor reach the canvas selection logic.
+      if (target.closest?.('.velxio-part-shortcut')) {
+        e.stopPropagation();
+        return;
+      }
       const tag = target.tagName?.toLowerCase() ?? '';
       const ownsPointer =
         interactionRunning &&
-        (tag === 'wokwi-pushbutton' ||
-          tag === 'wokwi-pushbutton-6mm' ||
-          tag === 'wokwi-potentiometer' ||
-          tag === 'wokwi-slide-potentiometer' ||
-          tag === 'wokwi-slide-switch' ||
-          tag === 'wokwi-dip-switch-8' ||
-          tag === 'wokwi-analog-joystick' ||
-          tag === 'wokwi-ky-040' ||
-          tag === 'wokwi-membrane-keypad' ||
-          tag === 'wokwi-rotary-dialer' ||
+        (tagOwnsPointer(tag) ||
           // Rule-6a escape hatch: a (possibly private-overlay) element whose
           // surface IS the interaction — a touch screen — declares it via a
           // property instead of this list growing pro tag names. While the
@@ -443,7 +476,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         // imageData string must never replace the element's live ImageData
         // (it crashes wokwi-elements' firstUpdated on mount).
         if (key === 'imageData' && !(value instanceof ImageData)) return;
-        (element as any)[key] = value;
+        (element as any)[key] = elementValueOf(metadata.id, key, value);
       } catch (error) {
         console.warn(`Failed to set initial property ${key}:`, error);
       }
@@ -488,14 +521,23 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // null pin lookup (`getArduinoPin` returns null when there's no board),
       // so the stub below is enough — it satisfies the type signature without
       // doing anything when called.
-      // A QEMU-Linux board (Raspberry Pi family, UNIHIKER) has no MCU
-      // simulator: the guest IS the CPU. An input part still calls
-      // `simulator.setPinState(pin, level)` to report a button press or a
-      // PIR trip, and that call used to land on the legacy AVR instance and
-      // vanish — clicking the sensor did nothing at all. Route it to the
-      // bridge of the board this component is actually wired to: `gpio_in`
-      // for the guest, the canvas-fed `pin<N>` value the browser engine's
-      // shims read, and the PinManager so wires and SPICE see the edge.
+      // A Linux-guest board (Raspberry Pi family, UNIHIKER) has no MCU
+      // emulator in the browser: the guest IS the CPU. Its simulatorMap entry
+      // is the PiBridgeShim the store installs at addBoard — the object that
+      // routes `setPinState` to the guest (`gpio_in`, the canvas-fed `pin<N>`
+      // value) and to the PinManager, hosts the I2C / SPI device models the
+      // guest's bus requests are answered against, and refuses an analog
+      // input with a reason. A hand-rolled stub used to stand here instead
+      // and, taking precedence over `getBoardSimulator`, kept every I2C part
+      // off the board's bus.
+      //
+      // The board is the one the part's SIGNAL pins reach. Its supply pins
+      // say nothing about which MCU it talks to: a chip powered from board
+      // A's 5V rail with its SPI on board B is board B's chip, and it used
+      // to attach to whichever board the first wire traced reached, rails
+      // included (finding multiboard-chip-owner-first-wire; a supply wire
+      // is usually drawn first). A rail is a numbered pin below zero in the
+      // trace; only when no signal pin reaches any board does a rail decide.
       const { piBoardId, wiredBoardId } = (() => {
         const st = useSimulatorStore.getState();
         const ownPins = new Set<string>();
@@ -503,29 +545,29 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
           if (w.start.componentId === id) ownPins.add(w.start.pinName);
           if (w.end.componentId === id) ownPins.add(w.end.pinName);
         }
-        let anyBoardId: string | null = null;
+        let signalBoardId: string | null = null;
+        let railBoardId: string | null = null;
+        let piSignalBoardId: string | null = null;
+        let piRailBoardId: string | null = null;
         for (const pinName of ownPins) {
-          const { boardId } = traceDetailed(st, id, pinName, 0);
+          const { boardId, arduinoPin } = traceDetailed(st, id, pinName, 0);
           const board = boardId ? st.boards.find((b) => b.id === boardId) : undefined;
           if (!board) continue;
-          if (anyBoardId === null) anyBoardId = board.id;
-          if (isPiBoardKind(board.boardKind)) return { piBoardId: board.id, wiredBoardId: board.id };
+          const pi = isPiBoardKind(board.boardKind);
+          if (arduinoPin !== null && arduinoPin >= 0) {
+            if (signalBoardId === null) signalBoardId = board.id;
+            if (pi && piSignalBoardId === null) piSignalBoardId = board.id;
+          } else {
+            if (railBoardId === null) railBoardId = board.id;
+            if (pi && piRailBoardId === null) piRailBoardId = board.id;
+          }
         }
-        return { piBoardId: null, wiredBoardId: anyBoardId };
+        if (piSignalBoardId) return { piBoardId: piSignalBoardId, wiredBoardId: piSignalBoardId };
+        if (signalBoardId) return { piBoardId: null, wiredBoardId: signalBoardId };
+        if (piRailBoardId) return { piBoardId: piRailBoardId, wiredBoardId: piRailBoardId };
+        return { piBoardId: null, wiredBoardId: railBoardId };
       })();
-      const piSimulator = piBoardId
-        ? ({
-            setPinState: (pin: number, state: boolean) => {
-              getBoardBridge(piBoardId)?.sendPinEvent(pin, state);
-              getBoardBridge(piBoardId)?.setSensorState({ [`pin${pin}`]: state ? 1 : 0 });
-              getBoardPinManager(piBoardId)?.triggerPinChange(pin, state, 'external');
-            },
-            isRunning: () =>
-              !!useSimulatorStore.getState().boards.find((b) => b.id === piBoardId)?.running,
-            pinManager: getBoardPinManager(piBoardId),
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          } as any)
-        : null;
+      const piSimulator = piBoardId ? (getBoardSimulator(piBoardId) ?? null) : null;
 
       // Route the part to the simulator of the board it is actually WIRED
       // to. The legacy store `simulator` is the shared AVR instance: handing
@@ -593,7 +635,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       const ownerBoard =
         simState.boards.find((b) => b.id === simState.activeBoardId) ?? null;
       const ownerBoardVcc =
-        (ownerBoard && BOARD_PIN_GROUPS[ownerBoard.boardKind as keyof typeof BOARD_PIN_GROUPS]?.vcc) ?? 5;
+        (ownerBoard && boardPinGroupFor(ownerBoard.boardKind).vcc) ?? 5;
       const getPinResolver = (componentPinName: string): PinResolver | null => {
         const state = useSimulatorStore.getState();
         const pinManager = (stubSimulator as {
@@ -682,13 +724,32 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         metadata.id,
       );
 
-      cleanupSimulationEvents = logic.attachEvents(
-        el,
-        ownedSimulator,
-        getArduinoPin,
-        id,
-        getPinResolver,
-      );
+      // A part that throws while attaching must not take the editor with it.
+      // `piBoardKind` was referenced here but never destructured, so every
+      // DHT22 or HC-SR04 wired to a Pi-family board threw a ReferenceError out
+      // of attachEvents — and with no error boundary anywhere in this app, the
+      // whole React root unmounted. The user did not get a broken sensor, they
+      // got a blank white page, on a canvas they could no longer edit to undo
+      // it. One missing identifier should cost one dead part, not the app.
+      try {
+        cleanupSimulationEvents = logic.attachEvents(
+          el,
+          ownedSimulator,
+          getArduinoPin,
+          id,
+          getPinResolver,
+        );
+      } catch (e) {
+        console.error(`[part] ${metadata.id} (${id}) failed to attach:`, e);
+        cleanupSimulationEvents = undefined;
+      }
+      // A sensor starts from the values its project sets (the property
+      // dialog's fields), including a part whose attach does not read them.
+      try {
+        replayProjectSensorValuesOnAttach(id);
+      } catch (e) {
+        console.error(`[part] ${metadata.id} (${id}) rejected its project values:`, e);
+      }
     }
 
     return () => {
@@ -738,6 +799,21 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         transformOrigin: 'center center',
       }}
       onMouseDownCapture={handleMouseDown}
+      // Bubble phase, after the element has handled the press: a part that
+      // owns its pointer (handleMouseDown lets the press reach it while the
+      // simulation runs) must not hand it on to the canvas, which pans on any
+      // left press that reaches it. Dragging a slide potentiometer or a
+      // joystick, or a click on a pushbutton that moved a pixel, panned the
+      // whole canvas (velxio#418). Stopping it in the capture phase instead
+      // would starve the element: this runs only once it is done. Left button
+      // only: the canvas pans on a middle or right drag anywhere, parts included.
+      onMouseDown={(e) => {
+        if (!interactionRunning || e.button !== 0) return;
+        const target = e.target as HTMLElement & { ownsPointer?: boolean };
+        if (tagOwnsPointer(target.tagName?.toLowerCase() ?? '') || target.ownsPointer === true) {
+          e.stopPropagation();
+        }
+      }}
       // Capture phase: interactive parts (pushbutton, switch, pot) stop
       // propagation in their own handlers, which would otherwise swallow the
       // right click before the canvas ever saw it.
@@ -790,6 +866,40 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         </div>
       )}
 
+      {/* Keyboard key bound to this pushbutton. Always visible, not in the
+          hover-only label below: it used to live there and nobody saw that a
+          game's buttons could be played from the keyboard. Absolutely
+          positioned, so it never moves the pins. */}
+      {isKeyBindable(metadata.id) && typeof properties.key === 'string' && properties.key && (
+        <span
+          className="velxio-keycap"
+          title={`Keyboard: ${formatKeyLabel(properties.key)}`}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            top: '-10px',
+            left: '-8px',
+            minWidth: '16px',
+            textAlign: 'center',
+            fontSize: '10px',
+            padding: '1px 5px',
+            borderRadius: '4px',
+            backgroundColor: '#2d2d2d',
+            color: '#f0f0f0',
+            border: '1px solid #6a6a6a',
+            borderBottomWidth: '2px',
+            fontFamily: "'SFMono-Regular', Consolas, 'Liberation Mono', monospace",
+            fontWeight: 700,
+            lineHeight: '1.3',
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+            zIndex: 6,
+          }}
+        >
+          {formatKeyLabel(properties.key)}
+        </span>
+      )}
+
       {/* Runtime-burnout smoke badge (P4) */}
       {isBurnt && (
         <div
@@ -825,29 +935,44 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           gap: '4px',
-          opacity: isHovered || isSelected ? 1 : 0,
+          opacity: isHovered || isSelected || hasSdShortcut ? 1 : 0,
           transition: 'opacity 120ms ease-out',
         }}
       >
         {properties.pin !== undefined ? `Pin ${properties.pin}` : metadata.name}
-        {isKeyBindable(metadata.id) && typeof properties.key === 'string' && properties.key && (
-          <span
+        {/* The card's files live in the inspector, which only a right-click
+            reached: nobody found the upload there. This chip is the visible
+            way in, and it stays up while the simulation runs too (the live
+            "Card contents" listing is most useful then). */}
+        {hasSdShortcut && (
+          <button
+            type="button"
+            className="velxio-part-shortcut"
+            title="Files on the SD card: upload your own, download what the sketch wrote"
+            onClick={onOpenInspector}
             style={{
-              fontSize: '9px',
-              padding: '1px 5px',
-              borderRadius: '3px',
-              backgroundColor: '#2d2d2d',
-              color: '#ddd',
-              border: '1px solid #555',
-              borderBottomWidth: '2px',
-              fontFamily: "'SFMono-Regular', Consolas, 'Liberation Mono', monospace",
+              pointerEvents: 'auto',
+              cursor: 'pointer',
+              fontSize: '10px',
               fontWeight: 600,
-              lineHeight: '1.3',
+              lineHeight: '1.2',
+              padding: '2px 7px',
+              borderRadius: '10px',
+              border: '1px solid #0071e3',
+              background: '#0071e3',
+              color: '#fff',
               whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
             }}
           >
-            {formatKeyLabel(properties.key)}
-          </span>
+            <svg width="9" height="11" viewBox="0 0 9 11" fill="none" aria-hidden="true">
+              <path d="M3 0.5h5.5v10h-8v-7.5z" stroke="#fff" strokeWidth="1" strokeLinejoin="round" />
+              <path d="M2.5 2.5v2M4.5 2.5v2M6.5 2.5v2" stroke="#fff" strokeWidth="1" />
+            </svg>
+            SD files
+          </button>
         )}
         {properties.protocol && (
           <span

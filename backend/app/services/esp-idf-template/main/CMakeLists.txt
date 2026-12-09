@@ -90,20 +90,34 @@ elseif(DEFINED ENV{ARDUINO_ESP32_PATH})
     # evaluates each component's CMakeLists in script mode where
     # CONFIGURE_DEPENDS isn't supported, and the build aborts with
     # "CONFIGURE_DEPENDS is invalid for script and find package modes".
-    # We don't need it anyway: espidf_compiler wipes + restores main/
-    # from the template on every compile (touching CMakeLists.txt's
-    # mtime), so cmake re-globs naturally on the next configure run.
+    # The glob is only re-evaluated by a cmake configure, and a warm build
+    # dir goes straight to ninja. espidf_compiler therefore records the set
+    # of compilable files per build (.velxio-sources) and bumps this file's
+    # mtime when the set changes, which makes ninja's RERUN_CMAKE rule run
+    # cmake again. (Restoring main/ from the template does NOT bump it:
+    # copytree preserves the template's mtimes.)
     file(GLOB _user_srcs
         "${CMAKE_CURRENT_LIST_DIR}/*.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/*.c")
 
+    # No REQUIRES, and that is the point. ESP-IDF hands `main` a dependency on
+    # every component in the build — but project.cmake only does it "when user
+    # did not set REQUIRES/PRIV_REQUIRES manually". Naming any requirement here
+    # opts out of that and silently shrinks the IDF down to the named closure:
+    # a sketch that did nothing stranger than `#include <esp_core_dump.h>` died
+    # with "No such file or directory" though espcoredump was sitting compiled
+    # in the same build (issue #342). It was never about that one header —
+    # every component outside the list was equally unreachable, and a list we
+    # maintain by hand would only ever be as complete as the last bug report.
+    # Depending on everything is what a real Arduino-as-IDF-component project
+    # does, and what the pure-IDF branch above already relies on.
+    #
+    # `driver`, which used to be named here for the i2c_master_* / i2c_cmd_link_*
+    # symbols libesp32-camera.a's sccb.c wants at link time, comes in with the
+    # rest; the camera .a also carries its own REQUIRES below.
     idf_component_register(
         SRCS ${_user_srcs}
         INCLUDE_DIRS "." ${_cam_includes}
-        # `driver` brings in the i2c_master_* + i2c_cmd_link_* symbols
-        # libesp32-camera.a's sccb.c references at link time. arduino-esp32
-        # doesn't transitively expose it, so we name it here.
-        REQUIRES ${_arduino_comp_name} driver
     )
 
     # Link the precompiled libesp32-camera.a so esp_camera_init / fb_get
@@ -140,7 +154,15 @@ elseif(DEFINED ENV{ARDUINO_ESP32_PATH})
     # which is a syntax error. A whitelist (instead of the old C3/S3
     # blacklist) keeps new targets safe by default — the ESP32-C6 variant
     # was the first to hit the blacklist gap.
-    if(IDF_TARGET STREQUAL "esp32")
+    #
+    # The test is on the VARIANT, not the target: the clash is with a variant's
+    # pins_arduino.h, and several esp32-target boards ship one. WEMOS LOLIN32
+    # Lite declares `static const uint8_t LED_BUILTIN = 22` and could not be
+    # compiled at all while this read IDF_TARGET — every build of it died on
+    # `expected unqualified-id before numeric constant`. CONFIG_ARDUINO_VARIANT
+    # comes from sdkconfig.defaults.in, which the compiler fills from
+    # arduino-esp32's boards.txt.
+    if(CONFIG_ARDUINO_VARIANT STREQUAL "esp32")
         target_compile_definitions(${COMPONENT_LIB} PRIVATE
             "LED_BUILTIN=2")
     endif()

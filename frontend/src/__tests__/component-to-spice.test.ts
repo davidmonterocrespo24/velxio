@@ -47,6 +47,9 @@ const MINIMAL_FIXTURES: Record<string, Fixture> = {
   'analog-capacitor': { pins: ['A', 'B'], properties: { value: '1u' } },
   'analog-inductor': { pins: ['A', 'B'], properties: { value: '10m' } },
   led: { pins: ['A', 'C'], properties: { color: 'red' } },
+  // Three LED dies joined at COM (velxio/velxio-prod#174): R on the rail, G and
+  // B loaded, COM to ground, so the red die conducts as a single LED does here.
+  'rgb-led': { pins: ['R', 'G', 'B', 'COM'] },
   diode: { pins: ['A', 'C'] },
   'diode-1n4148': { pins: ['A', 'C'] },
   'diode-1n4007': { pins: ['A', 'C'] },
@@ -154,6 +157,7 @@ const MINIMAL_FIXTURES: Record<string, Fixture> = {
   'diode-1n5819': { pins: ['A', 'C'] },
   photodiode: { pins: ['A', 'C'], properties: { lux: 500 } },
   relay: { pins: ['COIL+', 'COIL-', 'COM', 'NO', 'NC'], properties: { coil_voltage: 5 } },
+  'ks2e-m-dc5': { pins: ['COIL1', 'COIL2', 'P1', 'NO1', 'NC1', 'P2', 'NO2', 'NC2'] },
   'opto-4n25': { pins: ['AN', 'CAT', 'COL', 'EMIT'] },
   'opto-pc817': { pins: ['AN', 'CAT', 'COL', 'EMIT'] },
   // ICs: include at least one full gate (1A, 1B, 1Y) so the mapper emits
@@ -426,24 +430,25 @@ describe('photoresistor — dark resistance suffix', () => {
   };
 
   it('reads "1Meg" as one megaohm', () => {
-    const out = mapOne({ lux: 400, dark: '1Meg', k: 20, pullup: '100k' });
-    // R = 1e6 / (1 + 20*400/1000) = 111111.1 ohm
-    expect(out?.cards[0]).toMatch(/R_ldr1_ldr vcc n_ao 111111/);
+    // In the dark the LDR sits at its dark resistance.
+    const out = mapOne({ lux: 0, dark: '1Meg', pullup: '100k' });
+    expect(out?.cards[0]).toBe('R_ldr1_ldr n_ao 0 1000000');
   });
 
-  it('does not short AO to VCC when dark is written "1M"', () => {
+  it('does not short AO to GND when dark is written "1M"', () => {
     // Regression: 100d-auto-night-light shipped dark: "1M" meaning 1 megaohm.
-    // SPICE reads M as milli, so it parsed to 0.001 ohm — AO sat at VCC, the
-    // ADC read 4095 forever and dragging the lux control changed nothing
-    // (every lux value still divides a short). Clamp instead of emitting it.
-    const out = mapOne({ lux: 400, dark: '1M', k: 20, pullup: '100k' });
+    // SPICE reads M as milli, so it parsed to 0.001 ohm — with the LDR then on
+    // the VCC side AO sat at VCC, the ADC read 4095 forever and dragging the
+    // lux control changed nothing (every lux value still divides a short).
+    // Clamp instead of emitting it.
+    const out = mapOne({ lux: 0, dark: '1M', pullup: '100k' });
     const ldrCard = out?.cards[0] ?? '';
     const ohms = Number(ldrCard.split(/\s+/).pop());
     expect(ohms).toBeGreaterThan(1_000);
   });
 
-  it('still emits the pull-down leg to GND', () => {
-    const out = mapOne({ lux: 400, dark: '1Meg', k: 20, pullup: '100k' });
-    expect(out?.cards[1]).toBe('R_ldr1_pull n_ao 0 100000');
+  it('still emits the fixed leg from VCC, `pullup` its value', () => {
+    const out = mapOne({ lux: 400, dark: '1Meg', pullup: '100k' });
+    expect(out?.cards[1]).toBe('R_ldr1_pull vcc n_ao 100000');
   });
 });

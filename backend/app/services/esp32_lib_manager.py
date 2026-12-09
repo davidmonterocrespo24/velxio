@@ -28,6 +28,7 @@ Events emitted via callback(event_type, data):
   spi_event     {bus: int, event: int, response: int}
   rmt_event     {channel: int, config0: int, value: int,
                  level0: int, dur0: int, level1: int, dur1: int}
+                 (one per RMT item; only with VELXIO_RMT_ITEMS=1)
   ws2812_update {channel: int, pixels: list[{r,g,b}]}
   ledc_duty     {channel: int, duty_pct: float}
   gpio_routing  {gpio: int, signal_id: int}
@@ -36,8 +37,12 @@ Events emitted via callback(event_type, data):
 """
 import asyncio
 import base64
+import contextlib
 import dataclasses
+import itertools
 import json
+import math
+import time
 import logging
 import os
 import pathlib
@@ -45,6 +50,8 @@ import subprocess
 import sys
 import threading
 from typing import Callable, Awaitable
+
+from app.services.wifi_status_parser import QEMU_STATION_IP, SerialStatusLines
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +157,15 @@ class _UartBuffer:
 
     def feed(self, byte_val: int) -> str | None:
         """Add one byte. Returns decoded string when a flush occurs, else None."""
+        raw = self.feed_raw(byte_val)
+        return raw.decode('utf-8', errors='replace') if raw is not None else None
+
+    def feed_raw(self, byte_val: int) -> bytes | None:
+        """Add one byte. Returns the bytes of the chunk when a flush occurs,
+        else None. The chunk travels to the tab both decoded (the monitor) and
+        raw (`b64`, for the UART parts on the canvas: a byte >= 0x80 does not
+        survive a UTF-8 decode, and a framed reply with a 0xAA sync word is
+        exactly that; project board-buses-2026-09, F6)."""
         with self._lock:
             self._buf.append(byte_val)
             # Flush on newline, carriage return, period, EOT, or max size.
@@ -162,9 +178,9 @@ class _UartBuffer:
             # the uploader started waiting for the board instead of pasting
             # blind (see frontend simulation/micropythonSession.ts).
             if byte_val in (ord('\n'), ord('\r'), ord('.'), 0x04) or len(self._buf) >= self.flush_size:
-                text = self._buf.decode('utf-8', errors='replace')
+                raw = bytes(self._buf)
                 self._buf.clear()
-                return text
+                return raw
         return None
 
     def flush(self) -> str | None:
@@ -191,9 +207,25 @@ class _WorkerInstance:
     running:    bool = True
     wifi_enabled: bool = False
     wifi_hostfwd_port: int = 0
+    # UART0 for the WiFi/BLE status parser, a whole line at a time: the
+    # monitor's chunks end at every period, and an address is full of them.
+    status_lines: SerialStatusLines = dataclasses.field(default_factory=SerialStatusLines)
 
 
 # ── Manager ───────────────────────────────────────────────────────────────────
+
+
+def adc_millivolts(value) -> float | None:
+    """The pad voltage the tab sent for an ADC channel, in millivolts with its
+    fraction (a pot at 512 of 1023 is 1651.6 mV), or None for a value that is
+    no finite number. The route used to cut it to an integer, which skipped a
+    12-bit step every few millivolts (velxio/velxio-prod#171), and a value
+    that int() refuses would have ended the whole simulation session."""
+    try:
+        mv = float(value)
+    except (TypeError, ValueError):
+        return None
+    return mv if math.isfinite(mv) else None
 
 class EspLibManager:
     """
@@ -204,6 +236,18 @@ class EspLibManager:
     def __init__(self):
         self._instances: dict[str, _WorkerInstance] = {}
         self._instances_lock = threading.Lock()
+        # Starts and stops of one client run one at a time. A start awaits
+        # between stopping the client's old worker and registering the new
+        # one, so two that overlapped each launched a worker and the table
+        # kept only the last: the other ran on with nothing left to stop it.
+        # client_id -> [lock, number of callers holding or waiting for it]
+        self._client_locks: dict[str, list] = {}
+        # The latest start, stop or reload asked for each client. A reload
+        # starts its worker later; when a stop (the socket closing) or another
+        # start came in meanwhile, the reload is dropped instead of launching
+        # a worker after the client is gone.
+        self._latest: dict[str, int] = {}
+        self._requests = itertools.count(1)
 
     # ── Availability ──────────────────────────────────────────────────────────
 
@@ -225,6 +269,36 @@ class EspLibManager:
         with self._instances_lock:
             return self._instances.get(client_id)
 
+    def client_ids(self) -> list[str]:
+        """Clients that hold a worker (esp32_qemu_access counts them)."""
+        with self._instances_lock:
+            return list(self._instances)
+
+    @contextlib.asynccontextmanager
+    async def _one_at_a_time(self, client_id: str):
+        """Hold this client's start/stop lock. The entry is dropped once
+        nobody holds or waits for it, so the table does not grow with every
+        client id ever seen."""
+        entry = self._client_locks.get(client_id)
+        if entry is None:
+            entry = self._client_locks[client_id] = [asyncio.Lock(), 0]
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                yield
+        finally:
+            entry[1] -= 1
+            if entry[1] == 0 and self._client_locks.get(client_id) is entry:
+                del self._client_locks[client_id]
+
+    def _new_request(self, client_id: str) -> int:
+        request = next(self._requests)
+        self._latest[client_id] = request
+        return request
+
+    def _superseded(self, client_id: str, request: int) -> bool:
+        return self._latest.get(client_id) != request
+
     async def start_instance(
         self,
         client_id:    str,
@@ -234,12 +308,36 @@ class EspLibManager:
         sensors:      list | None = None,
         wifi_enabled: bool = False,
         wifi_hostfwd_port: int = 0,
-        sd_card: dict | None = None,
+        bus_map: dict | None = None,
+        *,
+        _request: int | None = None,
+    ) -> None:
+        # `_request` is a reload's ticket (load_firmware); any other start is
+        # the client's latest request by definition.
+        request = self._new_request(client_id) if _request is None else _request
+        async with self._one_at_a_time(client_id):
+            if self._superseded(client_id, request):
+                logger.info('start_instance %s: a later start or stop replaced it', client_id)
+                return
+            await self._start_locked(client_id, request, board_type, callback, firmware_b64,
+                                     sensors, wifi_enabled, wifi_hostfwd_port, bus_map)
+
+    async def _start_locked(
+        self,
+        client_id:    str,
+        request:      int,
+        board_type:   str,
+        callback:     EventCallback,
+        firmware_b64: str | None,
+        sensors:      list | None,
+        wifi_enabled: bool,
+        wifi_hostfwd_port: int,
+        bus_map: dict | None,
     ) -> None:
         # Stop any existing instance for this client_id first
         if client_id in self._instances:
             logger.info('start_instance: %s already running — stopping first', client_id)
-            await self.stop_instance(client_id)
+            await self._stop_locked(client_id)
 
         if not firmware_b64:
             logger.info('start_instance %s: no firmware — skipping worker launch', client_id)
@@ -254,7 +352,10 @@ class EspLibManager:
             'sensors':           sensors or [],
             'wifi_enabled':      wifi_enabled,
             'wifi_hostfwd_port': wifi_hostfwd_port,
-            **({'sd_card': sd_card} if sd_card else {}),
+            # The board's SPI bus as the tab sees it, in the config rather than
+            # in a command after the start: the guest can clock a byte before a
+            # command would arrive (project board-buses-2026-09, F4).
+            **({'bus_map': bus_map} if bus_map else {}),
         })
 
         logger.info('Launching esp32_worker for %s (machine=%s, script=%s, python=%s)',
@@ -263,6 +364,12 @@ class EspLibManager:
             await callback('system', {'event': 'booting'})
         except Exception as exc:
             logger.warning('start_instance %s: booting event delivery failed: %s', client_id, exc)
+
+        if self._superseded(client_id, request):
+            # The socket closed (or a newer start came in) while the booting
+            # event was on its way: launch nothing.
+            logger.info('start_instance %s: replaced before launch', client_id)
+            return
 
         try:
             proc = subprocess.Popen(
@@ -321,6 +428,15 @@ class EspLibManager:
         t_err.start()
 
     async def stop_instance(self, client_id: str) -> None:
+        request = self._new_request(client_id)
+        async with self._one_at_a_time(client_id):
+            await self._stop_locked(client_id)
+            # Nothing newer is pending for this client: forget it.
+            if (self._latest.get(client_id) == request
+                    and self._client_locks.get(client_id, [None, 0])[1] <= 1):
+                self._latest.pop(client_id, None)
+
+    async def _stop_locked(self, client_id: str) -> None:
         with self._instances_lock:
             inst = self._instances.pop(client_id, None)
         if not inst:
@@ -354,7 +470,13 @@ class EspLibManager:
         logger.info('WorkerInstance %s shut down', client_id)
 
     def load_firmware(self, client_id: str, firmware_b64: str) -> None:
-        """Hot-reload firmware: stop the current worker and start a fresh one."""
+        """Hot-reload firmware: replace the client's worker with a fresh one.
+
+        Only a client that holds a worker reloads, and the new worker takes
+        that worker's place: the old one is stopped under the client's lock
+        before the new one launches, and the slot stays reserved in between
+        so the caps of esp32_qemu_access keep counting it. Of several reloads
+        in a row only the last runs, and none runs once the client stopped."""
         with self._instances_lock:
             inst = self._instances.get(client_id)
         if not inst:
@@ -362,11 +484,18 @@ class EspLibManager:
             return
         board_type = inst.board_type
         callback   = inst.callback
+        request    = self._new_request(client_id)
+
+        from app.services import esp32_qemu_access
+        esp32_qemu_access.hold(client_id)
 
         async def _restart() -> None:
-            await self.stop_instance(client_id)
-            await asyncio.sleep(0.1)
-            await self.start_instance(client_id, board_type, callback, firmware_b64)
+            try:
+                await asyncio.sleep(0.1)
+                await self.start_instance(client_id, board_type, callback, firmware_b64,
+                                          _request=request)
+            finally:
+                esp32_qemu_access.release(client_id)
 
         asyncio.ensure_future(_restart())
 
@@ -392,8 +521,9 @@ class EspLibManager:
                 'data': base64.b64encode(data).decode(),
             })
 
-    def set_adc(self, client_id: str, channel: int, millivolts: int) -> None:
-        """Set ADC channel voltage in millivolts (0-3300 mV)."""
+    def set_adc(self, client_id: str, channel: int, millivolts: float) -> None:
+        """Set ADC channel voltage in millivolts (0-3300 mV), with its
+        fraction: the worker converts the exact value (velxio/velxio-prod#171)."""
         with self._instances_lock:
             inst = self._instances.get(client_id)
         if inst and inst.running and inst.process.returncode is None:
@@ -438,12 +568,44 @@ class EspLibManager:
             self._write_cmd(inst, {'cmd': 'set_i2c_response', 'addr': addr,
                                    'response': response_byte & 0xFF})
 
-    def set_spi_response(self, client_id: str, response_byte: int) -> None:
-        """Configure the MISO byte returned during SPI transfers."""
+    def set_bus_map(self, client_id: str, spi: list | None, i2c: list | None = None,
+                    uart: list | None = None, pulls: list | None = None) -> None:
+        """Replace the worker's view of who is on the board's SPI bus, and,
+        when the tab sends them, which I2C controller each target is on, which
+        UART each endpoint's legs reach, and which module pulls sit on the
+        board pins.
+
+        The tab sends the whole map on every membership change, so a device
+        the user deleted is gone by being absent. It replaced
+        set_spi_response, which sent one MISO byte for a byte the guest had
+        already clocked (project board-buses-2026-09, F4). `i2c` is F5's half,
+        `uart` F6's and `pulls` the module resistors (pad_model.py); None (a
+        tab that predates one) leaves the worker's copy of that half alone,
+        and so does a None `spi` for the SPI half: an I2C membership change
+        does not re-ship every SPI model's artifact and card image."""
         with self._instances_lock:
             inst = self._instances.get(client_id)
         if inst and inst.running and inst.process.returncode is None:
-            self._write_cmd(inst, {'cmd': 'set_spi_response', 'response': response_byte & 0xFF})
+            cmd: dict = {'cmd': 'bus_map'}
+            if spi is not None:
+                cmd['spi'] = spi
+            if i2c is not None:
+                cmd['i2c'] = i2c
+            if uart is not None:
+                cmd['uart'] = uart
+            if pulls is not None:
+                cmd['pulls'] = pulls
+            self._write_cmd(inst, cmd)
+
+    def set_bus_attrs(self, client_id: str, owner: str, attrs: dict) -> None:
+        """One hosted responder's live inputs, between two maps (the finger,
+        the slider, the circuit solve). The model keeps running in the worker;
+        only its attributes move, through the same update_attrs a custom
+        chip's live controls use."""
+        with self._instances_lock:
+            inst = self._instances.get(client_id)
+        if inst and inst.running and inst.process.returncode is None:
+            self._write_cmd(inst, {'cmd': 'bus_attrs', 'owner': owner, 'attrs': attrs})
 
     # ── Generic sensor protocol offloading ──────────────────────────────────
 
@@ -470,46 +632,38 @@ class EspLibManager:
                 **{k: v for k, v in properties.items() if k != 'pin'},
             })
 
+    def chip_net(self, client_id: str, net: str, level: int, ts: int) -> None:
+        """Replay a chip-to-chip net level another board's worker drove.
+
+        `ts` is the sender's CLOCK_MONOTONIC stamp in nanoseconds; the workers
+        on one host share that clock and the receiving chip sees the edge at
+        that instant (ChipNetBus.apply_remote).
+        """
+        with self._instances_lock:
+            inst = self._instances.get(client_id)
+        if inst and inst.running and inst.process.returncode is None:
+            # Count what the bridge hands this worker, so a lossy hop shows
+            # up next to the worker's own "N hops" line.
+            n = inst.chip_net_in = getattr(inst, 'chip_net_in', 0) + 1
+            t0 = time.monotonic()
+            self._write_cmd(inst, {
+                'cmd': 'chip_net', 'net': net, 'level': 1 if level else 0, 'ts': ts,
+            })
+            dt_ms = (time.monotonic() - t0) * 1000.0
+            slow = getattr(inst, 'chip_net_slow_ms', 0.0)
+            if dt_ms > slow:
+                inst.chip_net_slow_ms = dt_ms
+            if n % 200 == 0:
+                logger.info('[%s] chip_net: %d edges handed to the worker, slowest pipe write %.1f ms',
+                            client_id, n, getattr(inst, 'chip_net_slow_ms', 0.0))
+                inst.chip_net_slow_ms = 0.0
+
     def sensor_detach(self, client_id: str, pin: int) -> None:
         """Remove a sensor from a GPIO pin."""
         with self._instances_lock:
             inst = self._instances.get(client_id)
         if inst and inst.running and inst.process.returncode is None:
             self._write_cmd(inst, {'cmd': 'sensor_detach', 'pin': pin})
-
-    # ── Cross-board I2C proxy ─────────────────────────────────────────────────
-    # Forwards a snapshot of a peer board's virtual I2C device into a
-    # `ProxySlave` registered server-side, so the ESP32 firmware's Wire
-    # master reads succeed synchronously inside QEMU.
-
-    def proxy_i2c_register(self, client_id: str, addr: int, regs_b64: str) -> None:
-        """Install a proxy slave at `addr` initialised with the given dump."""
-        with self._instances_lock:
-            inst = self._instances.get(client_id)
-        if inst and inst.running and inst.process.returncode is None:
-            self._write_cmd(inst, {
-                'cmd': 'proxy_i2c_register', 'addr': addr & 0x7F,
-                'regs_b64': regs_b64,
-            })
-
-    def proxy_i2c_update(self, client_id: str, addr: int, regs_b64: str) -> None:
-        """Refresh the register state of an existing proxy slave at `addr`."""
-        with self._instances_lock:
-            inst = self._instances.get(client_id)
-        if inst and inst.running and inst.process.returncode is None:
-            self._write_cmd(inst, {
-                'cmd': 'proxy_i2c_update', 'addr': addr & 0x7F,
-                'regs_b64': regs_b64,
-            })
-
-    def proxy_i2c_unregister(self, client_id: str, addr: int) -> None:
-        """Remove the proxy slave at `addr`."""
-        with self._instances_lock:
-            inst = self._instances.get(client_id)
-        if inst and inst.running and inst.process.returncode is None:
-            self._write_cmd(inst, {
-                'cmd': 'proxy_i2c_unregister', 'addr': addr & 0x7F,
-            })
 
     # ── ESP32-CAM: OV2640 frame injection ─────────────────────────────────────
     # The QEMU peripheral (hw/misc/esp32_i2s_cam.c) accepts host-pushed
@@ -613,20 +767,32 @@ class EspLibManager:
                     byte_val = event.get('byte', 0)
                     buf = inst.uart_bufs.get(uart_id)
                     if buf:
-                        text = buf.feed(byte_val)
-                        if text:
+                        raw = buf.feed_raw(byte_val)
+                        if raw:
+                            text = raw.decode('utf-8', errors='replace')
                             self._dispatch(inst, 'serial_output', {
                                 'data': text, 'uart': uart_id,
+                                'b64': base64.b64encode(raw).decode('ascii'),
                             })
                             # Parse WiFi/BLE status from UART0 output
                             if uart_id == 0 and inst.wifi_enabled:
-                                from app.services.wifi_status_parser import parse_serial_text
-                                wifi_evts, ble_evts = parse_serial_text(text)
+                                # A board the gateway reaches (its host forward
+                                # targets the station) reports got_ip on a line
+                                # naming its address: the IDF logs its own
+                                # got-IP line at INFO, below the firmware's level.
+                                station = QEMU_STATION_IP if inst.wifi_hostfwd_port else None
+                                wifi_evts, ble_evts = inst.status_lines.feed(text, station)
                                 for we in wifi_evts:
                                     self._dispatch(inst, 'wifi_status', dict(we))
                                 for be in ble_evts:
                                     self._dispatch(inst, 'ble_status', dict(be))
                 elif etype:
+                    if etype in ('chip_log', 'chip_warning', 'chip_error'):
+                        # A custom chip's vx_log / runtime diagnostics. Kept in
+                        # the backend log too: the browser gets the event, but
+                        # a chip misbehaving inside the worker is debugged here.
+                        logger.info('[%s] [%s] %s', client_id, etype,
+                                    event.get('text') or event.get('error') or event)
                     self._dispatch(inst, etype, event)
 
         except Exception as exc:

@@ -2,7 +2,7 @@
   "version": "1.0.0",
   "components": [
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DIODE-1N4007\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "diode",
         "1n4007",
@@ -20,7 +20,7 @@
       "description": "1 A / 1000 V silicon rectifier diode. Mains bridge rectifiers, back-EMF protection."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DIODE-1N4148\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "diode",
         "1n4148",
@@ -37,7 +37,7 @@
       "description": "Small-signal silicon diode. Fast switching, low capacitance. Go-to for logic-level protection."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ZENER-1N4733\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "diode",
         "zener",
@@ -56,7 +56,7 @@
       "description": "5.1 V Zener diode, 1 W. Voltage reference / regulator / ESD clamp."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DIODE-1N5817\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "diode",
         "schottky",
@@ -71,10 +71,10 @@
       "tagName": "wokwi-diode-1n5817",
       "name": "1N5817 (Schottky 20V)",
       "category": "analog",
-      "description": "Schottky diode, 1 A / 20 V. Vf ≈ 0.32 V at 1 A. Used in low-drop rectification and reverse-polarity protection."
+      "description": "Schottky diode, 1 A / 20 V. Vf ≤ 0.45 V at 1 A (0.32 V at 0.1 A). Used in low-drop rectification and reverse-polarity protection."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DIODE-1N5819\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "diode",
         "schottky",
@@ -92,7 +92,7 @@
       "description": "Schottky diode, 1 A / 40 V. Higher breakdown than 1N5817, same low Vf."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BJT-2N2222\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "bjt",
@@ -107,10 +107,17 @@
       "tagName": "wokwi-bjt-2n2222",
       "name": "2N2222 (NPN BJT)",
       "category": "analog",
-      "description": "General-purpose NPN bipolar transistor. The go-to part for low-power switching and small-signal amplification."
+      "description": "General-purpose NPN bipolar transistor. The go-to part for low-power switching and small-signal amplification.",
+      "ratings": {
+        "kind": "npn",
+        "vMax": 40,
+        "iMax": 0.6,
+        "pMax": 0.625,
+        "source": "onsemi P2N2222A/D, Rev. 7 (January 2013), Maximum Ratings: VCEO 40 Vdc; IC 600 mAdc continuous; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BJT-2N3055\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "bjt",
@@ -119,17 +126,36 @@
         "2n3055",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "bjt-2n3055",
       "tagName": "wokwi-bjt-2n3055",
       "name": "2N3055 (NPN Power BJT)",
       "category": "analog",
-      "description": "Power NPN bipolar transistor. 15A / 60V / 115W TO-3 package. Classic audio amp output stage."
+      "description": "Power NPN bipolar transistor. 15A / 60V / 115W TO-3 package. Classic audio amp output stage.",
+      "ratings": {
+        "kind": "npn",
+        "vMax": 60,
+        "iMax": 15,
+        "pMax": 6,
+        "pMaxHeatsink": 115,
+        "source": "onsemi 2N3055/D, Rev. 7 (October 2024), Maximum Ratings: VCEO 60 Vdc; IC 15 Adc continuous. PD in free air from TT Electronics 2N3055, Issue 3: 6 W at TA = 25 °C (RθJA 29.17 °C/W); onsemi rates only 115 W at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BJT-2N3906\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "bjt",
@@ -144,10 +170,17 @@
       "tagName": "wokwi-bjt-2n3906",
       "name": "2N3906 (PNP BJT)",
       "category": "analog",
-      "description": "General-purpose PNP bipolar transistor. Complement of the 2N3904/2N2222."
+      "description": "General-purpose PNP bipolar transistor. Complement of the 2N3904/2N2222.",
+      "ratings": {
+        "kind": "pnp",
+        "vMax": 40,
+        "iMax": 0.2,
+        "pMax": 0.625,
+        "source": "onsemi 2N3906/D, Rev. 4 (February 2010), Maximum Ratings: VCEO 40 Vdc; IC 200 mAdc continuous; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MOSFET-2N7000\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "mosfet",
@@ -164,10 +197,18 @@
       "tagName": "wokwi-mosfet-2n7000",
       "name": "2N7000 (N-MOSFET)",
       "category": "analog",
-      "description": "Logic-level N-channel MOSFET. Vth ≈ 1.6 V, fully enhanced at 3.3 V — perfect for GPIO-driven load switching."
+      "description": "Small-signal N-channel MOSFET, 60 V / 200 mA. VGS(th) 0.8-3 V, RDS(on) 1.8 Ω typ at VGS 4.5 V. Switches LEDs, buzzers and small relays from a 5 V pin; from a 3.3 V pin it is only partly on (about 4 Ω, 0.2 A at most).",
+      "ratings": {
+        "kind": "nmos",
+        "vMax": 60,
+        "iMax": 0.2,
+        "iPulse": 0.5,
+        "pMax": 0.4,
+        "source": "onsemi NDS7002A/D (2N7000, 2N7002, NDS7002A), Rev. 11 (March 2025), Absolute Maximum Ratings: VDSS 60 V; ID 200 mA continuous, 500 mA pulsed; PD 400 mW at TA = 25 °C (RθJA 312.5 °C/W)."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        OPTO-4N25\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "optocoupler",
         "optoisolator",
@@ -185,7 +226,7 @@
       "description": "Single-channel optocoupler with IR LED + phototransistor. CTR ≈ 50%. Provides galvanic isolation between two circuits."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        REG-7805\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "regulator",
         "linear",
@@ -204,7 +245,7 @@
       "description": "Fixed +5V linear regulator, 1A, TO-220. Dropout ≈ 2V. Classic MCU power supply."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        REG-7812\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "regulator",
         "linear",
@@ -223,7 +264,7 @@
       "description": "Fixed +12V linear regulator, 1A, TO-220. Dropout ≈ 2V. Motor drivers, fan supplies."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        REG-7905\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "regulator",
         "linear",
@@ -243,7 +284,7 @@
       "description": "Fixed −5V linear regulator, 1A, TO-220. Negative-rail complement of the 7805."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BATTERY-9V\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "battery",
         "source",
@@ -261,7 +302,7 @@
       "description": "PP3 / 6LR61 9V alkaline battery. Modelled as 9V DC with ~1.5Ω internal resistance."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BATTERY-AA\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "battery",
         "source",
@@ -279,7 +320,7 @@
       "description": "AA alkaline cell. 1.5V, low ESR (~0.15Ω). Pair up for 3V/4.5V/6V packs."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BJT-BC547\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "bjt",
@@ -294,10 +335,17 @@
       "tagName": "wokwi-bjt-bc547",
       "name": "BC547 (NPN BJT)",
       "category": "analog",
-      "description": "Small-signal NPN bipolar transistor, European equivalent of 2N3904. High gain (~400)."
+      "description": "Small-signal NPN bipolar transistor, European equivalent of 2N3904. High gain (~400).",
+      "ratings": {
+        "kind": "npn",
+        "vMax": 45,
+        "iMax": 0.1,
+        "pMax": 0.625,
+        "source": "onsemi BC546/D (BC546B, BC547A/B/C, BC548B/C), Rev. 8 (August 2021), Maximum Ratings: VCEO 45 Vdc (BC547); IC 100 mAdc continuous; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BJT-BC557\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "bjt",
@@ -312,10 +360,18 @@
       "tagName": "wokwi-bjt-bc557",
       "name": "BC557 (PNP BJT)",
       "category": "analog",
-      "description": "Small-signal PNP bipolar transistor. Complement of the BC547."
+      "description": "Small-signal PNP bipolar transistor. Complement of the BC547.",
+      "ratings": {
+        "kind": "pnp",
+        "vMax": 45,
+        "iMax": 0.1,
+        "iPulse": 0.2,
+        "pMax": 0.625,
+        "source": "onsemi BC556B/D (BC556B, BC557A/B/C, BC558B), Rev. 3 (March 2007), Maximum Ratings: VCEO -45 Vdc (BC557); IC -100 mAdc continuous, ICM -200 mA peak; PD 625 mW at TA = 25 °C (RθJA 200 °C/W)."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BATTERY-COIN-CELL\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "battery",
         "source",
@@ -334,7 +390,7 @@
       "description": "Lithium coin cell. 3V, high ESR (~10Ω) — limits peak current."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DIODE\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "diode",
         "rectifier",
@@ -350,7 +406,7 @@
       "description": "Generic silicon diode. Vf ≈ 0.7 V. Use for textbook rectification examples."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MOSFET-FQP27P06\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "mosfet",
@@ -360,17 +416,37 @@
         "logic-level",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "mosfet-fqp27p06",
       "tagName": "wokwi-mosfet-fqp27p06",
       "name": "FQP27P06 (P-MOSFET)",
       "category": "analog",
-      "description": "Logic-level P-channel MOSFET. Suitable for 3.3V / 5V gate drive."
+      "description": "P-channel power MOSFET, -60 V / -27 A, R_DS(on) 0.055 Ω typ at VGS -10 V. VGS(th) -2 to -4 V: a 5 V gate swing turns it well on (about 0.1 Ω), 3.3 V barely. High-side load switching.",
+      "ratings": {
+        "kind": "pmos",
+        "vMax": 60,
+        "iMax": 27,
+        "iPulse": 108,
+        "pMax": 2.4,
+        "pMaxHeatsink": 120,
+        "source": "onsemi FQP27P06/D, Rev. 4 (October 2024), Absolute Maximum Ratings: VDSS -60 V; ID -27 A continuous at TC = 25 °C, IDM -108 A pulsed. PD in free air: (TJ 175 °C - TA 25 °C) / RθJA 62.5 °C/W = 2.4 W; its 120 W is at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        OPAMP-IDEAL\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "opamp",
         "amplifier",
@@ -385,10 +461,10 @@
       "tagName": "wokwi-opamp-ideal",
       "name": "Ideal Op-Amp",
       "category": "analog",
-      "description": "Idealized operational amplifier. Infinite gain, infinite input impedance, no saturation. Use for textbook circuits where real-chip limitations are irrelevant."
+      "description": "Idealized operational amplifier: a gain of 10^6 (very high, not infinite), infinite input impedance, no supply and no saturation. Use for textbook circuits where real-chip limitations are irrelevant."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MOSFET-IRF540\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "mosfet",
@@ -398,17 +474,37 @@
         "irf540",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "mosfet-irf540",
       "tagName": "wokwi-mosfet-irf540",
       "name": "IRF540 (N-MOSFET Power)",
       "category": "analog",
-      "description": "Power N-channel MOSFET. Vth ≈ 3 V (needs 10 V for full enhancement), 33 A / 100 V, R_DS(on) ≈ 77 mΩ. Classic motor / solenoid driver."
+      "description": "Power N-channel MOSFET, 100 V / 28 A, R_DS(on) ≤ 77 mΩ at VGS 10 V. VGS(th) 2-4 V: it needs about 10 V on the gate to turn fully on; from a 5 V pin it carries a couple of amps at about 0.3 Ω, and 3.3 V leaves it off. Classic motor / solenoid driver.",
+      "ratings": {
+        "kind": "nmos",
+        "vMax": 100,
+        "iMax": 28,
+        "iPulse": 110,
+        "pMax": 2.4,
+        "pMaxHeatsink": 150,
+        "source": "Vishay IRF540 (document 91021), Rev. C (02-Aug-2021), Absolute Maximum Ratings: VDS 100 V; ID 28 A continuous at TC = 25 °C, IDM 110 A pulsed. PD in free air: (TJ 175 °C - TA 25 °C) / RthJA 62 °C/W = 2.4 W; its 150 W is at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MOSFET-IRF9540\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "transistor",
         "mosfet",
@@ -417,17 +513,37 @@
         "irf9540",
         "analog"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "heatsink",
+          "type": "boolean",
+          "defaultValue": false,
+          "control": "boolean",
+          "description": "Mounted on a heatsink: the power check holds the part to its P_D at a 25 °C case instead of what it sheds in free air",
+          "label": "Heatsink"
+        }
+      ],
+      "defaultValues": {
+        "heatsink": false
+      },
       "pinCount": 3,
       "id": "mosfet-irf9540",
       "tagName": "wokwi-mosfet-irf9540",
       "name": "IRF9540 (P-MOSFET)",
       "category": "analog",
-      "description": "Power P-channel MOSFET. Used for high-side load switching with logic input."
+      "description": "Power P-channel MOSFET. Used for high-side load switching with logic input.",
+      "ratings": {
+        "kind": "pmos",
+        "vMax": 100,
+        "iMax": 19,
+        "iPulse": 72,
+        "pMax": 2.4,
+        "pMaxHeatsink": 150,
+        "source": "Vishay IRF9540 (document 91078), Rev. B (21-Mar-11), Absolute Maximum Ratings: VDS -100 V; ID -19 A continuous at TC = 25 °C, IDM -72 A pulsed. PD in free air: (TJ 175 °C - TA 25 °C) / RthJA 62 °C/W = 2.4 W; its 150 W is at TC = 25 °C, on an ideal heatsink."
+      }
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        REG-LM317\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "regulator",
         "linear",
@@ -445,7 +561,7 @@
       "description": "Adjustable +1.25V to +37V linear regulator. V_out = 1.25·(1 + R2/R1). Versatile workhorse."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        OPAMP-LM324\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "opamp",
         "amplifier",
@@ -456,15 +572,15 @@
       ],
       "properties": [],
       "defaultValues": {},
-      "pinCount": 3,
+      "pinCount": 5,
       "id": "opamp-lm324",
       "tagName": "wokwi-opamp-lm324",
       "name": "LM324 (Quad Op-Amp)",
       "category": "analog",
-      "description": "Quad single-supply op-amp. Same electrical spec as LM358, four channels per package."
+      "description": "Quad single-supply op-amp (one channel per part), the LM358's quad sibling: it runs the same model and swings like it, from near V- to about 1 V below V+ at light load. Power it through V+ and V-. Unwired, it runs from the board's logic rail and ground."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        OPAMP-LM358\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "opamp",
         "amplifier",
@@ -474,15 +590,15 @@
       ],
       "properties": [],
       "defaultValues": {},
-      "pinCount": 3,
+      "pinCount": 5,
       "id": "opamp-lm358",
       "tagName": "wokwi-opamp-lm358",
       "name": "LM358 (Dual Op-Amp)",
       "category": "analog",
-      "description": "Dual single-supply op-amp. Output swings close to both rails. Ideal for MCU-powered signal conditioning."
+      "description": "Dual single-supply op-amp (one channel per part). Power it through V+ and V-: the output swings from near V- to about 1 V below V+ at light load, so a 15 V supply gives 0..14 V (a real LM358 is only guaranteed to reach V+ - 1.5 V, and takes inputs only up to there). V+ and V- left unwired run it from the board's logic rail and ground (3.3 V on an ESP32: the output stops near 2.3 V)."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        OPAMP-LM741\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "opamp",
         "amplifier",
@@ -492,15 +608,15 @@
       ],
       "properties": [],
       "defaultValues": {},
-      "pinCount": 3,
+      "pinCount": 5,
       "id": "opamp-lm741",
       "tagName": "wokwi-opamp-lm741",
       "name": "LM741 (Op-Amp)",
       "category": "analog",
-      "description": "Classic general-purpose op-amp. Requires ~1.5V of headroom from each supply rail. Used in didactic circuits."
+      "description": "Classic general-purpose op-amp. Power it through V+ and V- (for example +12 V and -12 V); the output stays about 1.5 V inside each rail. V+ and V- left unwired run it from the board's logic rail and ground. Used in didactic circuits."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        OPTO-PC817\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "optocoupler",
         "optoisolator",
@@ -540,14 +656,16 @@
             "dc",
             "ac"
           ],
-          "description": "DC for fixed rails, AC for sine waveform output"
+          "description": "DC for fixed rails, AC for sine waveform output",
+          "label": "Mode"
         },
         {
           "name": "voltage",
           "type": "number",
           "defaultValue": 5,
           "control": "text",
-          "description": "Output voltage in V (DC mode) or peak amplitude (AC mode)"
+          "description": "Output voltage in V (DC mode) or peak amplitude (AC mode)",
+          "label": "Voltage (V)"
         },
         {
           "name": "frequency",
@@ -561,7 +679,8 @@
           "type": "number",
           "defaultValue": 1,
           "control": "text",
-          "description": "Maximum sourced current in A. The verifier warns when exceeded."
+          "description": "Current limit in A. Below it the supply holds its voltage; at it the supply holds the current and its voltage drops. The circuit check reports a load at the limit.",
+          "label": "Current limit (A)"
         }
       ],
       "defaultValues": {
@@ -575,10 +694,10 @@
       "tagName": "wokwi-signal-generator",
       "name": "Regulated Power Supply",
       "category": "analog",
-      "description": "Bench DC/AC power supply with optional current limit. DC mode for fixed rails (5V, 12V, etc.); AC mode for sine sources. Visually shares the signal-generator chassis so no new Web Component is needed. The current limit is enforced by the circuit verifier — if any load pulls more than the configured amperage, Run is blocked with a 'source-overload' warning, mimicking a real bench supply's foldback behavior."
+      "description": "Bench DC/AC power supply with a current limit. It holds its voltage (constant voltage, about 10 mΩ output resistance) until the load asks for more than the current limit, then holds the current and lets its voltage drop (constant current), like a real bench supply. DC mode for fixed rails (5V, 12V, etc.); AC mode for sine sources. Visually shares the signal-generator chassis so no new Web Component is needed. The circuit check reports a supply at its limit ('source-overload') before Run."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        SIGNAL-GENERATOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "signal-generator",
         "source",
@@ -635,7 +754,7 @@
       "description": "Benchtop AC/DC signal source. Sine, square, or DC output. Configurable frequency, amplitude, DC offset."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        OPAMP-TL072\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "opamp",
         "amplifier",
@@ -646,19 +765,19 @@
       ],
       "properties": [],
       "defaultValues": {},
-      "pinCount": 3,
+      "pinCount": 5,
       "id": "opamp-tl072",
       "tagName": "wokwi-opamp-tl072",
       "name": "TL072 (JFET Op-Amp)",
       "category": "analog",
-      "description": "JFET-input dual op-amp. Very high input impedance, low noise — audio and instrumentation."
+      "description": "JFET-input op-amp (one channel of the dual). Very high input impedance, low noise: audio and instrumentation. Power it through V+ and V-; the output stays about 2 V inside each rail. Unwired, it runs from the board's logic rail and ground."
     },
     {
       "id": "arduino-mega",
       "tagName": "wokwi-arduino-mega",
       "name": "Arduino Mega",
       "category": "boards",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ARDUINO-MEGA\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "led13",
@@ -711,7 +830,7 @@
       "tagName": "wokwi-arduino-nano",
       "name": "Arduino Nano",
       "category": "boards",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ARDUINO-NANO\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "led13",
@@ -764,7 +883,7 @@
       "tagName": "wokwi-arduino-uno",
       "name": "Arduino Uno",
       "category": "boards",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ARDUINO-UNO\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "led13",
@@ -817,7 +936,7 @@
       "tagName": "wokwi-esp32-devkit-v1",
       "name": "ESP32 Devkit V1",
       "category": "boards",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ESP32-DEVKIT-V1\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "led1",
@@ -1148,7 +1267,7 @@
       "tagName": "wokwi-ili9341",
       "name": "ILI9341",
       "category": "displays",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ILI9341\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "flipHorizontal",
@@ -1189,7 +1308,8 @@
           "type": "string",
           "defaultValue": "0x27",
           "control": "text",
-          "description": "I2C address of the PCF8574 backpack (typical: 0x27 or 0x3F)"
+          "description": "I2C address of the PCF8574 backpack (typical: 0x27 or 0x3F)",
+          "label": "I2C address"
         },
         {
           "name": "background",
@@ -1263,7 +1383,7 @@
       "tagName": "wokwi-lcd1602",
       "name": "LCD1602",
       "category": "displays",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LCD1602\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "color",
@@ -1419,7 +1539,7 @@
       "tagName": "wokwi-lcd2004",
       "name": "LCD2004",
       "category": "displays",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LCD2004\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -1432,7 +1552,7 @@
       "tagName": "wokwi-ssd1306",
       "name": "SSD1306 OLED",
       "category": "displays",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        SSD1306\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "imageData",
@@ -1450,7 +1570,7 @@
       "defaultValues": {
         "i2cAddress": "0x3c"
       },
-      "pinCount": 0,
+      "pinCount": 8,
       "tags": [
         "ssd1306",
         "oled",
@@ -1490,7 +1610,7 @@
       "category": "displays"
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MOTOR-DRIVER-L293D\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "motor",
         "driver",
@@ -1510,7 +1630,7 @@
       "description": "Dual H-bridge motor driver IC. Each channel: EN, IN1, IN2 drive OUT1/OUT2 with the motor supply voltage (VCC2). Rated 600 mA continuous / 1.2 A peak per channel."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        RELAY\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "relay",
         "electromechanical",
@@ -1530,14 +1650,16 @@
             "12",
             "24"
           ],
-          "description": "Nominal coil voltage (V)"
+          "description": "Nominal coil voltage (V). Contacts pull in at 75% of it",
+          "label": "Coil voltage (V)"
         },
         {
           "name": "coil_resistance",
           "type": "number",
           "defaultValue": 70,
           "control": "text",
-          "description": "Coil resistance (Ω)"
+          "description": "Coil resistance (Ω). Sets the coil current (coil voltage / R)",
+          "label": "Coil resistance (Ω)"
         },
         {
           "name": "include_flyback",
@@ -1564,7 +1686,7 @@
       "tagName": "wokwi-dip-switch-8",
       "name": "DIP Switch 8",
       "category": "input",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DIP-SWITCH-8\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "values",
@@ -1654,7 +1776,7 @@
       "tagName": "wokwi-membrane-keypad",
       "name": "Membrane Keypad",
       "category": "input",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MEMBRANE-KEYPAD\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "columns",
@@ -1727,7 +1849,7 @@
       "tagName": "wokwi-potentiometer",
       "name": "Potentiometer",
       "category": "input",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        POTENTIOMETER\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "min",
@@ -1784,7 +1906,7 @@
       "tagName": "wokwi-pushbutton",
       "name": "Pushbutton",
       "category": "input",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        PUSHBUTTON\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "color",
@@ -1827,7 +1949,7 @@
       "tagName": "wokwi-slide-switch",
       "name": "Slide Switch",
       "category": "input",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        SLIDE-SWITCH\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "value",
@@ -1848,7 +1970,7 @@
       ]
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IC-74HC00\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "ic",
         "74hc",
@@ -1868,7 +1990,7 @@
       "description": "Four 2-input NAND gates in one 14-pin DIP package. 74HC family (high-speed CMOS)."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IC-74HC02\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "ic",
         "74hc",
@@ -1888,7 +2010,7 @@
       "description": "Four 2-input NOR gates in one 14-pin DIP package."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IC-74HC04\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "ic",
         "74hc",
@@ -1908,7 +2030,7 @@
       "description": "Six NOT gates (inverters) in one 14-pin DIP package."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IC-74HC08\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "ic",
         "74hc",
@@ -1928,7 +2050,7 @@
       "description": "Four 2-input AND gates in one 14-pin DIP package."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IC-74HC14\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "ic",
         "74hc",
@@ -1950,7 +2072,7 @@
       "description": "Six Schmitt-trigger inverters in one 14-pin DIP package. Provides input hysteresis — essential for debouncing noisy signals."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IC-74HC32\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "ic",
         "74hc",
@@ -1970,7 +2092,31 @@
       "description": "Four 2-input OR gates in one 14-pin DIP package."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IC-74HC86\n      </text>\n    </svg>",
+      "thumbnail": "",
+      "tags": [
+        "74hc595",
+        "595",
+        "shift register",
+        "serial to parallel",
+        "sipo",
+        "output expander",
+        "shiftout",
+        "ic",
+        "74hc",
+        "dip16",
+        "logic"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 16,
+      "id": "74hc595",
+      "tagName": "velxio-74hc595",
+      "name": "74HC595 Shift Register",
+      "category": "logic",
+      "description": "8-bit serial-in, parallel-out shift register with output latches (SN74HC595), for driving 8 LEDs or a 7-segment display from 3 pins. shiftOut() or SPI clocks bits in on SHCP with the data on DS; a rising edge on STCP copies them to Q0-Q7. Q7S is the serial out: wire it to the next chip's DS to chain several. OE high turns Q0-Q7 off (wire it to GND to keep them on); MR low clears the register (wire it to VCC). Power from VCC and GND."
+    },
+    {
+      "thumbnail": "",
       "tags": [
         "ic",
         "74hc",
@@ -1990,7 +2136,7 @@
       "description": "Four 2-input XOR gates in one 14-pin DIP package."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-AND\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2007,7 +2153,7 @@
       "description": "2-input AND logic gate. Output Y = A · B."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-AND-3\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2025,7 +2171,7 @@
       "description": "3-input AND gate. Output Y = A · B · C."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-AND-4\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2043,7 +2189,7 @@
       "description": "4-input AND gate."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        FLIP-FLOP-D\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "flip-flop",
         "ff",
@@ -2063,7 +2209,7 @@
       "description": "Edge-triggered D-type flip-flop. On rising edge of CLK, Q ← D. Digital simulation only (SPICE cannot do edge detection in .op analysis)."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        FLIP-FLOP-JK\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "flip-flop",
         "ff",
@@ -2082,7 +2228,7 @@
       "description": "JK flip-flop. On rising CLK: J=0/K=0 hold, J=1/K=0 set, J=0/K=1 reset, J=1/K=1 toggle."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-NAND\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2099,7 +2245,7 @@
       "description": "2-input NAND logic gate. Output Y = NOT(A · B)."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-NAND-3\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2117,7 +2263,7 @@
       "description": "3-input NAND gate."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-NAND-4\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2135,7 +2281,7 @@
       "description": "4-input NAND gate."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-NOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2152,7 +2298,7 @@
       "description": "2-input NOR logic gate. Output Y = NOT(A + B)."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-NOR-3\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2170,7 +2316,7 @@
       "description": "3-input NOR gate."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-NOR-4\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2188,7 +2334,7 @@
       "description": "4-input NOR gate."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-NOT\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2206,7 +2352,7 @@
       "description": "1-input inverter. Output Y = NOT(A)."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-OR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2223,7 +2369,7 @@
       "description": "2-input OR logic gate. Output Y = A + B."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-OR-3\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2241,7 +2387,7 @@
       "description": "3-input OR gate. Output Y = A + B + C."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-OR-4\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2259,7 +2405,7 @@
       "description": "4-input OR gate."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        FLIP-FLOP-T\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "flip-flop",
         "ff",
@@ -2279,7 +2425,7 @@
       "description": "Toggle flip-flop. On rising CLK, Q ← Q ⊕ T (toggles when T=1). Useful for frequency dividers and counters."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-XNOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2296,7 +2442,7 @@
       "description": "2-input XNOR logic gate. Output Y = NOT(A ⊕ B)."
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LOGIC-GATE-XOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "logic",
         "gate",
@@ -2338,7 +2484,7 @@
       "tagName": "wokwi-biaxial-stepper",
       "name": "Biaxial Stepper",
       "category": "motors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BIAXIAL-STEPPER\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "outerHandLength",
@@ -2413,7 +2559,7 @@
       "name": "Servo",
       "category": "motors",
       "description": "The angle of the servo (0-180 degrees)",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        SERVO\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "angle",
@@ -2449,7 +2595,7 @@
       "tagName": "wokwi-stepper-motor",
       "name": "Stepper Motor",
       "category": "motors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        STEPPER-MOTOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "angle",
@@ -2500,7 +2646,7 @@
       "tagName": "wokwi-7segment",
       "name": "7 Segment",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        7SEGMENT\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "color",
@@ -2558,6 +2704,18 @@
             0
           ],
           "control": "range"
+        },
+        {
+          "name": "common",
+          "type": "string",
+          "defaultValue": "cathode",
+          "control": "select",
+          "options": [
+            "cathode",
+            "anode"
+          ],
+          "description": "Which end of the segment LEDs the common pins are. cathode: a segment lights while its pin is HIGH. anode: the common pins go to the supply and a segment lights while its pin is LOW, as a 74LS47 or a pin that sinks it drives one.",
+          "label": "Common pin"
         }
       ],
       "defaultValues": {
@@ -2577,7 +2735,8 @@
           0,
           0,
           0
-        ]
+        ],
+        "common": "cathode"
       },
       "pinCount": 47,
       "tags": [
@@ -2592,7 +2751,7 @@
       "tagName": "wokwi-analog-joystick",
       "name": "Analog Joystick",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ANALOG-JOYSTICK\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "xValue",
@@ -2631,7 +2790,7 @@
       "tagName": "wokwi-big-sound-sensor",
       "name": "Big Sound Sensor",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BIG-SOUND-SENSOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "led1",
@@ -2664,7 +2823,7 @@
       "tagName": "wokwi-ds1307",
       "name": "DS1307",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DS1307\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -2689,7 +2848,8 @@
           "type": "number",
           "defaultValue": 25,
           "control": "number",
-          "description": "On-chip temperature sensor (°C), readable at registers 0x11/0x12"
+          "description": "On-chip temperature sensor (°C), readable at registers 0x11/0x12",
+          "label": "Temperature (°C)"
         }
       ],
       "defaultValues": {
@@ -2706,7 +2866,7 @@
       "tagName": "wokwi-flame-sensor",
       "name": "Flame Sensor",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        FLAME-SENSOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "ledPower",
@@ -2738,7 +2898,7 @@
       "tagName": "wokwi-gas-sensor",
       "name": "Gas Sensor",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        GAS-SENSOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "ledPower",
@@ -2766,28 +2926,11 @@
       ]
     },
     {
-      "id": "heart-beat-sensor",
-      "tagName": "wokwi-heart-beat-sensor",
-      "name": "Heart Beat Sensor",
-      "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        HEART-BEAT-SENSOR\n      </text>\n    </svg>",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 0,
-      "tags": [
-        "heart-beat-sensor",
-        "heart beat sensor",
-        "heart",
-        "beat",
-        "sensor"
-      ]
-    },
-    {
       "id": "hx711",
       "tagName": "wokwi-hx711",
       "name": "HX711",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        HX711\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "type",
@@ -2806,7 +2949,7 @@
       "tagName": "wokwi-ks2e-m-dc5",
       "name": "KS2E-M-DC5",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        KS2E-M-DC5\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -2822,7 +2965,7 @@
       "tagName": "wokwi-led-ring",
       "name": "LED Ring",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LED-RING\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "pixels",
@@ -2868,7 +3011,7 @@
       "tagName": "wokwi-microsd-card",
       "name": "microSD Card",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MICROSD-CARD\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -2884,7 +3027,7 @@
       "tagName": "wokwi-nano-rp2040-connect",
       "name": "Nano RP2040 Connect",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        NANO-RP2040-CONNECT\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "ledRed",
@@ -2938,7 +3081,7 @@
       "tagName": "wokwi-neopixel-matrix",
       "name": "NeoPixel Matrix",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        NEOPIXEL-MATRIX\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "rows",
@@ -2998,7 +3141,7 @@
       "tagName": "wokwi-pushbutton-6mm",
       "name": "Pushbutton 6mm",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        PUSHBUTTON-6MM\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "color",
@@ -3044,7 +3187,7 @@
       "tagName": "wokwi-rotary-dialer",
       "name": "Rotary Dialer",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        ROTARY-DIALER\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -3060,7 +3203,7 @@
       "tagName": "wokwi-slide-potentiometer",
       "name": "Slide Potentiometer",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        SLIDE-POTENTIOMETER\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "travelLength",
@@ -3113,7 +3256,7 @@
       "tagName": "wokwi-small-sound-sensor",
       "name": "Small Sound Sensor",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        SMALL-SOUND-SENSOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "ledPower",
@@ -3146,7 +3289,7 @@
       "tagName": "wokwi-tilt-switch",
       "name": "Tilt Switch",
       "category": "other",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        TILT-SWITCH\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -3163,7 +3306,7 @@
       "name": "Buzzer",
       "category": "output",
       "description": "Whether the buzzer is currently emitting a signal",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        BUZZER\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "hasSignal",
@@ -3185,7 +3328,7 @@
       "tagName": "wokwi-led",
       "name": "LED",
       "category": "output",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LED\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "value",
@@ -3251,7 +3394,7 @@
       "tagName": "wokwi-led-bar-graph",
       "name": "Led Bar Graph",
       "category": "output",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        LED-BAR-GRAPH\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "color",
@@ -3313,7 +3456,7 @@
       "tagName": "wokwi-neopixel",
       "name": "Neopixel",
       "category": "output",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        NEOPIXEL\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "r",
@@ -3349,7 +3492,7 @@
       "tagName": "wokwi-rgb-led",
       "name": "RGB Led",
       "category": "output",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        RGB-LED\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "ledRed",
@@ -3368,12 +3511,26 @@
           "type": "string",
           "defaultValue": 0,
           "control": "text"
+        },
+        {
+          "name": "common",
+          "type": "string",
+          "defaultValue": "auto",
+          "control": "select",
+          "options": [
+            "auto",
+            "cathode",
+            "anode"
+          ],
+          "description": "Which end of the three LEDs COM is. auto reads the wiring: COM on a supply rail is a common anode, anywhere else (ground) a common cathode.",
+          "label": "Common pin"
         }
       ],
       "defaultValues": {
         "ledRed": 0,
         "ledGreen": 0,
-        "ledBlue": 0
+        "ledBlue": 0,
+        "common": "auto"
       },
       "pinCount": 0,
       "tags": [
@@ -3941,7 +4098,7 @@
       "tagName": "wokwi-franzininho",
       "name": "Franzininho",
       "category": "passive",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        FRANZININHO\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "led1",
@@ -4072,15 +4229,49 @@
       "tagName": "wokwi-ir-receiver",
       "name": "IR Receiver",
       "category": "passive",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IR-RECEIVER\n      </text>\n    </svg>",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 0,
+      "thumbnail": "",
+      "properties": [
+        {
+          "name": "irAddress",
+          "type": "string",
+          "defaultValue": "0x00",
+          "control": "text",
+          "description": "NEC address this receiver transmits when clicked"
+        },
+        {
+          "name": "irCommand",
+          "type": "string",
+          "defaultValue": "0x45",
+          "control": "text",
+          "description": "NEC command this receiver transmits when clicked"
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "defaultValue": "",
+          "control": "text",
+          "description": "Leave empty to hear every IR emitter. Set a name to hear only emitters carrying the same one.",
+          "label": "Channel"
+        }
+      ],
+      "defaultValues": {
+        "irAddress": "0x00",
+        "irCommand": "0x45",
+        "channel": ""
+      },
+      "pinCount": 3,
       "tags": [
         "ir-receiver",
         "ir receiver",
         "ir",
-        "receiver"
+        "receiver",
+        "infrared",
+        "nec",
+        "remote",
+        "demodulator",
+        "vs1838b",
+        "tsop",
+        "38khz"
       ]
     },
     {
@@ -4088,15 +4279,39 @@
       "tagName": "wokwi-ir-remote",
       "name": "IR Remote",
       "category": "passive",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        IR-REMOTE\n      </text>\n    </svg>",
-      "properties": [],
-      "defaultValues": {},
+      "thumbnail": "",
+      "properties": [
+        {
+          "name": "irAddress",
+          "type": "string",
+          "defaultValue": "0x00",
+          "control": "text",
+          "description": "NEC address of this handset"
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "defaultValue": "",
+          "control": "text",
+          "description": "Leave empty to transmit into the room. Set a name to reach only receivers carrying the same one.",
+          "label": "Channel"
+        }
+      ],
+      "defaultValues": {
+        "irAddress": "0x00",
+        "channel": ""
+      },
       "pinCount": 0,
       "tags": [
         "ir-remote",
         "ir remote",
         "ir",
-        "remote"
+        "remote",
+        "infrared",
+        "nec",
+        "remote control",
+        "handset",
+        "transmitter"
       ]
     },
     {
@@ -4129,10 +4344,28 @@
           "type": "string",
           "defaultValue": "1000",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "1000"
+        "value": "1000",
+        "power": "0.25"
       },
       "pinCount": 0,
       "tags": [
@@ -4152,10 +4385,28 @@
           "type": "string",
           "defaultValue": "1000",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "1000"
+        "value": "1000",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-1k",
@@ -4176,10 +4427,28 @@
           "type": "string",
           "defaultValue": "1000000",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "1000000"
+        "value": "1000000",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-1m",
@@ -4200,10 +4469,28 @@
           "type": "string",
           "defaultValue": "10000",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "10000"
+        "value": "10000",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-10k",
@@ -4224,10 +4511,28 @@
           "type": "string",
           "defaultValue": "100000",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "100000"
+        "value": "100000",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-100k",
@@ -4248,10 +4553,28 @@
           "type": "string",
           "defaultValue": "2200",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "2200"
+        "value": "2200",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-2k2",
@@ -4272,10 +4595,28 @@
           "type": "string",
           "defaultValue": "22000",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "22000"
+        "value": "22000",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-22k",
@@ -4296,10 +4637,28 @@
           "type": "string",
           "defaultValue": "220",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "220"
+        "value": "220",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-220",
@@ -4320,10 +4679,28 @@
           "type": "string",
           "defaultValue": "330",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "330"
+        "value": "330",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-330",
@@ -4344,10 +4721,28 @@
           "type": "string",
           "defaultValue": "4700",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "4700"
+        "value": "4700",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-4k7",
@@ -4368,10 +4763,28 @@
           "type": "string",
           "defaultValue": "47000",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "47000"
+        "value": "47000",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-47k",
@@ -4392,10 +4805,28 @@
           "type": "string",
           "defaultValue": "470",
           "control": "text"
+        },
+        {
+          "name": "power",
+          "type": "string",
+          "defaultValue": "0.25",
+          "control": "select",
+          "options": [
+            "0.125",
+            "0.25",
+            "0.5",
+            "1",
+            "2",
+            "5",
+            "10",
+            "25"
+          ],
+          "description": "Power rating (W)"
         }
       ],
       "defaultValues": {
-        "value": "470"
+        "value": "470",
+        "power": "0.25"
       },
       "pinCount": 0,
       "id": "resistor-470",
@@ -4404,7 +4835,7 @@
       "category": "passive"
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" rx=\"4\" fill=\"#0d1730\"/><rect x=\"10\" y=\"8\" width=\"44\" height=\"48\" rx=\"2\" fill=\"#172952\"/><circle cx=\"16\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"26\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"36\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"46\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><rect x=\"22\" y=\"24\" width=\"14\" height=\"10\" fill=\"#303030\"/><rect x=\"14\" y=\"38\" width=\"18\" height=\"14\" fill=\"#e0e0e0\"/><text x=\"23\" y=\"48\" text-anchor=\"middle\" font-size=\"5\" fill=\"#222\" font-family=\"monospace\" font-weight=\"bold\">BMP180</text><circle cx=\"44\" cy=\"45\" r=\"5\" fill=\"#999\"/></svg>",
+      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" rx=\"4\" fill=\"#0d1730\"/><rect x=\"10\" y=\"8\" width=\"44\" height=\"48\" rx=\"2\" fill=\"#172952\"/><circle cx=\"16\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"26\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"36\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"46\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><rect x=\"22\" y=\"24\" width=\"14\" height=\"10\" fill=\"#303030\"/><rect x=\"14\" y=\"38\" width=\"18\" height=\"14\" fill=\"#e0e0e0\"/><text x=\"23\" y=\"48\" text-anchor=\"middle\" font-size=\"5\" fill=\"#222\" font-family=\"monospace\" font-weight=\"bold\">BMP280</text><circle cx=\"44\" cy=\"45\" r=\"5\" fill=\"#999\"/></svg>",
       "tags": [
         "sensor",
         "i2c",
@@ -4414,8 +4845,23 @@
         "weather",
         "barometer"
       ],
-      "properties": [],
-      "defaultValues": {},
+      "properties": [
+        {
+          "name": "i2cAddress",
+          "type": "string",
+          "defaultValue": "0x76",
+          "control": "select",
+          "options": [
+            "0x76",
+            "0x77"
+          ],
+          "description": "I2C address. On the real board SDO picks it: 0x76 with SDO to GND, 0x77 with SDO to VDDIO. Give a second BMP280 on the bus the other one.",
+          "label": "I2C address"
+        }
+      ],
+      "defaultValues": {
+        "i2cAddress": "0x76"
+      },
       "pinCount": 4,
       "id": "bmp280",
       "tagName": "velxio-bmp280",
@@ -4427,7 +4873,7 @@
       "tagName": "wokwi-dht22",
       "name": "DHT22",
       "category": "sensors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        DHT22\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -4495,7 +4941,7 @@
       "tagName": "wokwi-hc-sr04",
       "name": "HC-SR04",
       "category": "sensors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        HC-SR04\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,
@@ -4506,11 +4952,46 @@
       ]
     },
     {
+      "id": "heart-beat-sensor",
+      "tagName": "wokwi-heart-beat-sensor",
+      "name": "Heart Beat Sensor",
+      "category": "sensors",
+      "description": "Optical heart-rate (pulse) sensor module. OUT carries a photoplethysmogram: read it with analogRead for the waveform, or with digitalRead for one pulse per beat. Set the rate with the bpm property or the sensor panel.",
+      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" rx=\"4\" fill=\"#101820\"/><rect x=\"8\" y=\"12\" width=\"48\" height=\"40\" rx=\"3\" fill=\"#1c5aa8\" stroke=\"#2f7fd6\" stroke-width=\"0.8\"/><circle cx=\"21\" cy=\"26\" r=\"6\" fill=\"#0d2b52\" stroke=\"#6fa8dc\" stroke-width=\"0.8\"/><circle cx=\"21\" cy=\"26\" r=\"2.6\" fill=\"#e04b5a\"/><rect x=\"33\" y=\"20\" width=\"9\" height=\"12\" rx=\"1.5\" fill=\"#0b1c33\" stroke=\"#6fa8dc\" stroke-width=\"0.7\"/><path d=\"M11 43h7l3-7 4 13 4-9 3 3h21\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><g fill=\"#d4af37\"><rect x=\"46\" y=\"14\" width=\"4\" height=\"1.8\"/><rect x=\"46\" y=\"18\" width=\"4\" height=\"1.8\"/><rect x=\"46\" y=\"22\" width=\"4\" height=\"1.8\"/></g></svg>",
+      "properties": [
+        {
+          "name": "bpm",
+          "type": "number",
+          "defaultValue": 72,
+          "control": "number",
+          "min": 30,
+          "max": 220,
+          "description": "Simulated heart rate in beats per minute"
+        }
+      ],
+      "defaultValues": {
+        "bpm": 72
+      },
+      "pinCount": 0,
+      "tags": [
+        "heart-beat-sensor",
+        "heart rate",
+        "heart",
+        "beat",
+        "pulse",
+        "bpm",
+        "ppg",
+        "ky-039",
+        "pulse sensor",
+        "sensor"
+      ]
+    },
+    {
       "id": "mpu6050",
       "tagName": "wokwi-mpu6050",
       "name": "MPU6050",
       "category": "sensors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        MPU6050\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "led1",
@@ -4532,10 +5013,42 @@
       "tagName": "wokwi-ntc-temperature-sensor",
       "name": "NTC Temperature Sensor",
       "category": "sensors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        NTC-TEMPERATURE-SENSOR\n      </text>\n    </svg>",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 0,
+      "description": "NTC thermistor module: the NTC from OUT to GND under a fixed pull-up from VCC, so OUT = VCC x R_ntc / (R_ntc + pull-up) and falls as it warms. R_ntc = R0 x exp(beta x (1/T - 1/298.15 K)). Set the temperature in the sensor panel.",
+      "thumbnail": "",
+      "properties": [
+        {
+          "name": "R0",
+          "type": "number",
+          "defaultValue": 10000,
+          "control": "number",
+          "min": 1,
+          "description": "NTC resistance at 25 °C, ohm"
+        },
+        {
+          "name": "beta",
+          "type": "number",
+          "defaultValue": 3950,
+          "control": "number",
+          "min": 1,
+          "description": "NTC beta constant, K (3950 is the common 10k module)",
+          "label": "Beta (K)"
+        },
+        {
+          "name": "pullup",
+          "type": "number",
+          "defaultValue": 10000,
+          "control": "number",
+          "min": 1,
+          "description": "The module's fixed resistor from VCC to OUT, ohm",
+          "label": "Fixed resistor (Ω)"
+        }
+      ],
+      "defaultValues": {
+        "R0": 10000,
+        "beta": 3950,
+        "pullup": 10000
+      },
+      "pinCount": 3,
       "tags": [
         "ntc-temperature-sensor",
         "ntc temperature sensor",
@@ -4545,7 +5058,7 @@
       ]
     },
     {
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        PHOTODIODE\n      </text>\n    </svg>",
+      "thumbnail": "",
       "tags": [
         "photodiode",
         "sensor",
@@ -4579,7 +5092,7 @@
       "tagName": "wokwi-photoresistor-sensor",
       "name": "Photoresistor Sensor",
       "category": "sensors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        PHOTORESISTOR-SENSOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [
         {
           "name": "ledDO",
@@ -4592,11 +5105,41 @@
           "type": "string",
           "defaultValue": false,
           "control": "text"
+        },
+        {
+          "name": "rl10",
+          "type": "number",
+          "defaultValue": 15,
+          "control": "number",
+          "min": 0.1,
+          "description": "LDR resistance at 10 lux, kOhm (GL5528: 10-20; Wokwi default: 50)",
+          "label": "RL10 (kΩ)"
+        },
+        {
+          "name": "gamma",
+          "type": "number",
+          "defaultValue": 0.6,
+          "control": "number",
+          "min": 0.1,
+          "description": "LDR slope: log(R) per log(lux) (GL5528: 0.6; Wokwi default: 0.7)",
+          "label": "Gamma"
+        },
+        {
+          "name": "threshold",
+          "type": "number",
+          "defaultValue": 2.5,
+          "control": "number",
+          "min": 0,
+          "description": "Digital output threshold, V: DO is HIGH while AO is above it, in the dark (Wokwi default: 2.5)",
+          "label": "DO threshold (V)"
         }
       ],
       "defaultValues": {
         "ledDO": false,
-        "ledPower": false
+        "ledPower": false,
+        "rl10": 15,
+        "gamma": 0.6,
+        "threshold": 2.5
       },
       "pinCount": 0,
       "tags": [
@@ -4611,7 +5154,7 @@
       "tagName": "wokwi-pir-motion-sensor",
       "name": "PIR Motion Sensor",
       "category": "sensors",
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\">\n      <rect width=\"64\" height=\"64\" fill=\"#e0e0e0\" rx=\"4\"/>\n      <text x=\"50%\" y=\"50%\" text-anchor=\"middle\" dy=\".3em\" font-size=\"10\" fill=\"#666\">\n        PIR-MOTION-SENSOR\n      </text>\n    </svg>",
+      "thumbnail": "",
       "properties": [],
       "defaultValues": {},
       "pinCount": 0,

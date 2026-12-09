@@ -21,8 +21,54 @@
  */
 export type SolveAnalysis =
   | { kind: 'op' }
-  | { kind: 'tran'; step: string; stop: string }
+  | {
+      kind: 'tran';
+      step: string;
+      stop: string;
+      /** ngspice's TSTART: computed from 0, stored from there. */
+      start?: string;
+      /**
+       * Start from `ic` instead of the operating point (ngspice `uic`): each
+       * listed capacitor at its voltage, each inductor at its current
+       * (`alter <device> ic=<value>` before the run), every other element
+       * from rest. What a circuit does from a state it is in, rather than
+       * from the one it would settle to (velxio/velxio-prod#153).
+       */
+      uic?: boolean;
+      ic?: ReadonlyArray<{ device: string; value: number }>;
+      /**
+       * ngspice's TMAX, the longest step the run may take. Without it the
+       * longest step is `step` (TSTEP), which also sets the first one, a
+       * hundredth of it. A run that must resolve a coil's kick at its start,
+       * microseconds long, and then a motor's shaft over seconds asks for a
+       * fine `step` and a coarse `maxStep` (velxio/velxio-prod#164).
+       */
+      maxStep?: string;
+    }
   | { kind: 'ac'; sweep: 'dec' | 'oct' | 'lin'; points: number; fstart: number; fstop: number };
+
+/**
+ * The ngspice command of a transient: `tran <tstep> <tstop> [<tstart>
+ * [<tmax>]] [uic]` (ngspice manual, chapter 15). A TMAX needs a TSTART before
+ * it, 0 when the run stores from its start.
+ */
+export function tranCommand(analysis: Extract<SolveAnalysis, { kind: 'tran' }>): string {
+  const start = analysis.start ?? (analysis.maxStep ? '0' : undefined);
+  return (
+    `tran ${analysis.step} ${analysis.stop}` +
+    (start ? ` ${start}` : '') +
+    (analysis.maxStep ? ` ${analysis.maxStep}` : '') +
+    (analysis.uic ? ' uic' : '')
+  );
+}
+
+/** The `alter` commands that set a transient's initial conditions. */
+export function initialConditionCommands(analysis: SolveAnalysis): string[] {
+  if (analysis.kind !== 'tran' || !analysis.uic || !analysis.ic) return [];
+  return analysis.ic
+    .filter((c) => Number.isFinite(c.value))
+    .map((c) => `alter ${c.device.toLowerCase()} ic=${c.value}`);
+}
 
 /**
  * One vector — a named time / frequency series.  For `.op` the array
@@ -59,6 +105,9 @@ export interface SolveResult {
   solveMs: number;
   /** Anything ngspice wrote to stderr during the solve. Empty when clean. */
   warnings: string[];
+  /** Where the time of this solve went, when the engine can tell:
+   *  the analysis command itself and the vector reads after it. */
+  timing?: { commandMs: number; readMs: number; engineMs?: number; engineReadMs?: number };
 }
 
 /**
@@ -100,5 +149,20 @@ export interface SolverPort {
   loadCircuit(netlist: string): Promise<void>;
   solve(analysis: SolveAnalysis, options: SolveOptions): Promise<SolveResult>;
   alterSource(name: string, dcValue: number): Promise<void>;
+  /**
+   * Alter several sources in one round trip, when the engine offers it;
+   * callers fall back to `alterSource` per entry otherwise.
+   */
+  alterSources?(changes: ReadonlyArray<{ source: string; volts: number }>): Promise<void>;
+  /**
+   * Alter several sources and run the analysis and read the vectors in
+   * ONE round trip, when the engine offers it. The circuit service solves
+   * every pad state this way; callers fall back to alterSources + solve.
+   */
+  solveAltered?(
+    changes: ReadonlyArray<{ source: string; volts: number }>,
+    analysis: SolveAnalysis,
+    options: SolveOptions,
+  ): Promise<SolveResult>;
   dispose(): void;
 }

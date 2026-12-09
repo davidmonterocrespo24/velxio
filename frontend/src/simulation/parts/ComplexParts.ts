@@ -1,83 +1,220 @@
+import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { useElectricalStore } from '../../store/useElectricalStore';
+import {
+  ldrModuleAoVolts,
+  ldrModuleDoHigh,
+  ldrModuleDoThreshold,
+  ldrModuleFixedOhms,
+  ldrParams,
+  ldrResistance,
+} from '../spice/ldrModel';
 import { PartSimulationRegistry } from './PartSimulationRegistry';
-import type { AnySimulator } from './PartSimulationRegistry';
+import { attachSpiDevice } from '../buses';
+import type { AnySimulator, PartSimulationLogic } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
-import { getADC, setAdcVoltage, emitPropertyChange } from './partUtils';
+import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts } from './partUtils';
+import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
 import { LOG_SLIDER_STEPS, logSliderToValue } from '../sensorControlConfig';
+import { fontWithCgram } from './lcdCgram';
+import { RGB_LED_CHANNELS, rgbLedCommon, rgbLedSenseKey } from '../rgbLed';
+import { reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-// ─── RGB LED (PWM-aware) ─────────────────────────────────────────────────────
+// ─── RGB LED ─────────────────────────────────────────────────────────────────
 
 /**
- * RGB LED implementation — supports both digital and PWM (analogWrite) output.
- * Falls back to digital mode if no PWM is detected.
+ * RGB LED: three LED dies joined at COM (velxio/velxio-prod#174). Each colour
+ * glows from the current the circuit gives its die, read from the die's own
+ * 0 V sense source (the 'rgb-led' card in componentToSpice) exactly as a
+ * single LED reads its own (ledBranch.ts): a PWM pin shows as its duty, a
+ * colour with no series resistor burns out, and the resistors and the COM
+ * wiring decide what lights. wokwi-rgb-led's ledRed / ledGreen / ledBlue are
+ * 0-1 brightnesses (it draws rgb(ledRed * 255, ...)); this part used to write
+ * 0-255 into them, so any duty above zero drew full brightness.
+ *
+ * Before the first solve lands, a colour follows its pin's level (its duty for
+ * a PWM pin) while COM is wired: lit on HIGH, or on LOW for `common: 'anode'`
+ * (a pin trace reads a ground and a supply pin alike, so only the solve tells
+ * an 'auto' COM on a supply apart).
  */
+const RGB_HOLD_MS = 500;
+
 PartSimulationRegistry.register('rgb-led', {
-  attachEvents: (element, avrSimulator, getArduinoPinHelper, _componentId, getPinResolver) => {
-    const pinManager = (avrSimulator as any).pinManager;
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId, getPinResolver) => {
+    const pinManager = (simulator as any).pinManager;
     if (!pinManager) return () => {};
 
     const el = element as any;
     const unsubscribers: (() => void)[] = [];
     const useResolver = typeof getPinResolver === 'function';
+    const properties = () =>
+      useSimulatorStore.getState().components.find((c) => c.id === componentId)?.properties;
 
-    // Digital path: prefer PinResolver so each channel works when driven
-    // through an active device (e.g. a P-MOSFET high-side switch).
-    type Channel = { pinName: 'R' | 'G' | 'B'; prop: 'ledRed' | 'ledGreen' | 'ledBlue' };
-    const channels: Channel[] = [
-      { pinName: 'R', prop: 'ledRed' },
-      { pinName: 'G', prop: 'ledGreen' },
-      { pinName: 'B', prop: 'ledBlue' },
-    ];
+    // The pin side, for the moments before a solve: each colour's level
+    // (null while its pin is not wired) and what COM sits on.
+    const level: Array<number | null> = RGB_LED_CHANNELS.map(() => null);
+    let comState: 'LOW' | 'HIGH' | null = null;
+    // The last solved brightness of each colour, held through the gaps
+    // between solves as a single LED holds its own.
+    const lastSolved = RGB_LED_CHANNELS.map(() => 0);
+    const lastSolvedTs = RGB_LED_CHANNELS.map(() => 0);
+    // Latches once a colour is destroyed by overcurrent; a fresh Run re-arms it.
+    let burnt = false;
 
-    // Track Arduino pin numbers for the PWM hook below — analogWrite()
-    // override still needs the integer pin number because PinResolver
-    // doesn't (yet) expose PWM duty.
-    const pwmPins: Array<{ pin: number; prop: Channel['prop'] }> = [];
+    const write = (values: number[]) => {
+      RGB_LED_CHANNELS.forEach((ch, i) => {
+        el[ch.prop] = values[i] ?? 0;
+      });
+    };
 
-    for (const { pinName, prop } of channels) {
+    const fallback = (i: number): number => {
+      const v = level[i];
+      if (v === null || v === undefined || comState === null) return 0;
+      const common = rgbLedCommon(properties());
+      const anode = common === 'anode' || (common === 'auto' && comState === 'HIGH');
+      if (anode) return comState === 'HIGH' ? 1 - v : 0;
+      return comState === 'LOW' ? v : 0;
+    };
+
+    const update = () => {
+      if (burnt) {
+        write([0, 0, 0]);
+        return;
+      }
+      const out = RGB_LED_CHANNELS.map(() => 0);
+      const now = Date.now();
+      for (let i = 0; i < RGB_LED_CHANNELS.length; i++) {
+        const ch = RGB_LED_CHANNELS[i]!;
+        const reading = solvedLedBranch(rgbLedSenseKey(componentId, ch.pin));
+        if (reading.kind === 'unstable') {
+          burnt = true;
+          write([0, 0, 0]);
+          reportLedFault(
+            componentId,
+            'led-burnout',
+            `RGB LED's ${ch.colour} channel destroyed — the circuit has no stable solution ` +
+              `(the solver returned an undefined current). This almost always means that ` +
+              `colour has no series resistor. Add a resistor in series with its pin.`,
+          );
+          return;
+        }
+        if (reading.kind === 'over') {
+          burnt = true;
+          write([0, 0, 0]);
+          reportLedBurnout(componentId, reading.current, `RGB LED's ${ch.colour} channel`);
+          return;
+        }
+        if (reading.kind === 'lit') {
+          out[i] = reading.brightness;
+          lastSolved[i] = reading.brightness;
+          lastSolvedTs[i] = now;
+          continue;
+        }
+        if (lastSolvedTs[i]! > 0 && now - lastSolvedTs[i]! < RGB_HOLD_MS) {
+          out[i] = lastSolved[i]!;
+          continue;
+        }
+        out[i] = fallback(i);
+      }
+      write(out);
+    };
+
+    // COM: ground (LOW) or a supply (HIGH), read the way an LED reads its cathode.
+    if (useResolver) {
+      const com = getPinResolver!('COM');
+      if (com) {
+        const read = (state: string) => (state === 'LOW' ? 'LOW' : state === 'HIGH' ? 'HIGH' : null);
+        comState = read(com.getCurrentState());
+        unsubscribers.push(
+          com.onChange((state) => {
+            comState = read(state);
+            update();
+          }),
+        );
+      }
+    } else if (getArduinoPinHelper('COM') === -1) {
+      comState = 'LOW'; // wired to a ground or rail pin: taken as ground, as before
+    }
+
+    RGB_LED_CHANNELS.forEach((ch, i) => {
       if (useResolver) {
-        const resolver = getPinResolver!(pinName);
+        const resolver = getPinResolver!(ch.pin);
         if (resolver) {
-          el[prop] = resolver.getCurrentState() === 'HIGH' ? 255 : 0;
+          const state = resolver.getCurrentState();
+          level[i] = state === 'HIGH' ? 1 : state === 'LOW' ? 0 : null;
           unsubscribers.push(
-            resolver.onChange((state) => {
-              el[prop] = state === 'HIGH' ? 255 : 0;
+            resolver.onChange((st) => {
+              level[i] = st === 'HIGH' ? 1 : st === 'LOW' ? 0 : null;
+              update();
             }),
           );
         }
       } else {
-        const pin = getArduinoPinHelper(pinName);
-        if (pin !== null) {
+        const pin = getArduinoPinHelper(ch.pin);
+        if (pin !== null && pin >= 0) {
+          level[i] = 0;
           unsubscribers.push(
             pinManager.onPinChange(pin, (_: number, state: boolean) => {
-              el[prop] = state ? 255 : 0;
+              level[i] = state ? 1 : 0;
+              update();
             }),
           );
         }
       }
-      // PWM hook still uses the raw pin number — duty cycle handling
-      // doesn't live in PinResolver yet.
-      const rawPin = getArduinoPinHelper(pinName);
-      if (rawPin !== null) pwmPins.push({ pin: rawPin, prop });
-    }
+      // A PWM pin's duty, for the moments before a solve (the solve itself
+      // weighs the pin's HIGH and LOW states by the duty).
+      const rawPin = getArduinoPinHelper(ch.pin);
+      if (rawPin !== null && rawPin >= 0) {
+        unsubscribers.push(
+          pinManager.onPwmChange(rawPin, (_: number, dc: number) => {
+            level[i] = Math.max(0, Math.min(1, dc));
+            update();
+          }),
+        );
+      }
+    });
 
-    // PWM override — analogWrite() value supersedes digital state.
-    for (const { pin, prop } of pwmPins) {
-      unsubscribers.push(
-        pinManager.onPwmChange(pin, (_: number, dc: number) => {
-          el[prop] = Math.round(dc * 255);
-        }),
-      );
-    }
+    unsubscribers.push(
+      useElectricalStore.subscribe((state, prev) => {
+        if (
+          state.branchCurrents !== prev.branchCurrents ||
+          state.timeWaveforms !== prev.timeWaveforms ||
+          state.window !== prev.window
+        )
+          update();
+      }),
+    );
 
+    update();
     return () => unsubscribers.forEach((u) => u());
   },
 });
 
 // ─── Potentiometer (rotary) ──────────────────────────────────────────────────
 
+/**
+ * The knob's wiper reaches the ADC through one writer at a time.
+ *
+ * Wired to VCC and GND, the potentiometer is a divider in the netlist
+ * (componentToSpice), and every solve writes SIG's volts into the ADC
+ * (connectAnalogInputsToMcu). The part also wrote raw / 1023 * Vref there on
+ * each input. A solve reports the knob where it was when the solve began, so
+ * while the knob turned, a solve that landed after the next input wrote the
+ * older position over the newer one: a rising knob read backwards for one
+ * sample now and then (14% -> 7% -> 15%, 29% -> 20% -> 30% on an ESP32).
+ *
+ * So the part writes SIG only while the solve does not: before the first
+ * solve lands, with no solver, with the pot not fully wired (SIG alone has no
+ * netlist model), and on a board or pad the solve feed has no table for. What
+ * the solve fed is read from what its latest pass wrote (solveFedAdcPads.ts),
+ * never inferred from the store: a board the feed skips would otherwise be
+ * left with no writer, the knob frozen at the first solve. Once a solve feeds
+ * the pad, a turn of the knob only asks for the next solve; solves run one at
+ * a time and land in order, so the reading follows the knob without going
+ * back.
+ */
 PartSimulationRegistry.register('potentiometer', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pin = getArduinoPinHelper('SIG');
@@ -90,7 +227,7 @@ PartSimulationRegistry.register('potentiometer', {
     const onInput = () => {
       const rawStr = (element as any).value ?? '0';
       const raw = parseInt(rawStr, 10);
-      if (pin !== null) {
+      if (pin !== null && !solveFeedsAdcPad(simulator, pin)) {
         const volts = (raw / 1023.0) * refVoltage;
         setAdcVoltage(simulator, pin, volts);
       }
@@ -139,64 +276,140 @@ PartSimulationRegistry.register('slide-potentiometer', {
 // ─── Photoresistor Sensor ────────────────────────────────────────────────────
 
 /**
- * Photoresistor sensor — the wokwi element does not emit input events,
- * so we simulate light level with a slider drawn via the component's
- * luminance property when available, or simply set a mid-range voltage.
- *
+ * Photoresistor sensor module (the LM393 light-sensor board): its light
+ * level comes from the project's `lux`, the Sensors panel or the element.
  * The element exposes `ledDO` and `ledPower` for display only.
- * We inject a static mid-range voltage on the AO pin so analogRead()
- * returns a valid value. Users can modify the element's `value` attribute.
+ *
+ * AO is the circuit's. The SPICE mapper models the module (componentToSpice:
+ * the fixed 10 kOhm from VCC to AO, the LDR from AO to GND), and the solve
+ * writes AO into the ADC after every change of light
+ * (connectAnalogInputsToMcu). This part used to write (lux / 1000) * 5 V there
+ * as well, which knew neither the divider nor the board's supply: 2.5 V at
+ * 500 lux on an ESP32, where the circuit gives 0.41 V. Between that write and
+ * the next solve, its value is what the sketch read (velxio/velxio-prod#188).
+ *
+ * So the part writes AO only while no solve knows the pin (before the first
+ * one lands, or with no solver at all), and then it writes what that solve
+ * will give with the module on the board's own supply, from the same LDR
+ * model (ldrModel.ts). Once a solve knows AO's net, the circuit owns AO, and
+ * a light change only asks for the next solve.
+ *
+ * DO is the module's comparator (ldrModuleDoHigh): HIGH while AO is above
+ * `threshold` (2.5 V), in the dark, LOW in the light. Its LED (`ledDO`)
+ * lights when DO is LOW, as on the board and in Wokwi, whether DO is wired or
+ * not. A board that takes its inputs from the solve (spiceDrivenInputs) reads
+ * DO from the circuit, which models the comparator's open-collector output
+ * and the board's 10 kOhm pull-up (componentToSpice); any other gets the level
+ * from here. Before, nothing drove DO, and the LED copied the board pin's own
+ * level (velxio/velxio-prod#227).
  */
 PartSimulationRegistry.register('photoresistor-sensor', {
   attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
     const pinAO = getArduinoPinHelper('AO') ?? getArduinoPinHelper('A0');
     const pinDO = getArduinoPinHelper('DO') ?? getArduinoPinHelper('D0');
-    const pinManager = (avrSimulator as any).pinManager;
 
     const unsubscribers: (() => void)[] = [];
 
-    // Inject initial mid-range voltage (simulate moderate light, ~500 lux)
-    if (pinAO !== null) {
-      setAdcVoltage(avrSimulator, pinAO, 2.5);
-    }
+    const solveKnowsAo = () =>
+      useElectricalStore.getState().pinNetMap.has(`${componentId}:AO`);
+    const writeAo = (lux: number) => {
+      if (pinAO === null || solveKnowsAo()) return;
+      const props =
+        useSimulatorStore.getState().components.find((c) => c.id === componentId)?.properties ??
+        {};
+      setAdcVoltage(
+        avrSimulator,
+        pinAO,
+        ldrModuleAoVolts(
+          analogRailVolts(avrSimulator),
+          ldrResistance(lux, ldrParams(props)),
+          ldrModuleFixedOhms(props),
+        ),
+      );
+    };
+
+    // The project's illumination (the canvas copies properties.lux onto the
+    // element; the panel keeps it in step while running), 500 lux when it
+    // sets none, as in the SPICE mapper.
+    const el = element as unknown as { lux?: unknown; ledDO?: boolean };
+    let lux = elementNumber(el.lux, 500);
+    writeAo(lux);
+
+    // DO and its LED (see above). The comparator reads the divider's own
+    // level on the module's supply, as the netlist's does (componentToSpice):
+    // once a solve has landed, the supply is what it solved between VCC and
+    // GND (none with either leg unwired); before one, the board's rail.
+    const solvedVolts = (pin: string): number | undefined => {
+      const { pinNetMap, nodeVoltages } = useElectricalStore.getState();
+      const net = pinNetMap.get(`${componentId}:${pin}`);
+      if (net === undefined) return undefined;
+      if (net === '0') return 0;
+      const v = nodeVoltages[net];
+      return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+    };
+    const pushesDo =
+      pinDO !== null &&
+      pinDO >= 0 &&
+      !(avrSimulator as { spiceDrivenInputs?: boolean }).spiceDrivenInputs;
+    let pushedDo: boolean | undefined;
+    const refreshDo = (luxNow?: number) => {
+      const props =
+        useSimulatorStore.getState().components.find((c) => c.id === componentId)?.properties ??
+        {};
+      const light = luxNow ?? elementNumber(props.lux, lux);
+      const solved = useElectricalStore.getState().pinNetMap.size > 0;
+      const gnd = solvedVolts('GND');
+      const vcc = solvedVolts('VCC');
+      const supply = !solved
+        ? analogRailVolts(avrSimulator)
+        : vcc !== undefined && gnd !== undefined
+          ? vcc - gnd
+          : 0;
+      const level = ldrModuleAoVolts(
+        supply,
+        ldrResistance(light, ldrParams(props)),
+        ldrModuleFixedOhms(props),
+      );
+      const powered = supply > 0.5;
+      const high = powered && ldrModuleDoHigh(level, ldrModuleDoThreshold(props));
+      el.ledDO = powered && !high;
+      if (pushesDo && pushedDo !== high) {
+        pushedDo = high;
+        avrSimulator.setPinState(pinDO!, high);
+      }
+    };
+    refreshDo(lux);
+    unsubscribers.push(
+      useElectricalStore.subscribe((state, prev) => {
+        if (state.nodeVoltages !== prev.nodeVoltages || state.pinNetMap !== prev.pinNetMap) refreshDo();
+      }),
+    );
 
     // Watch element's 'input' events in case the element supports it
     const onInput = () => {
       const val = (element as any).value;
       if (val !== undefined) {
-        if (pinAO !== null) {
-          const volts = (val / 1023.0) * 5.0;
-          setAdcVoltage(avrSimulator, pinAO, volts);
-        }
-        // Mirror to store — the slider position maps to lux LOGARITHMICALLY
-        // (same curve as the Sensors popover): an LDR's whole useful range
-        // lives in the low decades, and the linear map crammed it into the
-        // first few percent of travel.
-        emitPropertyChange(
-          componentId,
-          'lux',
-          logSliderToValue((val / 1023) * LOG_SLIDER_STEPS, 0, 1000),
-        );
+        // The slider position maps to lux LOGARITHMICALLY (same curve as the
+        // Sensors popover): an LDR's whole useful range lives in the low
+        // decades, and the linear map crammed it into the first few percent
+        // of travel. Mirror it to the store, which re-solves the circuit.
+        lux = logSliderToValue((val / 1023) * LOG_SLIDER_STEPS, 0, 1000);
+        writeAo(lux);
+        refreshDo(lux);
+        emitPropertyChange(componentId, 'lux', lux);
       }
     };
     element.addEventListener('input', onInput);
     unsubscribers.push(() => element.removeEventListener('input', onInput));
 
-    // DO (digital output) — if connected, update element's LED indicator
-    if (pinDO !== null && pinManager) {
-      unsubscribers.push(
-        pinManager.onPinChange(pinDO, (_: number, state: boolean) => {
-          (element as any).ledDO = state;
-        }),
-      );
-    }
-
-    // SensorControlPanel: lux 0–1000 → volts 0–5
+    // SensorControlPanel: lux 0–1000. The property change re-solves the
+    // circuit, which writes AO.
     registerSensorUpdate(componentId, (values) => {
       if ('lux' in values) {
-        if (pinAO !== null) {
-          setAdcVoltage(avrSimulator, pinAO, ((values.lux as number) / 1000) * 5.0);
-        }
+        el.lux = values.lux;
+        lux = values.lux as number;
+        writeAo(lux);
+        refreshDo(lux);
         emitPropertyChange(componentId, 'lux', values.lux);
       }
     });
@@ -286,6 +499,60 @@ PartSimulationRegistry.register('analog-joystick', {
 
 // ─── Servo ───────────────────────────────────────────────────────────────────
 
+/** A simulator's `onPinChangeWithTime` sink: every pin edge with its time. */
+type PinTimeSink = (pin: number, state: boolean, timeMs: number) => void;
+
+interface PinTimeTap {
+  /** The parts listening (one per servo on the board). */
+  listeners: Set<PinTimeSink>;
+  /** The sink that was there before (the oscilloscope's), still called first. */
+  prev: PinTimeSink | null;
+  /** What the simulator's slot holds while any part listens. */
+  dispatch: PinTimeSink;
+}
+
+const pinTimeTaps = new WeakMap<RP2040Simulator, PinTimeTap>();
+
+/**
+ * Listen to every pin edge of an RP2040 with its time, beside whatever else
+ * does. The simulator has one `onPinChangeWithTime` slot, which the store
+ * fills with the oscilloscope's sink; each servo used to overwrite it, so with
+ * two servos on a Pico only the last one attached moved, the scope went blind
+ * while a servo was on the canvas, and detaching any servo nulled the slot,
+ * stopping the other servo and the scope for good. One dispatcher per
+ * simulator now fans each edge out to the sink that was there and to every
+ * listener; the last listener to leave puts the old sink back. Returns the
+ * unsubscribe.
+ */
+function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () => void {
+  let tap = pinTimeTaps.get(sim);
+  if (!tap) {
+    const t: PinTimeTap = {
+      listeners: new Set(),
+      prev: null,
+      dispatch: (pin, state, timeMs) => {
+        t.prev?.(pin, state, timeMs);
+        for (const l of [...t.listeners]) l(pin, state, timeMs);
+      },
+    };
+    pinTimeTaps.set(sim, (tap = t));
+  }
+  const t = tap;
+  if (sim.onPinChangeWithTime !== t.dispatch) {
+    // First listener, or the slot was filled again since (a new scope sink):
+    // keep what is there and call it first.
+    t.prev = sim.onPinChangeWithTime;
+    sim.onPinChangeWithTime = t.dispatch;
+  }
+  t.listeners.add(listener);
+  return () => {
+    t.listeners.delete(listener);
+    if (t.listeners.size === 0 && sim.onPinChangeWithTime === t.dispatch) {
+      sim.onPinChangeWithTime = t.prev;
+    }
+  };
+}
+
 /**
  * Servo motor — measures actual PWM pulse width from pin state changes.
  *
@@ -317,7 +584,8 @@ PartSimulationRegistry.register('servo', {
     // ── RP2040 path: measure GPIO pulse timing via onPinChangeWithTime ───────
     // Arduino-Pico Servo library uses PIO (not hardware PWM) — PIO toggles GPIO
     // directly, which fires gpio.addListener → onPinChangeWithTime with the
-    // accurate simulation time from SimulationClock.nanosCounter.
+    // accurate simulation time from SimulationClock.nanosCounter. Shared with
+    // the scope and the other servos (tapPinChangeWithTime).
     if (avrSimulator instanceof RP2040Simulator && pinSIG !== null) {
       let riseTimeMs = -1;
 
@@ -328,7 +596,7 @@ PartSimulationRegistry.register('servo', {
       let observedMin = Infinity;
       const EXPECTED_SPREAD = MAX_PULSE_US - MIN_PULSE_US; // 1856
 
-      avrSimulator.onPinChangeWithTime = (pin, state, timeMs) => {
+      return tapPinChangeWithTime(avrSimulator, (pin, state, timeMs) => {
         if (pin !== pinSIG) return;
         if (state) {
           riseTimeMs = timeMs;
@@ -355,11 +623,7 @@ PartSimulationRegistry.register('servo', {
             }
           }
         }
-      };
-
-      return () => {
-        avrSimulator.onPinChangeWithTime = null;
-      };
+      });
     }
 
     // ── ESP32 path: subscribe to LEDC PWM duty updates via PinManager ──
@@ -377,14 +641,17 @@ PartSimulationRegistry.register('servo', {
         (avrSimulator as any).getCurrentCycles() >= 0;
 
       if (pinManager && !hasCpuCycles) {
-        // ESP32 Servo.h uses 50Hz PWM with pulse 544-2400µs
-        // dutyCycle here is 0.0-1.0 (fraction of PWM period = 20ms)
-        // 544µs = 2.72%, 2400µs = 12.0%
-        const MIN_DC = MIN_PULSE_US / 20000; // 0.0272
-        const MAX_DC = MAX_PULSE_US / 20000; // 0.12
-        const unsubscribe = pinManager.onPwmChange(pinSIG, (_pin, dutyCycle) => {
-          if (dutyCycle < 0.01 || dutyCycle > 0.2) return; // ignore out-of-range
-          const angle = Math.round(((dutyCycle - MIN_DC) / (MAX_DC - MIN_DC)) * 180);
+        // A servo reads the PULSE WIDTH, not the duty cycle: the same 1.5 ms is
+        // 7.5 % at 50 Hz and 49.5 % at 330 Hz. The engine reports the frequency
+        // alongside the duty when it knows it (ESP32Servo runs servos at 50, 200
+        // and 330 Hz); without one, assume the 50 Hz every Servo library defaults to.
+        const DEFAULT_SERVO_HZ = 50;
+        const unsubscribe = pinManager.onPwmChange(pinSIG, (pin, dutyCycle) => {
+          const freqHz = pinManager.getPwmFreq(pin) || DEFAULT_SERVO_HZ;
+          const pulseUs = (dutyCycle * 1e6) / freqHz;
+          // Outside what any RC servo accepts: a disabled output or plain PWM.
+          if (pulseUs < 200 || pulseUs > 4000) return;
+          const angle = Math.round(((pulseUs - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
           el.angle = Math.max(0, Math.min(180, angle));
         });
         return () => {
@@ -422,12 +689,16 @@ PartSimulationRegistry.register('servo', {
             const pulseCycles = getCycles() - riseTime;
             const pulseUs = (pulseCycles / clockHz) * 1_000_000;
             riseTime = -1;
-            if (pulseUs >= MIN_PULSE_US && pulseUs <= MAX_PULSE_US) {
-              const angle = Math.round(
-                ((pulseUs - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180,
-              );
-              el.angle = angle;
-            }
+            // Any pulse a servo takes moves the horn, and past either end it
+            // sits on the stop (velxio/velxio-prod#168). Only 544-2400 us used
+            // to count: the Servo library's own 0 degree pulse jitters around
+            // 544 us (543.4-544.6 us from its Timer1 ISR), so most of them were
+            // dropped, and with attach(pin, 500, 2500) write(0) and write(180)
+            // never moved it. A real servo has a dead band of about 10 us and
+            // hard stops at both ends. Same window and clamp as the ESP32 path.
+            if (pulseUs < 200 || pulseUs > 4000) return;
+            const angle = Math.round(((pulseUs - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
+            el.angle = Math.max(0, Math.min(180, angle));
           }
         });
 
@@ -619,7 +890,7 @@ PartSimulationRegistry.register('buzzer', {
       if (onWhen !== null && off < onWhen + ATTACK + 0.002) off = onWhen + ATTACK + 0.002;
       if (off < ctx.currentTime + 0.003) off = ctx.currentTime + 0.003;
       try {
-        activeGain.gain.setValueAtTime(0.1, off);
+        activeGain.gain.setValueAtTime(dutyLevel, off);
         activeGain.gain.linearRampToValueAtTime(0, off + RELEASE);
         activeOsc.stop(off + RELEASE + 0.001);
       } catch {
@@ -628,6 +899,22 @@ PartSimulationRegistry.register('buzzer', {
       activeOsc = null;
       activeGain = null;
     }
+
+    /** How loud a square wave of this duty cycle is.
+     *
+     *  A passive buzzer is driven by the pin, and what it puts out is the
+     *  fundamental of that square wave — whose amplitude is sin(pi * duty).
+     *  Loudest at 50%, and fading to nothing as the duty approaches either
+     *  rail, where the pin is barely moving. So analogWrite() on a buzzer
+     *  changes the volume, which is what people use it for, and tone() (a
+     *  square wave at 50%) is unaffected: sin(pi/2) is 1.
+     *
+     *  Duty is only known on the PWM path; a tone driven by plain HIGH/LOW
+     *  edges passes nothing and gets the full level. */
+    const PEAK = 0.1;
+    let dutyLevel = PEAK;
+    const levelForDuty = (duty: number) =>
+      PEAK * Math.sin(Math.PI * Math.min(1, Math.max(0, duty)));
 
     function startTone(freq: number, timeMs?: number) {
       ensureCtx();
@@ -646,7 +933,7 @@ PartSimulationRegistry.register('buzzer', {
       osc.frequency.value = freq; // fixed for the life of this note (no live change)
       const g = ctx.createGain();
       g.gain.setValueAtTime(0, when);
-      g.gain.linearRampToValueAtTime(0.1, when + ATTACK);
+      g.gain.linearRampToValueAtTime(dutyLevel, when + ATTACK);
       osc.connect(g);
       g.connect(ctx.destination);
       osc.start(when);
@@ -683,6 +970,24 @@ PartSimulationRegistry.register('buzzer', {
     // Poll via PWM duty cycle on the buzzer pin
     const unsubscribers: (() => void)[] = [];
 
+    // Stop means silence. A buzzer makes sound because a pin is driving it, so
+    // when the board stops there is nothing left to drive it — but parts
+    // deliberately survive a Stop (a display keeps its picture, an I2C part
+    // keeps its state), so nothing was ending the note: the last tone played
+    // on for ever and only Reset, which remounts the part and runs its
+    // cleanup, could silence it (issue #351).
+    //
+    // `every` rather than `some`: with two boards on the canvas, stopping one
+    // must not cut off a buzzer the other one is still driving.
+    let wasRunning = useSimulatorStore.getState().boards.some((b) => b.running);
+    unsubscribers.push(
+      useSimulatorStore.subscribe((state) => {
+        const running = state.boards.some((b) => b.running);
+        if (wasRunning && !running) stopTone();
+        wasRunning = running;
+      }),
+    );
+
     if (pinSIG !== null && pinManager) {
       unsubscribers.push(
         pinManager.onPwmChange(pinSIG, (_: number, dc: number, timeMs?: number) => {
@@ -690,6 +995,7 @@ PartSimulationRegistry.register('buzzer', {
           const cpu = (avrSimulator as any).cpu;
           if (dc > 0) {
             const freq = cpu ? getFrequency(cpu) : 440;
+            dutyLevel = levelForDuty(dc);
             startTone(Math.max(20, Math.min(20000, freq)), timeMs);
           } else {
             stopTone(timeMs);
@@ -769,6 +1075,11 @@ function createLcdSimulation(cols: number, rows: number) {
 
       const ddram = new Uint8Array(128).fill(0x20);
       let ddramAddress = 0;
+      // CGRAM: the eight custom 5x8 patterns createChar() writes, and whether
+      // data writes go there (after Set CGRAM address) or to the text.
+      const cgram = new Uint8Array(64);
+      let cgramAddress = 0;
+      let cgramMode = false;
       let entryIncrement = true;
       let displayOn = true;
       let cursorOn = false;
@@ -823,8 +1134,13 @@ function createLcdSimulation(cols: number, rows: number) {
         if (!rs) {
           if (data & 0x80) {
             ddramAddress = data & 0x7f;
+            cgramMode = false;
           } else if (data & 0x40) {
-            // CGRAM — not implemented
+            // Set CGRAM address: the data bytes that follow are a custom
+            // character's rows, not text (velxio/velxio-prod#162). They used
+            // to land in the text at the cursor.
+            cgramAddress = data & 0x3f;
+            cgramMode = true;
           } else if (data & 0x20) {
             initialized = true;
           } else if (data & 0x10) {
@@ -841,10 +1157,18 @@ function createLcdSimulation(cols: number, rows: number) {
             entryIncrement = !!(data & 0x02);
           } else if (data & 0x02) {
             ddramAddress = 0;
+            cgramMode = false;
           } else if (data & 0x01) {
             ddram.fill(0x20);
             ddramAddress = 0;
+            cgramMode = false;
           }
+        } else if (cgramMode) {
+          cgram[cgramAddress] = data;
+          cgramAddress = (cgramAddress + (entryIncrement ? 1 : -1)) & 0x3f;
+          // Codes 0-15 draw these patterns: hand the element its font with them.
+          el.font = fontWithCgram(cgram, el.font);
+          return;
         } else {
           ddram[ddramAddress & 0x7f] = data;
           ddramAddress = entryIncrement ? (ddramAddress + 1) & 0x7f : (ddramAddress - 1) & 0x7f;
@@ -943,12 +1267,15 @@ PartSimulationRegistry.register('lcd2002', createLcdSimulation(20, 2));
 // ─── ILI9341 TFT Display (SPI) ───────────────────────────────────────────────
 
 /**
- * ILI9341 TFT display simulation via hardware SPI.
+ * ILI9341 TFT display simulation.
  *
- * Intercepts writes to SPDR (via AVRSPI) and decodes ILI9341 commands:
+ * A write-only device on the board's SPI fabric (it registers its own SCK /
+ * MOSI / MISO / CS pins and is clocked only while its chip select is active).
+ * It decodes ILI9341 commands:
  *   - 0x2A CASET  – set column address window
  *   - 0x2B PASET  – set page (row) address window
- *   - 0x2C RAMWR  – stream RGB-565 pixel data
+ *   - 0x2C RAMWR  – rewind the cursor to the window's start and stream
+ *                    RGB-565 pixel data
  *   - 0x36 MADCTL – memory access control (rotation MV / MX / MY bits)
  *   - 0x01 SWRESET – clear display
  *   - All others are silently accepted (DISPON, COLMOD, …)
@@ -963,20 +1290,12 @@ PartSimulationRegistry.register('lcd2002', createLcdSimulation(20, 2));
  *
  * DC/RS pin: LOW = command byte, HIGH = data bytes.
  */
-const ili9341Simulation = {
-  attachEvents: (element, simulator, getArduinoPinHelper) => {
+const ili9341Simulation: PartSimulationLogic = {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const el = element as any;
     const pinManager = (simulator as any).pinManager;
-    // Generic .spi accessor — every simulator (AVR, RP2040, ESP32 family)
-    // exposes a SpiBusLike object via this name (see frontend/src/simulation/
-    // SpiBus.ts). Single-listener channel: assign to spi.onByte and
-    // chain any prior handler in our cleanup.
-    const spi = (simulator as any).spi as
-      | { onByte: ((mosi: number) => void) | null;
-          completeTransfer?: (miso: number) => void }
-      | undefined;
 
-    if (!pinManager || !spi) return () => {};
+    if (!pinManager) return () => {};
 
     // ── Canvas setup ──────────────────────────────────────────────────
     const SCREEN_W = 240;
@@ -1033,16 +1352,32 @@ const ili9341Simulation = {
       }
     };
 
-    const scheduleFlush = () => {
-      if (!pendingFlush) return;
-      const now = performance.now();
-      if (firstWriteSinceFlush === 0) firstWriteSinceFlush = now;
-      if (now - firstWriteSinceFlush >= MAX_FLUSH_INTERVAL_MS) {
-        doFlush();
+    // Called for every pixel: it only counts the write. One timer checks every
+    // IDLE_FLUSH_MS whether writes came in since it was armed (then the burst is
+    // still going: wait again, up to MAX_FLUSH_INTERVAL_MS) or not (flush). A
+    // clearTimeout/setTimeout pair and a clock read per pixel were a third of
+    // the tab's time on a full-screen game at 15 frames per second.
+    let writeSeq = 0;
+    let armedSeq = 0;
+    const onIdleTimer = () => {
+      idleTimerId = null;
+      if (
+        writeSeq !== armedSeq &&
+        performance.now() - firstWriteSinceFlush < MAX_FLUSH_INTERVAL_MS
+      ) {
+        armedSeq = writeSeq;
+        idleTimerId = window.setTimeout(onIdleTimer, IDLE_FLUSH_MS);
         return;
       }
-      if (idleTimerId !== null) clearTimeout(idleTimerId);
-      idleTimerId = window.setTimeout(doFlush, IDLE_FLUSH_MS);
+      doFlush();
+    };
+    const scheduleFlush = () => {
+      if (!pendingFlush) return;
+      writeSeq++;
+      if (idleTimerId !== null) return;
+      if (firstWriteSinceFlush === 0) firstWriteSinceFlush = performance.now();
+      armedSeq = writeSeq;
+      idleTimerId = window.setTimeout(onIdleTimer, IDLE_FLUSH_MS);
     };
 
     // ── ILI9341 state ─────────────────────────────────────────────────
@@ -1112,12 +1447,23 @@ const ili9341Simulation = {
         // Portrait (rotations 0 or 2)
         physX = madMY ? (SCREEN_W - 1) - curX : curX;
         physY = madMY ? (SCREEN_H - 1) - curY : curY;
-      } else if (!madMX && !madMY) {
-        // Landscape rotation 1: m = MV | BGR. (curY, 319 - curX)
+      } else if (!madMX) {
+        // Landscape, turned one way: MV with the column order left alone.
+        // Adafruit's rotation 1 (m = MV | BGR) and LovyanGFX's rotation 3
+        // (m = MV | MY | ML) both land here.
         physX = curY;
         physY = (SCREEN_H - 1) - curX;
       } else {
-        // Landscape rotation 3: m = MX | MY | MV | BGR. (239 - curY, curX)
+        // Landscape, turned the other way: MV with the column order reversed.
+        // Adafruit's rotation 3 (m = MX | MY | MV | BGR) and LovyanGFX's
+        // rotation 1 (m = MV | MX | MH).
+        //
+        // Asking "neither mirror bit" instead of "is MX set" is an
+        // Adafruit-shaped question: it always sets MX and MY together, so its
+        // pair agrees. LovyanGFX sets ONE of them per landscape rotation, so
+        // both of its landscapes fell in the same branch and rendered
+        // identically — and touch, which a driver rotates by the rotation the
+        // panel is in, then disagreed with the picture (issue #338).
         physX = (SCREEN_W - 1) - curY;
         physY = curX;
       }
@@ -1157,6 +1503,18 @@ const ili9341Simulation = {
       dataBytes = [];
       inRamWrite = cmd === 0x2c;
       pixelByteCount = 0;
+
+      // RAMWR (2Ch) puts the frame-memory pointer back at the start of the
+      // window (datasheet 8.2.22 Memory Write): the next pixel lands on
+      // (SC, SP) whether or not CASET/PASET were sent again. Without this the
+      // cursor only ever moved on a CASET/PASET, so a driver that keeps the
+      // window and re-sends RAMWR alone (a second fillScreen of the same
+      // area, TFT_eSPI skipping an unchanged setAddrWindow) went on writing
+      // past rowEnd and drew nothing at all.
+      if (cmd === 0x2c) {
+        curX = colStart;
+        curY = rowStart;
+      }
 
       if (cmd === 0x01) {
         // SWRESET – clear framebuffer + reset MADCTL to defaults
@@ -1216,25 +1574,57 @@ const ili9341Simulation = {
       }
     };
 
-    // ── Intercept SPI (board-agnostic) ────────────────────────────────
-    // Single hook regardless of board kind: every simulator's `.spi`
-    // exposes the same shape — settable onByte handler + optional
-    // completeTransfer to drive MISO. AVR and RP2040 actually use
-    // completeTransfer; ESP32 ignores it (worker drives MISO via
-    // its own _spi_response global).
-    const prevOnByte = spi.onByte;
-    spi.onByte = (value: number) => {
+    // ── On the SPI bus ────────────────────────────────────────────────
+    // The panel is a write-only sink: it never drives MISO, so it answers
+    // null and the fabric resolves the line. The fabric hands it a frame
+    // only while its OWN chip select is active, which is what a real panel
+    // does and what the chain never did: a card or a touch controller on the
+    // same SCK/MOSI used to paint its traffic as pixels (#343).
+    //
+    // CS rising deliberately does NOT end a RAM write. On the chip the frame
+    // memory pointer and the active command survive CSX, which is what every
+    // Adafruit driver relies on: setAddrWindow + RAMWR go out in one
+    // transaction and the pixels in the next (pushColor). Only a new RAMWR
+    // moves the cursor.
+    const owner = componentId || (el?.id as string) || 'ili9341';
+    const feed = (value: number) => {
       if (!dcState) processCommand(value);
-      else          processData(value);
-      // Idle-byte response — the typical ILI9341 driver writes only,
-      // so any value works. 0xff matches what the prior AVR path
-      // returned to keep behaviour stable.
-      spi.completeTransfer?.(0xff);
+      else processData(value);
     };
+    const handle = attachSpiDevice(
+      { owner, pins: { sck: 'SCK', mosi: 'MOSI', miso: 'MISO', cs: 'CS' } },
+      {
+        // The panel's SDO leg is real and stays declared, so a wire on it is
+        // checked like any other. This model implements no read command
+        // (RDDID, RDDST, RAMRD), so that leg never leaves high impedance, and
+        // saying so is what keeps a TFT sharing its bus with a card or a
+        // touch controller from being reported as a responder the QEMU
+        // worker cannot host. A model that grows reads drops this, and then
+        // needs a portable model of its own for the remote lanes.
+        writeOnly: true,
+        transfer: (value: number) => {
+          feed(value);
+          return null;
+        },
+        transferBlock: (bytes: Uint8Array) => {
+          for (let i = 0; i < bytes.length; i++) feed(bytes[i]);
+        },
+        boardReset: () => {
+          // The MCU rebooted: the next byte on the wire is a fresh command,
+          // so the half-read parameter list and the half-read pixel go. The
+          // window, the rotation and the picture are the panel's own and
+          // stay, as they do on a board whose reset button is pressed.
+          currentCmd = -1;
+          dataBytes = [];
+          inRamWrite = false;
+          pixelByteCount = 0;
+        },
+      },
+    );
 
     // ── Cleanup ───────────────────────────────────────────────────────
     return () => {
-      spi.onByte = prevOnByte;
+      handle.dispose();
       if (idleTimerId !== null) clearTimeout(idleTimerId);
       el.removeEventListener('canvas-ready', onCanvasReady);
       unsubscribers.forEach((u) => u());

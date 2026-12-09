@@ -10,7 +10,6 @@
       "editor": "エディター",
       "about": "概要",
       "pricing": "料金",
-      "download": "ダウンロード",
       "blog": "ブログ",
       "github": "GitHub",
       "discord": "Discord",
@@ -55,7 +54,7 @@
       },
       "engines": {
         "title": "5つのエミュレーションエンジン",
-        "desc": "AVR8（ATmega328P、ATmega2560、ATtiny85）、RP2040（ARM Cortex-M0+）、RV32IMC（ESP32-C3、CH32V003 via QEMU）、Xtensa LX6/LX7（ESP32 via QEMU）、ARM Cortex-A53（Raspberry Pi 3 Linux）。"
+        "desc": "AVR8（ATmega328P、ATmega2560、ATtiny85）、RP2040（ARM Cortex-M0+）、RV32IMC（ESP32-C3 via QEMU）、Xtensa LX6/LX7（ESP32 via QEMU）、ARM Cortex-A53（Raspberry Pi 3 Linux）。"
       },
       "customChips": {
         "title": "カスタムチップ",
@@ -132,7 +131,7 @@
         "maker": {
           "name": "Maker",
           "tagline": "AI支援で実物の回路を作るメーカー向け。",
-          "f1": "AIクレジット1日500回（月15,000回まで）",
+          "f1": "AIクレジット1日1,500回（月15,000回まで）",
           "f2": "非公開プロジェクト + Velxio Desktop（オフライン）",
           "f3": "ESP32・STM32・Raspberry Pi のシミュレーション時間が無制限",
           "cta": "Makerを始める"
@@ -140,7 +139,7 @@
         "pro": {
           "name": "Pro",
           "tagline": "プライベートプロジェクト、GitHub同期、BOMエクスポート。",
-          "f1": "AIクレジット1日2,000回（月60,000回まで）",
+          "f1": "AIクレジット1日5,000回（月60,000回まで）",
           "f2": "プライベートプロジェクト + BOM CSV + 回路図PNG",
           "f3": "GitHub Sync + ウォーターマーク無しの埋め込み",
           "cta": "Proを購読"

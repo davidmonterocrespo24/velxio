@@ -1,7 +1,9 @@
 import { PartSimulationRegistry } from './PartSimulationRegistry';
 import { useElectricalStore } from '../../store/useElectricalStore';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
-import { emitPropertyChange } from './partUtils';
+import { emitPropertyChange, firstBoardPin } from './partUtils';
+import { releaseLineGap, requestLine } from '../line/requestLine';
+import { LED_VISIBLE_BRIGHTNESS, reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
+import { senseBranchKey } from '../spice/branchKey';
 
 /**
  * Boards whose digital inputs are driven from the SPICE solve
@@ -21,11 +23,9 @@ function spiceDriven(sim: unknown): boolean {
  */
 PartSimulationRegistry.register('pushbutton', {
   attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
-    const arduinoPin =
-      getArduinoPinHelper('1.l') ??
-      getArduinoPinHelper('2.l') ??
-      getArduinoPinHelper('1.r') ??
-      getArduinoPinHelper('2.r');
+    // Whichever leg reaches a real pin: the other one is on GND or a rail,
+    // and a rail is -1, not null (see firstBoardPin).
+    const arduinoPin = firstBoardPin(getArduinoPinHelper, ['1.l', '2.l', '1.r', '2.r']);
 
     // Seed the input pin HIGH so `digitalRead()` returns HIGH while the
     // button is idle.  avr8js does not auto-simulate INPUT_PULLUP — without
@@ -59,11 +59,9 @@ PartSimulationRegistry.register('pushbutton', {
  */
 PartSimulationRegistry.register('pushbutton-6mm', {
   attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
-    const arduinoPin =
-      getArduinoPinHelper('1.l') ??
-      getArduinoPinHelper('2.l') ??
-      getArduinoPinHelper('1.r') ??
-      getArduinoPinHelper('2.r');
+    // Whichever leg reaches a real pin: the other one is on GND or a rail,
+    // and a rail is -1, not null (see firstBoardPin).
+    const arduinoPin = firstBoardPin(getArduinoPinHelper, ['1.l', '2.l', '1.r', '2.r']);
 
     // Same INPUT_PULLUP seeding as the full-size pushbutton — see comment
     // in `register('pushbutton', ...)` above for why this is required.
@@ -95,7 +93,7 @@ PartSimulationRegistry.register('pushbutton-6mm', {
 PartSimulationRegistry.register('slide-switch', {
   attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
     // Slide switch has pins: 1, 2, 3 — middle pin (2) is the common output
-    const arduinoPin = getArduinoPinHelper('2') ?? getArduinoPinHelper('1');
+    const arduinoPin = firstBoardPin(getArduinoPinHelper, ['2', '1']);
 
     // Read initial value from element (0 or 1)
     const raw = (element as any).value;
@@ -165,58 +163,6 @@ PartSimulationRegistry.register('dip-switch-8', {
  * LED stays off regardless of the anode state.
  */
 
-// A real 5mm indicator LED survives ~20 mA (datasheet absolute max ~30 mA).
-// A sustained forward current well above that destroys it within moments —
-// the classic "LED straight across a 9V battery with no series resistor"
-// mistake. A professional simulator must model that, not glow happily. Once
-// the solved forward current crosses LED_BURNOUT_A the LED burns out (goes
-// dark and stays dark for the rest of the run) and a fault message is shown.
-//
-// The burnout threshold (100 mA) sits well above both the 20 mA rating AND the
-// ~100-150 mA a high-power / RGB channel may legitimately draw, so a merely
-// bright LED is never falsely destroyed — only a missing or grossly-undersized
-// series resistor trips it. The pre-flight circuitVerifier already warns at the
-// 20 mA datasheet limit BEFORE the run starts (the primary, professional
-// check); this runtime burnout is the last-resort net for users who click
-// "Run Anyway" past that warning, or for faults that only appear mid-run.
-const LED_RATED_MAX_A = 0.02;
-const LED_BURNOUT_A = 0.1;
-
-/** Surface a circuit fault for an LED — console + a UI event the toolbar shows. */
-function reportLedFault(componentId: string, kind: string, message: string): void {
-  console.warn(`[led] ${componentId}: ${message}`);
-  // Mark it destroyed in the shared burnt set (P4): the canvas renders it
-  // charred + a smoke badge, and the solver opens it — same treatment as a
-  // burnt resistor/capacitor. (The LED also goes dark via its own update.)
-  try {
-    useSimulatorStore.getState().markComponentBurnt?.(componentId);
-  } catch {
-    /* store unavailable (test env) — ignore */
-  }
-  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    try {
-      window.dispatchEvent(
-        new CustomEvent('velxio-circuit-fault', {
-          detail: { componentId, kind, message },
-        }),
-      );
-    } catch {
-      /* CustomEvent unavailable (test env) — the console.warn is enough */
-    }
-  }
-}
-
-function reportLedBurnout(componentId: string, current: number): void {
-  const mA = current * 1000;
-  const amount = mA >= 1000 ? `${(mA / 1000).toFixed(1)} A` : `${mA.toFixed(0)} mA`;
-  reportLedFault(
-    componentId,
-    'led-burnout',
-    `LED burnt out — it drew ${amount}, far above its ~20 mA limit. ` +
-      `Add a series resistor between the supply and the LED.`,
-  );
-}
-
 PartSimulationRegistry.register('led', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId, getPinResolver) => {
     const pinManager = (simulator as any).pinManager;
@@ -262,38 +208,24 @@ PartSimulationRegistry.register('led', {
       // source in series with the diode (`V_<componentId>_sense`) so
       // ngspice exposes the branch current as
       // `i(v_<componentId>_sense)` → stored under the
-      // `v_<componentId>_sense` key in `branchCurrents`.
-      //
-      // For `.tran` circuits the scalar current is the last sample
-      // (≈ steady state). If a full waveform is available we instead
-      // compute the period-averaged |I|, which is what a real observer
-      // sees — a 50 Hz rectified LED does not flicker to the eye, it
-      // glows at ~Ipeak/π of its peak brightness.
+      // `v_<componentId>_sense` key in `branchCurrents`. solvedLedBranch
+      // reads it the way an eye sees it (period-averaged waveforms,
+      // time-weighted publish windows; see ledBranch.ts).
       //
       // Digital fallback (anodeHigh && cathodeLow) is only used if
       // the electrical store can't be loaded at all — e.g. in a
       // Node-side test harness that stubs it out.
-      const { branchCurrents, timeWaveforms } = useElectricalStore.getState();
-      const iKey = `v_${componentId}_sense`;
-      let raw = branchCurrents[iKey];
-      if (timeWaveforms) {
-        const samples = timeWaveforms.branches.get(iKey);
-        if (samples && samples.length > 0) {
-          let sum = 0;
-          for (const s of samples) sum += Math.abs(s);
-          raw = sum / samples.length;
-        }
-      }
+      const reading = solvedLedBranch(senseBranchKey(componentId));
       // A non-finite branch current (NaN / Infinity) that ngspice actually
       // returned is NOT "no data" — it means the solver could not find a
       // stable operating point for this LED. In practice that is the textbook
       // degenerate circuit: a forward-biased diode with no series resistor (a
       // near-short across the supply). Burn the LED out rather than silently
       // glowing via the digital fallback (the old behaviour, which let the
-      // "missing 220Ω" mistake light up as if it were fine). `raw === undefined`
+      // "missing 220Ω" mistake light up as if it were fine). No reading at all
       // is different — that is the engine warming up, handled by the HOLD /
       // digital-fallback path below.
-      if (raw !== undefined && !Number.isFinite(raw)) {
+      if (reading.kind === 'unstable') {
         burnt = true;
         el.value = false;
         el.brightness = 0;
@@ -306,25 +238,24 @@ PartSimulationRegistry.register('led', {
         );
         return;
       }
-      if (raw !== undefined && Number.isFinite(raw)) {
-        const current = Math.abs(raw);
-        // Destructive overcurrent → burn the LED out (and tell the user why).
-        // Latches; the top-of-update guard keeps it dark from here on.
-        if (current > LED_BURNOUT_A) {
-          burnt = true;
-          el.value = false;
-          el.brightness = 0;
-          reportLedBurnout(componentId, current);
-          return;
-        }
-        lastSpiceBrightness = Math.min(1, current / LED_RATED_MAX_A);
+      // Destructive overcurrent → burn the LED out (and tell the user why).
+      // Latches; the top-of-update guard keeps it dark from here on.
+      if (reading.kind === 'over') {
+        burnt = true;
+        el.value = false;
+        el.brightness = 0;
+        reportLedBurnout(componentId, reading.current);
+        return;
+      }
+      if (reading.kind === 'lit') {
+        lastSpiceBrightness = reading.brightness;
         lastSpiceTs = Date.now();
-        el.value = current > 1e-6;
+        el.value = reading.on;
         el.brightness = lastSpiceBrightness;
         return;
       }
       if (Date.now() - lastSpiceTs < HOLD_MS && lastSpiceTs > 0 && Number.isFinite(lastSpiceBrightness)) {
-        el.value = lastSpiceBrightness > 1e-3;
+        el.value = lastSpiceBrightness > LED_VISIBLE_BRIGHTNESS;
         el.brightness = lastSpiceBrightness;
         return;
       }
@@ -391,7 +322,8 @@ PartSimulationRegistry.register('led', {
     const unsubElectrical = useElectricalStore.subscribe((state, prev) => {
       if (
         state.branchCurrents !== prev.branchCurrents ||
-        state.timeWaveforms !== prev.timeWaveforms
+        state.timeWaveforms !== prev.timeWaveforms ||
+        state.window !== prev.window
       )
         update();
     });
@@ -467,12 +399,53 @@ PartSimulationRegistry.register('led-bar-graph', {
  *   - 'button-press'   → push-button pressed
  *   - 'button-release' → push-button released
  *
- * Most Arduino encoder libraries sample CLK and read DT on a CLK rising edge:
- *   DT LOW  on CLK rising  → clockwise
- *   DT HIGH on CLK rising  → counter-clockwise
+ * Each detent is one full cycle of quadrature (velxio/velxio-prod#156): CLK
+ * and DT are square waves 90 degrees apart that never change together, both
+ * back HIGH (on their pull-ups) at rest. Clockwise, CLK goes LOW first and
+ * then DT; counter-clockwise, DT first (Wokwi's wokwi-ky-040):
+ *   clockwise          CLK,DT  11 -> 01 -> 00 -> 10 -> 11
+ *   counter-clockwise  CLK,DT  11 -> 10 -> 00 -> 01 -> 11
+ * So every way of reading one works: DT LOW at a CLK rise is clockwise, DT
+ * HIGH at a CLK fall is clockwise (Wokwi's reference code), and a 4-state
+ * decoder counts four steps a detent. The model used to set DT to the
+ * direction and pulse CLK: counter-clockwise DT never moved, the first
+ * clockwise click moved both lines at once, and CLK rested LOW, so only the
+ * first idiom counted right.
  *
  * The SW pin is active LOW (HIGH when not pressed).
+ *
+ * The edges of a click are placed on the GUEST's clock when the board's
+ * simulator can place them there (schedulePinChange with the cycle counter
+ * and clock it runs on: the AVR, RP2040 and overlay ARM simulators), and
+ * KY040_STEP_MS of guest time apart. They used to be a setTimeout(1) chain:
+ * an Uno runs only inside its animation frames, so when both timers fired in
+ * the idle gap between two frames (a light frame, a fast machine) the guest
+ * never saw the CLK pulse, measured at 1 to 3 clicks in 40 in Chromium
+ * (velxio/velxio-prod#157). A board that cannot place edges keeps the timers.
  */
+const KY040_STEP_MS = 5;
+
+/** The guest-clock half of a simulator, when it has one. */
+interface GuestEdgeClock {
+  schedulePinChange(pin: number, state: boolean, atCycle: number): void;
+  getCurrentCycles(): number;
+  getClockHz(): number;
+}
+
+function guestEdgeClockOf(simulator: unknown): GuestEdgeClock | null {
+  const s = simulator as Partial<GuestEdgeClock> | null;
+  if (
+    !s ||
+    typeof s.schedulePinChange !== 'function' ||
+    typeof s.getCurrentCycles !== 'function' ||
+    typeof s.getClockHz !== 'function'
+  ) {
+    return null;
+  }
+  const hz = s.getClockHz();
+  return Number.isFinite(hz) && hz > 0 ? (s as GuestEdgeClock) : null;
+}
+
 PartSimulationRegistry.register('ky-040', {
   attachEvents: (element, simulator, getArduinoPinHelper) => {
     const pinCLK = getArduinoPinHelper('CLK');
@@ -485,24 +458,48 @@ PartSimulationRegistry.register('ky-040', {
     if (pinCLK !== null) simulator.setPinState(pinCLK, true);
     if (pinDT !== null) simulator.setPinState(pinDT, true);
 
-    /** Emit one encoder pulse: set DT to dtLevel, pulse CLK HIGH→LOW. */
-    function emitPulse(dtLevel: boolean) {
-      if (pinDT !== null) simulator.setPinState(pinDT, dtLevel);
-      if (pinCLK !== null) {
-        simulator.setPinState(pinCLK, false); // CLK LOW first
-        // Small delay then CLK rising edge (encoder sampled on rising edge)
-        setTimeout(() => {
-          if (pinCLK !== null) simulator.setPinState(pinCLK, true);
-          setTimeout(() => {
-            if (pinCLK !== null) simulator.setPinState(pinCLK, false);
-            if (pinDT !== null) simulator.setPinState(pinDT, true); // restore DT
-          }, 1);
-        }, 1);
+    // Guest cycle at which the last queued click is off the wire, and the
+    // cycle counter as last read (a counter that went back is a rebooted
+    // guest: nothing queued for the old one is pending any more).
+    let freeAt = 0;
+    let lastNow = 0;
+
+    /** One detent: the leading line falls, the other follows, then both rise in the same order. */
+    function emitDetent(clockwise: boolean) {
+      const lead = clockwise ? pinCLK : pinDT;
+      const lag = clockwise ? pinDT : pinCLK;
+      const edges: Array<[number | null, boolean]> = [
+        [lead, false],
+        [lag, false],
+        [lead, true],
+        [lag, true],
+      ];
+      const clock = guestEdgeClockOf(simulator);
+      if (clock) {
+        const now = clock.getCurrentCycles();
+        if (now < lastNow) freeAt = 0;
+        lastNow = now;
+        const step = Math.max(1, Math.round((clock.getClockHz() * KY040_STEP_MS) / 1000));
+        // A click that comes while the previous one is still on the wire
+        // waits for it: two clicks are two cycles, never one merged one.
+        const at = Math.max(now, freeAt);
+        edges.forEach(([pin, level], i) => {
+          if (pin !== null) clock.schedulePinChange(pin, level, at + i * step);
+        });
+        freeAt = at + edges.length * step;
+        return;
       }
+      const next = (i: number) => {
+        if (i >= edges.length) return;
+        const [pin, level] = edges[i]!;
+        if (pin !== null) simulator.setPinState(pin, level);
+        if (i + 1 < edges.length) setTimeout(() => next(i + 1), KY040_STEP_MS);
+      };
+      next(0);
     }
 
-    const onCW = () => emitPulse(false); // DT LOW  = CW
-    const onCCW = () => emitPulse(true); // DT HIGH = CCW
+    const onCW = () => emitDetent(true);
+    const onCCW = () => emitDetent(false);
     const onPress = () => {
       if (pinSW !== null) simulator.setPinState(pinSW, false);
     };
@@ -638,68 +635,61 @@ PartSimulationRegistry.register('biaxial-stepper', {
 // ─── Membrane Keypad ─────────────────────────────────────────────────────────
 
 /**
- * 4×4 membrane keypad — simulates the row/column matrix scanning.
- * When the Arduino drives a ROW pin LOW and a key in that row is pressed,
- * the corresponding COL pin is pulled LOW (shorted through the membrane).
+ * 4×4 membrane keypad — a line-owning part. The matrix itself (which wires a
+ * held key shorts together, and what each wire then reads) is the MODEL in
+ * simulation/line/models/matrix-keypad.ts, hosted by whichever board the
+ * keypad is wired to: in the browser on AVR and RP2040, in the QEMU worker or
+ * the in-browser engine on an ESP32. It runs there, inside the guest's own pad
+ * events, because a scan reads one wire a few instructions after driving
+ * another and nothing outside the emulator can answer that fast.
+ *
+ * The model does not care which side the sketch scans. The Keypad library
+ * drives the COLUMNS and reads the rows; plenty of hand-written sketches do
+ * the reverse. The part used to model only the second, so the library never
+ * saw a key (issue #327).
+ *
+ * This part only says where the wires land and which keys are held.
  */
+const KEYPAD_ROW_PINS = ['R1', 'R2', 'R3', 'R4'];
+const KEYPAD_COL_PINS = ['C1', 'C2', 'C3', 'C4'];
+
 PartSimulationRegistry.register('membrane-keypad', {
-  attachEvents: (element, simulator, getArduinoPinHelper) => {
-    const rowPins: (number | null)[] = [
-      getArduinoPinHelper('R1'),
-      getArduinoPinHelper('R2'),
-      getArduinoPinHelper('R3'),
-      getArduinoPinHelper('R4'),
-    ];
-    const colPins: (number | null)[] = [
-      getArduinoPinHelper('C1'),
-      getArduinoPinHelper('C2'),
-      getArduinoPinHelper('C3'),
-      getArduinoPinHelper('C4'),
-    ];
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
+    const rows = KEYPAD_ROW_PINS.map((name) => getArduinoPinHelper(name) ?? -1);
+    const cols = KEYPAD_COL_PINS.map((name) => getArduinoPinHelper(name) ?? -1);
+    const anchor = [...rows, ...cols].find((pin) => pin >= 0);
+    if (anchor === undefined) return () => {};
 
-    const pressedKeys = new Set<string>(); // 'row,col'
-    const activeRows = new Set<number>(); // row indices currently driven LOW
-    const cleanups: (() => void)[] = [];
+    const answer = requestLine(
+      simulator,
+      { sensor_type: 'matrix-keypad', pin: anchor, rows, cols, pressed: [] },
+      { componentId },
+    );
 
-    const updateCol = (col: number) => {
-      const cPin = colPins[col];
-      if (cPin === null) return;
-      const colLow = [...activeRows].some((r) => pressedKeys.has(`${r},${col}`));
-      simulator.setPinState(cPin, !colLow);
+    const heldKeysMap = new Map<string, [number, number]>();
+    const publish = () => {
+      if (answer.mode !== 'none') answer.update({ pressed: [...heldKeysMap.values()] });
     };
-
-    for (let r = 0; r < 4; r++) {
-      const rPin = rowPins[r];
-      if (rPin === null) continue;
-      const row = r;
-      const c = simulator.pinManager.onPinChange(rPin, (_: number, state: boolean) => {
-        if (!state) {
-          activeRows.add(row);
-        } else {
-          activeRows.delete(row);
-        }
-        for (let col = 0; col < 4; col++) updateCol(col);
-      });
-      cleanups.push(c);
-    }
-
     const onPress = (e: Event) => {
       const { row, column } = (e as CustomEvent).detail;
-      pressedKeys.add(`${row},${column}`);
-      if (activeRows.has(row)) updateCol(column);
+      heldKeysMap.set(`${row},${column}`, [row, column]);
+      publish();
     };
     const onRelease = (e: Event) => {
       const { row, column } = (e as CustomEvent).detail;
-      pressedKeys.delete(`${row},${column}`);
-      updateCol(column);
+      heldKeysMap.delete(`${row},${column}`);
+      publish();
     };
 
     element.addEventListener('button-press', onPress);
     element.addEventListener('button-release', onRelease);
     return () => {
-      cleanups.forEach((c) => c());
       element.removeEventListener('button-press', onPress);
       element.removeEventListener('button-release', onRelease);
+      if (answer.mode !== 'none') answer.release();
+      // A refusal left a gap recorded; drop it so a rewire cannot keep
+      // reporting a keypad the user has already moved.
+      else releaseLineGap(componentId);
     };
   },
 });

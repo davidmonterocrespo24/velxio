@@ -35,20 +35,38 @@ import { connectChipInputsToSolve } from './connectChipInputsToSolve';
 import { connectMcuEdgesToService } from './connectMcuEdgesToService';
 import { setElectricalResolveHook } from './electricalResolveHook';
 import { startAnalogScopeFeed } from './analogScopeFeed';
+import { pickSolverError, startSolverFaultReporter } from './solverFaultReporter';
 import { collectPinStates } from './collectPinStates';
 
-/** Adapt useElectricalStore to the ElectricalStorePort. */
-function createElectricalStorePort(): ElectricalStorePort {
+/**
+ * Adapt useElectricalStore to the ElectricalStorePort. Every field of the
+ * snapshot that a reader of the store reads goes through here: the window of
+ * pad states (what the LED part and the meters integrate) and the deck's
+ * source names (how connectDigitalInputsToMcu tells a pad's own stale source)
+ * were left out until velxio/velxio-prod#152, so in the app neither reached
+ * anything. Exported for the test of exactly that.
+ */
+export function createElectricalStorePort(): ElectricalStorePort {
   return {
     publish(snapshot: ElectricalSnapshot): void {
       useElectricalStore.getState().setSolveResult({
         nodeVoltages: snapshot.nodeVoltages,
         branchCurrents: snapshot.branchCurrents,
+        window: snapshot.window,
+        voltageSources: snapshot.voltageSources,
         pinNetMap: snapshot.pinNetMap,
         analysisMode: snapshot.analysisMode,
         timeWaveforms: snapshot.timeWaveforms,
+        stepWaveforms: snapshot.stepWaveforms,
+        stepAtS: snapshot.stepAtS,
+        scopeWaveforms: snapshot.scopeWaveforms,
         converged: snapshot.warnings.length === 0,
-        error: snapshot.warnings[0] ?? null,
+        // A deck with no part pin on a net has nothing to solve: a project
+        // still loading (its parts arrive before its wires) solved that way
+        // and ngspice's "There are no vectors currently active" showed as
+        // "— solver error" on every meter until the real deck came
+        // (velxio/velxio-prod#270). It is no reading yet, not a fault.
+        error: snapshot.pinNetMap.size === 0 ? null : pickSolverError(snapshot.warnings),
         lastSolveMs: 0,
         submittedNetlist: '',
         sourcedNets: snapshot.sourcedNets,
@@ -73,6 +91,9 @@ export function startSimulation(): () => void {
           boardKind as Parameters<typeof collectPinStates>[1],
           wires as Parameters<typeof collectPinStates>[2],
         ),
+      // The toolbar's Stop of a board-less circuit holds a step being
+      // followed where it is (velxio/velxio-prod#107).
+      paused: () => useElectricalStore.getState().paused,
     },
   );
   // Phase 1d #3 — pre-boot the WASM engine the moment the editor
@@ -92,6 +113,9 @@ export function startSimulation(): () => void {
   // nothing until the user actually probes a wire: with no analog channel it
   // forces no transient and runs no timer.
   const unsubAnalogScope = startAnalogScopeFeed();
+  // A rejected deck (singular matrix) used to leave every meter at 0 V with
+  // no message anywhere; this puts the ngspice error in the output console.
+  const unsubFault = startSolverFaultReporter();
 
   // Let custom chips / WS boards request a re-solve when they toggle an
   // output pin. Trailing-throttled: callers of this hook are PER-EDGE sites
@@ -128,12 +152,25 @@ export function startSimulation(): () => void {
     // Probe: collect every board's outputPins set so we can verify the
     // MCU-direction-tracking fix from the harness.
     const outputPinsByBoard: Record<string, number[]> = {};
+    // What the deck would collect for each board right now: the pad states
+    // the netlist stamps as V-sources. A board whose outputs are listed
+    // above but whose collection is empty is the symptom of a pin name the
+    // collector cannot map.
+    const collectedByBoard: Record<string, unknown> = {};
     try {
-      const boards = useSimulatorStore.getState().boards;
+      const { boards, wires } = useSimulatorStore.getState();
       for (const b of boards) {
         const pm = getBoardPinManager(b.id);
         if (pm && typeof pm.getOutputPins === 'function') {
           outputPinsByBoard[b.id] = [...pm.getOutputPins()];
+        }
+        try {
+          collectedByBoard[b.id] = {
+            kind: b.boardKind,
+            states: collectPinStates(b.id, b.boardKind as never, wires as never),
+          };
+        } catch (err) {
+          collectedByBoard[b.id] = { kind: b.boardKind, error: String(err) };
         }
       }
     } catch {
@@ -153,6 +190,15 @@ export function startSimulation(): () => void {
       hasTimeWaveforms: !!electrical.timeWaveforms,
       paused: electrical.paused,
       outputPinsByBoard,
+      collectedByBoard,
+      rebuildCount: service.rebuildCount,
+      edgeCount: service.edgeCount,
+      stateSolveCount: service.stateSolveCount,
+      cacheHitCount: service.cacheHitCount,
+      windowCount: service.windowCount,
+      lastRebuildAt: service.lastRebuildAt,
+      windowStates: electrical.window?.states.map((st) => ({ weight: st.weight, ms: st.ms, levels: st.levels })),
+      edgePath: service.debugState(),
     };
     (window as unknown as { __lastSpice?: unknown }).__lastSpice = snapshot;
     // eslint-disable-next-line no-console
@@ -163,6 +209,7 @@ export function startSimulation(): () => void {
   return () => {
     setElectricalResolveHook(null);
     unsubAnalogScope();
+    unsubFault();
     if (trailingResolve !== null) {
       clearTimeout(trailingResolve);
       trailingResolve = null;

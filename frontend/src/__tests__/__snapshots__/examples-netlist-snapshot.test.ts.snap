@@ -9,11 +9,9 @@ D_aqi-pmled aqi-pmled_sense_mid 0 LED_RED
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
 R_autopull_n4 n4 0 100Meg
 R_autopull_n5 n5 0 100Meg
 R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
 .end"
@@ -22,13 +20,11 @@ R_autopull_n7 n7 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-auto-night-light-using-ldr-esp32-plus-micropython 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_night-ldr_ldr vcc_rail n1 111111.11111111111
-R_night-ldr_pull n1 0 100000
+R_night-ldr_ldr n1 0 1640.04311091
+R_night-ldr_pull vcc_rail n1 10000
 R_night-r1 n0 n2 220
 V_night-led1_sense n2 night-led1_sense_mid DC 0
 D_night-led1 night-led1_sense_mid 0 LED_YELLOW
-R_autopull_n0 n0 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .op
 .end"
@@ -37,8 +33,8 @@ R_autopull_n2 n2 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-battery-monitor-with-blynk-iot 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_bat-pot1_top vcc_rail n0 2179.863147605083
-R_bat-pot1_bot n0 0 7820.136852394917
+R_bat-pot1_top vcc_rail n0 2179.86314761
+R_bat-pot1_bot n0 0 7820.13685239
 .op
 .end"
 `;
@@ -49,8 +45,6 @@ R_ble-r1 n0 n2 220
 V_ble-led1_sense n2 ble-led1_sense_mid DC 0
 D_ble-led1 ble-led1_sense_mid n1 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -60,17 +54,15 @@ exports[`netlist snapshot — 100-days (49 examples) > 100d-blynk-based-iot-rela
 "* Velxio circuit
 R_pblynk-rly_coil n1 pblynk-rly_coilmid 1000
 L_pblynk-rly_coil pblynk-rly_coilmid n3 20m
-S_pblynk-rly_no n0 n4 n1 n3 RELAY_SW
+B_pblynk-rly_coilv pblynk-rly_coilv 0 V = V(n1) - V(pblynk-rly_coilmid)
+S_pblynk-rly_no n0 n4 pblynk-rly_coilv 0 RELAY_NO_3p3
 D_pblynk-rly_fly n3 n1 D1N4148
 R_pblynk-rlamp n4 n2 220
 V_pblynk-lamp_sense n2 pblynk-lamp_sense_mid DC 0
 D_pblynk-lamp pblynk-lamp_sense_mid n3 LED_RED
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-.model RELAY_SW SW(Vt=1.9799999999999998 Vh=0.49499999999999994 Ron=0.05 Roff=1G)
+.model RELAY_NO_3p3 SW(Vt=1.98 Vh=0.495 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
@@ -81,17 +73,15 @@ exports[`netlist snapshot — 100-days (49 examples) > 100d-blynk-controlled-dc-
 "* Velxio circuit
 R_fan-rly_coil n0 fan-rly_coilmid 1000
 L_fan-rly_coil fan-rly_coilmid n3 20m
-S_fan-rly_no n1 n4 n0 n3 RELAY_SW
+B_fan-rly_coilv fan-rly_coilv 0 V = V(n0) - V(fan-rly_coilmid)
+S_fan-rly_no n1 n4 fan-rly_coilv 0 RELAY_NO_3p3
 D_fan-rly_fly n3 n0 D1N4148
 R_fan-rlamp n4 n2 220
 V_fan-lamp_sense n2 fan-lamp_sense_mid DC 0
 D_fan-lamp fan-lamp_sense_mid n3 LED_BLUE
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-.model RELAY_SW SW(Vt=1.9799999999999998 Vh=0.49499999999999994 Ron=0.05 Roff=1G)
+.model RELAY_NO_3p3 SW(Vt=1.98 Vh=0.495 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
@@ -106,10 +96,7 @@ R_clap-r1 n0 n4 220
 V_clap-led1_sense n4 clap-led1_sense_mid DC 0
 D_clap-led1 clap-led1_sense_mid n1 LED_YELLOW
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .op
 .end"
@@ -127,12 +114,6 @@ R_dcm-r3 n2 n6 220
 V_dcm-led3_sense n6 dcm-led3_sense_mid DC 0
 D_dcm-led3 dcm-led3_sense_mid n3 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_BLUE D(Is=1e-28 N=2.0)
@@ -151,13 +132,11 @@ R_autopull_n0 n0 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-dimmer-led-using-potentiometer-micropython 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_dim-pot1_top vcc_rail n1 4995.112414467253
-R_dim-pot1_bot n1 0 5004.887585532747
+R_dim-pot1_top vcc_rail n1 4995.11241447
+R_dim-pot1_bot n1 0 5004.88758553
 R_dim-r1 n0 n2 220
 V_dim-led1_sense n2 dim-led1_sense_mid DC 0
 D_dim-led1 dim-led1_sense_mid 0 LED_YELLOW
-R_autopull_n0 n0 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .op
 .end"
@@ -176,13 +155,7 @@ R_ir2-r2 n0 n7 220
 V_ir2-led2_sense n7 ir2-led2_sense_mid DC 0
 D_ir2-led2 ir2-led2_sense_mid n3 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
@@ -201,8 +174,6 @@ R_bleled-r1 n0 n2 220
 V_bleled-led1_sense n2 bleled-led1_sense_mid DC 0
 D_bleled-led1 bleled-led1_sense_mid n1 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -220,7 +191,6 @@ R_irtg-btn1_sw n2 n1 1000000000
 R_irtg-pull1 n0 n2 10000
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -230,8 +200,10 @@ exports[`netlist snapshot — 100-days (49 examples) > 100d-esp32-oled-smart-ui-
 V_VCC_RAIL vcc_rail 0 DC 5
 R_eyes-btn-next_sw n0 vcc_rail 1000000000
 R_eyes-btn-sel_sw n3 vcc_rail 1000000000
+R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
+R_autopull_n3 n3 0 100Meg
 .op
 .end"
 `;
@@ -242,8 +214,6 @@ R_flask-r1 n0 n2 220
 V_flask-led1_sense n2 flask-led1_sense_mid DC 0
 D_flask-led1 flask-led1_sense_mid n1 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
 .end"
@@ -261,28 +231,23 @@ R_autopull_n1 n1 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-iot-based-dsm-smart-metering 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_dsm-pot1_top vcc_rail n3 4995.112414467253
-R_dsm-pot1_bot n3 0 5004.887585532747
-R_dsm-pot2_top vcc_rail n4 4995.112414467253
-R_dsm-pot2_bot n4 0 5004.887585532747
-R_dsm-pot3_top vcc_rail n5 4995.112414467253
-R_dsm-pot3_bot n5 0 5004.887585532747
+R_dsm-pot1_top vcc_rail n3 4995.11241447
+R_dsm-pot1_bot n3 0 5004.88758553
+R_dsm-pot2_top vcc_rail n4 4995.11241447
+R_dsm-pot2_bot n4 0 5004.88758553
+R_dsm-pot3_top vcc_rail n5 4995.11241447
+R_dsm-pot3_bot n5 0 5004.88758553
 R_dsm-r1 n1 n6 220
 V_dsm-led1_sense n6 dsm-led1_sense_mid DC 0
 D_dsm-led1 dsm-led1_sense_mid 0 LED_RED
 R_dsm-r2 n2 n7 220
 V_dsm-led2_sense n7 dsm-led2_sense_mid DC 0
-D_dsm-led2 dsm-led2_sense_mid 0 LED_RED
+D_dsm-led2 dsm-led2_sense_mid 0 LED_ORANGE
 R_dsm-r3 n0 n8 220
 V_dsm-led3_sense n8 dsm-led3_sense_mid DC 0
 D_dsm-led3 dsm-led3_sense_mid 0 LED_BLUE
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
+.model LED_ORANGE D(Is=1e-21 N=1.75)
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -300,17 +265,15 @@ exports[`netlist snapshot — 100-days (49 examples) > 100d-iot-relay-control-we
 "* Velxio circuit
 R_prelay-rly_coil n0 prelay-rly_coilmid 1000
 L_prelay-rly_coil prelay-rly_coilmid n3 20m
-S_prelay-rly_no n0 n4 n0 n3 RELAY_SW
+B_prelay-rly_coilv prelay-rly_coilv 0 V = V(n0) - V(prelay-rly_coilmid)
+S_prelay-rly_no n0 n4 prelay-rly_coilv 0 RELAY_NO_3p3
 D_prelay-rly_fly n3 n0 D1N4148
 R_prelay-rlamp n4 n2 220
 V_prelay-lamp_sense n2 prelay-lamp_sense_mid DC 0
 D_prelay-lamp prelay-lamp_sense_mid n1 LED_RED
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-.model RELAY_SW SW(Vt=1.9799999999999998 Vh=0.49499999999999994 Ron=0.05 Roff=1G)
+.model RELAY_NO_3p3 SW(Vt=1.98 Vh=0.495 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
@@ -320,16 +283,17 @@ R_autopull_n4 n4 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-iot-smart-irrigation-system 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_irr-pot1_top vcc_rail n1 7067.448680351907
-R_irr-pot1_bot n1 0 2932.551319648094
+R_irr-pot1_top vcc_rail n1 7067.44868035
+R_irr-pot1_bot n1 0 2932.55131965
 R_irr-rly_coil n0 irr-rly_coilmid 1000
 L_irr-rly_coil irr-rly_coilmid 0 20m
-S_irr-rly_no vcc_rail n3 n0 0 RELAY_SW
+B_irr-rly_coilv irr-rly_coilv 0 V = V(n0) - V(irr-rly_coilmid)
+S_irr-rly_no vcc_rail n3 irr-rly_coilv 0 RELAY_NO_3p3
 D_irr-rly_fly 0 n0 D1N4148
 R_irr-rlamp n3 n2 220
 V_irr-lamp_sense n2 irr-lamp_sense_mid DC 0
 D_irr-lamp irr-lamp_sense_mid 0 LED_BLUE
-.model RELAY_SW SW(Vt=1.9799999999999998 Vh=0.49499999999999994 Ron=0.05 Roff=1G)
+.model RELAY_NO_3p3 SW(Vt=1.98 Vh=0.495 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
@@ -403,8 +367,6 @@ R_ota-r1 n0 n2 220
 V_ota-led1_sense n2 ota-led1_sense_mid DC 0
 D_ota-led1 ota-led1_sense_mid n1 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
 .end"
@@ -429,10 +391,6 @@ R_autopull_n6 n6 0 100Meg
 R_autopull_n7 n7 0 100Meg
 R_autopull_n8 n8 0 100Meg
 R_autopull_n9 n9 0 100Meg
-R_autopull_n10 n10 0 100Meg
-R_autopull_n11 n11 0 100Meg
-R_autopull_n12 n12 0 100Meg
-R_autopull_n13 n13 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
@@ -453,8 +411,6 @@ R_pasync-r1 n0 n2 220
 V_pasync-led1_sense n2 pasync-led1_sense_mid DC 0
 D_pasync-led1 pasync-led1_sense_mid n1 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
 .end"
@@ -474,9 +430,7 @@ V_VCC_RAIL vcc_rail 0 DC 5
 R_ppir-r1 n0 n2 220
 V_ppir-led1_sense n2 ppir-led1_sense_mid DC 0
 D_ppir-led1 ppir-led1_sense_mid 0 LED_RED
-R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
 .end"
@@ -485,8 +439,8 @@ R_autopull_n2 n2 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-potentiometer-visualizer 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_potviz-pot1_top vcc_rail n10 4995.112414467253
-R_potviz-pot1_bot n10 0 5004.887585532747
+R_potviz-pot1_top vcc_rail n10 4995.11241447
+R_potviz-pot1_bot n10 0 5004.88758553
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
@@ -522,21 +476,24 @@ R_autopull_n0 n0 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-rgb-color-mixer-using-potentiometers-esp32-plus-micropython 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
+V_rgb-led_r_sense n6 rgb-led_r_mid DC 0
+D_rgb-led_r rgb-led_r_mid 0 LED_RGB_RED
+V_rgb-led_g_sense n7 rgb-led_g_mid DC 0
+D_rgb-led_g rgb-led_g_mid 0 LED_RGB_GREEN
+V_rgb-led_b_sense n8 rgb-led_b_mid DC 0
+D_rgb-led_b rgb-led_b_mid 0 LED_RGB_BLUE
 R_rgb-r0 n0 n6 220
 R_rgb-r1 n1 n7 220
 R_rgb-r2 n2 n8 220
-R_rgb-pot1_top vcc_rail n3 4995.112414467253
-R_rgb-pot1_bot n3 0 5004.887585532747
-R_rgb-pot2_top vcc_rail n4 4995.112414467253
-R_rgb-pot2_bot n4 0 5004.887585532747
-R_rgb-pot3_top vcc_rail n5 4995.112414467253
-R_rgb-pot3_bot n5 0 5004.887585532747
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
+R_rgb-pot1_top vcc_rail n3 4995.11241447
+R_rgb-pot1_bot n3 0 5004.88758553
+R_rgb-pot2_top vcc_rail n4 4995.11241447
+R_rgb-pot2_bot n4 0 5004.88758553
+R_rgb-pot3_top vcc_rail n5 4995.11241447
+R_rgb-pot3_bot n5 0 5004.88758553
+.model LED_RGB_RED D(Is=3.5e-22 N=1.7)
+.model LED_RGB_GREEN D(Is=1e-28 N=2.043)
+.model LED_RGB_BLUE D(Is=1e-28 N=2.043)
 .op
 .end"
 `;
@@ -579,14 +536,6 @@ R_home-r0 n2 n5 220
 V_home-led0_sense n5 home-led0_sense_mid DC 0
 D_home-led0 home-led0_sense_mid 0 LED_YELLOW
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_BLUE D(Is=1e-28 N=2.0)
@@ -644,13 +593,7 @@ D_tled-led2 tled-led2_sense_mid 0 LED_YELLOW
 R_tled-r3 n2 n6 220
 V_tled-led3_sense n6 tled-led3_sense_mid DC 0
 D_tled-led3 tled-led3_sense_mid 0 LED_RED
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .model LED_RED D(Is=1e-20 N=1.7)
@@ -667,11 +610,7 @@ D_usd-led1 usd-led1_sense_mid 0 LED_GREEN
 R_usd-r2 n1 n4 220
 V_usd-led2_sense n4 usd-led2_sense_mid DC 0
 D_usd-led2 usd-led2_sense_mid 0 LED_RED
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 R_autopull_n5 n5 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_RED D(Is=1e-20 N=1.7)
@@ -685,8 +624,6 @@ R_pws-r1 n0 n2 220
 V_pws-led1_sense n2 pws-led1_sense_mid DC 0
 D_pws-led1 pws-led1_sense_mid n1 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_BLUE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -715,10 +652,19 @@ R_rb1 n4 n1 47000
 R_rb2 n1 0 10000
 R_rc n4 n2 4700
 R_re n0 0 1000
-C_cin n3 n1 0.000009999999999999999 IC=0
-Q_q1 n2 n1 n0 Q2N2222
+C_cin n3 n1 0.00001 IC=0
+V_q1_c n2 q1_ci DC 0
+V_q1_b n1 q1_bi DC 0
+Q_q1 q1_ci q1_bi n0 Q2N2222
+X_q1_bv q1_ci n0 BJT_CEO_BV_40
 R_vm_vmR n2 0 10Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 * voltmeter probe: read v(n2) - v(0)
 .tran 5.000e-5 5.000e-3
 .end"
@@ -731,11 +677,23 @@ V_in1 n0 0 SIN(2.5 0.02 1000)
 V_in2 n1 0 DC 2.5
 R_rc1 n5 n3 4700
 R_rc2 n5 n4 4700
-Q_q1 n3 n0 n2 Q2N2222
-Q_q2 n4 n1 n2 Q2N2222
+V_q1_c n3 q1_ci DC 0
+V_q1_b n0 q1_bi DC 0
+Q_q1 q1_ci q1_bi n2 Q2N2222
+X_q1_bv q1_ci n2 BJT_CEO_BV_40
+V_q2_c n4 q2_ci DC 0
+V_q2_b n1 q2_bi DC 0
+Q_q2 q2_ci q2_bi n2 Q2N2222
+X_q2_bv q2_ci n2 BJT_CEO_BV_40
 R_rtail n2 0 4700
 R_vm_vmR n4 0 10Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 * voltmeter probe: read v(n4) - v(0)
 .tran 5.000e-5 5.000e-3
 .end"
@@ -745,11 +703,20 @@ exports[`netlist snapshot — analog (30 examples) > an-bjt-emitter-follower 1`]
 "* Velxio circuit
 V_vcc n3 0 DC 12
 V_src n2 0 SIN(6 1 1000)
-R_rb n2 n1 100000
-Q_q1 n3 n1 n0 Q2N2222
+R_rb n2 n1 1000
+V_q1_c n3 q1_ci DC 0
+V_q1_b n1 q1_bi DC 0
+Q_q1 q1_ci q1_bi n0 Q2N2222
+X_q1_bv q1_ci n0 BJT_CEO_BV_40
 R_re n0 0 1000
 R_vm_vmR n0 0 10Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 * voltmeter probe: read v(n0) - v(0)
 .tran 5.000e-5 5.000e-3
 .end"
@@ -758,12 +725,21 @@ R_vm_vmR n0 0 10Meg
 exports[`netlist snapshot — analog (30 examples) > an-bjt-switch 1`] = `
 "* Velxio circuit
 V_vcc n3 0 DC 9
-V_src n2 0 PULSE(0 4 0 1n 1n 0.005 0.01)
+V_src n2 0 PULSE(0 4 0 1n 1n 0.004999999 0.01)
 R_rb n2 n0 4700
 R_rl n3 n1 1000
-Q_q1 n1 n0 0 Q2N2222
+V_q1_c n1 q1_ci DC 0
+V_q1_b n0 q1_bi DC 0
+Q_q1 q1_ci q1_bi 0 Q2N2222
+X_q1_bv q1_ci 0 BJT_CEO_BV_40
 R_vm_vmR n1 0 10Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 * voltmeter probe: read v(n1) - v(0)
 .tran 5.000e-4 4.000e-2
 .end"
@@ -778,9 +754,7 @@ D_d3 n1 n2 D1N4007
 D_d4 n1 0 D1N4007
 R_r1 n0 n1 2200
 R_vm_vmR n0 n1 10Meg
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-.model D1N4007 D(Is=76.9n N=1.45 Rs=0.0342 Ikf=2.34 Bv=1000 Ibv=5u)
+.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)
 * voltmeter probe: read v(n0) - v(n1)
 .tran 1.000e-3 8.000e-2
 .end"
@@ -790,13 +764,24 @@ exports[`netlist snapshot — analog (30 examples) > an-current-mirror 1`] = `
 "* Velxio circuit
 V_vcc n3 0 DC 12
 R_rref n3 n2 10000
-Q_q1 n2 n2 0 Q2N2222
-Q_q2 n0 n2 0 Q2N2222
+V_q1_c n2 q1_ci DC 0
+V_q1_b n2 q1_bi DC 0
+Q_q1 q1_ci q1_bi 0 Q2N2222
+X_q1_bv q1_ci 0 BJT_CEO_BV_40
+V_q2_c n0 q2_ci DC 0
+V_q2_b n2 q2_bi DC 0
+Q_q2 q2_ci q2_bi 0 Q2N2222
+X_q2_bv q2_ci 0 BJT_CEO_BV_40
 R_rload n3 n1 4700
 V_am_sense n1 amm_am_mid DC 0
 R_am_shunt amm_am_mid n0 1m
-R_autopull_n0 n0 0 100Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 * ammeter probe: read i(v_am_sense)
 .op
 .end"
@@ -807,12 +792,23 @@ exports[`netlist snapshot — analog (30 examples) > an-darlington 1`] = `
 V_vcc n4 0 DC 12
 V_src n3 0 DC 2
 R_rb n3 n1 10000
-Q_q1 n2 n1 n0 Q2N2222
-Q_q2 n2 n0 0 Q2N2222
+V_q1_c n2 q1_ci DC 0
+V_q1_b n1 q1_bi DC 0
+Q_q1 q1_ci q1_bi n0 Q2N2222
+X_q1_bv q1_ci n0 BJT_CEO_BV_40
+V_q2_c n2 q2_ci DC 0
+V_q2_b n0 q2_bi DC 0
+Q_q2 q2_ci q2_bi 0 Q2N2222
+X_q2_bv q2_ci 0 BJT_CEO_BV_40
 R_rl n4 n2 220
 R_vm_vmR n2 0 10Meg
-R_autopull_n0 n0 0 100Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 * voltmeter probe: read v(n2) - v(0)
 .op
 .end"
@@ -825,9 +821,9 @@ C_c1 n1 n0 0.000001 IC=0
 D_d1 0 n0 D1N4007
 R_rl n0 0 10000
 R_vm_vmR n0 0 10Meg
-.model D1N4007 D(Is=76.9n N=1.45 Rs=0.0342 Ikf=2.34 Bv=1000 Ibv=5u)
+.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)
 * voltmeter probe: read v(n0) - v(0)
-.tran 5.000e-5 5.000e-3
+.tran 2.500e-5 7.500000e-2 7.000000e-2
 .end"
 `;
 
@@ -838,7 +834,7 @@ R_r1 n1 n0 1000
 D_d1 n0 0 D1N4007
 D_d2 0 n0 D1N4007
 R_vm_vmR n0 0 10Meg
-.model D1N4007 D(Is=76.9n N=1.45 Rs=0.0342 Ikf=2.34 Bv=1000 Ibv=5u)
+.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)
 * voltmeter probe: read v(n0) - v(0)
 .tran 5.000e-5 5.000e-3
 .end"
@@ -850,7 +846,7 @@ V_src n1 0 SIN(0 8 50)
 D_d1 n1 n0 D1N4007
 R_r1 n0 0 1000
 R_vm_vmR n0 0 10Meg
-.model D1N4007 D(Is=76.9n N=1.45 Rs=0.0342 Ikf=2.34 Bv=1000 Ibv=5u)
+.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)
 * voltmeter probe: read v(n0) - v(0)
 .tran 1.000e-3 8.000e-2
 .end"
@@ -862,12 +858,13 @@ V_vcc n4 0 DC 12
 V_src n3 0 SIN(0 0.1 1000)
 R_rg1 n4 n2 1000000
 R_rg2 n2 0 470000
-R_rd n4 n1 4700
+R_rd n4 n1 2200
 R_rs n0 0 1000
-C_cin n3 n2 0.000009999999999999999 IC=0
-M_m1 n1 n2 n0 M2N7000
+C_cin n3 n2 0.00001 IC=0
+V_m1_d n1 m1_di DC 0
+M_m1 m1_di n2 n0 M2N7000
 R_vm_vmR n1 0 10Meg
-.model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p Vds=60 Ron=2 Qg=1.5n)
+.model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p BV=60 Vds=60 Ron=2 Qg=1.5n)
 * voltmeter probe: read v(n1) - v(0)
 .tran 5.000e-5 5.000e-3
 .end"
@@ -876,27 +873,29 @@ R_vm_vmR n1 0 10Meg
 exports[`netlist snapshot — analog (30 examples) > an-mosfet-pmos-highside 1`] = `
 "* Velxio circuit
 V_vcc n3 0 DC 12
-V_ctrl n0 0 PULSE(0 12 0 1n 1n 0.1 0.2)
+V_ctrl n0 0 PULSE(0 12 0 1n 1n 0.099999999 0.2)
 R_rg n0 n2 1000
-M_m1 n1 n2 n3 MIRF9540
+V_m1_d n1 m1_di DC 0
+M_m1 m1_di n2 n3 MIRF9540
 R_rl n1 0 220
 R_vm_vmR n1 0 10Meg
-.model MIRF9540 VDMOS(pchan Rg=3 Vto=-3.5 Rd=.15 Rs=.15 Rb=.15 Kp=8 lambda=.01 mtriode=.5 Cgdmax=1.5n Cgdmin=.07n Cgs=1n Cjo=1n Is=38p Vds=-200 Ron=.5 Qg=44n)
+.model MIRF9540 VDMOS(pchan Rg=3 Vto=-3.5 Rd=.15 Rs=.15 Rb=.15 Kp=8 lambda=.01 mtriode=.5 Cgdmax=1.5n Cgdmin=.07n Cgs=1n Cjo=1n Is=38p BV=100 Vds=-100 Ron=.5 Qg=44n)
 * voltmeter probe: read v(n1) - v(0)
-.tran 1.000e-2 4.000e-1
+.tran 1.000e-2 8.000e-1
 .end"
 `;
 
 exports[`netlist snapshot — analog (30 examples) > an-mosfet-switch 1`] = `
 "* Velxio circuit
 V_vcc n3 0 DC 12
-V_src n2 0 PULSE(0 4 0 1n 1n 0.005 0.01)
+V_src n2 0 PULSE(0 4 0 1n 1n 0.004999999 0.01)
 R_rg n2 n0 100
 R_rl n3 n1 470
-M_m1 n1 n0 0 M2N7000
+V_m1_d n1 m1_di DC 0
+M_m1 m1_di n0 0 M2N7000
 R_rgp n0 0 100000
 R_vm_vmR n1 0 10Meg
-.model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p Vds=60 Ron=2 Qg=1.5n)
+.model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p BV=60 Vds=60 Ron=2 Qg=1.5n)
 * voltmeter probe: read v(n1) - v(0)
 .tran 5.000e-4 4.000e-2
 .end"
@@ -905,14 +904,17 @@ R_vm_vmR n1 0 10Meg
 exports[`netlist snapshot — analog (30 examples) > an-opamp-comparator 1`] = `
 "* Velxio circuit
 V_src n0 0 SIN(2.5 2.5 100)
-V_vref n2 0 DC 2.5
-X_u1 n0 n2 vcc_rail 0 n1 LM358
+V_vref n3 0 DC 2.5
+X_u1 n0 n3 n2 0 n1 LM358
 R_rl n1 0 10000
 R_vm_vmR n1 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n2 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -925,8 +927,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -937,7 +939,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -952,6 +954,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 * voltmeter probe: read v(n1) - v(0)
@@ -962,13 +965,16 @@ RL3 22 28 100K
 exports[`netlist snapshot — analog (30 examples) > an-opamp-follower 1`] = `
 "* Velxio circuit
 V_src n0 0 SIN(2.5 1 200)
-X_u1 n0 n1 vcc_rail 0 n1 LM358
+X_u1 n0 n1 n2 0 n1 LM358
 R_rl n1 0 1000
 R_vm_vmR n1 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n2 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -981,8 +987,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -993,7 +999,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1008,6 +1014,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 * voltmeter probe: read v(n1) - v(0)
@@ -1017,16 +1024,20 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-integrator 1`] = `
 "* Velxio circuit
-V_src n2 0 PULSE(1.5 3.5 0 1n 1n 0.0025 0.005)
+V_src n2 0 PULSE(1.5 2.5 0 1n 1n 0.002499999 0.005)
 R_rin n2 n1 10000
-C_cf n1 n0 1.0000000000000001e-7 IC=0
-X_u1 n3 n1 vcc_rail 0 n0 LM358
-V_vref n3 0 DC 2.5
+C_cf n1 n0 1e-7 IC=0
+R_rfb n1 n0 22000
+X_u1 n4 n1 n3 0 n0 LM358
+V_vref n4 0 DC 2
 R_vm_vmR n0 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -1039,8 +1050,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -1051,7 +1062,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1066,25 +1077,29 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 * voltmeter probe: read v(n0) - v(0)
-.tran 2.500e-4 2.000e-2
+.tran 2.500e-4 4.500000e-2 2.500000e-2
 .end"
 `;
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-inverting 1`] = `
 "* Velxio circuit
-V_src n2 0 SIN(2.5 0.2 500)
+V_src n2 0 SIN(2 0.1 500)
 R_rin n2 n1 1000
 R_rf n1 n0 10000
-X_u1 n3 n1 vcc_rail 0 n0 LM358
-V_vref n3 0 DC 2.5
+X_u1 n4 n1 n3 0 n0 LM358
+V_vref n4 0 DC 2
 R_vm_vmR n0 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -1097,8 +1112,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -1109,7 +1124,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1124,6 +1139,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 * voltmeter probe: read v(n0) - v(0)
@@ -1133,15 +1149,18 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-non-inverting 1`] = `
 "* Velxio circuit
-V_src n1 0 SIN(2.5 0.1 500)
-X_u1 n1 n0 vcc_rail 0 n2 LM358
+V_src n1 0 SIN(0.2 0.1 500)
+X_u1 n1 n0 n3 0 n2 LM358
 R_rf n2 n0 10000
 R_rg n0 0 1000
 R_vm_vmR n2 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -1154,8 +1173,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -1166,7 +1185,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1181,6 +1200,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 * voltmeter probe: read v(n2) - v(0)
@@ -1190,18 +1210,21 @@ RL3 22 28 100K
 
 exports[`netlist snapshot — analog (30 examples) > an-opamp-summing 1`] = `
 "* Velxio circuit
-V_v1 n2 0 DC 1
-V_v2 n3 0 DC 2
+V_v1 n2 0 DC 1.5
+V_v2 n3 0 DC 1.7
 R_r1 n2 n0 10000
 R_r2 n3 n0 10000
 R_rf n0 n1 10000
-X_u1 n4 n0 vcc_rail 0 n1 LM358
-V_vref n4 0 DC 2.5
+X_u1 n5 n0 n4 0 n1 LM358
+V_vref n5 0 DC 2
 R_vm_vmR n1 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n4 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -1214,8 +1237,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -1226,7 +1249,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1241,6 +1264,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 * voltmeter probe: read v(n1) - v(0)
@@ -1264,7 +1288,7 @@ R_am_shunt amm_am_mid 0 1m
 exports[`netlist snapshot — analog (30 examples) > an-rc-high-pass 1`] = `
 "* Velxio circuit
 V_src n1 0 SIN(0 1 1000)
-C_c1 n1 n0 1.0000000000000001e-7 IC=0
+C_c1 n1 n0 1e-7 IC=0
 R_r1 n0 0 1600
 R_vm_vmR n0 0 10Meg
 * voltmeter probe: read v(n0) - v(0)
@@ -1276,7 +1300,7 @@ exports[`netlist snapshot — analog (30 examples) > an-rc-low-pass 1`] = `
 "* Velxio circuit
 V_src n1 0 SIN(0 1 1000)
 R_r1 n1 n0 1600
-C_c1 n0 0 1.0000000000000001e-7 IC=0
+C_c1 n0 0 1e-7 IC=0
 R_vm_vmR n0 0 10Meg
 * voltmeter probe: read v(n0) - v(0)
 .tran 5.000e-5 5.000e-3
@@ -1302,22 +1326,25 @@ L_l1 n1 n0 0.001
 C_c1 n0 0 0.000001 IC=0
 R_vm_vmR n0 0 10Meg
 * voltmeter probe: read v(n0) - v(0)
-.tran 1.000e-5 5.000e-3
+.tran 2.000e-6 5.000e-3
 .end"
 `;
 
 exports[`netlist snapshot — analog (30 examples) > an-schmitt-trigger 1`] = `
 "* Velxio circuit
 V_src n1 0 SIN(2.5 2.5 100)
-V_vref n3 0 DC 2.5
+V_vref n4 0 DC 2.5
 R_r1 n1 n0 10000
-X_u1 n0 n3 vcc_rail 0 n2 LM358
+X_u1 n0 n4 n3 0 n2 LM358
 R_r2 n2 n0 10000
 R_vm_vmR n2 0 10Meg
+B_vcc vcc_int 0 V = 5 - 10000*(max(i(V_vcc)-1, 0) - max(-i(V_vcc)-1, 0))
+R_vcc_out vcc_int vcc_a 10m
+V_vcc vcc_a n3 DC 0
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -1330,8 +1357,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -1342,7 +1369,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1357,9 +1384,11 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 * voltmeter probe: read v(n2) - v(0)
+.nodeset V(n2)=0
 .tran 5.000e-4 4.000e-2
 .end"
 `;
@@ -1381,12 +1410,12 @@ exports[`netlist snapshot — analog (30 examples) > an-smoothed-rectifier 1`] =
 "* Velxio circuit
 V_src n1 0 SIN(0 10 50)
 D_d1 n1 n0 D1N4007
-C_c1 n0 0 0.00009999999999999999 IC=0
+C_c1 n0 0 0.0001 IC=0
 R_r1 n0 0 1000
 R_vm_vmR n0 0 10Meg
-.model D1N4007 D(Is=76.9n N=1.45 Rs=0.0342 Ikf=2.34 Bv=1000 Ibv=5u)
+.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)
 * voltmeter probe: read v(n0) - v(0)
-.tran 1.000e-3 8.000e-2
+.tran 5.000e-4 7.800000e-1 7.000000e-1
 .end"
 `;
 
@@ -1404,16 +1433,15 @@ R_vm_vmR n0 0 10Meg
 exports[`netlist snapshot — analog (30 examples) > an-voltage-doubler 1`] = `
 "* Velxio circuit
 V_src n2 0 SIN(0 8 50)
-C_c1 n2 n0 0.000009999999999999999 IC=0
+C_c1 n2 n0 0.00001 IC=0
 D_d1 0 n0 D1N4007
 D_d2 n0 n1 D1N4007
-C_c2 n1 0 0.00009999999999999999 IC=0
+C_c2 n1 0 0.0001 IC=0
 R_rl n1 0 10000
 R_vm_vmR n1 0 10Meg
-R_autopull_n0 n0 0 100Meg
-.model D1N4007 D(Is=76.9n N=1.45 Rs=0.0342 Ikf=2.34 Bv=1000 Ibv=5u)
+.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)
 * voltmeter probe: read v(n1) - v(0)
-.tran 1.000e-3 8.000e-2
+.tran 5.000e-4 7.080000e+0 7.000000e+0
 .end"
 `;
 
@@ -1424,7 +1452,7 @@ R_r1 n1 n0 220
 D_d1 0 n0 D1N4733
 R_rl n0 0 2200
 R_vm_vmR n0 0 10Meg
-.model D1N4733 D(Is=1n N=1 Rs=5 Bv=5.1 Ibv=50m)
+.model D1N4733 D(Is=50f N=1 Rs=2 Bv=5.002 Ibv=49m)
 * voltmeter probe: read v(n0) - v(0)
 .op
 .end"
@@ -1437,7 +1465,7 @@ R_sw1_3 n2 n1 1000000000
 R_sw2_3 n3 n1 1000000000
 R_rpd1 n2 0 10000
 R_rpd2 n3 0 10000
-B_u1 n4 0 V = 5 * u(V(n2)-2.5) * u(V(n3)-2.5)
+B_u1 n4 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05)))
 R_u1_load n4 0 1Meg
 R_rl n4 n0 220
 V_led1_sense n0 led1_sense_mid DC 0
@@ -1453,8 +1481,6 @@ V_bat n0 bat_int DC 9
 R_bat_esr bat_int n2 1.5
 R_r1 n0 n1 20000
 R_r2 n1 n2 10000
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 .op
 .end"
@@ -1475,14 +1501,6 @@ D_led2 led2_sense_mid n4 LED_GREEN
 V_led3_sense n8 led3_sense_mid DC 0
 D_led3 led3_sense_mid n4 LED_BLUE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .model LED_GREEN D(Is=1e-22 N=1.9)
@@ -1497,21 +1515,29 @@ R_rb1 n0 n2 47000
 R_rb2 n2 0 15000
 R_rc n0 n3 4700
 R_re n1 0 1000
-Q_q1 n3 n2 n1 Q2N2222
+V_q1_c n3 q1_ci DC 0
+V_q1_b n2 q1_bi DC 0
+Q_q1 q1_ci q1_bi n1 Q2N2222
+X_q1_bv q1_ci n1 BJT_CEO_BV_40
 V_sg1 n4 0 SIN(0 0.05 1000)
 C_cin n4 n2 0.000001 IC=0
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
-.tran 5.000e-5 5.000e-3
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
+.tran 5.000e-5 8.500000e-2 8.000000e-2
 .end"
 `;
 
 exports[`netlist snapshot — circuits (41 examples) > capacitor-charge-curve 1`] = `
 "* Velxio circuit
 R_r1 n0 n2 10000
-C_c1 n2 n1 0.00009999999999999999 IC=0
+C_c1 n2 n1 0.0001 IC=0
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -1522,17 +1548,23 @@ R_rb n1 n5 10000
 R_rl n0 n6 220
 V_led1_sense n6 led1_sense_mid DC 0
 D_led1 led1_sense_mid n2 LED_RED
-Q_q1 n2 n5 n3 Q2N2222
-Q_q2 n2 n3 n4 Q2N2222
+V_q1_c n2 q1_ci DC 0
+V_q1_b n5 q1_bi DC 0
+Q_q1 q1_ci q1_bi n3 Q2N2222
+X_q1_bv q1_ci n3 BJT_CEO_BV_40
+V_q2_c n2 q2_ci DC 0
+V_q2_b n3 q2_bi DC 0
+Q_q2 q2_ci q2_bi n4 Q2N2222
+X_q2_bv q2_ci n4 BJT_CEO_BV_40
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 .op
 .end"
 `;
@@ -1542,7 +1574,7 @@ exports[`netlist snapshot — circuits (41 examples) > diode-rectifier 1`] = `
 V_sg1 n1 0 SIN(0 5 50)
 D_d1 n1 n0 D1N4007
 R_rl n0 0 1000
-.model D1N4007 D(Is=76.9n N=1.45 Rs=0.0342 Ikf=2.34 Bv=1000 Ibv=5u)
+.model D1N4007 D(Is=14.3733n N=1.80829 Rs=0.0414712 Eg=1.11 Xti=3 Cjo=28.119p Vj=0.700053 M=0.346714 Fc=0.5 Bv=1100 Ibv=10)
 .tran 1.000e-3 8.000e-2
 .end"
 `;
@@ -1560,16 +1592,19 @@ R_pot2_bot n1 0 1
 
 exports[`netlist snapshot — circuits (41 examples) > esp32-pwm-led-rgb 1`] = `
 "* Velxio circuit
+V_rgb_r_sense n6 rgb_r_mid DC 0
+D_rgb_r rgb_r_mid n5 LED_RGB_RED
+V_rgb_g_sense n4 rgb_g_mid DC 0
+D_rgb_g rgb_g_mid n5 LED_RGB_GREEN
+V_rgb_b_sense n3 rgb_b_mid DC 0
+D_rgb_b rgb_b_mid n5 LED_RGB_BLUE
 R_rr n0 n6 220
 R_rg n1 n4 220
 R_rb n2 n3 220
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
+.model LED_RGB_RED D(Is=3.5e-22 N=1.7)
+.model LED_RGB_GREEN D(Is=1e-28 N=2.043)
+.model LED_RGB_BLUE D(Is=1e-28 N=2.043)
 .op
 .end"
 `;
@@ -1589,10 +1624,6 @@ R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
@@ -1601,15 +1632,30 @@ R_autopull_n7 n7 0 100Meg
 
 exports[`netlist snapshot — circuits (41 examples) > l293d-motor-control 1`] = `
 "* Velxio circuit
-B_u1_ch1a n4 0 V = u(V(n3)-2.5) * u(V(n1)-2.5) * V(n0)
-R_u1_ch1a_load n4 0 10Meg
-B_u1_ch1b n5 0 V = u(V(n3)-2.5) * u(V(n2)-2.5) * V(n0)
-R_u1_ch1b_load n5 0 10Meg
-R_rm n4 n5 5
-R_autopull_n0 n0 0 100Meg
+B_u1_o1_src u1_o1_srcc 0 V = u(V(n3)-1.9) * u(V(n1)-1.9)
+B_u1_o1_snk u1_o1_snkc 0 V = u(V(n3)-1.9) * (1 - u(V(n1)-1.9))
+S_u1_o1_src n0 u1_o1_src u1_o1_srcc 0 L293D_SW
+D_u1_o1_src u1_o1_src n4 L293D_SRC
+D_u1_o1_clamph n4 n0 L293D_CLAMP
+S_u1_o1_snk n4 u1_o1_snk u1_o1_snkc 0 L293D_SW
+D_u1_o1_snk u1_o1_snk 0 L293D_SNK
+D_u1_o1_clampl 0 n4 L293D_CLAMP
+B_u1_o2_src u1_o2_srcc 0 V = u(V(n3)-1.9) * u(V(n2)-1.9)
+B_u1_o2_snk u1_o2_snkc 0 V = u(V(n3)-1.9) * (1 - u(V(n2)-1.9))
+S_u1_o2_src n0 u1_o2_src u1_o2_srcc 0 L293D_SW
+D_u1_o2_src u1_o2_src n5 L293D_SRC
+D_u1_o2_clamph n5 n0 L293D_CLAMP
+S_u1_o2_snk n5 u1_o2_snk u1_o2_snkc 0 L293D_SW
+D_u1_o2_snk u1_o2_snk 0 L293D_SNK
+D_u1_o2_clampl 0 n5 L293D_CLAMP
+R_rm n4 n5 56
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 R_autopull_n3 n3 0 100Meg
+.model L293D_SW SW(Vt=0.5 Vh=0.1 Ron=0.01 Roff=1G)
+.model L293D_SRC D(Is=1.35e-11 N=2 Rs=0.22)
+.model L293D_SNK D(Is=6.5e-10 N=2 Rs=0.22)
+.model L293D_CLAMP D(Is=1e-12 N=1 Rs=1)
 .op
 .end"
 `;
@@ -1619,14 +1665,30 @@ exports[`netlist snapshot — circuits (41 examples) > l293d-speed-pwm 1`] = `
 V_VCC_RAIL vcc_rail 0 DC 5
 R_pot_top vcc_rail n3 10000
 R_pot_bot n3 0 1
-B_u1_ch1a n4 0 V = u(V(n2)-2.5) * u(V(n0)-2.5) * V(vcc_rail)
-R_u1_ch1a_load n4 0 10Meg
-B_u1_ch1b n5 0 V = u(V(n2)-2.5) * u(V(n1)-2.5) * V(vcc_rail)
-R_u1_ch1b_load n5 0 10Meg
-R_rm n4 n5 5
+B_u1_o1_src u1_o1_srcc 0 V = u(V(n2)-1.9) * u(V(n0)-1.9)
+B_u1_o1_snk u1_o1_snkc 0 V = u(V(n2)-1.9) * (1 - u(V(n0)-1.9))
+S_u1_o1_src vcc_rail u1_o1_src u1_o1_srcc 0 L293D_SW
+D_u1_o1_src u1_o1_src n4 L293D_SRC
+D_u1_o1_clamph n4 vcc_rail L293D_CLAMP
+S_u1_o1_snk n4 u1_o1_snk u1_o1_snkc 0 L293D_SW
+D_u1_o1_snk u1_o1_snk 0 L293D_SNK
+D_u1_o1_clampl 0 n4 L293D_CLAMP
+B_u1_o2_src u1_o2_srcc 0 V = u(V(n2)-1.9) * u(V(n1)-1.9)
+B_u1_o2_snk u1_o2_snkc 0 V = u(V(n2)-1.9) * (1 - u(V(n1)-1.9))
+S_u1_o2_src vcc_rail u1_o2_src u1_o2_srcc 0 L293D_SW
+D_u1_o2_src u1_o2_src n5 L293D_SRC
+D_u1_o2_clamph n5 vcc_rail L293D_CLAMP
+S_u1_o2_snk n5 u1_o2_snk u1_o2_snkc 0 L293D_SW
+D_u1_o2_snk u1_o2_snk 0 L293D_SNK
+D_u1_o2_clampl 0 n5 L293D_CLAMP
+R_rm n4 n5 56
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
+.model L293D_SW SW(Vt=0.5 Vh=0.1 Ron=0.01 Roff=1G)
+.model L293D_SRC D(Is=1.35e-11 N=2 Rs=0.22)
+.model L293D_SNK D(Is=6.5e-10 N=2 Rs=0.22)
+.model L293D_CLAMP D(Is=1e-12 N=1 Rs=1)
 .op
 .end"
 `;
@@ -1637,8 +1699,6 @@ R_r1 n0 n2 330
 V_led1_sense n2 led1_sense_mid DC 0
 D_led1 led1_sense_mid n1 LED_RED
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
 .end"
@@ -1648,12 +1708,13 @@ exports[`netlist snapshot — circuits (41 examples) > lm317-adjustable-psu 1`] 
 "* Velxio circuit
 V_bat n0 bat_int DC 9
 R_bat_esr bat_int n1 1.5
-B_u1 n3 0 V = V(n2) + min(V(n0)-V(n2)-2, 1.25)
+B_u1 u1_reg 0 V = max(0, V(n2) + min(V(n0)-V(n2)-2, 1.25))
+V_u1_iout u1_reg n3 DC 0
+F_u1_iin n0 0 V_u1_iout 1
 R_u1_out n3 0 10Meg
 R_r1 n3 n2 240
 R_r2 n2 n1 720
 R_rload n3 n1 1000
-R_autopull_n0 n0 0 100Meg
 .op
 .end"
 `;
@@ -1667,10 +1728,6 @@ D_rLed rLed_sense_mid n2 LED_RED
 R_rg n1 n3 220
 R_rr n0 n4 220
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
@@ -1679,47 +1736,55 @@ R_autopull_n4 n4 0 100Meg
 
 exports[`netlist snapshot — circuits (41 examples) > mega-multi-led 1`] = `
 "* Velxio circuit
-V_led0_sense n9 led0_sense_mid DC 0
-D_led0 led0_sense_mid n8 LED_RED
-V_led1_sense n10 led1_sense_mid DC 0
-D_led1 led1_sense_mid n8 LED_RED
-V_led2_sense n11 led2_sense_mid DC 0
-D_led2 led2_sense_mid n8 LED_RED
-V_led3_sense n12 led3_sense_mid DC 0
-D_led3 led3_sense_mid n8 LED_RED
-V_led4_sense n13 led4_sense_mid DC 0
-D_led4 led4_sense_mid n8 LED_RED
-V_led5_sense n14 led5_sense_mid DC 0
-D_led5 led5_sense_mid n8 LED_RED
-V_led6_sense n15 led6_sense_mid DC 0
-D_led6 led6_sense_mid n8 LED_RED
-V_led7_sense n16 led7_sense_mid DC 0
-D_led7 led7_sense_mid n8 LED_RED
-R_r0 n0 n9 220
-R_r1 n1 n10 220
-R_r2 n2 n11 220
-R_r3 n3 n12 220
-R_r4 n4 n13 220
-R_r5 n5 n14 220
-R_r6 n6 n15 220
-R_r7 n7 n16 220
+V_led0_sense n17 led0_sense_mid DC 0
+D_led0 led0_sense_mid n16 LED_RED
+V_led1_sense n24 led1_sense_mid DC 0
+D_led1 led1_sense_mid n16 LED_RED
+V_led2_sense n25 led2_sense_mid DC 0
+D_led2 led2_sense_mid n16 LED_RED
+V_led3_sense n26 led3_sense_mid DC 0
+D_led3 led3_sense_mid n16 LED_RED
+V_led4_sense n27 led4_sense_mid DC 0
+D_led4 led4_sense_mid n16 LED_RED
+V_led5_sense n28 led5_sense_mid DC 0
+D_led5 led5_sense_mid n16 LED_RED
+V_led6_sense n29 led6_sense_mid DC 0
+D_led6 led6_sense_mid n16 LED_RED
+V_led7_sense n30 led7_sense_mid DC 0
+D_led7 led7_sense_mid n16 LED_RED
+V_led8_sense n31 led8_sense_mid DC 0
+D_led8 led8_sense_mid n16 LED_RED
+V_led9_sense n32 led9_sense_mid DC 0
+D_led9 led9_sense_mid n16 LED_RED
+V_led10_sense n18 led10_sense_mid DC 0
+D_led10 led10_sense_mid n16 LED_RED
+V_led11_sense n19 led11_sense_mid DC 0
+D_led11 led11_sense_mid n16 LED_RED
+V_led12_sense n20 led12_sense_mid DC 0
+D_led12 led12_sense_mid n16 LED_RED
+V_led13_sense n21 led13_sense_mid DC 0
+D_led13 led13_sense_mid n16 LED_RED
+V_led14_sense n22 led14_sense_mid DC 0
+D_led14 led14_sense_mid n16 LED_RED
+V_led15_sense n23 led15_sense_mid DC 0
+D_led15 led15_sense_mid n16 LED_RED
+R_r0 n0 n17 220
+R_r1 n1 n24 220
+R_r2 n2 n25 220
+R_r3 n3 n26 220
+R_r4 n4 n27 220
+R_r5 n5 n28 220
+R_r6 n6 n29 220
+R_r7 n7 n30 220
+R_r8 n8 n31 220
+R_r9 n9 n32 220
+R_r10 n10 n18 220
+R_r11 n11 n19 220
+R_r12 n12 n20 220
+R_r13 n13 n21 220
+R_r14 n14 n22 220
+R_r15 n15 n23 220
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
-R_autopull_n9 n9 0 100Meg
-R_autopull_n10 n10 0 100Meg
-R_autopull_n11 n11 0 100Meg
-R_autopull_n12 n12 0 100Meg
-R_autopull_n13 n13 0 100Meg
-R_autopull_n14 n14 0 100Meg
-R_autopull_n15 n15 0 100Meg
-R_autopull_n16 n16 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .op
 .end"
@@ -1727,20 +1792,25 @@ R_autopull_n16 n16 0 100Meg
 
 exports[`netlist snapshot — circuits (41 examples) > mixed-and-transistor-driver 1`] = `
 "* Velxio circuit
-B_u1 n7 0 V = 5 * u(V(n0)-2.5) * u(V(n2)-2.5)
+B_u1 n7 0 V = 5 * (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05)))
 R_u1_load n7 0 1Meg
 R_rb n7 n5 1000
-Q_q1 n3 n5 n4 Q2N2222
+V_q1_c n3 q1_ci DC 0
+V_q1_b n5 q1_bi DC 0
+Q_q1 q1_ci q1_bi n4 Q2N2222
+X_q1_bv q1_ci n4 BJT_CEO_BV_40
 R_rl n1 n6 220
 V_motor_sense n6 motor_sense_mid DC 0
 D_motor motor_sense_mid n3 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n6 n6 0 100Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .op
 .end"
@@ -1751,15 +1821,12 @@ exports[`netlist snapshot — circuits (41 examples) > mosfet-pwm-led 1`] = `
 R_rl n0 n4 220
 V_led1_sense n4 led1_sense_mid DC 0
 D_led1 led1_sense_mid n2 LED_WHITE
-M_q1 n2 n1 n3 M2N7000
+V_q1_d n2 q1_di DC 0
+M_q1 q1_di n1 n3 M2N7000
 R_rg n1 n3 100000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 .model LED_WHITE D(Is=1e-28 N=2.0)
-.model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p Vds=60 Ron=2 Qg=1.5n)
+.model M2N7000 VDMOS(Rg=3 Vto=1.6 Rd=0 Rs=.75 Rb=.14 Kp=.17 mtriode=1.25 Cgdmax=80p Cgdmin=12p Cgs=50p Cjo=50p Is=.04p BV=60 Vds=60 Ron=2 Qg=1.5n)
 .op
 .end"
 `;
@@ -1782,16 +1849,6 @@ D_led3 led3_sense_mid n5 LED_BLUE
 V_led4_sense n10 led4_sense_mid DC 0
 D_led4 led4_sense_mid n5 LED_WHITE
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
-R_autopull_n9 n9 0 100Meg
-R_autopull_n10 n10 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .model LED_GREEN D(Is=1e-22 N=1.9)
@@ -1807,18 +1864,18 @@ R_setBtn_sw n5 n6 1000000000
 R_rstBtn_sw n4 n6 1000000000
 R_rpuS n0 n5 10000
 R_rpuR n0 n4 10000
-B_g1 n1 0 V = 5 * (1 - u(V(n5)-2.5) * u(V(n2)-2.5))
+B_g1 g1_yi 0 V = 5 * (1 - (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05))))
+R_g1_ro g1_yi n1 25
 R_g1_load n1 0 1Meg
-B_g2 n2 0 V = 5 * (1 - u(V(n4)-2.5) * u(V(n1)-2.5))
+B_g2 g2_yi 0 V = 5 * (1 - (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05))))
+R_g2_ro g2_yi n2 25
 R_g2_load n2 0 1Meg
 R_rl n1 n3 220
 V_qled_sense n3 qled_sense_mid DC 0
 D_qled qled_sense_mid n6 LED_GREEN
 R_autopull_n0 n0 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
+.nodeset V(n1)=0 V(n2)=5
 .op
 .end"
 `;
@@ -1827,9 +1884,9 @@ exports[`netlist snapshot — circuits (41 examples) > nano-sensor-station 1`] =
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
 R_ntc_pull vcc_rail n1 10000
-R_ntc_ntc n1 0 11441.484668193882
-R_ldr_ldr vcc_rail n0 400000
-R_ldr_pull n0 0 10000
+R_ntc_ntc n1 0 11441.4846682
+R_ldr_ldr n0 0 1949.02992046
+R_ldr_pull vcc_rail n0 10000
 .op
 .end"
 `;
@@ -1840,15 +1897,19 @@ R_rb n1 n4 1000
 R_rc n0 n5 220
 V_led1_sense n5 led1_sense_mid DC 0
 D_led1 led1_sense_mid n2 LED_GREEN
-Q_q1 n2 n4 n3 Q2N2222
+V_q1_c n2 q1_ci DC 0
+V_q1_b n4 q1_bi DC 0
+Q_q1 q1_ci q1_bi n3 Q2N2222
+X_q1_bv q1_ci n3 BJT_CEO_BV_40
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
 .model LED_GREEN D(Is=1e-22 N=1.9)
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 .op
 .end"
 `;
@@ -1875,8 +1936,8 @@ V_led1_sense n1 led1_sense_mid DC 0
 D_led1 led1_sense_mid 0 LED_GREEN
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -1889,8 +1950,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -1901,7 +1962,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1916,6 +1977,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 .model LED_GREEN D(Is=1e-22 N=1.9)
@@ -1937,8 +1999,8 @@ R_pot2_top vcc_rail n1 10000
 R_pot2_bot n1 0 1
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -1951,8 +2013,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -1963,7 +2025,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -1978,6 +2040,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 .op
@@ -1996,8 +2059,8 @@ R_rbp2 n1 0 10000
 X_u1 n1 n2 vcc_rail 0 n3 LM358
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -2010,8 +2073,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -2022,7 +2085,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -2037,6 +2100,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 .op
@@ -2055,8 +2119,8 @@ R_rfb n3 n1 100000
 X_u1 n1 n0 vcc_rail 0 n3 LM358
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -2069,8 +2133,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -2081,7 +2145,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -2096,8 +2160,10 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
+.nodeset V(n3)=0
 .op
 .end"
 `;
@@ -2110,8 +2176,8 @@ R_pot_bot n0 0 1
 X_u1 n0 n1 vcc_rail 0 n1 LM358
 .SUBCKT LM358 1 2 99 50 28
 IOS 2 1 5N
-R1 1 3 500K
-R2 3 2 500K
+R1 1 3 50MEG
+R2 3 2 50MEG
 I1 99 4 100U
 R3 5 50 517
 R4 6 50 517
@@ -2124,8 +2190,8 @@ R8 99 49 60K
 R9 49 50 60K
 V2 99 8 1.63
 D1 9 8 DX_LM358
-D2 10 9 DX_LM358
-V3 10 50 .635
+D2 10 9 DX2_LM358
+V3 10 50 .169
 EH 99 98 99 49 1
 G1 98 9 POLY(1) 5 6 0 9.8772E-4 0 .3459
 R5 98 9 101.2433MEG
@@ -2136,7 +2202,7 @@ C5 98 15 7.9577E-14
 G4 98 16 3 49 5.6234E-8
 L2 98 17 15.9M
 R13 17 16 1K
-F6 50 99 POLY(1) V6 300U 1
+F6 50 99 POLY(1) V6 0 1
 E1 99 23 99 15 1
 R16 24 23 17.5
 D5 26 24 DX_LM358
@@ -2151,6 +2217,7 @@ D3 15 20 DX_LM358
 L3 22 28 500P
 RL3 22 28 100K
 .MODEL DX_LM358 D(IS=1E-15)
+.MODEL DX2_LM358 D(IS=1E-15 N=0.25)
 .MODEL QX_LM358 PNP(BF=1.111E3)
 .ENDS LM358
 .op
@@ -2162,15 +2229,14 @@ exports[`netlist snapshot — circuits (41 examples) > optocoupler-signal 1`] = 
 R_rled n1 n2 270
 D_u1_led n2 u1_mid DLED_OPTO
 V_u1_sense u1_mid n4 DC 0
-F_u1_pt n3 n4 V_u1_sense 0.5
+F_u1_pt n3 u1_base V_u1_sense 0.0049504950495
+Q_u1_pt n3 u1_base n4 QOPTO_PT
+R_u1_be u1_base n4 100Meg
 R_u1_leak n3 n4 100Meg
 R_rpull n0 n3 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-.model DLED_OPTO D(Is=1e-14 N=2 Rs=5)
+.model DLED_OPTO D(Is=1.3e-13 N=1.8 Rs=1.1)
+.model QOPTO_PT NPN(IS=1e-14 BF=100 RC=50)
 .op
 .end"
 `;
@@ -2182,8 +2248,6 @@ R_r1 n2 n1 10000
 R_r2 n2 n1 10000
 R_r3 n2 n1 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -2191,8 +2255,8 @@ R_autopull_n2 n2 0 100Meg
 exports[`netlist snapshot — circuits (41 examples) > photoresistor-light 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_ldr_ldr vcc_rail n0 285714.28571428574
-R_ldr_pull n0 0 10000
+R_ldr_ldr n0 0 1434.52874969
+R_ldr_pull vcc_rail n0 10000
 .op
 .end"
 `;
@@ -2203,15 +2267,19 @@ R_rb n0 n4 1000
 R_rl n2 n5 220
 V_led1_sense n5 led1_sense_mid DC 0
 D_led1 led1_sense_mid n1 LED_RED
-Q_q1 n2 n4 n3 Q2N3906
+V_q1_c n2 q1_ci DC 0
+V_q1_b n4 q1_bi DC 0
+Q_q1 q1_ci q1_bi n3 Q2N3906
+X_q1_bv n3 q1_ci BJT_CEO_BV_40
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model Q2N3906 PNP(IS=1E-14 VAF=100 BF=200 IKF=0.4 XTB=1.5 BR=4 CJC=4.5E-12 CJE=10E-12 RB=20 RC=0.1 RE=0.1 TR=250E-9 TF=350E-12 ITF=1 VTF=2 XTF=3)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
 .op
 .end"
 `;
@@ -2229,10 +2297,11 @@ exports[`netlist snapshot — circuits (41 examples) > power-supply-7805 1`] = `
 "* Velxio circuit
 V_bat n0 bat_int DC 9
 R_bat_esr bat_int 0 1.5
-B_u1 n1 0 V = min(V(n0)-V(0)-2, 5)
+B_u1 u1_reg 0 V = max(0, min(V(n0)-V(0)-2, 5))
+V_u1_iout u1_reg n1 DC 0
+F_u1_iin n0 0 V_u1_iout 1
 R_u1_out n1 0 10Meg
 R_rload n1 0 1000
-R_autopull_n0 n0 0 100Meg
 .op
 .end"
 `;
@@ -2240,10 +2309,9 @@ R_autopull_n0 n0 0 100Meg
 exports[`netlist snapshot — circuits (41 examples) > rc-low-pass-filter 1`] = `
 "* Velxio circuit
 R_r1 n0 n2 10000
-C_c1 n2 n1 0.000009999999999999999 IC=0
+C_c1 n2 n1 0.00001 IC=0
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -2251,25 +2319,30 @@ R_autopull_n2 n2 0 100Meg
 exports[`netlist snapshot — circuits (41 examples) > relay-led-switch 1`] = `
 "* Velxio circuit
 R_rb n1 n3 1000
-Q_q1 n5 n3 n2 Q2N2222
+V_q1_c n5 q1_ci DC 0
+V_q1_b n3 q1_bi DC 0
+Q_q1 q1_ci q1_bi n2 Q2N2222
+X_q1_bv q1_ci n2 BJT_CEO_BV_40
 R_rly_coil n0 rly_coilmid 70
 L_rly_coil rly_coilmid n5 20m
-S_rly_no n6 n0 n0 n5 RELAY_SW
+B_rly_coilv rly_coilv 0 V = V(n0) - V(rly_coilmid)
+S_rly_no n6 n0 rly_coilv 0 RELAY_NO_5
 D_rly_fly n5 n0 D1N4148
 R_rl n6 n4 220
 V_led1_sense n4 led1_sense_mid DC 0
 D_led1 led1_sense_mid n2 LED_RED
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
-R_autopull_n6 n6 0 100Meg
-.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
-.model RELAY_SW SW(Vt=3 Vh=0.75 Ron=0.05 Roff=1G)
+.model Q2N2222 NPN(IS=1E-14 VAF=100 BF=200 IKF=0.3 ISE=2.5E-13 NE=1.588 XTB=1.5 BR=3 CJC=8E-12 CJE=25E-12 TR=100E-9 TF=400E-12 ITF=1 VTF=2 XTF=3 RB=10 RC=.3 RE=.2)
+.subckt BJT_CEO_BV_40 hi lo
+D_bv mid hi DBV
+D_bk mid lo DBK
+.model DBV D(Is=1e-14 BV=40 IBV=1m)
+.model DBK D(Is=1e-14)
+.ends BJT_CEO_BV_40
+.model RELAY_NO_5 SW(Vt=3 Vh=0.75 Ron=0.05 Roff=1G)
 .model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)
 .model LED_RED D(Is=1e-20 N=1.7)
+.options method=gear maxord=2
 .op
 .end"
 `;
@@ -2280,8 +2353,6 @@ V_bat n0 bat_int DC 9
 R_bat_esr bat_int n2 1.5
 D_d1 n0 n1 D1N5817
 R_rl n1 n2 1000
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 .model D1N5817 D(Is=31.7u Rs=.051 N=1.373 Cjo=190p M=.3 Eg=.69 Xti=2 Bv=20 Ibv=10m)
 .op
@@ -2293,8 +2364,6 @@ exports[`netlist snapshot — circuits (41 examples) > voltage-divider 1`] = `
 R_r1 n0 n1 10000
 R_r2 n1 n2 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
 .op
 .end"
 `;
@@ -2306,9 +2375,6 @@ R_r2 n0 n2 10000
 R_r3 n1 n3 11000
 R_r4 n2 n3 10000
 R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
-R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
 .op
 .end"
 `;
@@ -2317,7 +2383,7 @@ exports[`netlist snapshot — circuits (41 examples) > xor-toggle-detector 1`] =
 "* Velxio circuit
 R_sw1_sw n0 n5 1000000000
 R_sw2_sw n1 n5 1000000000
-B_u1 n6 0 V = 5 * (u(V(n2)-2.5) + u(V(n3)-2.5) - 2*u(V(n2)-2.5)*u(V(n3)-2.5))
+B_u1 n6 0 V = 5 * ((0.5*(1+tanh((V(n2)-2.5)/0.05))) + (0.5*(1+tanh((V(n3)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n2)-2.5)/0.05)))*(0.5*(1+tanh((V(n3)-2.5)/0.05))))
 R_u1_load n6 0 1Meg
 R_rl n6 n4 220
 V_led1_sense n4 led1_sense_mid DC 0
@@ -2326,7 +2392,6 @@ R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
 R_autopull_n3 n3 0 100Meg
-R_autopull_n5 n5 0 100Meg
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .op
 .end"
@@ -2338,10 +2403,8 @@ V_bat n0 bat_int DC 9
 R_bat_esr bat_int n2 1.5
 R_rs n0 n1 220
 D_z1 n2 n1 D1N4733
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-.model D1N4733 D(Is=1n N=1 Rs=5 Bv=5.1 Ibv=50m)
+.model D1N4733 D(Is=50f N=1 Rs=2 Bv=5.002 Ibv=49m)
 .op
 .end"
 `;
@@ -2367,62 +2430,62 @@ R_asA3_3 n11 n38 1000000000
 R_asRA3 n11 0 10000
 R_asB3_3 n15 n38 1000000000
 R_asRB3 n15 0 10000
-B_asXm0 n34 0 V = 5 * (u(V(n12)-2.5) + u(V(n16)-2.5) - 2*u(V(n12)-2.5)*u(V(n16)-2.5))
+B_asXm0 n34 0 V = 5 * ((0.5*(1+tanh((V(n12)-2.5)/0.05))) + (0.5*(1+tanh((V(n16)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n12)-2.5)/0.05)))*(0.5*(1+tanh((V(n16)-2.5)/0.05))))
 R_asXm0_load n34 0 1Meg
-B_asX1_0 n26 0 V = 5 * (u(V(n0)-2.5) + u(V(n34)-2.5) - 2*u(V(n0)-2.5)*u(V(n34)-2.5))
+B_asX1_0 n26 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n34)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n34)-2.5)/0.05))))
 R_asX1_0_load n26 0 1Meg
-B_asA1_0 n2 0 V = 5 * u(V(n0)-2.5) * u(V(n34)-2.5)
+B_asA1_0 n2 0 V = 5 * (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n34)-2.5)/0.05)))
 R_asA1_0_load n2 0 1Meg
-B_asX2_0 n30 0 V = 5 * (u(V(n26)-2.5) + u(V(n16)-2.5) - 2*u(V(n26)-2.5)*u(V(n16)-2.5))
+B_asX2_0 n30 0 V = 5 * ((0.5*(1+tanh((V(n26)-2.5)/0.05))) + (0.5*(1+tanh((V(n16)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n26)-2.5)/0.05)))*(0.5*(1+tanh((V(n16)-2.5)/0.05))))
 R_asX2_0_load n30 0 1Meg
-B_asA2_0 n7 0 V = 5 * u(V(n26)-2.5) * u(V(n16)-2.5)
+B_asA2_0 n7 0 V = 5 * (0.5*(1+tanh((V(n26)-2.5)/0.05))) * (0.5*(1+tanh((V(n16)-2.5)/0.05)))
 R_asA2_0_load n7 0 1Meg
-B_asOrC_0 n17 0 V = 5 * (1 - (1-u(V(n2)-2.5)) * (1-u(V(n7)-2.5)))
+B_asOrC_0 n17 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n7)-2.5)/0.05)))))
 R_asOrC_0_load n17 0 1Meg
 R_asRS0 n30 n22 220
 V_asLS0_sense n22 asLS0_sense_mid DC 0
 D_asLS0 asLS0_sense_mid 0 LED_RED
-B_asXm1 n35 0 V = 5 * (u(V(n13)-2.5) + u(V(n16)-2.5) - 2*u(V(n13)-2.5)*u(V(n16)-2.5))
+B_asXm1 n35 0 V = 5 * ((0.5*(1+tanh((V(n13)-2.5)/0.05))) + (0.5*(1+tanh((V(n16)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n13)-2.5)/0.05)))*(0.5*(1+tanh((V(n16)-2.5)/0.05))))
 R_asXm1_load n35 0 1Meg
-B_asX1_1 n27 0 V = 5 * (u(V(n1)-2.5) + u(V(n35)-2.5) - 2*u(V(n1)-2.5)*u(V(n35)-2.5))
+B_asX1_1 n27 0 V = 5 * ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n35)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n35)-2.5)/0.05))))
 R_asX1_1_load n27 0 1Meg
-B_asA1_1 n3 0 V = 5 * u(V(n1)-2.5) * u(V(n35)-2.5)
+B_asA1_1 n3 0 V = 5 * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n35)-2.5)/0.05)))
 R_asA1_1_load n3 0 1Meg
-B_asX2_1 n31 0 V = 5 * (u(V(n27)-2.5) + u(V(n17)-2.5) - 2*u(V(n27)-2.5)*u(V(n17)-2.5))
+B_asX2_1 n31 0 V = 5 * ((0.5*(1+tanh((V(n27)-2.5)/0.05))) + (0.5*(1+tanh((V(n17)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n27)-2.5)/0.05)))*(0.5*(1+tanh((V(n17)-2.5)/0.05))))
 R_asX2_1_load n31 0 1Meg
-B_asA2_1 n8 0 V = 5 * u(V(n27)-2.5) * u(V(n17)-2.5)
+B_asA2_1 n8 0 V = 5 * (0.5*(1+tanh((V(n27)-2.5)/0.05))) * (0.5*(1+tanh((V(n17)-2.5)/0.05)))
 R_asA2_1_load n8 0 1Meg
-B_asOrC_1 n18 0 V = 5 * (1 - (1-u(V(n3)-2.5)) * (1-u(V(n8)-2.5)))
+B_asOrC_1 n18 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n8)-2.5)/0.05)))))
 R_asOrC_1_load n18 0 1Meg
 R_asRS1 n31 n23 220
 V_asLS1_sense n23 asLS1_sense_mid DC 0
 D_asLS1 asLS1_sense_mid 0 LED_YELLOW
-B_asXm2 n36 0 V = 5 * (u(V(n14)-2.5) + u(V(n16)-2.5) - 2*u(V(n14)-2.5)*u(V(n16)-2.5))
+B_asXm2 n36 0 V = 5 * ((0.5*(1+tanh((V(n14)-2.5)/0.05))) + (0.5*(1+tanh((V(n16)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n14)-2.5)/0.05)))*(0.5*(1+tanh((V(n16)-2.5)/0.05))))
 R_asXm2_load n36 0 1Meg
-B_asX1_2 n28 0 V = 5 * (u(V(n6)-2.5) + u(V(n36)-2.5) - 2*u(V(n6)-2.5)*u(V(n36)-2.5))
+B_asX1_2 n28 0 V = 5 * ((0.5*(1+tanh((V(n6)-2.5)/0.05))) + (0.5*(1+tanh((V(n36)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n6)-2.5)/0.05)))*(0.5*(1+tanh((V(n36)-2.5)/0.05))))
 R_asX1_2_load n28 0 1Meg
-B_asA1_2 n4 0 V = 5 * u(V(n6)-2.5) * u(V(n36)-2.5)
+B_asA1_2 n4 0 V = 5 * (0.5*(1+tanh((V(n6)-2.5)/0.05))) * (0.5*(1+tanh((V(n36)-2.5)/0.05)))
 R_asA1_2_load n4 0 1Meg
-B_asX2_2 n32 0 V = 5 * (u(V(n28)-2.5) + u(V(n18)-2.5) - 2*u(V(n28)-2.5)*u(V(n18)-2.5))
+B_asX2_2 n32 0 V = 5 * ((0.5*(1+tanh((V(n28)-2.5)/0.05))) + (0.5*(1+tanh((V(n18)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n28)-2.5)/0.05)))*(0.5*(1+tanh((V(n18)-2.5)/0.05))))
 R_asX2_2_load n32 0 1Meg
-B_asA2_2 n9 0 V = 5 * u(V(n28)-2.5) * u(V(n18)-2.5)
+B_asA2_2 n9 0 V = 5 * (0.5*(1+tanh((V(n28)-2.5)/0.05))) * (0.5*(1+tanh((V(n18)-2.5)/0.05)))
 R_asA2_2_load n9 0 1Meg
-B_asOrC_2 n19 0 V = 5 * (1 - (1-u(V(n4)-2.5)) * (1-u(V(n9)-2.5)))
+B_asOrC_2 n19 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n4)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n9)-2.5)/0.05)))))
 R_asOrC_2_load n19 0 1Meg
 R_asRS2 n32 n24 220
 V_asLS2_sense n24 asLS2_sense_mid DC 0
 D_asLS2 asLS2_sense_mid 0 LED_GREEN
-B_asXm3 n37 0 V = 5 * (u(V(n15)-2.5) + u(V(n16)-2.5) - 2*u(V(n15)-2.5)*u(V(n16)-2.5))
+B_asXm3 n37 0 V = 5 * ((0.5*(1+tanh((V(n15)-2.5)/0.05))) + (0.5*(1+tanh((V(n16)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n15)-2.5)/0.05)))*(0.5*(1+tanh((V(n16)-2.5)/0.05))))
 R_asXm3_load n37 0 1Meg
-B_asX1_3 n29 0 V = 5 * (u(V(n11)-2.5) + u(V(n37)-2.5) - 2*u(V(n11)-2.5)*u(V(n37)-2.5))
+B_asX1_3 n29 0 V = 5 * ((0.5*(1+tanh((V(n11)-2.5)/0.05))) + (0.5*(1+tanh((V(n37)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n11)-2.5)/0.05)))*(0.5*(1+tanh((V(n37)-2.5)/0.05))))
 R_asX1_3_load n29 0 1Meg
-B_asA1_3 n5 0 V = 5 * u(V(n11)-2.5) * u(V(n37)-2.5)
+B_asA1_3 n5 0 V = 5 * (0.5*(1+tanh((V(n11)-2.5)/0.05))) * (0.5*(1+tanh((V(n37)-2.5)/0.05)))
 R_asA1_3_load n5 0 1Meg
-B_asX2_3 n33 0 V = 5 * (u(V(n29)-2.5) + u(V(n19)-2.5) - 2*u(V(n29)-2.5)*u(V(n19)-2.5))
+B_asX2_3 n33 0 V = 5 * ((0.5*(1+tanh((V(n29)-2.5)/0.05))) + (0.5*(1+tanh((V(n19)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n29)-2.5)/0.05)))*(0.5*(1+tanh((V(n19)-2.5)/0.05))))
 R_asX2_3_load n33 0 1Meg
-B_asA2_3 n10 0 V = 5 * u(V(n29)-2.5) * u(V(n19)-2.5)
+B_asA2_3 n10 0 V = 5 * (0.5*(1+tanh((V(n29)-2.5)/0.05))) * (0.5*(1+tanh((V(n19)-2.5)/0.05)))
 R_asA2_3_load n10 0 1Meg
-B_asOrC_3 n20 0 V = 5 * (1 - (1-u(V(n5)-2.5)) * (1-u(V(n10)-2.5)))
+B_asOrC_3 n20 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n5)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n10)-2.5)/0.05)))))
 R_asOrC_3_load n20 0 1Meg
 R_asRS3 n33 n25 220
 V_asLS3_sense n25 asLS3_sense_mid DC 0
@@ -2451,35 +2514,35 @@ R_aluM0_3 n11 n22 1000000000
 R_aluRM0 n11 0 10000
 R_aluM1_3 n12 n22 1000000000
 R_aluRM1 n12 0 10000
-B_aluAnd n1 0 V = 5 * u(V(n0)-2.5) * u(V(n2)-2.5)
+B_aluAnd n1 0 V = 5 * (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05)))
 R_aluAnd_load n1 0 1Meg
-B_aluOr n15 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n2)-2.5)))
+B_aluOr n15 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))))
 R_aluOr_load n15 0 1Meg
-B_aluXor n20 0 V = 5 * (u(V(n0)-2.5) + u(V(n2)-2.5) - 2*u(V(n0)-2.5)*u(V(n2)-2.5))
+B_aluXor n20 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_aluXor_load n20 0 1Meg
-B_aluSum1 n18 0 V = 5 * (u(V(n0)-2.5) + u(V(n2)-2.5) - 2*u(V(n0)-2.5)*u(V(n2)-2.5))
+B_aluSum1 n18 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_aluSum1_load n18 0 1Meg
-B_aluSum2 n19 0 V = 5 * (u(V(n18)-2.5) + u(V(n5)-2.5) - 2*u(V(n18)-2.5)*u(V(n5)-2.5))
+B_aluSum2 n19 0 V = 5 * ((0.5*(1+tanh((V(n18)-2.5)/0.05))) + (0.5*(1+tanh((V(n5)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n18)-2.5)/0.05)))*(0.5*(1+tanh((V(n5)-2.5)/0.05))))
 R_aluSum2_load n19 0 1Meg
-B_aluCar1 n3 0 V = 5 * u(V(n0)-2.5) * u(V(n2)-2.5)
+B_aluCar1 n3 0 V = 5 * (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05)))
 R_aluCar1_load n3 0 1Meg
-B_aluCar2 n4 0 V = 5 * u(V(n18)-2.5) * u(V(n5)-2.5)
+B_aluCar2 n4 0 V = 5 * (0.5*(1+tanh((V(n18)-2.5)/0.05))) * (0.5*(1+tanh((V(n5)-2.5)/0.05)))
 R_aluCar2_load n4 0 1Meg
-B_aluCout n6 0 V = 5 * (1 - (1-u(V(n3)-2.5)) * (1-u(V(n4)-2.5)))
+B_aluCout n6 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n4)-2.5)/0.05)))))
 R_aluCout_load n6 0 1Meg
-B_aluNM0 n13 0 V = 5 * (1 - u(V(n11)-2.5))
+B_aluNM0 n13 0 V = 5 * (1 - (0.5*(1+tanh((V(n11)-2.5)/0.05))))
 R_aluNM0_load n13 0 1Meg
-B_aluNM1 n14 0 V = 5 * (1 - u(V(n12)-2.5))
+B_aluNM1 n14 0 V = 5 * (1 - (0.5*(1+tanh((V(n12)-2.5)/0.05))))
 R_aluNM1_load n14 0 1Meg
-B_aluE00 n7 0 V = 5 * u(V(n1)-2.5) * u(V(n14)-2.5) * u(V(n13)-2.5)
+B_aluE00 n7 0 V = 5 * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05))) * (0.5*(1+tanh((V(n13)-2.5)/0.05)))
 R_aluE00_load n7 0 1Meg
-B_aluE01 n8 0 V = 5 * u(V(n15)-2.5) * u(V(n14)-2.5) * u(V(n11)-2.5)
+B_aluE01 n8 0 V = 5 * (0.5*(1+tanh((V(n15)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05))) * (0.5*(1+tanh((V(n11)-2.5)/0.05)))
 R_aluE01_load n8 0 1Meg
-B_aluE10 n9 0 V = 5 * u(V(n20)-2.5) * u(V(n12)-2.5) * u(V(n13)-2.5)
+B_aluE10 n9 0 V = 5 * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n12)-2.5)/0.05))) * (0.5*(1+tanh((V(n13)-2.5)/0.05)))
 R_aluE10_load n9 0 1Meg
-B_aluE11 n10 0 V = 5 * u(V(n19)-2.5) * u(V(n12)-2.5) * u(V(n11)-2.5)
+B_aluE11 n10 0 V = 5 * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n12)-2.5)/0.05))) * (0.5*(1+tanh((V(n11)-2.5)/0.05)))
 R_aluE11_load n10 0 1Meg
-B_aluY n21 0 V = 5 * (1 - (1-u(V(n7)-2.5)) * (1-u(V(n8)-2.5)) * (1-u(V(n9)-2.5)) * (1-u(V(n10)-2.5)))
+B_aluY n21 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n7)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n8)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n9)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n10)-2.5)/0.05)))))
 R_aluY_load n21 0 1Meg
 R_aluRY n21 n17 220
 V_aluLY_sense n17 aluLY_sense_mid DC 0
@@ -2500,7 +2563,7 @@ R_s1_3 n1 n3 1000000000
 R_rpd1 n1 0 10000
 R_s2_3 n2 n3 1000000000
 R_rpd2 n2 0 10000
-B_u1 n4 0 V = 5 * u(V(n1)-2.5) * u(V(n2)-2.5)
+B_u1 n4 0 V = 5 * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05)))
 R_u1_load n4 0 1Meg
 R_rl n4 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -2519,7 +2582,7 @@ R_s2_3 n2 n4 1000000000
 R_rpd2 n2 0 10000
 R_s3_3 n3 n4 1000000000
 R_rpd3 n3 0 10000
-B_u1 n5 0 V = 5 * u(V(n1)-2.5) * u(V(n2)-2.5) * u(V(n3)-2.5)
+B_u1 n5 0 V = 5 * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05)))
 R_u1_load n5 0 1Meg
 R_rl n5 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -2540,7 +2603,7 @@ R_s3_3 n3 n5 1000000000
 R_r3 n3 0 10000
 R_s4_3 n4 n5 1000000000
 R_r4 n4 0 10000
-B_u1 n6 0 V = 5 * u(V(n1)-2.5) * u(V(n2)-2.5) * u(V(n3)-2.5) * u(V(n4)-2.5)
+B_u1 n6 0 V = 5 * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05)))
 R_u1_load n6 0 1Meg
 R_rl n6 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -2561,16 +2624,16 @@ R_sC_3 n6 n8 1000000000
 R_rC n6 0 10000
 R_sD_3 n7 n8 1000000000
 R_rD n7 0 10000
-B_aAB n0 0 V = 5 * u(V(n4)-2.5) * u(V(n5)-2.5)
+B_aAB n0 0 V = 5 * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n5)-2.5)/0.05)))
 R_aAB_load n0 0 1Meg
-B_aCD n1 0 V = 5 * u(V(n6)-2.5) * u(V(n7)-2.5)
+B_aCD n1 0 V = 5 * (0.5*(1+tanh((V(n6)-2.5)/0.05))) * (0.5*(1+tanh((V(n7)-2.5)/0.05)))
 R_aCD_load n1 0 1Meg
-B_norY n2 0 V = 5 * (1-u(V(n0)-2.5)) * (1-u(V(n1)-2.5))
+B_norY n2 0 V = 5 * (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_norY_load n2 0 1Meg
 R_rl n2 n3 220
 V_led_sense n3 led_sense_mid DC 0
-D_led led_sense_mid 0 LED_RED
-.model LED_RED D(Is=1e-20 N=1.7)
+D_led led_sense_mid 0 LED_ORANGE
+.model LED_ORANGE D(Is=1e-21 N=1.75)
 .op
 .end"
 `;
@@ -2586,15 +2649,15 @@ R_saB2_3 n3 n10 1000000000
 R_saR2 n3 0 10000
 R_saB3_3 n5 n10 1000000000
 R_saR3 n5 0 10000
-B_saNB0 n6 0 V = 5 * (1 - u(V(n1)-2.5))
+B_saNB0 n6 0 V = 5 * (1 - (0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_saNB0_load n6 0 1Meg
-B_saNB2 n7 0 V = 5 * (1 - u(V(n3)-2.5))
+B_saNB2 n7 0 V = 5 * (1 - (0.5*(1+tanh((V(n3)-2.5)/0.05))))
 R_saNB2_load n7 0 1Meg
-B_saB2B0 n4 0 V = 5 * u(V(n3)-2.5) * u(V(n1)-2.5)
+B_saB2B0 n4 0 V = 5 * (0.5*(1+tanh((V(n3)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05)))
 R_saB2B0_load n4 0 1Meg
-B_saNB2NB0 n8 0 V = 5 * u(V(n7)-2.5) * u(V(n6)-2.5)
+B_saNB2NB0 n8 0 V = 5 * (0.5*(1+tanh((V(n7)-2.5)/0.05))) * (0.5*(1+tanh((V(n6)-2.5)/0.05)))
 R_saNB2NB0_load n8 0 1Meg
-B_saA n0 0 V = 5 * (1 - (1-u(V(n5)-2.5)) * (1-u(V(n2)-2.5)) * (1-u(V(n4)-2.5)) * (1-u(V(n8)-2.5)))
+B_saA n0 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n5)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n4)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n8)-2.5)/0.05)))))
 R_saA_load n0 0 1Meg
 R_saRl n0 n9 220
 V_saLed_sense n9 saLed_sense_mid DC 0
@@ -2615,13 +2678,13 @@ R_bcdB2_3 n4 n9 1000000000
 R_bcdR2 n4 0 10000
 R_bcdB3_3 n5 n9 1000000000
 R_bcdR3 n5 0 10000
-B_bcdA32 n1 0 V = 5 * u(V(n5)-2.5) * u(V(n4)-2.5)
+B_bcdA32 n1 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05)))
 R_bcdA32_load n1 0 1Meg
-B_bcdA31 n0 0 V = 5 * u(V(n5)-2.5) * u(V(n3)-2.5)
+B_bcdA31 n0 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05)))
 R_bcdA31_load n0 0 1Meg
-B_bcdOrInv n6 0 V = 5 * (1 - (1-u(V(n1)-2.5)) * (1-u(V(n0)-2.5)))
+B_bcdOrInv n6 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))))
 R_bcdOrInv_load n6 0 1Meg
-B_bcdValid n8 0 V = 5 * (1 - u(V(n6)-2.5))
+B_bcdValid n8 0 V = 5 * (1 - (0.5*(1+tanh((V(n6)-2.5)/0.05))))
 R_bcdValid_load n8 0 1Meg
 R_bcdRl n8 n7 220
 V_bcdLed_sense n7 bcdLed_sense_mid DC 0
@@ -2640,9 +2703,9 @@ R_grB1_3 n1 n8 1000000000
 R_grRB1 n1 0 10000
 R_grB2_3 n2 n8 1000000000
 R_grRB2 n2 0 10000
-B_grX10 n6 0 V = 5 * (u(V(n1)-2.5) + u(V(n0)-2.5) - 2*u(V(n1)-2.5)*u(V(n0)-2.5))
+B_grX10 n6 0 V = 5 * ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n0)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n0)-2.5)/0.05))))
 R_grX10_load n6 0 1Meg
-B_grX21 n7 0 V = 5 * (u(V(n2)-2.5) + u(V(n1)-2.5) - 2*u(V(n2)-2.5)*u(V(n1)-2.5))
+B_grX21 n7 0 V = 5 * ((0.5*(1+tanh((V(n2)-2.5)/0.05))) + (0.5*(1+tanh((V(n1)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n2)-2.5)/0.05)))*(0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_grX21_load n7 0 1Meg
 R_grRG0 n6 n3 220
 V_grLG0_sense n3 grLG0_sense_mid DC 0
@@ -2665,11 +2728,11 @@ exports[`netlist snapshot — digital (39 examples) > digital-buffer-three-inver
 V_src n5 0 DC 5
 R_s1_3 n4 n5 1000000000
 R_rpd n4 0 10000
-B_n1 n0 0 V = 5 * (1 - u(V(n4)-2.5))
+B_n1 n0 0 V = 5 * (1 - (0.5*(1+tanh((V(n4)-2.5)/0.05))))
 R_n1_load n0 0 1Meg
-B_n2 n1 0 V = 5 * (1 - u(V(n0)-2.5))
+B_n2 n1 0 V = 5 * (1 - (0.5*(1+tanh((V(n0)-2.5)/0.05))))
 R_n2_load n1 0 1Meg
-B_n3 n2 0 V = 5 * (1 - u(V(n1)-2.5))
+B_n3 n2 0 V = 5 * (1 - (0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_n3_load n2 0 1Meg
 R_rl n2 n3 220
 V_led_sense n3 led_sense_mid DC 0
@@ -2700,70 +2763,70 @@ R_claB3_3 n7 n42 1000000000
 R_claRB3 n7 0 10000
 R_claC0_3 n8 n42 1000000000
 R_claRC0 n8 0 10000
-B_claG0 n14 0 V = 5 * u(V(n0)-2.5) * u(V(n4)-2.5)
+B_claG0 n14 0 V = 5 * (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05)))
 R_claG0_load n14 0 1Meg
-B_claP0 n18 0 V = 5 * (u(V(n0)-2.5) + u(V(n4)-2.5) - 2*u(V(n0)-2.5)*u(V(n4)-2.5))
+B_claP0 n18 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n4)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n4)-2.5)/0.05))))
 R_claP0_load n18 0 1Meg
-B_claG1 n15 0 V = 5 * u(V(n1)-2.5) * u(V(n5)-2.5)
+B_claG1 n15 0 V = 5 * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n5)-2.5)/0.05)))
 R_claG1_load n15 0 1Meg
-B_claP1 n19 0 V = 5 * (u(V(n1)-2.5) + u(V(n5)-2.5) - 2*u(V(n1)-2.5)*u(V(n5)-2.5))
+B_claP1 n19 0 V = 5 * ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n5)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n5)-2.5)/0.05))))
 R_claP1_load n19 0 1Meg
-B_claG2 n16 0 V = 5 * u(V(n2)-2.5) * u(V(n6)-2.5)
+B_claG2 n16 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n6)-2.5)/0.05)))
 R_claG2_load n16 0 1Meg
-B_claP2 n20 0 V = 5 * (u(V(n2)-2.5) + u(V(n6)-2.5) - 2*u(V(n2)-2.5)*u(V(n6)-2.5))
+B_claP2 n20 0 V = 5 * ((0.5*(1+tanh((V(n2)-2.5)/0.05))) + (0.5*(1+tanh((V(n6)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n2)-2.5)/0.05)))*(0.5*(1+tanh((V(n6)-2.5)/0.05))))
 R_claP2_load n20 0 1Meg
-B_claG3 n17 0 V = 5 * u(V(n3)-2.5) * u(V(n7)-2.5)
+B_claG3 n17 0 V = 5 * (0.5*(1+tanh((V(n3)-2.5)/0.05))) * (0.5*(1+tanh((V(n7)-2.5)/0.05)))
 R_claG3_load n17 0 1Meg
-B_claP3 n21 0 V = 5 * (u(V(n3)-2.5) + u(V(n7)-2.5) - 2*u(V(n3)-2.5)*u(V(n7)-2.5))
+B_claP3 n21 0 V = 5 * ((0.5*(1+tanh((V(n3)-2.5)/0.05))) + (0.5*(1+tanh((V(n7)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n3)-2.5)/0.05)))*(0.5*(1+tanh((V(n7)-2.5)/0.05))))
 R_claP3_load n21 0 1Meg
-B_claT_p0c0 n31 0 V = 5 * u(V(n18)-2.5) * u(V(n8)-2.5)
+B_claT_p0c0 n31 0 V = 5 * (0.5*(1+tanh((V(n18)-2.5)/0.05))) * (0.5*(1+tanh((V(n8)-2.5)/0.05)))
 R_claT_p0c0_load n31 0 1Meg
-B_claC1 n9 0 V = 5 * (1 - (1-u(V(n14)-2.5)) * (1-u(V(n31)-2.5)))
+B_claC1 n9 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n14)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n31)-2.5)/0.05)))))
 R_claC1_load n9 0 1Meg
-B_claT_p1g0 n32 0 V = 5 * u(V(n19)-2.5) * u(V(n14)-2.5)
+B_claT_p1g0 n32 0 V = 5 * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05)))
 R_claT_p1g0_load n32 0 1Meg
-B_claT_p1p0c0 n33 0 V = 5 * u(V(n19)-2.5) * u(V(n18)-2.5) * u(V(n8)-2.5)
+B_claT_p1p0c0 n33 0 V = 5 * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n18)-2.5)/0.05))) * (0.5*(1+tanh((V(n8)-2.5)/0.05)))
 R_claT_p1p0c0_load n33 0 1Meg
-B_claC2 n10 0 V = 5 * (1 - (1-u(V(n15)-2.5)) * (1-u(V(n32)-2.5)) * (1-u(V(n33)-2.5)))
+B_claC2 n10 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n15)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n32)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n33)-2.5)/0.05)))))
 R_claC2_load n10 0 1Meg
-B_claT_p2g1 n34 0 V = 5 * u(V(n20)-2.5) * u(V(n15)-2.5)
+B_claT_p2g1 n34 0 V = 5 * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n15)-2.5)/0.05)))
 R_claT_p2g1_load n34 0 1Meg
-B_claT_p2p1g0 n35 0 V = 5 * u(V(n20)-2.5) * u(V(n19)-2.5) * u(V(n14)-2.5)
+B_claT_p2p1g0 n35 0 V = 5 * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05)))
 R_claT_p2p1g0_load n35 0 1Meg
-B_claT_p2p1p0c0 n36 0 V = 5 * u(V(n20)-2.5) * u(V(n19)-2.5) * u(V(n18)-2.5) * u(V(n8)-2.5)
+B_claT_p2p1p0c0 n36 0 V = 5 * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n18)-2.5)/0.05))) * (0.5*(1+tanh((V(n8)-2.5)/0.05)))
 R_claT_p2p1p0c0_load n36 0 1Meg
-B_claC3 n11 0 V = 5 * (1 - (1-u(V(n16)-2.5)) * (1-u(V(n34)-2.5)) * (1-u(V(n35)-2.5)) * (1-u(V(n36)-2.5)))
+B_claC3 n11 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n16)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n34)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n35)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n36)-2.5)/0.05)))))
 R_claC3_load n11 0 1Meg
-B_claT_p3g2 n37 0 V = 5 * u(V(n21)-2.5) * u(V(n16)-2.5)
+B_claT_p3g2 n37 0 V = 5 * (0.5*(1+tanh((V(n21)-2.5)/0.05))) * (0.5*(1+tanh((V(n16)-2.5)/0.05)))
 R_claT_p3g2_load n37 0 1Meg
-B_claT_p3p2g1 n38 0 V = 5 * u(V(n21)-2.5) * u(V(n20)-2.5) * u(V(n15)-2.5)
+B_claT_p3p2g1 n38 0 V = 5 * (0.5*(1+tanh((V(n21)-2.5)/0.05))) * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n15)-2.5)/0.05)))
 R_claT_p3p2g1_load n38 0 1Meg
-B_claT_p3p2p1g0 n39 0 V = 5 * u(V(n21)-2.5) * u(V(n20)-2.5) * u(V(n19)-2.5) * u(V(n14)-2.5)
+B_claT_p3p2p1g0 n39 0 V = 5 * (0.5*(1+tanh((V(n21)-2.5)/0.05))) * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05)))
 R_claT_p3p2p1g0_load n39 0 1Meg
-B_claT_pAll n40 0 V = 5 * u(V(n21)-2.5) * u(V(n20)-2.5) * u(V(n19)-2.5) * u(V(n18)-2.5)
+B_claT_pAll n40 0 V = 5 * (0.5*(1+tanh((V(n21)-2.5)/0.05))) * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n18)-2.5)/0.05)))
 R_claT_pAll_load n40 0 1Meg
-B_claT_pAllc0 n41 0 V = 5 * u(V(n40)-2.5) * u(V(n8)-2.5)
+B_claT_pAllc0 n41 0 V = 5 * (0.5*(1+tanh((V(n40)-2.5)/0.05))) * (0.5*(1+tanh((V(n8)-2.5)/0.05)))
 R_claT_pAllc0_load n41 0 1Meg
-B_claC4a n13 0 V = 5 * (1 - (1-u(V(n17)-2.5)) * (1-u(V(n37)-2.5)) * (1-u(V(n38)-2.5)) * (1-u(V(n39)-2.5)))
+B_claC4a n13 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n17)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n37)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n38)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n39)-2.5)/0.05)))))
 R_claC4a_load n13 0 1Meg
-B_claC4 n12 0 V = 5 * (1 - (1-u(V(n13)-2.5)) * (1-u(V(n41)-2.5)))
+B_claC4 n12 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n13)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n41)-2.5)/0.05)))))
 R_claC4_load n12 0 1Meg
-B_claS0 n27 0 V = 5 * (u(V(n18)-2.5) + u(V(n8)-2.5) - 2*u(V(n18)-2.5)*u(V(n8)-2.5))
+B_claS0 n27 0 V = 5 * ((0.5*(1+tanh((V(n18)-2.5)/0.05))) + (0.5*(1+tanh((V(n8)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n18)-2.5)/0.05)))*(0.5*(1+tanh((V(n8)-2.5)/0.05))))
 R_claS0_load n27 0 1Meg
 R_claRS0 n27 n23 220
 V_claLS0_sense n23 claLS0_sense_mid DC 0
 D_claLS0 claLS0_sense_mid 0 LED_RED
-B_claS1 n28 0 V = 5 * (u(V(n19)-2.5) + u(V(n9)-2.5) - 2*u(V(n19)-2.5)*u(V(n9)-2.5))
+B_claS1 n28 0 V = 5 * ((0.5*(1+tanh((V(n19)-2.5)/0.05))) + (0.5*(1+tanh((V(n9)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n19)-2.5)/0.05)))*(0.5*(1+tanh((V(n9)-2.5)/0.05))))
 R_claS1_load n28 0 1Meg
 R_claRS1 n28 n24 220
 V_claLS1_sense n24 claLS1_sense_mid DC 0
 D_claLS1 claLS1_sense_mid 0 LED_YELLOW
-B_claS2 n29 0 V = 5 * (u(V(n20)-2.5) + u(V(n10)-2.5) - 2*u(V(n20)-2.5)*u(V(n10)-2.5))
+B_claS2 n29 0 V = 5 * ((0.5*(1+tanh((V(n20)-2.5)/0.05))) + (0.5*(1+tanh((V(n10)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n20)-2.5)/0.05)))*(0.5*(1+tanh((V(n10)-2.5)/0.05))))
 R_claS2_load n29 0 1Meg
 R_claRS2 n29 n25 220
 V_claLS2_sense n25 claLS2_sense_mid DC 0
 D_claLS2 claLS2_sense_mid 0 LED_GREEN
-B_claS3 n30 0 V = 5 * (u(V(n21)-2.5) + u(V(n11)-2.5) - 2*u(V(n21)-2.5)*u(V(n11)-2.5))
+B_claS3 n30 0 V = 5 * ((0.5*(1+tanh((V(n21)-2.5)/0.05))) + (0.5*(1+tanh((V(n11)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n21)-2.5)/0.05)))*(0.5*(1+tanh((V(n11)-2.5)/0.05))))
 R_claS3_load n30 0 1Meg
 R_claRS3 n30 n26 220
 V_claLS3_sense n26 claLS3_sense_mid DC 0
@@ -2798,41 +2861,41 @@ R_cmpA3_3 n3 n29 1000000000
 R_cmpRA3 n3 0 10000
 R_cmpB3_3 n7 n29 1000000000
 R_cmpRB3 n7 0 10000
-B_cmpEq0 n11 0 V = 5 * (1 - (u(V(n0)-2.5) + u(V(n4)-2.5) - 2*u(V(n0)-2.5)*u(V(n4)-2.5)))
+B_cmpEq0 n11 0 V = 5 * (1 - ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n4)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n4)-2.5)/0.05)))))
 R_cmpEq0_load n11 0 1Meg
-B_cmpNotB0 n22 0 V = 5 * (1 - u(V(n4)-2.5))
+B_cmpNotB0 n22 0 V = 5 * (1 - (0.5*(1+tanh((V(n4)-2.5)/0.05))))
 R_cmpNotB0_load n22 0 1Meg
-B_cmpGt0 n16 0 V = 5 * u(V(n0)-2.5) * u(V(n22)-2.5)
+B_cmpGt0 n16 0 V = 5 * (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n22)-2.5)/0.05)))
 R_cmpGt0_load n16 0 1Meg
-B_cmpEq1 n12 0 V = 5 * (1 - (u(V(n1)-2.5) + u(V(n5)-2.5) - 2*u(V(n1)-2.5)*u(V(n5)-2.5)))
+B_cmpEq1 n12 0 V = 5 * (1 - ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n5)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n5)-2.5)/0.05)))))
 R_cmpEq1_load n12 0 1Meg
-B_cmpNotB1 n23 0 V = 5 * (1 - u(V(n5)-2.5))
+B_cmpNotB1 n23 0 V = 5 * (1 - (0.5*(1+tanh((V(n5)-2.5)/0.05))))
 R_cmpNotB1_load n23 0 1Meg
-B_cmpGt1 n17 0 V = 5 * u(V(n1)-2.5) * u(V(n23)-2.5)
+B_cmpGt1 n17 0 V = 5 * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n23)-2.5)/0.05)))
 R_cmpGt1_load n17 0 1Meg
-B_cmpEq2 n13 0 V = 5 * (1 - (u(V(n2)-2.5) + u(V(n6)-2.5) - 2*u(V(n2)-2.5)*u(V(n6)-2.5)))
+B_cmpEq2 n13 0 V = 5 * (1 - ((0.5*(1+tanh((V(n2)-2.5)/0.05))) + (0.5*(1+tanh((V(n6)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n2)-2.5)/0.05)))*(0.5*(1+tanh((V(n6)-2.5)/0.05)))))
 R_cmpEq2_load n13 0 1Meg
-B_cmpNotB2 n24 0 V = 5 * (1 - u(V(n6)-2.5))
+B_cmpNotB2 n24 0 V = 5 * (1 - (0.5*(1+tanh((V(n6)-2.5)/0.05))))
 R_cmpNotB2_load n24 0 1Meg
-B_cmpGt2 n18 0 V = 5 * u(V(n2)-2.5) * u(V(n24)-2.5)
+B_cmpGt2 n18 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n24)-2.5)/0.05)))
 R_cmpGt2_load n18 0 1Meg
-B_cmpEq3 n14 0 V = 5 * (1 - (u(V(n3)-2.5) + u(V(n7)-2.5) - 2*u(V(n3)-2.5)*u(V(n7)-2.5)))
+B_cmpEq3 n14 0 V = 5 * (1 - ((0.5*(1+tanh((V(n3)-2.5)/0.05))) + (0.5*(1+tanh((V(n7)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n3)-2.5)/0.05)))*(0.5*(1+tanh((V(n7)-2.5)/0.05)))))
 R_cmpEq3_load n14 0 1Meg
-B_cmpNotB3 n25 0 V = 5 * (1 - u(V(n7)-2.5))
+B_cmpNotB3 n25 0 V = 5 * (1 - (0.5*(1+tanh((V(n7)-2.5)/0.05))))
 R_cmpNotB3_load n25 0 1Meg
-B_cmpGt3 n19 0 V = 5 * u(V(n3)-2.5) * u(V(n25)-2.5)
+B_cmpGt3 n19 0 V = 5 * (0.5*(1+tanh((V(n3)-2.5)/0.05))) * (0.5*(1+tanh((V(n25)-2.5)/0.05)))
 R_cmpGt3_load n19 0 1Meg
-B_cmpEqAll n15 0 V = 5 * u(V(n11)-2.5) * u(V(n12)-2.5) * u(V(n13)-2.5) * u(V(n14)-2.5)
+B_cmpEqAll n15 0 V = 5 * (0.5*(1+tanh((V(n11)-2.5)/0.05))) * (0.5*(1+tanh((V(n12)-2.5)/0.05))) * (0.5*(1+tanh((V(n13)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05)))
 R_cmpEqAll_load n15 0 1Meg
-B_cmpE3G2 n10 0 V = 5 * u(V(n14)-2.5) * u(V(n18)-2.5)
+B_cmpE3G2 n10 0 V = 5 * (0.5*(1+tanh((V(n14)-2.5)/0.05))) * (0.5*(1+tanh((V(n18)-2.5)/0.05)))
 R_cmpE3G2_load n10 0 1Meg
-B_cmpE32G1F n9 0 V = 5 * u(V(n14)-2.5) * u(V(n13)-2.5) * u(V(n17)-2.5)
+B_cmpE32G1F n9 0 V = 5 * (0.5*(1+tanh((V(n14)-2.5)/0.05))) * (0.5*(1+tanh((V(n13)-2.5)/0.05))) * (0.5*(1+tanh((V(n17)-2.5)/0.05)))
 R_cmpE32G1F_load n9 0 1Meg
-B_cmpE321G0 n8 0 V = 5 * u(V(n14)-2.5) * u(V(n13)-2.5) * u(V(n12)-2.5) * u(V(n16)-2.5)
+B_cmpE321G0 n8 0 V = 5 * (0.5*(1+tanh((V(n14)-2.5)/0.05))) * (0.5*(1+tanh((V(n13)-2.5)/0.05))) * (0.5*(1+tanh((V(n12)-2.5)/0.05))) * (0.5*(1+tanh((V(n16)-2.5)/0.05)))
 R_cmpE321G0_load n8 0 1Meg
-B_cmpGtAll n20 0 V = 5 * (1 - (1-u(V(n19)-2.5)) * (1-u(V(n10)-2.5)) * (1-u(V(n9)-2.5)) * (1-u(V(n8)-2.5)))
+B_cmpGtAll n20 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n19)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n10)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n9)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n8)-2.5)/0.05)))))
 R_cmpGtAll_load n20 0 1Meg
-B_cmpLt n21 0 V = 5 * (1-u(V(n15)-2.5)) * (1-u(V(n20)-2.5))
+B_cmpLt n21 0 V = 5 * (1-(0.5*(1+tanh((V(n15)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n20)-2.5)/0.05))))
 R_cmpLt_load n21 0 1Meg
 R_cmpRGt n20 n27 220
 V_cmpLedGt_sense n27 cmpLedGt_sense_mid DC 0
@@ -2861,11 +2924,11 @@ R_sB0_3 n4 n6 1000000000
 R_rB0 n4 0 10000
 R_sB1_3 n5 n6 1000000000
 R_rB1 n5 0 10000
-B_xn0 n7 0 V = 5 * (1 - (u(V(n2)-2.5) + u(V(n4)-2.5) - 2*u(V(n2)-2.5)*u(V(n4)-2.5)))
+B_xn0 n7 0 V = 5 * (1 - ((0.5*(1+tanh((V(n2)-2.5)/0.05))) + (0.5*(1+tanh((V(n4)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n2)-2.5)/0.05)))*(0.5*(1+tanh((V(n4)-2.5)/0.05)))))
 R_xn0_load n7 0 1Meg
-B_xn1 n8 0 V = 5 * (1 - (u(V(n3)-2.5) + u(V(n5)-2.5) - 2*u(V(n3)-2.5)*u(V(n5)-2.5)))
+B_xn1 n8 0 V = 5 * (1 - ((0.5*(1+tanh((V(n3)-2.5)/0.05))) + (0.5*(1+tanh((V(n5)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n3)-2.5)/0.05)))*(0.5*(1+tanh((V(n5)-2.5)/0.05)))))
 R_xn1_load n8 0 1Meg
-B_aEq n0 0 V = 5 * u(V(n7)-2.5) * u(V(n8)-2.5)
+B_aEq n0 0 V = 5 * (0.5*(1+tanh((V(n7)-2.5)/0.05))) * (0.5*(1+tanh((V(n8)-2.5)/0.05)))
 R_aEq_load n0 0 1Meg
 R_rl n0 n1 220
 V_led_sense n1 led_sense_mid DC 0
@@ -2882,15 +2945,15 @@ R_sA_3 n8 n10 1000000000
 R_rA n8 0 10000
 R_sB_3 n9 n10 1000000000
 R_rB n9 0 10000
-B_notA n3 0 V = 5 * (1 - u(V(n8)-2.5))
+B_notA n3 0 V = 5 * (1 - (0.5*(1+tanh((V(n8)-2.5)/0.05))))
 R_notA_load n3 0 1Meg
-B_notB n4 0 V = 5 * (1 - u(V(n9)-2.5))
+B_notB n4 0 V = 5 * (1 - (0.5*(1+tanh((V(n9)-2.5)/0.05))))
 R_notB_load n4 0 1Meg
-B_gGt n1 0 V = 5 * u(V(n8)-2.5) * u(V(n4)-2.5)
+B_gGt n1 0 V = 5 * (0.5*(1+tanh((V(n8)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05)))
 R_gGt_load n1 0 1Meg
-B_gEq n0 0 V = 5 * (1 - (u(V(n8)-2.5) + u(V(n9)-2.5) - 2*u(V(n8)-2.5)*u(V(n9)-2.5)))
+B_gEq n0 0 V = 5 * (1 - ((0.5*(1+tanh((V(n8)-2.5)/0.05))) + (0.5*(1+tanh((V(n9)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n8)-2.5)/0.05)))*(0.5*(1+tanh((V(n9)-2.5)/0.05)))))
 R_gEq_load n0 0 1Meg
-B_gLt n2 0 V = 5 * u(V(n3)-2.5) * u(V(n9)-2.5)
+B_gLt n2 0 V = 5 * (0.5*(1+tanh((V(n3)-2.5)/0.05))) * (0.5*(1+tanh((V(n9)-2.5)/0.05)))
 R_gLt_load n2 0 1Meg
 R_rGt n1 n6 220
 V_ledGt_sense n6 ledGt_sense_mid DC 0
@@ -2921,25 +2984,25 @@ R_cmpX4_3 n17 n18 1000000000
 R_cmpRX4 n17 0 10000
 R_cmpCin_3 n13 n18 1000000000
 R_cmpRCin n13 0 10000
-B_cmFA1_x1 n3 0 V = 5 * (u(V(n14)-2.5) + u(V(n15)-2.5) - 2*u(V(n14)-2.5)*u(V(n15)-2.5))
+B_cmFA1_x1 n3 0 V = 5 * ((0.5*(1+tanh((V(n14)-2.5)/0.05))) + (0.5*(1+tanh((V(n15)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n14)-2.5)/0.05)))*(0.5*(1+tanh((V(n15)-2.5)/0.05))))
 R_cmFA1_x1_load n3 0 1Meg
-B_cmFA1_x2 n4 0 V = 5 * (u(V(n3)-2.5) + u(V(n16)-2.5) - 2*u(V(n3)-2.5)*u(V(n16)-2.5))
+B_cmFA1_x2 n4 0 V = 5 * ((0.5*(1+tanh((V(n3)-2.5)/0.05))) + (0.5*(1+tanh((V(n16)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n3)-2.5)/0.05)))*(0.5*(1+tanh((V(n16)-2.5)/0.05))))
 R_cmFA1_x2_load n4 0 1Meg
-B_cmFA1_a1 n0 0 V = 5 * u(V(n14)-2.5) * u(V(n15)-2.5)
+B_cmFA1_a1 n0 0 V = 5 * (0.5*(1+tanh((V(n14)-2.5)/0.05))) * (0.5*(1+tanh((V(n15)-2.5)/0.05)))
 R_cmFA1_a1_load n0 0 1Meg
-B_cmFA1_a2 n1 0 V = 5 * u(V(n3)-2.5) * u(V(n16)-2.5)
+B_cmFA1_a2 n1 0 V = 5 * (0.5*(1+tanh((V(n3)-2.5)/0.05))) * (0.5*(1+tanh((V(n16)-2.5)/0.05)))
 R_cmFA1_a2_load n1 0 1Meg
-B_cmFA1_or n2 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n1)-2.5)))
+B_cmFA1_or n2 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))))
 R_cmFA1_or_load n2 0 1Meg
-B_cmFA2_x1 n8 0 V = 5 * (u(V(n4)-2.5) + u(V(n17)-2.5) - 2*u(V(n4)-2.5)*u(V(n17)-2.5))
+B_cmFA2_x1 n8 0 V = 5 * ((0.5*(1+tanh((V(n4)-2.5)/0.05))) + (0.5*(1+tanh((V(n17)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n4)-2.5)/0.05)))*(0.5*(1+tanh((V(n17)-2.5)/0.05))))
 R_cmFA2_x1_load n8 0 1Meg
-B_cmFA2_x2 n9 0 V = 5 * (u(V(n8)-2.5) + u(V(n13)-2.5) - 2*u(V(n8)-2.5)*u(V(n13)-2.5))
+B_cmFA2_x2 n9 0 V = 5 * ((0.5*(1+tanh((V(n8)-2.5)/0.05))) + (0.5*(1+tanh((V(n13)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n8)-2.5)/0.05)))*(0.5*(1+tanh((V(n13)-2.5)/0.05))))
 R_cmFA2_x2_load n9 0 1Meg
-B_cmFA2_a1 n5 0 V = 5 * u(V(n4)-2.5) * u(V(n17)-2.5)
+B_cmFA2_a1 n5 0 V = 5 * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n17)-2.5)/0.05)))
 R_cmFA2_a1_load n5 0 1Meg
-B_cmFA2_a2 n6 0 V = 5 * u(V(n8)-2.5) * u(V(n13)-2.5)
+B_cmFA2_a2 n6 0 V = 5 * (0.5*(1+tanh((V(n8)-2.5)/0.05))) * (0.5*(1+tanh((V(n13)-2.5)/0.05)))
 R_cmFA2_a2_load n6 0 1Meg
-B_cmFA2_or n7 0 V = 5 * (1 - (1-u(V(n5)-2.5)) * (1-u(V(n6)-2.5)))
+B_cmFA2_or n7 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n5)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n6)-2.5)/0.05)))))
 R_cmFA2_or_load n7 0 1Meg
 R_cmRS n9 n12 220
 V_cmLS_sense n12 cmLS_sense_mid DC 0
@@ -2964,17 +3027,17 @@ R_sA_3 n10 n12 1000000000
 R_rA n10 0 10000
 R_sB_3 n11 n12 1000000000
 R_rB n11 0 10000
-B_notA n4 0 V = 5 * (1 - u(V(n10)-2.5))
+B_notA n4 0 V = 5 * (1 - (0.5*(1+tanh((V(n10)-2.5)/0.05))))
 R_notA_load n4 0 1Meg
-B_notB n5 0 V = 5 * (1 - u(V(n11)-2.5))
+B_notB n5 0 V = 5 * (1 - (0.5*(1+tanh((V(n11)-2.5)/0.05))))
 R_notB_load n5 0 1Meg
-B_a0 n0 0 V = 5 * u(V(n4)-2.5) * u(V(n5)-2.5)
+B_a0 n0 0 V = 5 * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n5)-2.5)/0.05)))
 R_a0_load n0 0 1Meg
-B_a1 n1 0 V = 5 * u(V(n10)-2.5) * u(V(n5)-2.5)
+B_a1 n1 0 V = 5 * (0.5*(1+tanh((V(n10)-2.5)/0.05))) * (0.5*(1+tanh((V(n5)-2.5)/0.05)))
 R_a1_load n1 0 1Meg
-B_a2 n2 0 V = 5 * u(V(n4)-2.5) * u(V(n11)-2.5)
+B_a2 n2 0 V = 5 * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n11)-2.5)/0.05)))
 R_a2_load n2 0 1Meg
-B_a3 n3 0 V = 5 * u(V(n10)-2.5) * u(V(n11)-2.5)
+B_a3 n3 0 V = 5 * (0.5*(1+tanh((V(n10)-2.5)/0.05))) * (0.5*(1+tanh((V(n11)-2.5)/0.05)))
 R_a3_load n3 0 1Meg
 R_r0 n0 n6 220
 V_led0_sense n6 led0_sense_mid DC 0
@@ -3005,34 +3068,34 @@ R_dec3A1_3 n1 n22 1000000000
 R_dec3R1 n1 0 10000
 R_dec3A2_3 n2 n22 1000000000
 R_dec3R2 n2 0 10000
-B_dec3N0 n3 0 V = 5 * (1 - u(V(n0)-2.5))
+B_dec3N0 n3 0 V = 5 * (1 - (0.5*(1+tanh((V(n0)-2.5)/0.05))))
 R_dec3N0_load n3 0 1Meg
-B_dec3N1 n4 0 V = 5 * (1 - u(V(n1)-2.5))
+B_dec3N1 n4 0 V = 5 * (1 - (0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_dec3N1_load n4 0 1Meg
-B_dec3N2 n5 0 V = 5 * (1 - u(V(n2)-2.5))
+B_dec3N2 n5 0 V = 5 * (1 - (0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_dec3N2_load n5 0 1Meg
-B_dec3Y0 n6 0 V = 5 * u(V(n5)-2.5) * u(V(n4)-2.5) * u(V(n3)-2.5)
+B_dec3Y0 n6 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05)))
 R_dec3Y0_load n6 0 1Meg
-B_dec3Y1 n7 0 V = 5 * u(V(n5)-2.5) * u(V(n4)-2.5) * u(V(n0)-2.5)
+B_dec3Y1 n7 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n0)-2.5)/0.05)))
 R_dec3Y1_load n7 0 1Meg
-B_dec3Y2 n8 0 V = 5 * u(V(n5)-2.5) * u(V(n1)-2.5) * u(V(n3)-2.5)
+B_dec3Y2 n8 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05)))
 R_dec3Y2_load n8 0 1Meg
-B_dec3Y3 n9 0 V = 5 * u(V(n5)-2.5) * u(V(n1)-2.5) * u(V(n0)-2.5)
+B_dec3Y3 n9 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n0)-2.5)/0.05)))
 R_dec3Y3_load n9 0 1Meg
-B_dec3Y4 n10 0 V = 5 * u(V(n2)-2.5) * u(V(n4)-2.5) * u(V(n3)-2.5)
+B_dec3Y4 n10 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05)))
 R_dec3Y4_load n10 0 1Meg
-B_dec3Y5 n11 0 V = 5 * u(V(n2)-2.5) * u(V(n4)-2.5) * u(V(n0)-2.5)
+B_dec3Y5 n11 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n0)-2.5)/0.05)))
 R_dec3Y5_load n11 0 1Meg
-B_dec3Y6 n12 0 V = 5 * u(V(n2)-2.5) * u(V(n1)-2.5) * u(V(n3)-2.5)
+B_dec3Y6 n12 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n3)-2.5)/0.05)))
 R_dec3Y6_load n12 0 1Meg
-B_dec3Y7 n13 0 V = 5 * u(V(n2)-2.5) * u(V(n1)-2.5) * u(V(n0)-2.5)
+B_dec3Y7 n13 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n0)-2.5)/0.05)))
 R_dec3Y7_load n13 0 1Meg
 R_dec3rl0 n6 n14 220
 V_dec3l0_sense n14 dec3l0_sense_mid DC 0
 D_dec3l0 dec3l0_sense_mid 0 LED_RED
 R_dec3rl1 n7 n15 220
 V_dec3l1_sense n15 dec3l1_sense_mid DC 0
-D_dec3l1 dec3l1_sense_mid 0 LED_RED
+D_dec3l1 dec3l1_sense_mid 0 LED_ORANGE
 R_dec3rl2 n8 n16 220
 V_dec3l2_sense n16 dec3l2_sense_mid DC 0
 D_dec3l2 dec3l2_sense_mid 0 LED_YELLOW
@@ -3044,7 +3107,7 @@ V_dec3l4_sense n18 dec3l4_sense_mid DC 0
 D_dec3l4 dec3l4_sense_mid 0 LED_BLUE
 R_dec3rl5 n11 n19 220
 V_dec3l5_sense n19 dec3l5_sense_mid DC 0
-D_dec3l5 dec3l5_sense_mid 0 LED_RED
+D_dec3l5 dec3l5_sense_mid 0 LED_PURPLE
 R_dec3rl6 n12 n20 220
 V_dec3l6_sense n20 dec3l6_sense_mid DC 0
 D_dec3l6 dec3l6_sense_mid 0 LED_WHITE
@@ -3052,9 +3115,11 @@ R_dec3rl7 n13 n21 220
 V_dec3l7_sense n21 dec3l7_sense_mid DC 0
 D_dec3l7 dec3l7_sense_mid 0 LED_RED
 .model LED_RED D(Is=1e-20 N=1.7)
+.model LED_ORANGE D(Is=1e-21 N=1.75)
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_BLUE D(Is=1e-28 N=2.0)
+.model LED_PURPLE D(Is=1e-28 N=2.11)
 .model LED_WHITE D(Is=1e-28 N=2.0)
 .op
 .end"
@@ -3069,15 +3134,15 @@ R_sB_3 n6 n8 1000000000
 R_rpdB n6 0 10000
 R_sCi_3 n7 n8 1000000000
 R_rpdCi n7 0 10000
-B_x1 n9 0 V = 5 * (u(V(n5)-2.5) + u(V(n6)-2.5) - 2*u(V(n5)-2.5)*u(V(n6)-2.5))
+B_x1 n9 0 V = 5 * ((0.5*(1+tanh((V(n5)-2.5)/0.05))) + (0.5*(1+tanh((V(n6)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n5)-2.5)/0.05)))*(0.5*(1+tanh((V(n6)-2.5)/0.05))))
 R_x1_load n9 0 1Meg
-B_a1 n0 0 V = 5 * u(V(n5)-2.5) * u(V(n6)-2.5)
+B_a1 n0 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n6)-2.5)/0.05)))
 R_a1_load n0 0 1Meg
-B_x2 n10 0 V = 5 * (u(V(n9)-2.5) + u(V(n7)-2.5) - 2*u(V(n9)-2.5)*u(V(n7)-2.5))
+B_x2 n10 0 V = 5 * ((0.5*(1+tanh((V(n9)-2.5)/0.05))) + (0.5*(1+tanh((V(n7)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n9)-2.5)/0.05)))*(0.5*(1+tanh((V(n7)-2.5)/0.05))))
 R_x2_load n10 0 1Meg
-B_a2 n1 0 V = 5 * u(V(n9)-2.5) * u(V(n7)-2.5)
+B_a2 n1 0 V = 5 * (0.5*(1+tanh((V(n9)-2.5)/0.05))) * (0.5*(1+tanh((V(n7)-2.5)/0.05)))
 R_a2_load n1 0 1Meg
-B_orC n2 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n1)-2.5)))
+B_orC n2 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))))
 R_orC_load n2 0 1Meg
 R_rS n10 n4 220
 V_ledS_sense n4 ledS_sense_mid DC 0
@@ -3100,9 +3165,9 @@ R_gbG1_3 n1 n8 1000000000
 R_gbRG1 n1 0 10000
 R_gbG2_3 n2 n8 1000000000
 R_gbRG2 n2 0 10000
-B_gbX21 n7 0 V = 5 * (u(V(n1)-2.5) + u(V(n2)-2.5) - 2*u(V(n1)-2.5)*u(V(n2)-2.5))
+B_gbX21 n7 0 V = 5 * ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_gbX21_load n7 0 1Meg
-B_gbX10 n6 0 V = 5 * (u(V(n0)-2.5) + u(V(n7)-2.5) - 2*u(V(n0)-2.5)*u(V(n7)-2.5))
+B_gbX10 n6 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n7)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n7)-2.5)/0.05))))
 R_gbX10_load n6 0 1Meg
 R_gbRB0 n6 n3 220
 V_gbLB0_sense n3 gbLB0_sense_mid DC 0
@@ -3127,9 +3192,9 @@ R_sA_3 n4 n6 1000000000
 R_rpdA n4 0 10000
 R_sB_3 n5 n6 1000000000
 R_rpdB n5 0 10000
-B_gSum n1 0 V = 5 * (u(V(n4)-2.5) + u(V(n5)-2.5) - 2*u(V(n4)-2.5)*u(V(n5)-2.5))
+B_gSum n1 0 V = 5 * ((0.5*(1+tanh((V(n4)-2.5)/0.05))) + (0.5*(1+tanh((V(n5)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n4)-2.5)/0.05)))*(0.5*(1+tanh((V(n5)-2.5)/0.05))))
 R_gSum_load n1 0 1Meg
-B_gC n0 0 V = 5 * u(V(n4)-2.5) * u(V(n5)-2.5)
+B_gC n0 0 V = 5 * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n5)-2.5)/0.05)))
 R_gC_load n0 0 1Meg
 R_rS n1 n3 220
 V_ledS_sense n3 ledS_sense_mid DC 0
@@ -3150,17 +3215,17 @@ R_hnA_3 n0 n10 1000000000
 R_hnRA n0 0 10000
 R_hnB_3 n1 n10 1000000000
 R_hnRB n1 0 10000
-B_hnN1 n4 0 V = 5 * (1 - u(V(n0)-2.5) * u(V(n1)-2.5))
+B_hnN1 n4 0 V = 5 * (1 - (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_hnN1_load n4 0 1Meg
-B_hnN2 n5 0 V = 5 * (1 - u(V(n0)-2.5) * u(V(n4)-2.5))
+B_hnN2 n5 0 V = 5 * (1 - (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05))))
 R_hnN2_load n5 0 1Meg
-B_hnN3 n6 0 V = 5 * (1 - u(V(n1)-2.5) * u(V(n4)-2.5))
+B_hnN3 n6 0 V = 5 * (1 - (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n4)-2.5)/0.05))))
 R_hnN3_load n6 0 1Meg
-B_hnN4 n7 0 V = 5 * (1 - u(V(n5)-2.5) * u(V(n6)-2.5))
+B_hnN4 n7 0 V = 5 * (1 - (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n6)-2.5)/0.05))))
 R_hnN4_load n7 0 1Meg
-B_hnC1 n2 0 V = 5 * (1 - u(V(n0)-2.5) * u(V(n1)-2.5))
+B_hnC1 n2 0 V = 5 * (1 - (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_hnC1_load n2 0 1Meg
-B_hnC2 n3 0 V = 5 * (1 - u(V(n2)-2.5) * u(V(n2)-2.5))
+B_hnC2 n3 0 V = 5 * (1 - (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_hnC2_load n3 0 1Meg
 R_hnRS n7 n9 220
 V_hnLS_sense n9 hnLS_sense_mid DC 0
@@ -3181,11 +3246,11 @@ R_sA_3 n5 n7 1000000000
 R_rA n5 0 10000
 R_sB_3 n6 n7 1000000000
 R_rB n6 0 10000
-B_gDiff n1 0 V = 5 * (u(V(n5)-2.5) + u(V(n6)-2.5) - 2*u(V(n5)-2.5)*u(V(n6)-2.5))
+B_gDiff n1 0 V = 5 * ((0.5*(1+tanh((V(n5)-2.5)/0.05))) + (0.5*(1+tanh((V(n6)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n5)-2.5)/0.05)))*(0.5*(1+tanh((V(n6)-2.5)/0.05))))
 R_gDiff_load n1 0 1Meg
-B_nA n2 0 V = 5 * (1 - u(V(n5)-2.5))
+B_nA n2 0 V = 5 * (1 - (0.5*(1+tanh((V(n5)-2.5)/0.05))))
 R_nA_load n2 0 1Meg
-B_gBor n0 0 V = 5 * u(V(n2)-2.5) * u(V(n6)-2.5)
+B_gBor n0 0 V = 5 * (0.5*(1+tanh((V(n2)-2.5)/0.05))) * (0.5*(1+tanh((V(n6)-2.5)/0.05)))
 R_gBor_load n0 0 1Meg
 R_rD n1 n4 220
 V_ledD_sense n4 ledD_sense_mid DC 0
@@ -3210,24 +3275,24 @@ R_hmD2_3 n2 n17 1000000000
 R_hmRD2 n2 0 10000
 R_hmD3_3 n3 n17 1000000000
 R_hmRD3 n3 0 10000
-B_hmP1a n4 0 V = 5 * (u(V(n0)-2.5) + u(V(n1)-2.5) - 2*u(V(n0)-2.5)*u(V(n1)-2.5))
+B_hmP1a n4 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n1)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_hmP1a_load n4 0 1Meg
-B_hmP1b n5 0 V = 5 * (u(V(n4)-2.5) + u(V(n3)-2.5) - 2*u(V(n4)-2.5)*u(V(n3)-2.5))
+B_hmP1b n5 0 V = 5 * ((0.5*(1+tanh((V(n4)-2.5)/0.05))) + (0.5*(1+tanh((V(n3)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n4)-2.5)/0.05)))*(0.5*(1+tanh((V(n3)-2.5)/0.05))))
 R_hmP1b_load n5 0 1Meg
-B_hmP2a n6 0 V = 5 * (u(V(n0)-2.5) + u(V(n2)-2.5) - 2*u(V(n0)-2.5)*u(V(n2)-2.5))
+B_hmP2a n6 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_hmP2a_load n6 0 1Meg
-B_hmP2b n7 0 V = 5 * (u(V(n6)-2.5) + u(V(n3)-2.5) - 2*u(V(n6)-2.5)*u(V(n3)-2.5))
+B_hmP2b n7 0 V = 5 * ((0.5*(1+tanh((V(n6)-2.5)/0.05))) + (0.5*(1+tanh((V(n3)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n6)-2.5)/0.05)))*(0.5*(1+tanh((V(n3)-2.5)/0.05))))
 R_hmP2b_load n7 0 1Meg
-B_hmP4a n8 0 V = 5 * (u(V(n1)-2.5) + u(V(n2)-2.5) - 2*u(V(n1)-2.5)*u(V(n2)-2.5))
+B_hmP4a n8 0 V = 5 * ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_hmP4a_load n8 0 1Meg
-B_hmP4b n9 0 V = 5 * (u(V(n8)-2.5) + u(V(n3)-2.5) - 2*u(V(n8)-2.5)*u(V(n3)-2.5))
+B_hmP4b n9 0 V = 5 * ((0.5*(1+tanh((V(n8)-2.5)/0.05))) + (0.5*(1+tanh((V(n3)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n8)-2.5)/0.05)))*(0.5*(1+tanh((V(n3)-2.5)/0.05))))
 R_hmP4b_load n9 0 1Meg
 R_hmR1 n5 n10 220
 V_hmL1_sense n10 hmL1_sense_mid DC 0
 D_hmL1 hmL1_sense_mid 0 LED_RED
 R_hmR2 n7 n11 220
 V_hmL2_sense n11 hmL2_sense_mid DC 0
-D_hmL2 hmL2_sense_mid 0 LED_RED
+D_hmL2 hmL2_sense_mid 0 LED_ORANGE
 R_hmR3 n0 n12 220
 V_hmL3_sense n12 hmL3_sense_mid DC 0
 D_hmL3 hmL3_sense_mid 0 LED_YELLOW
@@ -3242,11 +3307,13 @@ V_hmL6_sense n15 hmL6_sense_mid DC 0
 D_hmL6 hmL6_sense_mid 0 LED_BLUE
 R_hmR7 n3 n16 220
 V_hmL7_sense n16 hmL7_sense_mid DC 0
-D_hmL7 hmL7_sense_mid 0 LED_RED
+D_hmL7 hmL7_sense_mid 0 LED_PURPLE
 .model LED_RED D(Is=1e-20 N=1.7)
+.model LED_ORANGE D(Is=1e-21 N=1.75)
 .model LED_YELLOW D(Is=1e-21 N=1.8)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_BLUE D(Is=1e-28 N=2.0)
+.model LED_PURPLE D(Is=1e-28 N=2.11)
 .op
 .end"
 `;
@@ -3260,13 +3327,13 @@ R_sB_3 n6 n8 1000000000
 R_rB n6 0 10000
 R_sC_3 n7 n8 1000000000
 R_rC n7 0 10000
-B_aAB n0 0 V = 5 * u(V(n5)-2.5) * u(V(n6)-2.5)
+B_aAB n0 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n6)-2.5)/0.05)))
 R_aAB_load n0 0 1Meg
-B_aAC n1 0 V = 5 * u(V(n5)-2.5) * u(V(n7)-2.5)
+B_aAC n1 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n7)-2.5)/0.05)))
 R_aAC_load n1 0 1Meg
-B_aBC n2 0 V = 5 * u(V(n6)-2.5) * u(V(n7)-2.5)
+B_aBC n2 0 V = 5 * (0.5*(1+tanh((V(n6)-2.5)/0.05))) * (0.5*(1+tanh((V(n7)-2.5)/0.05)))
 R_aBC_load n2 0 1Meg
-B_or3 n3 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n1)-2.5)) * (1-u(V(n2)-2.5)))
+B_or3 n3 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))))
 R_or3_load n3 0 1Meg
 R_rl n3 n4 220
 V_led_sense n4 led_sense_mid DC 0
@@ -3287,21 +3354,21 @@ R_sB0_3 n14 n16 1000000000
 R_rB0 n14 0 10000
 R_sB1_3 n15 n16 1000000000
 R_rB1 n15 0 10000
-B_pA0B0 n4 0 V = 5 * u(V(n12)-2.5) * u(V(n14)-2.5)
+B_pA0B0 n4 0 V = 5 * (0.5*(1+tanh((V(n12)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05)))
 R_pA0B0_load n4 0 1Meg
-B_pA1B0 n6 0 V = 5 * u(V(n13)-2.5) * u(V(n14)-2.5)
+B_pA1B0 n6 0 V = 5 * (0.5*(1+tanh((V(n13)-2.5)/0.05))) * (0.5*(1+tanh((V(n14)-2.5)/0.05)))
 R_pA1B0_load n6 0 1Meg
-B_pA0B1 n5 0 V = 5 * u(V(n12)-2.5) * u(V(n15)-2.5)
+B_pA0B1 n5 0 V = 5 * (0.5*(1+tanh((V(n12)-2.5)/0.05))) * (0.5*(1+tanh((V(n15)-2.5)/0.05)))
 R_pA0B1_load n5 0 1Meg
-B_pA1B1 n7 0 V = 5 * u(V(n13)-2.5) * u(V(n15)-2.5)
+B_pA1B1 n7 0 V = 5 * (0.5*(1+tanh((V(n13)-2.5)/0.05))) * (0.5*(1+tanh((V(n15)-2.5)/0.05)))
 R_pA1B1_load n7 0 1Meg
-B_p1Sum n1 0 V = 5 * (u(V(n6)-2.5) + u(V(n5)-2.5) - 2*u(V(n6)-2.5)*u(V(n5)-2.5))
+B_p1Sum n1 0 V = 5 * ((0.5*(1+tanh((V(n6)-2.5)/0.05))) + (0.5*(1+tanh((V(n5)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n6)-2.5)/0.05)))*(0.5*(1+tanh((V(n5)-2.5)/0.05))))
 R_p1Sum_load n1 0 1Meg
-B_p1Car n0 0 V = 5 * u(V(n6)-2.5) * u(V(n5)-2.5)
+B_p1Car n0 0 V = 5 * (0.5*(1+tanh((V(n6)-2.5)/0.05))) * (0.5*(1+tanh((V(n5)-2.5)/0.05)))
 R_p1Car_load n0 0 1Meg
-B_p2Sum n2 0 V = 5 * (u(V(n7)-2.5) + u(V(n0)-2.5) - 2*u(V(n7)-2.5)*u(V(n0)-2.5))
+B_p2Sum n2 0 V = 5 * ((0.5*(1+tanh((V(n7)-2.5)/0.05))) + (0.5*(1+tanh((V(n0)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n7)-2.5)/0.05)))*(0.5*(1+tanh((V(n0)-2.5)/0.05))))
 R_p2Sum_load n2 0 1Meg
-B_p3Car n3 0 V = 5 * u(V(n7)-2.5) * u(V(n0)-2.5)
+B_p3Car n3 0 V = 5 * (0.5*(1+tanh((V(n7)-2.5)/0.05))) * (0.5*(1+tanh((V(n0)-2.5)/0.05)))
 R_p3Car_load n3 0 1Meg
 R_rP0 n4 n8 220
 V_ledP0_sense n8 ledP0_sense_mid DC 0
@@ -3332,13 +3399,13 @@ R_sD0_3 n5 n8 0.01
 R_rpdD0 n5 0 10000
 R_sD1_3 n6 n8 1000000000
 R_rpdD1 n6 0 10000
-B_nSel n2 0 V = 5 * (1 - u(V(n7)-2.5))
+B_nSel n2 0 V = 5 * (1 - (0.5*(1+tanh((V(n7)-2.5)/0.05))))
 R_nSel_load n2 0 1Meg
-B_a0 n0 0 V = 5 * u(V(n5)-2.5) * u(V(n2)-2.5)
+B_a0 n0 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05)))
 R_a0_load n0 0 1Meg
-B_a1 n1 0 V = 5 * u(V(n6)-2.5) * u(V(n7)-2.5)
+B_a1 n1 0 V = 5 * (0.5*(1+tanh((V(n6)-2.5)/0.05))) * (0.5*(1+tanh((V(n7)-2.5)/0.05)))
 R_a1_load n1 0 1Meg
-B_orY n3 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n1)-2.5)))
+B_orY n3 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))))
 R_orY_load n3 0 1Meg
 R_rl n3 n4 220
 V_led_sense n4 led_sense_mid DC 0
@@ -3363,27 +3430,27 @@ R_s0_3 n16 n18 1000000000
 R_rs0 n16 0 10000
 R_s1_3 n17 n18 1000000000
 R_rs1 n17 0 10000
-B_ns0 n12 0 V = 5 * (1 - u(V(n16)-2.5))
+B_ns0 n12 0 V = 5 * (1 - (0.5*(1+tanh((V(n16)-2.5)/0.05))))
 R_ns0_load n12 0 1Meg
-B_ns1 n13 0 V = 5 * (1 - u(V(n17)-2.5))
+B_ns1 n13 0 V = 5 * (1 - (0.5*(1+tanh((V(n17)-2.5)/0.05))))
 R_ns1_load n13 0 1Meg
-B_a0 n0 0 V = 5 * u(V(n4)-2.5) * u(V(n8)-2.5)
+B_a0 n0 0 V = 5 * (0.5*(1+tanh((V(n4)-2.5)/0.05))) * (0.5*(1+tanh((V(n8)-2.5)/0.05)))
 R_a0_load n0 0 1Meg
-B_a1 n1 0 V = 5 * u(V(n5)-2.5) * u(V(n9)-2.5)
+B_a1 n1 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n9)-2.5)/0.05)))
 R_a1_load n1 0 1Meg
-B_a2 n2 0 V = 5 * u(V(n6)-2.5) * u(V(n10)-2.5)
+B_a2 n2 0 V = 5 * (0.5*(1+tanh((V(n6)-2.5)/0.05))) * (0.5*(1+tanh((V(n10)-2.5)/0.05)))
 R_a2_load n2 0 1Meg
-B_a3 n3 0 V = 5 * u(V(n7)-2.5) * u(V(n11)-2.5)
+B_a3 n3 0 V = 5 * (0.5*(1+tanh((V(n7)-2.5)/0.05))) * (0.5*(1+tanh((V(n11)-2.5)/0.05)))
 R_a3_load n3 0 1Meg
-B_dec0 n8 0 V = 5 * u(V(n13)-2.5) * u(V(n12)-2.5)
+B_dec0 n8 0 V = 5 * (0.5*(1+tanh((V(n13)-2.5)/0.05))) * (0.5*(1+tanh((V(n12)-2.5)/0.05)))
 R_dec0_load n8 0 1Meg
-B_dec1 n9 0 V = 5 * u(V(n13)-2.5) * u(V(n16)-2.5)
+B_dec1 n9 0 V = 5 * (0.5*(1+tanh((V(n13)-2.5)/0.05))) * (0.5*(1+tanh((V(n16)-2.5)/0.05)))
 R_dec1_load n9 0 1Meg
-B_dec2 n10 0 V = 5 * u(V(n17)-2.5) * u(V(n12)-2.5)
+B_dec2 n10 0 V = 5 * (0.5*(1+tanh((V(n17)-2.5)/0.05))) * (0.5*(1+tanh((V(n12)-2.5)/0.05)))
 R_dec2_load n10 0 1Meg
-B_dec3 n11 0 V = 5 * u(V(n17)-2.5) * u(V(n16)-2.5)
+B_dec3 n11 0 V = 5 * (0.5*(1+tanh((V(n17)-2.5)/0.05))) * (0.5*(1+tanh((V(n16)-2.5)/0.05)))
 R_dec3_load n11 0 1Meg
-B_orY n14 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n1)-2.5)) * (1-u(V(n2)-2.5)) * (1-u(V(n3)-2.5)))
+B_orY n14 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))))
 R_orY_load n14 0 1Meg
 R_rl n14 n15 220
 V_led_sense n15 led_sense_mid DC 0
@@ -3400,7 +3467,7 @@ R_s1_3 n1 n3 1000000000
 R_rpd1 n1 0 10000
 R_s2_3 n2 n3 1000000000
 R_rpd2 n2 0 10000
-B_u1 n4 0 V = 5 * (1 - u(V(n1)-2.5) * u(V(n2)-2.5))
+B_u1 n4 0 V = 5 * (1 - (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_u1_load n4 0 1Meg
 R_rl n4 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -3417,7 +3484,7 @@ R_s1_3 n1 n3 1000000000
 R_rpd1 n1 0 10000
 R_s2_3 n2 n3 1000000000
 R_rpd2 n2 0 10000
-B_u1 n4 0 V = 5 * (1-u(V(n1)-2.5)) * (1-u(V(n2)-2.5))
+B_u1 n4 0 V = 5 * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_u1_load n4 0 1Meg
 R_rl n4 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -3432,7 +3499,7 @@ exports[`netlist snapshot — digital (39 examples) > digital-not-inverter 1`] =
 V_src n2 0 DC 5
 R_s1_3 n1 n2 1000000000
 R_rpd n1 0 10000
-B_u1 n3 0 V = 5 * (1 - u(V(n1)-2.5))
+B_u1 n3 0 V = 5 * (1 - (0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_u1_load n3 0 1Meg
 R_rl n3 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -3449,7 +3516,7 @@ R_s1_3 n1 n3 1000000000
 R_rpd1 n1 0 10000
 R_s2_3 n2 n3 1000000000
 R_rpd2 n2 0 10000
-B_u1 n4 0 V = 5 * (1 - (1-u(V(n1)-2.5)) * (1-u(V(n2)-2.5)))
+B_u1 n4 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))))
 R_u1_load n4 0 1Meg
 R_rl n4 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -3470,11 +3537,11 @@ R_s2_3 n3 n5 1000000000
 R_r2 n3 0 10000
 R_s3_3 n4 n5 1000000000
 R_r3 n4 0 10000
-B_x01 n6 0 V = 5 * (u(V(n1)-2.5) + u(V(n2)-2.5) - 2*u(V(n1)-2.5)*u(V(n2)-2.5))
+B_x01 n6 0 V = 5 * ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_x01_load n6 0 1Meg
-B_x23 n7 0 V = 5 * (u(V(n3)-2.5) + u(V(n4)-2.5) - 2*u(V(n3)-2.5)*u(V(n4)-2.5))
+B_x23 n7 0 V = 5 * ((0.5*(1+tanh((V(n3)-2.5)/0.05))) + (0.5*(1+tanh((V(n4)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n3)-2.5)/0.05)))*(0.5*(1+tanh((V(n4)-2.5)/0.05))))
 R_x23_load n7 0 1Meg
-B_xp n8 0 V = 5 * (u(V(n6)-2.5) + u(V(n7)-2.5) - 2*u(V(n6)-2.5)*u(V(n7)-2.5))
+B_xp n8 0 V = 5 * ((0.5*(1+tanh((V(n6)-2.5)/0.05))) + (0.5*(1+tanh((V(n7)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n6)-2.5)/0.05)))*(0.5*(1+tanh((V(n7)-2.5)/0.05))))
 R_xp_load n8 0 1Meg
 R_rl n8 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -3495,27 +3562,27 @@ R_pcX2_3 n16 n18 1000000000
 R_pcR2 n16 0 10000
 R_pcX3_3 n17 n18 1000000000
 R_pcR3 n17 0 10000
-B_pcSA n10 0 V = 5 * (u(V(n14)-2.5) + u(V(n15)-2.5) - 2*u(V(n14)-2.5)*u(V(n15)-2.5))
+B_pcSA n10 0 V = 5 * ((0.5*(1+tanh((V(n14)-2.5)/0.05))) + (0.5*(1+tanh((V(n15)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n14)-2.5)/0.05)))*(0.5*(1+tanh((V(n15)-2.5)/0.05))))
 R_pcSA_load n10 0 1Meg
-B_pcCA n0 0 V = 5 * u(V(n14)-2.5) * u(V(n15)-2.5)
+B_pcCA n0 0 V = 5 * (0.5*(1+tanh((V(n14)-2.5)/0.05))) * (0.5*(1+tanh((V(n15)-2.5)/0.05)))
 R_pcCA_load n0 0 1Meg
-B_pcSB n11 0 V = 5 * (u(V(n16)-2.5) + u(V(n17)-2.5) - 2*u(V(n16)-2.5)*u(V(n17)-2.5))
+B_pcSB n11 0 V = 5 * ((0.5*(1+tanh((V(n16)-2.5)/0.05))) + (0.5*(1+tanh((V(n17)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n16)-2.5)/0.05)))*(0.5*(1+tanh((V(n17)-2.5)/0.05))))
 R_pcSB_load n11 0 1Meg
-B_pcCB n1 0 V = 5 * u(V(n16)-2.5) * u(V(n17)-2.5)
+B_pcCB n1 0 V = 5 * (0.5*(1+tanh((V(n16)-2.5)/0.05))) * (0.5*(1+tanh((V(n17)-2.5)/0.05)))
 R_pcCB_load n1 0 1Meg
-B_pcSC n12 0 V = 5 * (u(V(n10)-2.5) + u(V(n11)-2.5) - 2*u(V(n10)-2.5)*u(V(n11)-2.5))
+B_pcSC n12 0 V = 5 * ((0.5*(1+tanh((V(n10)-2.5)/0.05))) + (0.5*(1+tanh((V(n11)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n10)-2.5)/0.05)))*(0.5*(1+tanh((V(n11)-2.5)/0.05))))
 R_pcSC_load n12 0 1Meg
-B_pcSCcar n13 0 V = 5 * u(V(n10)-2.5) * u(V(n11)-2.5)
+B_pcSCcar n13 0 V = 5 * (0.5*(1+tanh((V(n10)-2.5)/0.05))) * (0.5*(1+tanh((V(n11)-2.5)/0.05)))
 R_pcSCcar_load n13 0 1Meg
-B_pcFA_x1 n5 0 V = 5 * (u(V(n0)-2.5) + u(V(n1)-2.5) - 2*u(V(n0)-2.5)*u(V(n1)-2.5))
+B_pcFA_x1 n5 0 V = 5 * ((0.5*(1+tanh((V(n0)-2.5)/0.05))) + (0.5*(1+tanh((V(n1)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n0)-2.5)/0.05)))*(0.5*(1+tanh((V(n1)-2.5)/0.05))))
 R_pcFA_x1_load n5 0 1Meg
-B_pcFA_x2 n6 0 V = 5 * (u(V(n5)-2.5) + u(V(n13)-2.5) - 2*u(V(n5)-2.5)*u(V(n13)-2.5))
+B_pcFA_x2 n6 0 V = 5 * ((0.5*(1+tanh((V(n5)-2.5)/0.05))) + (0.5*(1+tanh((V(n13)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n5)-2.5)/0.05)))*(0.5*(1+tanh((V(n13)-2.5)/0.05))))
 R_pcFA_x2_load n6 0 1Meg
-B_pcFA_a1 n2 0 V = 5 * u(V(n0)-2.5) * u(V(n1)-2.5)
+B_pcFA_a1 n2 0 V = 5 * (0.5*(1+tanh((V(n0)-2.5)/0.05))) * (0.5*(1+tanh((V(n1)-2.5)/0.05)))
 R_pcFA_a1_load n2 0 1Meg
-B_pcFA_a2 n3 0 V = 5 * u(V(n5)-2.5) * u(V(n13)-2.5)
+B_pcFA_a2 n3 0 V = 5 * (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n13)-2.5)/0.05)))
 R_pcFA_a2_load n3 0 1Meg
-B_pcFA_or n4 0 V = 5 * (1 - (1-u(V(n2)-2.5)) * (1-u(V(n3)-2.5)))
+B_pcFA_or n4 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))))
 R_pcFA_or_load n4 0 1Meg
 R_pcRl0 n12 n7 220
 V_pcLed0_sense n7 pcLed0_sense_mid DC 0
@@ -3552,25 +3619,25 @@ R_pe6_3 n6 n22 1000000000
 R_peR6 n6 0 10000
 R_pe7_3 n7 n22 1000000000
 R_peR7 n7 0 10000
-B_peY2 n17 0 V = 5 * (1 - (1-u(V(n4)-2.5)) * (1-u(V(n5)-2.5)) * (1-u(V(n6)-2.5)) * (1-u(V(n7)-2.5)))
+B_peY2 n17 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n4)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n5)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n6)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n7)-2.5)/0.05)))))
 R_peY2_load n17 0 1Meg
-B_peLow23 n8 0 V = 5 * (1 - (1-u(V(n2)-2.5)) * (1-u(V(n3)-2.5)))
+B_peLow23 n8 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))))
 R_peLow23_load n8 0 1Meg
-B_peNotY2 n10 0 V = 5 * (1 - u(V(n17)-2.5))
+B_peNotY2 n10 0 V = 5 * (1 - (0.5*(1+tanh((V(n17)-2.5)/0.05))))
 R_peNotY2_load n10 0 1Meg
-B_peLow23M n9 0 V = 5 * u(V(n8)-2.5) * u(V(n10)-2.5)
+B_peLow23M n9 0 V = 5 * (0.5*(1+tanh((V(n8)-2.5)/0.05))) * (0.5*(1+tanh((V(n10)-2.5)/0.05)))
 R_peLow23M_load n9 0 1Meg
-B_peTopGrp n11 0 V = 5 * (1 - (1-u(V(n6)-2.5)) * (1-u(V(n7)-2.5)))
+B_peTopGrp n11 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n6)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n7)-2.5)/0.05)))))
 R_peTopGrp_load n11 0 1Meg
-B_peY1 n16 0 V = 5 * (1 - (1-u(V(n11)-2.5)) * (1-u(V(n9)-2.5)))
+B_peY1 n16 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n11)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n9)-2.5)/0.05)))))
 R_peY1_load n16 0 1Meg
-B_peY0 n15 0 V = 5 * (1 - (1-u(V(n1)-2.5)) * (1-u(V(n3)-2.5)) * (1-u(V(n5)-2.5)) * (1-u(V(n7)-2.5)))
+B_peY0 n15 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n5)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n7)-2.5)/0.05)))))
 R_peY0_load n15 0 1Meg
-B_peVL n13 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n1)-2.5)) * (1-u(V(n2)-2.5)) * (1-u(V(n3)-2.5)))
+B_peVL n13 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))))
 R_peVL_load n13 0 1Meg
-B_peVH n12 0 V = 5 * (1 - (1-u(V(n4)-2.5)) * (1-u(V(n5)-2.5)) * (1-u(V(n6)-2.5)) * (1-u(V(n7)-2.5)))
+B_peVH n12 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n4)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n5)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n6)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n7)-2.5)/0.05)))))
 R_peVH_load n12 0 1Meg
-B_peValid n14 0 V = 5 * (1 - (1-u(V(n13)-2.5)) * (1-u(V(n12)-2.5)))
+B_peValid n14 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n13)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n12)-2.5)/0.05)))))
 R_peValid_load n14 0 1Meg
 R_rY2 n17 n21 220
 V_lY2_sense n21 lY2_sense_mid DC 0
@@ -3613,54 +3680,54 @@ R_sB3_3 n24 n26 1000000000
 R_rB3 n24 0 10000
 R_sCin_3 n25 n26 1000000000
 R_rCin n25 0 10000
-B_x1_0 n27 0 V = 5 * (u(V(n17)-2.5) + u(V(n21)-2.5) - 2*u(V(n17)-2.5)*u(V(n21)-2.5))
+B_x1_0 n27 0 V = 5 * ((0.5*(1+tanh((V(n17)-2.5)/0.05))) + (0.5*(1+tanh((V(n21)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n17)-2.5)/0.05)))*(0.5*(1+tanh((V(n21)-2.5)/0.05))))
 R_x1_0_load n27 0 1Meg
-B_a1_0 n0 0 V = 5 * u(V(n17)-2.5) * u(V(n21)-2.5)
+B_a1_0 n0 0 V = 5 * (0.5*(1+tanh((V(n17)-2.5)/0.05))) * (0.5*(1+tanh((V(n21)-2.5)/0.05)))
 R_a1_0_load n0 0 1Meg
-B_x2_0 n31 0 V = 5 * (u(V(n27)-2.5) + u(V(n25)-2.5) - 2*u(V(n27)-2.5)*u(V(n25)-2.5))
+B_x2_0 n31 0 V = 5 * ((0.5*(1+tanh((V(n27)-2.5)/0.05))) + (0.5*(1+tanh((V(n25)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n27)-2.5)/0.05)))*(0.5*(1+tanh((V(n25)-2.5)/0.05))))
 R_x2_0_load n31 0 1Meg
-B_a2_0 n4 0 V = 5 * u(V(n27)-2.5) * u(V(n25)-2.5)
+B_a2_0 n4 0 V = 5 * (0.5*(1+tanh((V(n27)-2.5)/0.05))) * (0.5*(1+tanh((V(n25)-2.5)/0.05)))
 R_a2_0_load n4 0 1Meg
-B_orC_0 n8 0 V = 5 * (1 - (1-u(V(n0)-2.5)) * (1-u(V(n4)-2.5)))
+B_orC_0 n8 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n0)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n4)-2.5)/0.05)))))
 R_orC_0_load n8 0 1Meg
 R_rS0 n31 n13 220
 V_ledS0_sense n13 ledS0_sense_mid DC 0
 D_ledS0 ledS0_sense_mid 0 LED_RED
-B_x1_1 n28 0 V = 5 * (u(V(n18)-2.5) + u(V(n22)-2.5) - 2*u(V(n18)-2.5)*u(V(n22)-2.5))
+B_x1_1 n28 0 V = 5 * ((0.5*(1+tanh((V(n18)-2.5)/0.05))) + (0.5*(1+tanh((V(n22)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n18)-2.5)/0.05)))*(0.5*(1+tanh((V(n22)-2.5)/0.05))))
 R_x1_1_load n28 0 1Meg
-B_a1_1 n1 0 V = 5 * u(V(n18)-2.5) * u(V(n22)-2.5)
+B_a1_1 n1 0 V = 5 * (0.5*(1+tanh((V(n18)-2.5)/0.05))) * (0.5*(1+tanh((V(n22)-2.5)/0.05)))
 R_a1_1_load n1 0 1Meg
-B_x2_1 n32 0 V = 5 * (u(V(n28)-2.5) + u(V(n8)-2.5) - 2*u(V(n28)-2.5)*u(V(n8)-2.5))
+B_x2_1 n32 0 V = 5 * ((0.5*(1+tanh((V(n28)-2.5)/0.05))) + (0.5*(1+tanh((V(n8)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n28)-2.5)/0.05)))*(0.5*(1+tanh((V(n8)-2.5)/0.05))))
 R_x2_1_load n32 0 1Meg
-B_a2_1 n5 0 V = 5 * u(V(n28)-2.5) * u(V(n8)-2.5)
+B_a2_1 n5 0 V = 5 * (0.5*(1+tanh((V(n28)-2.5)/0.05))) * (0.5*(1+tanh((V(n8)-2.5)/0.05)))
 R_a2_1_load n5 0 1Meg
-B_orC_1 n9 0 V = 5 * (1 - (1-u(V(n1)-2.5)) * (1-u(V(n5)-2.5)))
+B_orC_1 n9 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n1)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n5)-2.5)/0.05)))))
 R_orC_1_load n9 0 1Meg
 R_rS1 n32 n14 220
 V_ledS1_sense n14 ledS1_sense_mid DC 0
 D_ledS1 ledS1_sense_mid 0 LED_YELLOW
-B_x1_2 n29 0 V = 5 * (u(V(n19)-2.5) + u(V(n23)-2.5) - 2*u(V(n19)-2.5)*u(V(n23)-2.5))
+B_x1_2 n29 0 V = 5 * ((0.5*(1+tanh((V(n19)-2.5)/0.05))) + (0.5*(1+tanh((V(n23)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n19)-2.5)/0.05)))*(0.5*(1+tanh((V(n23)-2.5)/0.05))))
 R_x1_2_load n29 0 1Meg
-B_a1_2 n2 0 V = 5 * u(V(n19)-2.5) * u(V(n23)-2.5)
+B_a1_2 n2 0 V = 5 * (0.5*(1+tanh((V(n19)-2.5)/0.05))) * (0.5*(1+tanh((V(n23)-2.5)/0.05)))
 R_a1_2_load n2 0 1Meg
-B_x2_2 n33 0 V = 5 * (u(V(n29)-2.5) + u(V(n9)-2.5) - 2*u(V(n29)-2.5)*u(V(n9)-2.5))
+B_x2_2 n33 0 V = 5 * ((0.5*(1+tanh((V(n29)-2.5)/0.05))) + (0.5*(1+tanh((V(n9)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n29)-2.5)/0.05)))*(0.5*(1+tanh((V(n9)-2.5)/0.05))))
 R_x2_2_load n33 0 1Meg
-B_a2_2 n6 0 V = 5 * u(V(n29)-2.5) * u(V(n9)-2.5)
+B_a2_2 n6 0 V = 5 * (0.5*(1+tanh((V(n29)-2.5)/0.05))) * (0.5*(1+tanh((V(n9)-2.5)/0.05)))
 R_a2_2_load n6 0 1Meg
-B_orC_2 n10 0 V = 5 * (1 - (1-u(V(n2)-2.5)) * (1-u(V(n6)-2.5)))
+B_orC_2 n10 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n2)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n6)-2.5)/0.05)))))
 R_orC_2_load n10 0 1Meg
 R_rS2 n33 n15 220
 V_ledS2_sense n15 ledS2_sense_mid DC 0
 D_ledS2 ledS2_sense_mid 0 LED_GREEN
-B_x1_3 n30 0 V = 5 * (u(V(n20)-2.5) + u(V(n24)-2.5) - 2*u(V(n20)-2.5)*u(V(n24)-2.5))
+B_x1_3 n30 0 V = 5 * ((0.5*(1+tanh((V(n20)-2.5)/0.05))) + (0.5*(1+tanh((V(n24)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n20)-2.5)/0.05)))*(0.5*(1+tanh((V(n24)-2.5)/0.05))))
 R_x1_3_load n30 0 1Meg
-B_a1_3 n3 0 V = 5 * u(V(n20)-2.5) * u(V(n24)-2.5)
+B_a1_3 n3 0 V = 5 * (0.5*(1+tanh((V(n20)-2.5)/0.05))) * (0.5*(1+tanh((V(n24)-2.5)/0.05)))
 R_a1_3_load n3 0 1Meg
-B_x2_3 n34 0 V = 5 * (u(V(n30)-2.5) + u(V(n10)-2.5) - 2*u(V(n30)-2.5)*u(V(n10)-2.5))
+B_x2_3 n34 0 V = 5 * ((0.5*(1+tanh((V(n30)-2.5)/0.05))) + (0.5*(1+tanh((V(n10)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n30)-2.5)/0.05)))*(0.5*(1+tanh((V(n10)-2.5)/0.05))))
 R_x2_3_load n34 0 1Meg
-B_a2_3 n7 0 V = 5 * u(V(n30)-2.5) * u(V(n10)-2.5)
+B_a2_3 n7 0 V = 5 * (0.5*(1+tanh((V(n30)-2.5)/0.05))) * (0.5*(1+tanh((V(n10)-2.5)/0.05)))
 R_a2_3_load n7 0 1Meg
-B_orC_3 n11 0 V = 5 * (1 - (1-u(V(n3)-2.5)) * (1-u(V(n7)-2.5)))
+B_orC_3 n11 0 V = 5 * (1 - (1-(0.5*(1+tanh((V(n3)-2.5)/0.05)))) * (1-(0.5*(1+tanh((V(n7)-2.5)/0.05)))))
 R_orC_3_load n11 0 1Meg
 R_rS3 n34 n16 220
 V_ledS3_sense n16 ledS3_sense_mid DC 0
@@ -3693,17 +3760,9 @@ D_cnt_led2 cnt_led2_sense_mid 0 LED_BLUE
 R_cnt_lr3 n7 n11 220
 V_cnt_led3_sense n11 cnt_led3_sense_mid DC 0
 D_cnt_led3 cnt_led3_sense_mid 0 LED_YELLOW
-R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
 R_autopull_n4 n4 0 100Meg
-R_autopull_n5 n5 0 100Meg
 R_autopull_n6 n6 0 100Meg
-R_autopull_n7 n7 0 100Meg
-R_autopull_n8 n8 0 100Meg
-R_autopull_n9 n9 0 100Meg
-R_autopull_n10 n10 0 100Meg
-R_autopull_n11 n11 0 100Meg
 .model LED_RED D(Is=1e-20 N=1.7)
 .model LED_GREEN D(Is=1e-22 N=1.9)
 .model LED_BLUE D(Is=1e-28 N=2.0)
@@ -3719,7 +3778,7 @@ R_s1_3 n1 n3 0.01
 R_rpd1 n1 0 10000
 R_s2_3 n2 n3 0.01
 R_rpd2 n2 0 10000
-B_u1 n4 0 V = 5 * (1 - (u(V(n1)-2.5) + u(V(n2)-2.5) - 2*u(V(n1)-2.5)*u(V(n2)-2.5)))
+B_u1 n4 0 V = 5 * (1 - ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05)))))
 R_u1_load n4 0 1Meg
 R_rl n4 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -3736,7 +3795,7 @@ R_s1_3 n1 n3 1000000000
 R_rpd1 n1 0 10000
 R_s2_3 n2 n3 1000000000
 R_rpd2 n2 0 10000
-B_u1 n4 0 V = 5 * (u(V(n1)-2.5) + u(V(n2)-2.5) - 2*u(V(n1)-2.5)*u(V(n2)-2.5))
+B_u1 n4 0 V = 5 * ((0.5*(1+tanh((V(n1)-2.5)/0.05))) + (0.5*(1+tanh((V(n2)-2.5)/0.05))) - 2*(0.5*(1+tanh((V(n1)-2.5)/0.05)))*(0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_u1_load n4 0 1Meg
 R_rl n4 n0 220
 V_led_sense n0 led_sense_mid DC 0
@@ -3753,13 +3812,13 @@ R_sA_3 n5 n7 1000000000
 R_rA n5 0 10000
 R_sB_3 n6 n7 1000000000
 R_rB n6 0 10000
-B_n1 n0 0 V = 5 * (1 - u(V(n5)-2.5) * u(V(n6)-2.5))
+B_n1 n0 0 V = 5 * (1 - (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n6)-2.5)/0.05))))
 R_n1_load n0 0 1Meg
-B_n2 n1 0 V = 5 * (1 - u(V(n5)-2.5) * u(V(n0)-2.5))
+B_n2 n1 0 V = 5 * (1 - (0.5*(1+tanh((V(n5)-2.5)/0.05))) * (0.5*(1+tanh((V(n0)-2.5)/0.05))))
 R_n2_load n1 0 1Meg
-B_n3 n2 0 V = 5 * (1 - u(V(n6)-2.5) * u(V(n0)-2.5))
+B_n3 n2 0 V = 5 * (1 - (0.5*(1+tanh((V(n6)-2.5)/0.05))) * (0.5*(1+tanh((V(n0)-2.5)/0.05))))
 R_n3_load n2 0 1Meg
-B_n4 n3 0 V = 5 * (1 - u(V(n1)-2.5) * u(V(n2)-2.5))
+B_n4 n3 0 V = 5 * (1 - (0.5*(1+tanh((V(n1)-2.5)/0.05))) * (0.5*(1+tanh((V(n2)-2.5)/0.05))))
 R_n4_load n3 0 1Meg
 R_rl n3 n4 220
 V_led_sense n4 led_sense_mid DC 0

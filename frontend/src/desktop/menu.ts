@@ -23,9 +23,12 @@
  */
 
 import { listen } from './tauriBridge';
+import { describeError } from './describeError';
+import { MANUAL_CHECK_EVENT } from './UpdateAvailableToast';
 import { dlog } from './log';
 import { triggerDownloadVlx, importVlxFile } from '../utils/vlxFile';
 import { useSimulatorStore } from '../store/useSimulatorStore';
+import { useOscilloscopeStore } from '../store/useOscilloscopeStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { useCompileLogsStore } from '../store/useCompileLogsStore';
@@ -85,7 +88,7 @@ async function handle(action: MenuAction, payload?: MenuEventPayload): Promise<v
       window.dispatchEvent(new CustomEvent(`velxio:menu:${action}`));
       return;
     case 'check-for-updates':
-      await checkForUpdates();
+      checkForUpdates();
       return;
     case 'set-locale':
       if (payload?.locale) setLocale(payload.locale);
@@ -149,7 +152,7 @@ function pickAndImportVlx(): void {
       try {
         await importVlxFile(file);
       } catch (err) {
-        showMessageDialog(`Failed to open .vlx: ${(err as Error).message}`, {
+        showMessageDialog(`Failed to open .vlx: ${describeError(err)}`, {
           kind: 'error',
         });
       }
@@ -206,6 +209,10 @@ function newProject(): void {
   // board still need to go.
   sim.setComponents([]);
   sim.setWires([]);
+  // And the scope's channels: on an empty canvas no net holds the pins they
+  // were probed at, so nothing else would ever clear them
+  // (velxio/velxio-prod#119).
+  useOscilloscopeStore.getState().resetChannels();
 
   // Reset the editor to the default Blink sketch. loadFiles takes
   // a {name, content}[] and rebuilds the file list, picking the
@@ -242,23 +249,15 @@ function newProject(): void {
   }
 }
 
-async function checkForUpdates(): Promise<void> {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const updater = (window as any).__TAURI__?.updater;
-    if (!updater?.check) {
-      showMessageDialog('Update plugin not available in this build.');
-      return;
-    }
-    const update = await updater.check();
-    if (update) {
-      await update.downloadAndInstall();
-    } else {
-      showMessageDialog('Velxio Desktop is up to date.', { kind: 'success' });
-    }
-  } catch (err) {
-    showMessageDialog(`Update check failed: ${(err as Error).message}`, {
-      kind: 'error',
-    });
-  }
+/**
+ * Hand the request to <UpdateAvailableToast>, which owns the update UI:
+ * it asks before downloading, shows progress, and reports failures.
+ *
+ * This used to run its own check and call `downloadAndInstall()` straight
+ * away — ~100 MB fetched and the app relaunched with no prompt and no
+ * progress, while the automatic check politely asked first. Two code
+ * paths, two behaviours; now there is one.
+ */
+function checkForUpdates(): void {
+  window.dispatchEvent(new Event(MANUAL_CHECK_EVENT));
 }

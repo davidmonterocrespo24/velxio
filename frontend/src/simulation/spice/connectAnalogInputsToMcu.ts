@@ -19,6 +19,26 @@
  *   • AC (.tran), ESP32: push the entire waveform to the QEMU MMIO
  *     via `setAdcWaveform` — QEMU does its own interpolation.
  *
+ * A step (`stepWaveforms`, a one-shot capture: what the circuit does once
+ * from a pad edge on, from the state it was in then) is read at the time
+ * since the edge, on the board's own clock when the edge was that board's:
+ * by the AVR/RP2040 hooks at each conversion, and on the boards whose ADC
+ * voltages the bridge sets (the ESP32 family) as a scalar that follows the
+ * curve, every ONE_SHOT_FEED_MS, until it ends. Replayed modulo its length it
+ * was a sawtooth, and pushed to the ESP32 engines it would loop. Past its end
+ * the circuit is at the operating point the scalar fields hold, which is what
+ * every ADC reads from then on; held at the last sample, a step that ended
+ * before the circuit settled stayed there for good (velxio/velxio-prod#153).
+ *
+ * A part that models its OWN analog output (a pulse sensor's PPG waveform, a
+ * sensor module with no SPICE model that writes its channel directly) owns
+ * that pin, exactly as on the digital side — see `partPinOwnership`. All three
+ * paths below skip an owned pin. The older `sourcedNets` gate cannot stand in
+ * for that: the moment the user draws the wires the part needs, the net is
+ * component-backed and solves at whatever the passives say, which for an
+ * unmodelled sensor output is a phantom 0 V that stomps the part on every
+ * solve.
+ *
  * Extracted from the legacy `subscribeToStore.ts::wireElectricalSolver`
  * during Phase 1c step C of the mixed-mode migration.
  */
@@ -28,17 +48,85 @@ import {
 } from '../../store/useSimulatorStore';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { setAdcVoltage } from '../parts/partUtils';
+import { isPartOwnedPin } from '../partPinOwnership';
+import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
 import type { BoardKind } from '../../types/board';
 import { interpolateAt } from './waveformStats';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { getProBoard } from '../../lib/proBoardRegistry';
+import { guestMsOf } from './guestClock';
+import type { TimeWaveforms } from './types';
+
+/** How often a one-shot capture is fed to an ADC this module does not hook. */
+const ONE_SHOT_FEED_MS = 10;
+
+/**
+ * Seconds since a one-shot capture began, for `boardId`: on the board's own
+ * clock when the capture began at an edge of that board and the engine keeps
+ * a clock, on the wall clock otherwise. Never negative (a board reset puts
+ * its clock behind the edge; the capture's first sample is then the answer).
+ */
+export function oneShotElapsedS(
+  oneShot: NonNullable<TimeWaveforms['oneShot']>,
+  boardId: string,
+  sim: unknown,
+): number {
+  const began = oneShot.guestMs?.[boardId];
+  const guest = began !== undefined ? guestMsOf(sim) : null;
+  const ms = guest !== null && began !== undefined ? guest - began : performance.now() - oneShot.wallMs;
+  return Math.max(0, ms / 1000);
+}
 
 // Which Arduino-style pin name maps to which ADC channel, per board.
-function adcRange(prefix: string, start: number, count: number) {
+function adcRange(
+  prefix: string,
+  start: number,
+  count: number,
+  firstChannel = 0,
+): Array<{ pinName: string; channel: number }> {
   return Array.from({ length: count }, (_, i) => ({
     pinName: `${prefix}${start + i}`,
-    channel: i,
+    channel: firstChannel + i,
   }));
+}
+
+/** An explicit GPIO list in channel order, like the classic ESP32's ADC2. */
+function adcList(
+  prefix: string,
+  gpios: readonly number[],
+  firstChannel: number,
+): Array<{ pinName: string; channel: number }> {
+  return gpios.map((gpio, i) => ({ pinName: `${prefix}${gpio}`, channel: firstChannel + i }));
+}
+
+/** Classic ESP32 ADC1 channel -> GPIO (soc/esp32/include/soc/adc_channel.h). */
+const ESP32_ADC1_GPIOS = [36, 37, 38, 39, 32, 33, 34, 35] as const;
+/** Classic ESP32 ADC2 channel -> GPIO (soc/esp32/include/soc/adc_channel.h). */
+const ESP32_ADC2_GPIOS = [4, 0, 2, 15, 13, 12, 14, 27, 25, 26] as const;
+/**
+ * Two ADC1 pads the devkits silk by their function, not their GPIO:
+ * SENSOR_VP is GPIO36 (ADC1 channel 0, the core's A0) and SENSOR_VN is
+ * GPIO39 (ADC1 channel 3) — ESP32 datasheet, ESP32-DevKitC header J2.
+ */
+const ESP32_ADC1_SILK = [
+  { pinName: 'VP', channel: 0 },
+  { pinName: 'VN', channel: 3 },
+] as const;
+
+/**
+ * A classic ESP32 board's ADC pads: both units by GPIO number (with the
+ * board's GPIO prefix) in the chip's channel order, and the VP / VN silk
+ * names on a board that breaks those pads out under them. The feed looks a
+ * pad up by the exact name its wire carries, so a board whose pads are
+ * called 'VP'/'VN' needs those names here: listed as '36'/'39' only, a
+ * divider on VP never reached analogRead (velxio/velxio-prod#171).
+ */
+function classicEsp32Adc(prefix: string, silk: boolean): Array<{ pinName: string; channel: number }> {
+  return [
+    ...adcList(prefix, ESP32_ADC1_GPIOS, 0),
+    ...(silk ? ESP32_ADC1_SILK.map((e) => ({ ...e })) : []),
+    ...adcList(prefix, ESP32_ADC2_GPIOS, 10),
+  ];
 }
 
 const ADC_6CH = adcRange('A', 0, 6);
@@ -88,11 +176,19 @@ export const ADC_PIN_MAP: Partial<Record<BoardKind, Array<{ pinName: string; cha
   // matched the bare-number pin names actual wires carry ('34', '4', 'A0'),
   // so the SPICE->ADC path silently skipped every esp32-family pin
   // (2026-07 emulation-gaps audit; divider circuits read 0 forever).
-  esp32: adcRange('', 32, 8),
-  'esp32-devkit-c-v4': adcRange('', 32, 8),
-  'esp32-cam': adcRange('', 32, 8),
-  'wemos-lolin32-lite': adcRange('GPIO', 32, 8),
-  'esp32-s3': adcRange('', 1, 10),
+  // Both ADC units. ADC2 (GPIO4/0/2/15/13/12/14/27/25/26 = ch0-9) is listed
+  // at channel 10 + ch, the second-unit convention the S3 entry below already
+  // used; the bridges turn it into their engine's own addressing. Until
+  // 2026-10-29 only ADC1 was here, so a solve never reached an ADC2 pin: a pH
+  // probe on GPIO27 and an NTC on GPIO26 read 0.0 and -90 C in a user project.
+  // The DevKit V1, the DevKitC V4 and the LOLIN32 Lite break GPIO36/39 out
+  // as VP/VN; the ESP32-CAM does not break them out at all.
+  esp32: classicEsp32Adc('', true),
+  'esp32-devkit-c-v4': classicEsp32Adc('', true),
+  'esp32-cam': classicEsp32Adc('', false),
+  'wemos-lolin32-lite': classicEsp32Adc('GPIO', true),
+  // S3: ADC1 GPIO1-10 (ch0-9) and ADC2 GPIO11-20 (10 + ch0-9).
+  'esp32-s3': [...adcRange('', 1, 10), ...adcRange('', 11, 10, 10)],
   'xiao-esp32-s3': adcRange('D', 0, 9),
   'arduino-nano-esp32': adcRange('A', 0, 8),
   'esp32-c3': adcRange('', 0, 6),
@@ -103,6 +199,26 @@ export const ADC_PIN_MAP: Partial<Record<BoardKind, Array<{ pinName: string; cha
 function avrPinFromName(_name: string, channel: number): number {
   return 14 + channel;
 }
+/** The Mega's A0-A15 are pins 54-69: 14 + channel stopped at A7 (pin 21). */
+function megaPinFromName(_name: string, channel: number): number {
+  return 54 + channel;
+}
+
+/**
+ * The pad an AVR board's ADC takes its external reference from: with
+ * analogReference(EXTERNAL) (REFS = 00) a conversion is VIN * 1024 / V(AREF)
+ * (ATmega328P datasheet, sections 24.5.2 and 24.7). avr8js reads it from its
+ * `aref` field, which nothing set, so every EXTERNAL conversion divided by
+ * 5 V (velxio/velxio-prod#154). A board absent here keeps the 5 V default.
+ */
+const ADC_REFERENCE_PAD: Partial<Record<BoardKind, string>> = {
+  'arduino-uno': 'AREF',
+  'arduino-nano': 'AREF',
+  'arduino-mega': 'AREF',
+};
+
+/** The ADC reference never reads below this (the datasheet's VREF floor is 1.0 V): no division by zero. */
+const MIN_AREF_V = 1e-3;
 function gpioPinFromName(name: string, _channel: number): number {
   const m = name.match(/(\d+)$/);
   return m ? parseInt(m[1], 10) : -1;
@@ -111,7 +227,7 @@ function gpioPinFromName(name: string, _channel: number): number {
 const ADC_PIN_TO_GPIO: Partial<Record<BoardKind, (pinName: string, channel: number) => number>> = {
   'arduino-uno': avrPinFromName,
   'arduino-nano': avrPinFromName,
-  'arduino-mega': avrPinFromName,
+  'arduino-mega': megaPinFromName,
   attiny85: avrPinFromName,
 
   'raspberry-pi-pico': gpioPinFromName,
@@ -182,6 +298,9 @@ export function connectAnalogInputsToMcu(): () => void {
       const sim = getBoardSimulator(board.id);
       if (!sim) continue;
       const vMax = board.boardKind.startsWith('esp32') ? 3.3 : 5.0;
+      // The pads this pass writes: a part that writes the same pad steps back
+      // while the solve feeds it (solveFedAdcPads.ts).
+      const fed = new Set<number>();
       for (const { pinName, channel } of adcPins) {
         const netName = pinNetMap.get(`${board.id}:${pinName}`);
         if (!netName) continue;
@@ -193,16 +312,59 @@ export function connectAnalogInputsToMcu(): () => void {
         if (sourcedNets.size > 0 && !sourcedNets.has(netName)) continue;
         const v = nodeVoltages[netName];
         if (v == null) continue;
+        // A number the solver could not produce is not a voltage. ngspice
+        // answers a transient step it cannot take with NaN for every node at
+        // once, and NaN survives Math.max/Math.min unchanged — so the ADC
+        // would read it as a conversion. Hold the last real one instead.
+        // Same guard as the digital path (issue #333).
+        if (!Number.isFinite(v)) continue;
         const clamped = Math.max(0, Math.min(vMax, v));
         const gpioPin = gpioForBoardPin(board.boardKind, pinName, channel);
-        if (gpioPin >= 0) setAdcVoltage(sim, gpioPin, clamped);
+        if (gpioPin < 0) continue;
+        // A part drives this channel itself — leave it alone (see above).
+        if (isPartOwnedPin(board.id, gpioPin)) continue;
+        if (setAdcVoltage(sim, gpioPin, clamped)) fed.add(gpioPin);
+      }
+      recordSolveFedPads(sim, fed);
+      // The external reference: the solved voltage on AREF, when it is wired.
+      const refPad = ADC_REFERENCE_PAD[board.boardKind];
+      const refNet = refPad ? pinNetMap.get(`${board.id}:${refPad}`) : undefined;
+      const refV = refNet !== undefined ? (refNet === '0' ? 0 : nodeVoltages[refNet]) : undefined;
+      if (refV !== undefined && Number.isFinite(refV)) {
+        const adc = (sim as unknown as { getADC?: () => { aref: number } | null }).getADC?.();
+        if (adc) adc.aref = Math.max(MIN_AREF_V, Math.min(vMax, refV));
       }
     }
   }
 
-  function sampleWaveformAtNow(net: string): number | undefined {
+  /** The step the store holds, if any (see the header). */
+  function stepCapture(): TimeWaveforms | undefined {
+    const { stepWaveforms } = useElectricalStore.getState();
+    return stepWaveforms?.oneShot ? stepWaveforms : undefined;
+  }
+
+  /** The operating point's volts on `net`, the circuit past a step's end;
+   *  undefined where the scalar injection leaves the pad alone. */
+  function settledVolts(net: string): number | undefined {
+    const { nodeVoltages, sourcedNets } = useElectricalStore.getState();
+    if (sourcedNets.size > 0 && !sourcedNets.has(net)) return undefined;
+    const v = nodeVoltages[net];
+    return v !== undefined && Number.isFinite(v) ? v : undefined;
+  }
+
+  /** The circuit's volts on `net` now, as `boardId` reads them: on a step at
+   *  the time since it began and at its operating point past its end, or
+   *  replayed modulo a repeating capture. */
+  function sampleWaveformAtNow(net: string, boardId: string, sim: unknown): number | undefined {
+    const step = stepCapture();
+    const stepSamples = step?.nodes.get(net);
+    if (step?.oneShot && stepSamples) {
+      const t = oneShotElapsedS(step.oneShot, boardId, sim);
+      const endS = step.time[step.time.length - 1] ?? 0;
+      return t < endS ? interpolateAt(step.time, stepSamples, t) : settledVolts(net);
+    }
     const { timeWaveforms } = useElectricalStore.getState();
-    if (!timeWaveforms) return undefined;
+    if (!timeWaveforms || timeWaveforms.oneShot) return undefined;
     const samples = timeWaveforms.nodes.get(net);
     if (!samples) return undefined;
     const times = timeWaveforms.time;
@@ -210,6 +372,66 @@ export function connectAnalogInputsToMcu(): () => void {
     if (!(periodS > 0)) return undefined;
     const t = ((performance.now() - replayStartMs) / 1000) % periodS;
     return interpolateAt(times, samples, t);
+  }
+
+  /**
+   * Feed a step to every ADC this module does not hook (an engine whose ADC
+   * voltages the bridge sets: the ESP32 family's), as a scalar that follows
+   * the curve, until every board is past its end, and then the operating
+   * point. The hooked AVR/RP2040 ADCs sample it at each conversion instead.
+   */
+  let oneShotTimer: ReturnType<typeof setInterval> | null = null;
+  /** The volts each pad was last fed, so a settled tail sends nothing (a
+   *  bridge engine may sit behind a WebSocket). Keyed `${boardId}:${gpio}`. */
+  const oneShotFed = new Map<string, number>();
+  function feedOneShot(): void {
+    const { pinNetMap, sourcedNets } = useElectricalStore.getState();
+    const step = stepCapture();
+    const shot = step?.oneShot;
+    let pending = false;
+    if (step && shot) {
+      const times = step.time;
+      const endS = times[times.length - 1] ?? 0;
+      for (const board of useSimulatorStore.getState().boards) {
+        const adcPins = adcPinsFor(board.boardKind);
+        if (!adcPins) continue;
+        const sim = getBoardSimulator(board.id);
+        if (!sim) continue;
+        // Only an engine the bridge sets ADC voltages on (setAdcVoltage: the
+        // ESP32 family's bridges). The AVR and RP2040 ADCs sample the
+        // capture at each conversion (installAdcReadHooks).
+        if (typeof (sim as unknown as { setAdcVoltage?: unknown }).setAdcVoltage !== 'function') continue;
+        const t = oneShotElapsedS(shot, board.id, sim);
+        const ended = !(t < endS);
+        if (!ended) pending = true;
+        const vMax = board.boardKind.startsWith('esp32') ? 3.3 : 5.0;
+        for (const { pinName, channel } of adcPins) {
+          const net = pinNetMap.get(`${board.id}:${pinName}`);
+          if (!net) continue;
+          if (sourcedNets.size > 0 && !sourcedNets.has(net)) continue;
+          const samples = step.nodes.get(net);
+          if (!samples || samples.length === 0) continue;
+          // Past its end the circuit is at the operating point.
+          const v = ended ? settledVolts(net) : interpolateAt(times, samples, t);
+          if (v === undefined || !Number.isFinite(v)) continue;
+          const gpioPin = gpioForBoardPin(board.boardKind, pinName, channel);
+          if (gpioPin < 0 || isPartOwnedPin(board.id, gpioPin)) continue;
+          const volts = Math.max(0, Math.min(vMax, v));
+          const key = `${board.id}:${gpioPin}`;
+          const last = oneShotFed.get(key);
+          // Half an LSB of a 12-bit ADC on 3.3 V.
+          if (last !== undefined && Math.abs(last - volts) < 4e-4) continue;
+          oneShotFed.set(key, volts);
+          setAdcVoltage(sim, gpioPin, volts);
+        }
+      }
+    }
+    if (!pending && oneShotTimer !== null) {
+      clearInterval(oneShotTimer);
+      oneShotTimer = null;
+    } else if (pending && oneShotTimer === null) {
+      oneShotTimer = setInterval(feedOneShot, ONE_SHOT_FEED_MS);
+    }
   }
 
   function pushEsp32Waveforms() {
@@ -228,7 +450,9 @@ export function connectAnalogInputsToMcu(): () => void {
       const boardId = board.id;
       const seen = new Set<number>();
 
-      if (timeWaveforms && timeWaveforms.time.length > 1) {
+      // A one-shot capture is fed as a scalar (feedOneShot): pushed, the
+      // engine would loop it.
+      if (timeWaveforms && timeWaveforms.time.length > 1 && !timeWaveforms.oneShot) {
         const period = timeWaveforms.time[timeWaveforms.time.length - 1];
         if (period > 0) {
           const periodNs = Math.round(period * 1e9);
@@ -262,6 +486,7 @@ export function connectAnalogInputsToMcu(): () => void {
             }
             const gpioPin = gpioFn(pinName, channel);
             if (gpioPin < 0) continue;
+            if (isPartOwnedPin(boardId, gpioPin)) continue;
             shim.setAdcWaveform(gpioPin, u12, periodNs);
             qemuWaveformChannels.add(`${boardId}:${channel}`);
             seen.add(channel);
@@ -315,7 +540,7 @@ export function connectAnalogInputsToMcu(): () => void {
         self.onADCRead = function (channel: number) {
           if (channelToNet.size === 0) refreshChannelMap();
           const net = channelToNet.get(channel);
-          const v = net ? sampleWaveformAtNow(net) : undefined;
+          const v = net ? sampleWaveformAtNow(net, boardId, sim) : undefined;
           if (v != null) {
             const clamped = Math.max(0, Math.min(3.3, v));
             self.channelValues[channel] = Math.round((clamped / 3.3) * 4095);
@@ -326,7 +551,10 @@ export function connectAnalogInputsToMcu(): () => void {
         continue;
       }
 
+      // AREF's net, for a reference that moves with the circuit (AC path).
+      const refPad = ADC_REFERENCE_PAD[board.boardKind];
       const self = adc as unknown as {
+        aref: number;
         channelValues: Array<number | undefined>;
         referenceVoltage: number;
         sampleCycles: number;
@@ -352,7 +580,7 @@ export function connectAnalogInputsToMcu(): () => void {
             // SingleEnded
             const ch = input.channel ?? 0;
             const net = channelToNet.get(ch);
-            const waveV = net ? sampleWaveformAtNow(net) : undefined;
+            const waveV = net ? sampleWaveformAtNow(net, boardId, sim) : undefined;
             voltage = waveV ?? self.channelValues[ch] ?? 0;
             break;
           }
@@ -362,15 +590,20 @@ export function connectAnalogInputsToMcu(): () => void {
             const neg = input.negativeChannel ?? 0;
             const gain = input.gain ?? 1;
             const vPos =
-              sampleWaveformAtNow(channelToNet.get(pos) ?? '') ?? self.channelValues[pos] ?? 0;
+              sampleWaveformAtNow(channelToNet.get(pos) ?? '', boardId, sim) ?? self.channelValues[pos] ?? 0;
             const vNeg =
-              sampleWaveformAtNow(channelToNet.get(neg) ?? '') ?? self.channelValues[neg] ?? 0;
+              sampleWaveformAtNow(channelToNet.get(neg) ?? '', boardId, sim) ?? self.channelValues[neg] ?? 0;
             voltage = gain * (vPos - vNeg);
             break;
           }
           case 3: // Temperature
             voltage = 0.378125;
             break;
+        }
+        if (refPad) {
+          const refNet = useElectricalStore.getState().pinNetMap.get(`${boardId}:${refPad}`);
+          const refV = refNet ? sampleWaveformAtNow(refNet, boardId, sim) : undefined;
+          if (refV !== undefined && Number.isFinite(refV)) self.aref = Math.max(MIN_AREF_V, refV);
         }
         const rawValue = (voltage / self.referenceVoltage) * 1024;
         const result = Math.min(Math.max(Math.floor(rawValue), 0), 1023);
@@ -382,13 +615,21 @@ export function connectAnalogInputsToMcu(): () => void {
 
   // Re-inject + re-hook on every solve result.
   const unsubResult = useElectricalStore.subscribe((state, prev) => {
-    if (state.nodeVoltages !== prev.nodeVoltages || state.timeWaveforms !== prev.timeWaveforms) {
+    if (
+      state.nodeVoltages !== prev.nodeVoltages ||
+      state.timeWaveforms !== prev.timeWaveforms ||
+      state.stepWaveforms !== prev.stepWaveforms
+    ) {
+      // The scalar injection below sets every pad again.
+      oneShotFed.clear();
       injectVoltagesIntoADC();
-      if (state.timeWaveforms && !replayEpochLatched) {
+      if (state.timeWaveforms && !state.timeWaveforms.oneShot && !replayEpochLatched) {
         replayStartMs = performance.now();
         replayEpochLatched = true;
       }
       installAdcReadHooks();
+      // After the hooks: a board they now cover samples the capture itself.
+      feedOneShot();
     }
   });
 
@@ -408,5 +649,8 @@ export function connectAnalogInputsToMcu(): () => void {
   return () => {
     unsubResult();
     unsubBoards();
+    forgetSolveFedPads();
+    if (oneShotTimer !== null) clearInterval(oneShotTimer);
+    oneShotTimer = null;
   };
 }

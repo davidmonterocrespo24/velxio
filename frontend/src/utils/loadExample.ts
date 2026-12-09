@@ -9,12 +9,17 @@ import { isPiBoardKind } from '../types/board';
 import { useEditorStore, chipFileGroupId, CHIP_GROUP_PREFIX } from '../store/useEditorStore';
 import { useSimulatorStore, DEFAULT_BOARD_POSITION } from '../store/useSimulatorStore';
 import { useElectricalStore } from '../store/useElectricalStore';
+import { useOscilloscopeStore } from '../store/useOscilloscopeStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { useVfsStore } from '../store/useVfsStore';
+import { serverProvidesGalleryLibraries } from '../services/galleryLibrariesGate';
 import { isBoardComponent } from './boardPinMapping';
 import { getInstalledLibraries, installLibrary } from '../services/libraryService';
 import { trackOpenExample } from './analytics';
 import { stripBrandPrefix } from './exampleToBuildNetlistInput';
+import { resolveExamplePartSdFiles, resolveExampleSdFiles } from './sdCardFiles';
+import { exampleWireCorners } from './exampleWireRoutes';
+import { implicitBoardOptions, type ESP32BoardOptions } from '../types/boardOptions';
 
 export interface LibraryInstallProgress {
   total: number;
@@ -93,6 +98,22 @@ function seedChipProgramGroups(example: ExampleProject): {
  * Load an example project into the editor + simulator stores.
  * Does NOT navigate — the caller is responsible for navigation.
  */
+/**
+ * The options an example board is stored with: what its kind declares (the
+ * module it ships on) under what the example asks for. Partial on purpose,
+ * like `implicitBoardOptions`: the keys nobody set stay with the compiler's
+ * defaults instead of being filled from the dialog's.
+ */
+export function exampleBoardOptions(
+  boardKind: string,
+  requested: Partial<ESP32BoardOptions>,
+): ESP32BoardOptions {
+  return {
+    ...(implicitBoardOptions(boardKind as BoardKind) ?? {}),
+    ...requested,
+  } as ESP32BoardOptions;
+}
+
 export async function loadExample(
   example: ExampleProject,
   onLibraryProgress?: (progress: LibraryInstallProgress | null) => void,
@@ -123,11 +144,31 @@ export async function loadExample(
   // Loading a new example always starts unpaused — otherwise the canvas
   // would open with every LED frozen at the previous example's state.
   useElectricalStore.getState().setPaused(false);
+  // Nor may the scope keep watching the previous circuit's nets and pins
+  // under their old labels (velxio/velxio-prod#119).
+  useOscilloscopeStore.getState().resetChannels();
 
-  // Auto-install required libraries
+  // Auto-install required libraries. A deployment that seeds every gallery
+  // library at boot says so on /health and the round-trips are skipped; an
+  // OSS self-host (or a deployment whose seed failed) installs on load, as
+  // it always did. That call is the only thing that installs an example's
+  // libraries there, so it must never be removed outright.
   if (example.libraries && example.libraries.length > 0) {
-    await ensureLibraries(example.libraries, onLibraryProgress);
+    if (!(await serverProvidesGalleryLibraries())) {
+      await ensureLibraries(example.libraries, onLibraryProgress);
+    }
   }
+
+  // SD files an example names by URL are fetched BEFORE the canvas changes
+  // (and before the store is read below), so a slow download never leaves the
+  // user looking at half an example.
+  const sdFilesByBoard = await Promise.all(
+    (example.boards ?? []).map((eb) => resolveExampleSdFiles(eb.sdFiles)),
+  );
+  const exampleParts = await resolveExamplePartSdFiles(example.components);
+  // The wire corners made for this example offline (fixed data, nothing is
+  // routed here), read before the canvas changes for the same reason.
+  const storedCorners = await exampleWireCorners(example);
 
   const {
     setComponents,
@@ -183,10 +224,23 @@ export async function loadExample(
         useEditorStore.getState().loadFiles([{ name: filename, content: eb.code }]);
       }
 
+      // The Board Options the example is written for (flash mode and speed,
+      // PSRAM, ...): on the board, over what its kind declares, so the
+      // simulator, a download and a flash to the real board all build with
+      // them. Without this a flashed example went out with the generic
+      // defaults (DIO at 40 MHz on a XIAO S3, whose own core uses QIO at
+      // 80 MHz) and ran far slower on the board than it should.
+      if (eb.boardOptions) {
+        useSimulatorStore.getState().updateBoard(boardId, {
+          boardOptions: exampleBoardOptions(eb.boardKind, eb.boardOptions),
+        });
+      }
+
       // Built-in SD slot uploads (XIAO Sense): land on the board exactly as
       // the SD Card panel would put them, so the Run path finds them.
-      if (eb.sdFiles?.length) {
-        useSimulatorStore.getState().updateBoard(boardId, { sdFiles: eb.sdFiles });
+      const sdFiles = sdFilesByBoard[idx];
+      if (sdFiles.length) {
+        useSimulatorStore.getState().updateBoard(boardId, { sdFiles });
       }
 
       // `vfsFiles` IS the declaration that this board's code is a guest
@@ -234,7 +288,7 @@ export async function loadExample(
     // shows as its own section (the per-board code came from eb.code above).
     seedChipProgramGroups(example);
 
-    const componentsWithoutBoard = (example.components ?? []).filter(
+    const componentsWithoutBoard = exampleParts.filter(
       (comp) =>
         !comp.type.includes('arduino') &&
         !comp.type.includes('pico') &&
@@ -252,12 +306,12 @@ export async function loadExample(
     );
 
     setWires(
-      (example.wires ?? []).map((wire) => ({
+      (example.wires ?? []).map((wire, i) => ({
         id: wire.id,
         start: { componentId: wire.start.componentId, pinName: wire.start.pinName, x: 0, y: 0 },
         end: { componentId: wire.end.componentId, pinName: wire.end.pinName, x: 0, y: 0 },
         color: wire.color,
-        waypoints: [],
+        waypoints: wire.waypoints ?? storedCorners?.[i] ?? [],
       })),
     );
     recalculateAllWirePositions();
@@ -362,7 +416,7 @@ export async function loadExample(
       editorStore.setCode(example.code);
     }
 
-    const componentsWithoutBoard = (example.components ?? []).filter(
+    const componentsWithoutBoard = exampleParts.filter(
       (comp) =>
         !comp.type.includes('arduino') &&
         !comp.type.includes('pico') &&
@@ -399,7 +453,7 @@ export async function loadExample(
       isBoardComponent(id) && liveActiveBoardId ? liveActiveBoardId : id;
 
     setWires(
-      (example.wires ?? []).map((wire) => ({
+      (example.wires ?? []).map((wire, i) => ({
         id: wire.id,
         start: {
           componentId: remapBoardId(wire.start.componentId),
@@ -414,7 +468,7 @@ export async function loadExample(
           y: 0,
         },
         color: wire.color,
-        waypoints: [],
+        waypoints: wire.waypoints ?? storedCorners?.[i] ?? [],
       })),
     );
     recalculateAllWirePositions();

@@ -3,14 +3,24 @@ import {
   getEsp32Bridge,
   getBoardBridge,
   getBoardSimulator,
+  getBoardPinManager,
+  observeBoardWs2812,
+  scopeSeedFor,
 } from '../../store/useSimulatorStore';
-import { getBoardBuiltins, getProBoard } from '../../lib/proBoardRegistry';
+import { attachOnboardLeds, sameLedVisual } from '../../simulation/onboardLeds';
+import type { BoardLedVisuals } from '../../types/board';
+import {
+  getBoardBuiltins,
+  getProBoard,
+  getProBoardsVersion,
+  subscribeProBoards,
+} from '../../lib/proBoardRegistry';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { openDeviceGateway } from '../../lib/openDeviceGateway';
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { remoteBoardActions } from '../../simulation/remoteBoardAutostart';
+import React, { useEffect, useState, useRef, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { adcPinMapFor } from '../velxio-components/Esp32Element';
 import { ComponentPickerModal } from '../ComponentPickerModal';
 import { PartInspectorDialog, type InspectorAction } from './PartInspectorDialog';
 import { CustomChipDialog } from '../customChips/CustomChipDialog';
@@ -22,25 +32,27 @@ import { DynamicComponent, createComponentFromMetadata } from '../DynamicCompone
 import { InstrumentComponent } from '../components-instruments/InstrumentComponent';
 import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { getTabSessionId } from '../../simulation/Esp32Bridge';
-import { CameraToggle } from './CameraToggle';
 import { ComponentCameraToggles } from './ComponentCameraToggles';
-import { MicrophoneToggle } from './MicrophoneToggle';
-import { BoardSensorControls } from './BoardSensorControls';
 import { WireLayer } from './WireLayer';
 import type { SegmentHandle, WaypointHandle, AlignmentGuide } from './WireLayer';
 import { ElectricalOverlay } from '../analog-ui/ElectricalOverlay';
 import { BoardOnCanvas } from './BoardOnCanvas';
+import { boardSize, normalizeRotation, normalizeScale } from '../../utils/boardGeometry';
+import { BoardDock } from './BoardDock';
 import { PartSimulationRegistry } from '../../simulation/parts';
 import { PROPERTY_CHANGE_EVENT, type PropertyChangeDetail } from '../../simulation/parts/partUtils';
 import { mountDigitalGateEngine } from '../../simulation/digital/digitalGateController';
 import { isSpiceMapped } from '../../simulation/spice/componentToSpice';
 import { PinOverlay } from './PinOverlay';
 import { SeatedPinMarkers } from './SeatedPinMarkers';
+import { pinStateEchoHandler } from './pinStateEcho';
+import { PartErrorBoundary } from './PartErrorBoundary';
 import { calculatePinPosition } from '../../utils/pinPositionCalculator';
 import { isBoardComponent, boardPinToNumber } from '../../utils/boardPinMapping';
 import { isBreadboard } from '../../utils/breadboardNets';
 import { pickDropSlot } from '../../utils/dropSlot';
-import { registerEditorCommand } from '../../lib/editorCommands';
+import { registerEditorCommand, setEditingPane } from '../../lib/editorCommands';
+import { canvasMayTakeFocus } from '../../utils/canvasFocus';
 import {
   autoWireColor,
   railWireColor,
@@ -55,6 +67,8 @@ import {
   seatOnDrop,
   snapPositionToBreadboard,
 } from '../../utils/breadboardSnap';
+import { boardOccupiedHoles } from '../../utils/boardSeat';
+import { isSeatWire } from '../../utils/breadboardNets';
 import { snapBoardToSocket, isBoardSeated } from '../../utils/socketSnap';
 import {
   findWireNearPoint,
@@ -74,14 +88,15 @@ import { useIsCoarsePointer } from '../../utils/useTouchDevice';
 import type { ComponentMetadata } from '../../types/component-metadata';
 import type { BoardKind, BoardInstance } from '../../types/board';
 import { BOARD_KIND_FQBN, boardDisplayName } from '../../types/board';
-import {
-  boardGateDecision,
-  proBoardFeatureName,
-  triggerProUpgradePrompt,
-} from '../../lib/proBoardGate';
+import { blockedByBoardGate } from '../../lib/proBoardGate';
 import { FlashModal } from './FlashModal';
 import { isTauri as isTauriRuntimeFn } from '../../desktop/tauriBridge';
-import { webFlashAvailable, webFlashMpyAvailable } from '../../lib/proWebFlash';
+import {
+  OPEN_FLASH_EVENT,
+  boardFlashSupport,
+  requestFlashDialog,
+  type OpenFlashDetail,
+} from '../../lib/flashRequest';
 import { isEsp32Family } from '../../types/boardOptions';
 import { BoardOptionsModal } from './BoardOptionsModal';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
@@ -97,6 +112,8 @@ import { SelectionActionBar } from './SelectionActionBar';
 import { WireModeBanner } from './WireModeBanner';
 import { PinPickerDialog } from './PinPickerDialog';
 import { useButtonKeyBindings } from '../../hooks/useButtonKeyBindings';
+import { isTypingTarget } from '../../utils/isTypingTarget';
+import { boardLooksSelected, liveCanvasSelection } from '../../utils/boardSelectionLook';
 import './SimulatorCanvas.css';
 
 /** World-units of tolerance for alignment snap (scales with zoom). */
@@ -150,6 +167,98 @@ function carrySeatedBoards(
       st.setBoardPosition({ x: b.x + dx, y: b.y + dy }, b.id);
     }
   }
+}
+
+/**
+ * Board drags plug boards into breadboards (store dragBoardTo/endBoardDrag,
+ * utils/boardSeat.ts). The drag id is `__board__:<id>`, or the legacy
+ * `__board__` for the active board.
+ */
+function boardIdOfDrag(dragId: string | null | undefined): string | null {
+  if (!dragId) return null;
+  if (dragId.startsWith('__board__:')) return dragId.slice('__board__:'.length);
+  if (dragId === '__board__') return useSimulatorStore.getState().activeBoardId;
+  return null;
+}
+
+/** Move a dragged board one frame: the breadboard seat preview lives here. */
+function dragBoardFrame(boardId: string | null, x: number, y: number): void {
+  const st = useSimulatorStore.getState();
+  if (boardId) st.dragBoardTo(boardId, x, y);
+  else st.setBoardPosition({ x, y });
+}
+
+/**
+ * Every way a board drag ends (drop, tap, pinch, long press, a cancelled
+ * touch, the pointer leaving the canvas) lands here, so a previewed seat is
+ * always either written or undone: a board shown shrunk on a breadboard with
+ * no seat behind it is the one state that must never survive a gesture.
+ * `cancel` (a click, a tap, an interrupted gesture) puts the board back
+ * exactly as the drag found it instead of committing anything.
+ */
+function finishBoardDrag(dragId: string | null | undefined, cancel = false): void {
+  const boardId = boardIdOfDrag(dragId);
+  if (!boardId) return;
+  const st = useSimulatorStore.getState();
+  if (cancel) st.cancelBoardDrag(boardId);
+  else st.endBoardDrag(boardId);
+}
+
+/** Pointer travel (client px) before a pressed board starts to move: the
+ *  canvas's click test for the mouse, a finger's usual slop for touch. Until
+ *  then nothing moves, previews, seats or unseats, at any zoom and however
+ *  long the press lasts, so a click never changes a board. */
+const BOARD_DRAG_SLOP_MOUSE = 5;
+const BOARD_DRAG_SLOP_TOUCH = 8;
+
+/** True once this press is a real board drag (beginning the store gesture
+ *  the first time the pointer leaves the dead zone). */
+function boardDragReady(
+  ref: { current: string | null },
+  dragId: string,
+  travel: number,
+  slop: number,
+): boolean {
+  if (ref.current === dragId) return true;
+  if (travel < slop) return false;
+  // Another pointer's board drag still open (a mouse held while a finger
+  // drags another board): cancel it rather than lose it mid-preview.
+  if (ref.current) finishBoardDrag(ref.current, true);
+  const boardId = boardIdOfDrag(dragId);
+  if (boardId) useSimulatorStore.getState().beginBoardDrag(boardId);
+  ref.current = dragId;
+  return true;
+}
+
+/** End the board gesture of this press, if it ever began. A gesture left
+ *  open by an earlier press (a chorded button, a finger lifted elsewhere) is
+ *  cancelled rather than silently forgotten with its board mid-preview. */
+function endBoardGesture(
+  ref: { current: string | null },
+  dragId: string | null | undefined,
+  cancel = false,
+): void {
+  if (ref.current) finishBoardDrag(ref.current, cancel || ref.current !== dragId);
+  ref.current = null;
+}
+
+/**
+ * A RUNNING board plugged into a breadboard is dragged as one piece with it,
+ * the way a running socket stack is (re-plugging is an edit-mode gesture:
+ * every pin would change strip under the sketch). Returns true when it did.
+ */
+function carrySeatedRunningBoard(
+  b: { id: string; x: number; y: number; seatedOn?: string; running: boolean } | undefined,
+  nb: { x: number; y: number },
+  simRunning: boolean,
+): boolean {
+  if (!b?.seatedOn || !(b.running || simRunning)) return false;
+  const st = useSimulatorStore.getState();
+  const bb = st.components.find((c) => c.id === b.seatedOn);
+  if (!bb) return false;
+  // The breadboard carries the board along (store updateComponent riders).
+  st.updateComponent(bb.id, { x: bb.x + (nb.x - b.x), y: bb.y + (nb.y - b.y) } as never);
+  return true;
 }
 
 /** Check if a board kind is an ESP32-family board. */
@@ -256,9 +365,16 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       return;
     }
     if (target.kind === 'digital') {
-      osc.addChannel(target.boardId, target.pin, target.label, target.amplitudeV);
+      // A running board's pin starts from its level now (velxio/velxio-prod#196).
+      osc.addChannel(
+        target.boardId,
+        target.pin,
+        target.label,
+        target.amplitudeV,
+        scopeSeedFor(target.boardId, target.pin),
+      );
     } else {
-      osc.addNetChannel(target.netName, target.label);
+      osc.addNetChannel(target.netName, target.label, target.probe);
     }
     osc.openOscilloscope();
   }, [t]);
@@ -278,6 +394,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   // mutators for transient state during the interaction (drag preview).
   const recordAddComponent = useSimulatorStore((s) => s.recordAddComponent);
   const recordRemoveComponent = useSimulatorStore((s) => s.recordRemoveComponent);
+  const rotateBoard = useSimulatorStore((s) => s.rotateBoard);
+  const copyBoard = useSimulatorStore((s) => s.copyBoard);
+  const pasteClipboard = useSimulatorStore((s) => s.pasteClipboard);
+  const canvasClipboard = useSimulatorStore((s) => s.canvasClipboard);
   const recordMove = useSimulatorStore((s) => s.recordMove);
   const recordRotate = useSimulatorStore((s) => s.recordRotate);
   const recordSetProperty = useSimulatorStore((s) => s.recordSetProperty);
@@ -299,6 +419,13 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   const [showComponentPicker, setShowComponentPicker] = useState(false);
   const [registry] = useState(() => ComponentRegistry.getInstance());
   const [registryLoaded, setRegistryLoaded] = useState(registry.isLoaded);
+  // Metadata can arrive AFTER the first render: the overlay merges its own
+  // parts once its dynamic import lands, and renderComponent below resolves
+  // `registry.getById` at render time. Without this subscription a saved
+  // project whose parts came from that late merge opened with them invisible
+  // ("Metadata not found") until something else forced a render — a click on
+  // the canvas, Run. Same subscription the picker uses.
+  useSyncExternalStore(registry.subscribe, registry.getVersion, registry.getVersion);
 
   // Wait for registry to finish loading before rendering components
   useEffect(() => {
@@ -313,25 +440,41 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   // element + the board's simulator/bridge handles shortly after run start
   // (the element and bridge need a beat to exist) and dispose on stop/unmount.
   //
-  // Keyed on a STABLE run signature, not the boards array identity: `boards`
-  // is replaced on every serial batch (~60 Hz while output flows), and
-  // re-running this effect then detaches/re-attaches the peripherals in a
-  // loop — any event arriving inside the 500 ms re-attach window is lost
-  // (one-shot streams like a display list never recover, unlike the
-  // continuously-repainting SPI LCD decoders that masked this).
-  const attachKey = boards
-    .map((b) => `${b.id}:${b.boardKind}:${b.running ? 1 : 0}`)
-    .join('|');
+  // A board's own peripherals (its LCD, its card slot, its e-paper) are
+  // soldered to it: they exist as long as the board is on the canvas, not as
+  // long as it is running. They register on the board's buses (project
+  // board-buses-2026-09) and the fabric hands them their reset when the MCU
+  // resets, so attaching them per Run is both wrong and lossy: the guest
+  // clocks its display init in the first milliseconds of a run, and a
+  // peripheral that attaches 500 ms later has already missed it. Keyed on the
+  // board identity only, so a serial batch (which replaces `boards` ~60 times a
+  // second) cannot tear them down either.
+  //
+  // The overlay registers its boards when its dynamic import lands, which can
+  // be AFTER the boards are on the canvas: a restored workspace draft puts
+  // them there on mount. An attach that ran before registration found no
+  // builtins for the kind and nothing ran it again, so the board's LCD stayed
+  // dark for the whole session. A registration re-runs it, and so does a
+  // bridge rebuild: the overlay swaps such a board's stock bridge for its own
+  // right after, and buttons wired to the old one press nothing.
+  const proBoardsVersion = useSyncExternalStore(
+    subscribeProBoards,
+    getProBoardsVersion,
+    getProBoardsVersion,
+  );
+  const esp32BridgeEpoch = useSimulatorStore((s) => s.esp32BridgeEpoch);
+  const attachKey = `${boards.map((b) => `${b.id}:${b.boardKind}`).join('|')}#${proBoardsVersion}#${esp32BridgeEpoch}`;
   useEffect(() => {
     const cleanups: (() => void)[] = [];
+    const pending: Array<ReturnType<typeof setInterval>> = [];
     useSimulatorStore
       .getState()
       .boards.forEach((board) => {
         const attachBuiltins = getBoardBuiltins(board.boardKind);
-        if (!attachBuiltins || !board.running) return;
-        const timeout = setTimeout(() => {
+        if (!attachBuiltins) return;
+        const attach = (): boolean => {
           const el = document.getElementById(board.id);
-          if (!el) return;
+          if (!el) return false;
           try {
             cleanups.push(
               attachBuiltins({
@@ -345,21 +488,56 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           } catch (e) {
             console.warn(`[${board.boardKind}] built-in peripheral attach failed:`, e);
           }
-        }, 500);
-        cleanups.push(() => clearTimeout(timeout));
+          return true;
+        };
+        // The board element is a custom element the overlay may still be
+        // loading, so wait for it rather than guessing a delay.
+        if (attach()) return;
+        const interval = setInterval(() => {
+          if (attach()) clearInterval(interval);
+        }, 100);
+        pending.push(interval);
+        const timeout = setTimeout(() => clearInterval(interval), 10000);
+        cleanups.push(() => {
+          clearInterval(interval);
+          clearTimeout(timeout);
+        });
       });
-    return () => cleanups.forEach((fn) => fn());
+    return () => {
+      for (const i of pending) clearInterval(i);
+      cleanups.forEach((fn) => fn());
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attachKey]);
 
   // Component selection
   const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null);
+  // The board the user last clicked on the canvas — the target of the Delete /
+  // Ctrl+C / R keys. Distinct from activeBoardId, which is always set (it is
+  // whose code the editor shows) and so must never be what a key deletes.
+  // Selecting a component or a wire, or clicking empty canvas, clears it.
+  const [selectedBoardId, setSelectedBoardId] = useState<string | null>(null);
+  const selectBoard = (boardId: string) => {
+    setSelectedBoardId(boardId);
+    setSelectedComponentId(null);
+    useSimulatorStore.getState().setSelectedWire(null);
+  };
+  // A component or wire selection takes over from a selected board.
+  useEffect(() => {
+    if (selectedComponentId || selectedWireId) setSelectedBoardId(null);
+  }, [selectedComponentId, selectedWireId]);
+  // What decides which board wears the ring and the dock's edit row (#438).
+  const canvasSelection = liveCanvasSelection(
+    { activeBoardId, selectedBoardId, selectedComponentId, selectedWireId },
+    { boards, components, wires },
+  );
 
   // Hover tracking — drives the conditional pin overlay so the canvas isn't
   // permanently covered in pin chips. Pins show for the hovered/selected
   // component or board, plus all elements while a wire is in progress.
   const [hoveredComponentId, setHoveredComponentId] = useState<string | null>(null);
   const [hoveredBoardId, setHoveredBoardId] = useState<string | null>(null);
+
 
   // Touch-friendly pin picker — shown when the user taps a component or board
   // body (not a tiny pin overlay) and we want to let them pick a pin from a
@@ -394,7 +572,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
   // Board built-in LED states (pin 13 for AVR, GPIO25 for RP2040, etc.)
   // Tracks directly from pinManager — independent of any led-builtin component.
-  const [boardLedStates, setBoardLedStates] = useState<Record<string, boolean>>({});
+  const [boardLedStates, setBoardLedStates] = useState<Record<string, BoardLedVisuals>>({});
 
   // Board context menu (right-click)
   const [boardContextMenu, setBoardContextMenu] = useState<{
@@ -412,6 +590,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
      *  exactly under the cursor instead of at some default point. */
     worldX: number;
     worldY: number;
+    /** Opened while the simulation runs: only "Add to scope", nothing
+     *  that edits the circuit (velxio/velxio-prod#272). */
+    readOnly?: boolean;
   } | null>(null);
   // Board removal confirmation dialog
   const [boardToRemove, setBoardToRemove] = useState<string | null>(null);
@@ -421,9 +602,44 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   // "Flash to real board" from the board context menu. The FlashModal
   // owns its own port-picker / progress UI; we just gate the mount.
   const [flashModalFor, setFlashModalFor] = useState<string | null>(null);
+  // The open dialog, for the window listener below (it is registered once).
+  const flashModalForRef = useRef<string | null>(null);
+  useEffect(() => {
+    flashModalForRef.current = flashModalFor;
+  }, [flashModalFor]);
+  // What the request that opened it proposed (the agent's card): shown in
+  // the dialog for the user to accept, never applied on its own.
+  const [flashSuggestion, setFlashSuggestion] = useState<{
+    options: OpenFlashDetail['suggestedOptions'];
+    source: string;
+  } | null>(null);
   // Cached Tauri-runtime probe — used to gate the "Flash to real
   // board" menu item in web builds. Hooks-stable across re-renders.
   const isTauriRuntime = useRef(isTauriRuntimeFn()).current;
+  // Every way into the Flash dialog (board context menu, the toolbar button
+  // next to Run, an overlay such as the agent's chat card) arrives as one
+  // window event; this canvas is its only listener. A board that cannot be
+  // flashed here is ignored rather than opening a dialog that would fail.
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const detail = (ev as CustomEvent<OpenFlashDetail>).detail;
+      const st = useSimulatorStore.getState();
+      const id = detail?.boardId ?? st.activeBoardId;
+      const target = st.boards.find((b) => b.id === id);
+      if (!target || boardFlashSupport(target, isTauriRuntime).disabled) return;
+      // The dialog is open for another board (only reachable by keyboard,
+      // the overlay covers the rest): swapping it would drop a flash in
+      // flight. The user closes it first.
+      const open = flashModalForRef.current;
+      if (open !== null && open !== target.id) return;
+      setFlashSuggestion(
+        detail?.suggestedOptions ? { options: detail.suggestedOptions, source: detail.source } : null,
+      );
+      setFlashModalFor(target.id);
+    };
+    window.addEventListener(OPEN_FLASH_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_FLASH_EVENT, onOpen);
+  }, [isTauriRuntime]);
 
   // Click vs drag detection
   const [clickStartTime, setClickStartTime] = useState<number>(0);
@@ -440,6 +656,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
    * re-asking after the first pixel of movement answers no and the stack
    * would come apart one frame in.
    */
+  // The board drag (by drag id) whose store gesture has begun: set once the
+  // pointer leaves the click dead zone, cleared when the press ends.
+  const boardGestureRef = useRef<string | null>(null);
   const carriedSocketRef = useRef<{ dragId: string; sockId: string } | null>(null);
   // Captures (x, y) of the dragged component at mousedown so a drag-end
   // can record the diff as a single undoable Move. Boards are intentionally
@@ -490,8 +709,58 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     if (interactionRunning) {
       setSelectedWire(null);
       setSelectedComponentId(null);
+      setSelectedBoardId(null);
     }
   }, [interactionRunning, setSelectedWire]);
+
+  /**
+   * Open the part inspector on a component, at a VIEWPORT anchor. Shared by
+   * the right-click and the on-canvas shortcut some parts show (the microSD
+   * card's "SD files" chip). Works while the simulation runs too: the dialog
+   * is read-only then, and the edit selection (marching ants) is not touched
+   * because the canvas is interact-only.
+   */
+  /**
+   * The part a press at this screen point belongs to, breadboards aside: a
+   * part takes a click before a wire that runs over or beside it
+   * (velxio/velxio-prod#275). The press's own target answers first (the knob
+   * of a slide switch, which the wire under it used to take as well); a press
+   * on a transparent spot inside a part's box (a resistor paints only its
+   * body and leads) is the part's too. A pin is the wire's: pressing one
+   * starts or ends a wire.
+   */
+  const partAtPress = (
+    clientX: number,
+    clientY: number,
+    target: EventTarget | null,
+    { byBox = true }: { byBox?: boolean } = {},
+  ): string | null => {
+    const el = target instanceof Element ? target : null;
+    if (el?.closest('[data-pin-overlay]')) return null;
+    const metaOf = (id: string) =>
+      useSimulatorStore.getState().components.find((c) => c.id === id)?.metadataId ?? '';
+    const own = el?.closest('[data-component-id]')?.getAttribute('data-component-id') ?? null;
+    if (own) return isBreadboard(metaOf(own)) ? null : own;
+    // The boxes cost a layout read per part: a press reads them, a hover
+    // (every mouse move) goes by the target alone.
+    if (!byBox) return null;
+    const wrappers = canvasRef.current?.querySelectorAll<HTMLElement>('[data-component-id]') ?? [];
+    for (let i = wrappers.length - 1; i >= 0; i--) {
+      const r = wrappers[i]!.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) continue;
+      const id = wrappers[i]!.getAttribute('data-component-id');
+      if (id && !isBreadboard(metaOf(id))) return id;
+    }
+    return null;
+  };
+
+  const openComponentInspector = (componentId: string, at: { x: number; y: number }) => {
+    if (!interactionRunningRef.current) setSelectedComponentId(componentId);
+    setPropertyDialogComponentId(componentId);
+    setPropertyDialogPosition(at);
+    setShowPropertyDialog(true);
+  };
 
   // Lets the touch handlers (defined in an earlier effect closure) reach the
   // drop-time breadboard seating declared further down.
@@ -621,10 +890,11 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
   // Runtime parts (pots, switches, sensor panels) emit
   // `velxio:property-change` instead of writing the store directly — one
-  // listener here routes every mutation through `updateComponent()`, which
-  // is the same path the Property Dialog uses. Keeps parts decoupled from
-  // Zustand and guarantees the SPICE netlist memo invalidates on every
-  // user-driven property change.
+  // listener here routes every mutation through `applyLivePropertyChange()`,
+  // which lands on `updateComponent()` like the Property Dialog does (so the
+  // SPICE netlist memo invalidates) and, for a sensor, keeps the project value
+  // the live one replaced so Reset can put it back. Keeps parts decoupled
+  // from Zustand.
   useEffect(() => {
     const onPropertyChange = (evt: Event) => {
       const { componentId, propName, value } = (evt as CustomEvent<PropertyChangeDetail>).detail;
@@ -632,23 +902,24 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       const comp = state.components.find((c) => c.id === componentId);
       if (!comp) return;
       if (String(comp.properties?.[propName]) === String(value)) return;
-      state.updateComponent(componentId, {
-        properties: { ...comp.properties, [propName]: value },
-      });
+      state.applyLivePropertyChange(componentId, propName, value);
     };
     window.addEventListener(PROPERTY_CHANGE_EVENT, onPropertyChange);
     return () => window.removeEventListener(PROPERTY_CHANGE_EVENT, onPropertyChange);
   }, []);
 
-  // Digital-gate engine (project/digital-gate-engine): when ?digitalgates=on and
-  // the board-less circuit is all-digital, evaluate the logic gates on the
-  // event-driven settle kernel and paint the LEDs, instead of ngspice B-sources.
-  // No-op when the flag is off (default).
+  // Digital-gate engine (project/digital-gate-engine): when the board-less
+  // circuit is all-digital, evaluate the logic gates on the event-driven settle
+  // kernel and paint the LEDs, instead of ngspice B-sources. On by default;
+  // a no-op with ?digitalgates=off.
   useEffect(() => mountDigitalGateEngine(), []);
 
-  // Auto-start/stop Pi bridges when simulation state changes
+  // Auto-start/stop Pi bridges when simulation state changes: each remote
+  // board starts once per session, so a script that finished is not re-run
+  // (see remoteBoardAutostart.ts for the restart loop this prevents).
   const startBoard = useSimulatorStore((s) => s.startBoard);
   const stopBoard = useSimulatorStore((s) => s.stopBoard);
+  const autoStartedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const remoteBoards = boards.filter(
       (b) =>
@@ -659,10 +930,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         b.boardKind === 'esp32-s3' ||
         b.boardKind === 'esp32-c3',
     );
-    remoteBoards.forEach((b) => {
-      if (running && !b.running) startBoard(b.id);
-      else if (!running && b.running) stopBoard(b.id);
-    });
+    const { start, stop } = remoteBoardActions(running, remoteBoards, autoStartedRef.current);
+    start.forEach((id) => startBoard(id));
+    stop.forEach((id) => stopBoard(id));
   }, [running, boards, startBoard, stopBoard]);
 
   // Attach wheel listener as non-passive so preventDefault() works
@@ -710,6 +980,12 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         }
         // Cancel any active drag/pan and prepare zoom
         isPanningRef.current = false;
+        // A carried socket stack is never pulled apart by a cancel: commit.
+        endBoardGesture(
+          boardGestureRef,
+          touchDraggedComponentIdRef.current,
+          !carriedSocketRef.current?.sockId,
+        );
         touchDraggedComponentIdRef.current = null;
 
         const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -731,6 +1007,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
       // Identify what element was touched
       const target = document.elementFromPoint(touch.clientX, touch.clientY);
+
+      // A board dock button (camera, SD, settings...) is a plain button: let
+      // the tap reach it instead of starting a pan / drag under it.
+      if (target?.closest('[data-board-dock]')) return;
 
       // ── 1. Pin overlay → let pin's onTouchEnd React handler call handlePinClick ──
       if (target?.closest('[data-pin-overlay]')) {
@@ -808,6 +1088,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         const boardInstance = boardId ? storeBoards.find((b) => b.id === boardId) : null;
         if (boardInstance) {
           const world = toWorld(touch.clientX, touch.clientY);
+          endBoardGesture(boardGestureRef, boardGestureRef.current, true);
+          // A new press decides afresh whether it carries a socket stack.
+          carriedSocketRef.current = null;
           touchDraggedComponentIdRef.current = `__board__:${boardId}`;
           touchDragOffsetRef.current = {
             x: world.x - boardInstance.x,
@@ -826,6 +1109,11 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             longPressFiredRef.current = true;
             // Cancel the implicit drag so finger lifting after the menu opens
             // doesn't also fire the short-tap "set active board" branch.
+            endBoardGesture(
+              boardGestureRef,
+              touchDraggedComponentIdRef.current,
+              !carriedSocketRef.current?.sockId,
+            );
             touchDraggedComponentIdRef.current = null;
             setBoardContextMenu({ boardId: targetBoardId, x: pressX, y: pressY });
           }, LONG_PRESS_MS);
@@ -833,6 +1121,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           // Fallback to legacy single board
           const board = boardPositionRef.current;
           const world = toWorld(touch.clientX, touch.clientY);
+          endBoardGesture(boardGestureRef, boardGestureRef.current, true);
+          carriedSocketRef.current = null;
           touchDraggedComponentIdRef.current = '__board__';
           touchDragOffsetRef.current = {
             x: world.x - board.x,
@@ -993,7 +1283,17 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         // ── Single finger component/board drag ──
         const world = toWorld(touch.clientX, touch.clientY);
         const touchId = touchDraggedComponentIdRef.current;
-        if (touchId && touchId.startsWith('__board__:')) {
+        const touchTravel = Math.hypot(
+          touch.clientX - touchClickStartPosRef.current.x,
+          touch.clientY - touchClickStartPosRef.current.y,
+        );
+        if (
+          touchId &&
+          touchId.startsWith('__board__') &&
+          !boardDragReady(boardGestureRef, touchId, touchTravel, BOARD_DRAG_SLOP_TOUCH)
+        ) {
+          // Still inside the dead zone: the board does not move yet.
+        } else if (touchId && touchId.startsWith('__board__:')) {
           const boardId = touchId.slice('__board__:'.length);
           const nb = {
             x: world.x - touchDragOffsetRef.current.x,
@@ -1023,17 +1323,19 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
               x: sock.x + (nb.x - b.x),
               y: sock.y + (nb.y - b.y),
             } as any);
-            setBoardPosition(nb, boardId);
+            st.moveBoardInDrag(boardId, nb);
           } else {
             const seated =
               b && snapBoardToSocket(boardId, b.boardKind, nb.x, nb.y, componentsRef.current ?? []);
-            setBoardPosition(seated || nb, boardId);
+            if (seated) st.moveBoardInDrag(boardId, seated);
+            else if (!carrySeatedRunningBoard(b, nb, st.running)) dragBoardFrame(boardId, nb.x, nb.y);
           }
         } else if (touchId === '__board__') {
-          setBoardPosition({
-            x: world.x - touchDragOffsetRef.current.x,
-            y: world.y - touchDragOffsetRef.current.y,
-          });
+          dragBoardFrame(
+            boardIdOfDrag('__board__'),
+            world.x - touchDragOffsetRef.current.x,
+            world.y - touchDragOffsetRef.current.y,
+          );
         } else {
           let nx = world.x - touchDragOffsetRef.current.x;
           let ny = world.y - touchDragOffsetRef.current.y;
@@ -1078,6 +1380,11 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // touchend so we don't also fire the short-tap action below.
       if (longPressFiredRef.current) {
         longPressFiredRef.current = false;
+        endBoardGesture(
+          boardGestureRef,
+          touchDraggedComponentIdRef.current,
+          !carriedSocketRef.current?.sockId,
+        );
         touchDraggedComponentIdRef.current = null;
         e.preventDefault();
         return;
@@ -1104,7 +1411,25 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         pinchStartDistRef.current = 0;
       }
 
-      if (e.touches.length > 0) return; // Still fingers on screen
+      if (e.touches.length > 0) {
+        // The dragging finger lifted while fingers rest OUTSIDE the canvas:
+        // no later touchend of ours will come, so the board drag ends here
+        // (cancelled, as a pinch would) instead of staying mid-preview.
+        if (
+          e.targetTouches.length === 0 &&
+          touchDraggedComponentIdRef.current?.startsWith('__board__')
+        ) {
+          endBoardGesture(
+            boardGestureRef,
+            touchDraggedComponentIdRef.current,
+            !carriedSocketRef.current?.sockId,
+          );
+          touchDraggedComponentIdRef.current = null;
+          carriedSocketRef.current = null;
+          recalculateAllWirePositions();
+        }
+        return; // Still fingers on screen
+      }
 
       // ── Finish segment drag (wire editing) via touch ──
       if (segmentDragRef.current) {
@@ -1157,6 +1482,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             // a tiny pin overlay with a finger.
             const boardId = touchId.slice('__board__:'.length);
             const state = useSimulatorStore.getState();
+            selectBoard(boardId);
             if (state.activeBoardId === boardId) {
               setPinPicker({ kind: 'board', targetId: boardId });
             } else {
@@ -1204,6 +1530,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           // same as the mouse path.
           seatDroppedComponentRef.current(touchId);
         }
+        endBoardGesture(boardGestureRef, touchId);
 
         recalculateAllWirePositions();
         touchDraggedComponentIdRef.current = null;
@@ -1270,6 +1597,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         } else {
           useSimulatorStore.getState().setSelectedWire(null);
           setSelectedComponentId(null);
+          setSelectedBoardId(null);
         }
       }
     };
@@ -1277,11 +1605,33 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     el.addEventListener('touchstart', onTouchStart, { passive: false });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: false });
+    // The browser can take a touch away mid-gesture (a system gesture, an
+    // app switch, palm rejection): end it the way a cancel should, with the
+    // board put back as the drag found it.
+    const onTouchCancel = () => {
+      cancelLongPress();
+      endBoardGesture(
+        boardGestureRef,
+        touchDraggedComponentIdRef.current,
+        !carriedSocketRef.current?.sockId,
+      );
+      touchDraggedComponentIdRef.current = null;
+      carriedSocketRef.current = null;
+      isPanningRef.current = false;
+      // Whatever the cancelled touch was doing: no long press pending, no
+      // pinch in progress, and the pan it moved committed to state.
+      longPressFiredRef.current = false;
+      pinchStartDistRef.current = 0;
+      setPan({ ...panRef.current });
+      recalculateAllWirePositions();
+    };
+    el.addEventListener('touchcancel', onTouchCancel);
 
     return () => {
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchCancel);
       cancelLongPress();
     };
   }, [toWorld, setBoardPosition, updateComponent, recalculateAllWirePositions, cancelLongPress]);
@@ -1333,37 +1683,30 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // ~2 ms under PWM (490 Hz) and the solver would effectively never run — the
       // root cause of the MOSFET-PWM-LED regression. This single rule makes every
       // current and future SPICE mapper immune to that feedback loop.
-      const logic = PartSimulationRegistry.get(component.metadataId);
-      const spiceOwned = isSpiceMapped(component.metadataId);
+      //
       // Breadboards have no visual on/off state, but they ARE direct-wired to
       // many board pins (one wire per strip → GPIO). Writing properties.state
       // per edge minted a new components array thousands of times per second
       // on multiplexed sketches — pure churn that re-rendered the whole
       // editor. Treat them as self-managed: skip the generic state echo.
-      const hasSelfManagedVisuals =
-        !!(logic && logic.attachEvents) || spiceOwned || isBreadboard(component.metadataId);
-
-      // Generic GND check: for wire-connected output components that don't manage
-      // their own state, require at least one GND wire before activating.
-      // Skip the check for pin-property components (no GND wire to detect) and for
-      // self-managed components (they handle GND themselves via attachEvents).
-      const hasGnd =
-        !wireConnected || hasSelfManagedVisuals ? true : componentHasGndWire(component);
-
-      const unsubscribe = pinManager.onPinChange(pin, (_pin, state) => {
-        if (!hasSelfManagedVisuals) {
-          // Update React state — gate on GND for wire-connected components.
-          updateComponentState(component.id, hasGnd && state);
-        }
-
-        // Delegate to PartSimulationRegistry for custom visual updates
-        if (logic && logic.onPinStateChange) {
-          const el = document.getElementById(component.id);
-          if (el) {
-            logic.onPinStateChange(componentPinName || 'A', hasGnd && state, el);
-          }
-        }
-      });
+      //
+      // Which kind a part is gets decided per change, and a part the app does
+      // not know yet is never echoed (an overlay part whose logic lands after
+      // this effect ran): see pinStateEcho.ts.
+      const unsubscribe = pinManager.onPinChange(
+        pin,
+        pinStateEchoHandler({
+          componentId: component.id,
+          metadataId: component.metadataId,
+          componentPinName,
+          wireConnected,
+          hasGndWire: () => componentHasGndWire(component),
+          isKnownPart: (metadataId) => !!registry.getById(metadataId),
+          ownsVisualsAnyway: (metadataId) => isSpiceMapped(metadataId) || isBreadboard(metadataId),
+          getLogic: (metadataId) => PartSimulationRegistry.get(metadataId),
+          updateComponentState,
+        }),
+      );
       unsubscribers.push(unsubscribe);
     };
 
@@ -1409,44 +1752,66 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     return () => {
       unsubscribers.forEach((unsub) => unsub());
     };
-  }, [components, wires, boards, pinManager, updateComponentState]);
+  }, [components, wires, boards, pinManager, updateComponentState, registry]);
 
-  // Board built-in LED: subscribe directly to pinManager for the LED pin of each board.
-  // This works even when no external led-builtin component exists (e.g. basic Blink example).
+  // Board built-in LEDs: each board's declared LEDs (BOARD_ONBOARD_LEDS, pin
+  // and polarity per kind) follow that board's own pads and WS2812 frames.
+  // This works even when no external led-builtin component exists (e.g. basic
+  // Blink example). It used to watch pin 13 for every kind it had no case for,
+  // which is why no ESP32 ever lit (issue #374), and it watched it on the
+  // flat store PinManager, which is the ACTIVE board's: a second board's LED
+  // mirrored the first board's pin.
   useEffect(() => {
     if (!pinManager) return;
     const unsubs: (() => void)[] = [];
 
     boards.forEach((board) => {
-      // Determine which GPIO pin drives the board's built-in LED
-      let ledPin: number;
-      switch (board.boardKind) {
-        case 'raspberry-pi-pico':
-        case 'pi-pico-w':
-        case 'nano-rp2040':
-          ledPin = 25; // GPIO25
-          break;
-        case 'attiny85':
-          ledPin = 1; // PB1 (Digispark convention)
-          break;
-        default:
-          ledPin = 13; // Pin 13 for Arduino Uno/Nano/Mega
-      }
-
+      const pm = getBoardPinManager(board.id) ?? pinManager;
       unsubs.push(
-        pinManager.onPinChange(ledPin, (_pin, state) => {
-          setBoardLedStates((prev) => {
-            if (prev[board.id] === state) return prev;
-            return { ...prev, [board.id]: state };
-          });
-        }),
+        attachOnboardLeds(
+          board.boardKind,
+          {
+            onPinChange: (pin, cb) => pm.onPinChange(pin, cb),
+            getPinState: (pin) => pm.getPinState(pin),
+            getOutputPins: () => pm.getOutputPins(),
+            onPinConfigChange: (pin, cb) => pm.onPinConfigChange(pin, cb),
+            observeWs2812: (pin, sink) =>
+              observeBoardWs2812(board.id, (framePin, pixels) => {
+                if (framePin === pin) sink(pixels);
+              }),
+          },
+          (ledId, visual) => {
+            setBoardLedStates((prev) => {
+              if (sameLedVisual(prev[board.id]?.[ledId], visual)) return prev;
+              return { ...prev, [board.id]: { ...prev[board.id], [ledId]: visual } };
+            });
+          },
+        ),
       );
     });
 
     return () => unsubs.forEach((u) => u());
   }, [boards, pinManager]);
 
-  // ESP32 input components: forward button presses and potentiometer values to QEMU
+  // Stop is a power cut, and an LED with no power is dark whatever its pad
+  // was left at. The hard reset stopBoard runs reports every pad that was
+  // HIGH as LOW, which an active-LOW LED would read as "lit", and a pad left
+  // LOW reports nothing at all; the render below also hides a stopped
+  // board's LEDs, so neither shows for the frame between the two.
+  useEffect(() => {
+    setBoardLedStates((prev) => {
+      let next: Record<string, BoardLedVisuals> | null = null;
+      for (const board of boards) {
+        if (board.running || !prev[board.id]) continue;
+        next ??= { ...prev };
+        delete next[board.id];
+      }
+      return next ?? prev;
+    });
+  }, [boards]);
+
+  // ESP32 input components: forward button presses to the bridge (boards that opt out of
+  // the electrical solve only; see below)
   useEffect(() => {
     const cleanups: (() => void)[] = [];
 
@@ -1455,74 +1820,11 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         (w) => w.start.componentId === component.id || w.end.componentId === component.id,
       );
 
-      // 4×4 membrane keypad on an ESP32-family board: the row/column matrix
-      // scan is µs-timing-critical — firmware drives one row LOW and reads
-      // the columns back within the same loop pass, far faster than the
-      // browser↔QEMU round trip — so the matrix is emulated server-side.
-      // Attach it as a 'matrix-keypad' sensor (rows/cols GPIO lists) and
-      // stream only the pressed-key set; the QEMU worker drives the column
-      // pins synchronously from its GPIO callbacks.
-      if (component.metadataId === 'membrane-keypad') {
-        const pinGpio: Record<string, number> = {};
-        let keypadBoardId: string | null = null;
-        connectedWires.forEach((wire) => {
-          const isStartSelf = wire.start.componentId === component.id;
-          const selfEndpoint = isStartSelf ? wire.start : wire.end;
-          const otherEndpoint = isStartSelf ? wire.end : wire.start;
-          if (!isBoardComponent(otherEndpoint.componentId)) return;
-          const boardInstance = boards.find((b) => b.id === otherEndpoint.componentId);
-          const lookupKey = boardInstance ? boardInstance.boardKind : otherEndpoint.componentId;
-          const gpio = boardPinToNumber(lookupKey, otherEndpoint.pinName);
-          if (gpio !== null && gpio >= 0) {
-            pinGpio[selfEndpoint.pinName] = gpio;
-            keypadBoardId = otherEndpoint.componentId;
-          }
-        });
-        const kpRows = ['R1', 'R2', 'R3', 'R4'].map((p) => pinGpio[p] ?? -1);
-        const kpCols = ['C1', 'C2', 'C3', 'C4'].map((p) => pinGpio[p] ?? -1);
-        const kpBridge = keypadBoardId ? getEsp32Bridge(keypadBoardId) : null;
-        if (kpBridge && kpRows.every((g) => g >= 0) && kpCols.every((g) => g >= 0)) {
-          const anchorPin = kpRows[0];
-          kpBridge.sendSensorAttach('matrix-keypad', anchorPin, {
-            rows: kpRows,
-            cols: kpCols,
-          });
-          const pressed = new Set<string>();
-          const sendPressed = () =>
-            kpBridge.sendSensorUpdate(anchorPin, {
-              pressed: [...pressed].map((s) => s.split(',').map(Number)),
-            });
-          // Attach synchronously — this effect re-runs on every boards[]
-          // mutation (serial output!), and a delayed attach would open a
-          // listener-less window every re-run in which a key press is lost
-          // entirely. No sendSensorDetach on cleanup for the same reason:
-          // the worker-side install is idempotent, and detach+reattach on
-          // unrelated re-renders would wipe the pressed-key state mid-scan.
-          const kpEl = document.getElementById(component.id);
-          if (kpEl) {
-            const onPress = (e: Event) => {
-              const { row, column } = (e as CustomEvent).detail;
-              pressed.add(`${row},${column}`);
-              sendPressed();
-            };
-            const onRelease = (e: Event) => {
-              const { row, column } = (e as CustomEvent).detail;
-              pressed.delete(`${row},${column}`);
-              sendPressed();
-            };
-            kpEl.addEventListener('button-press', onPress);
-            kpEl.addEventListener('button-release', onRelease);
-            cleanups.push(() => {
-              kpEl.removeEventListener('button-press', onPress);
-              kpEl.removeEventListener('button-release', onRelease);
-            });
-          }
-        }
-      }
-
+      // A membrane keypad is not handled here: its part asks the board for a
+      // line (simulation/line), which on an ESP32 reaches the worker or the
+      // in-browser engine through the same sensor channel.
       connectedWires.forEach((wire) => {
         const isStartSelf = wire.start.componentId === component.id;
-        const selfEndpoint = isStartSelf ? wire.start : wire.end;
         const otherEndpoint = isStartSelf ? wire.end : wire.start;
 
         if (!isBoardComponent(otherEndpoint.componentId)) return;
@@ -1573,21 +1875,12 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
               el.removeEventListener('button-release', onRelease);
             });
           }
-
-          // Potentiometer: forward analog value as ADC millivolts
-          if (tag === 'wokwi-potentiometer' && selfEndpoint.pinName === 'SIG') {
-            // Per CHIP: the S3's ADC pins are absent from the classic map (knob did
-            // nothing) and the C3/C6 would have pushed GPIO0 to channel 9 instead of 0.
-            const adcInfo = adcPinMapFor(lookupKey)[gpioPin];
-            if (adcInfo) {
-              const onInput = (e: Event) => {
-                const pct = parseFloat((e.target as any).value ?? '0'); // 0–100
-                bridge.setAdc(adcInfo.chn, Math.round((pct / 100) * 3300));
-              };
-              el.addEventListener('input', onInput);
-              cleanups.push(() => el.removeEventListener('input', onInput));
-            }
-          }
+          // A potentiometer is not handled here: its part writes the ADC
+          // (value / 1023 * 3.3 V, simulation/parts/ComplexParts.ts) and the
+          // circuit's solve feeds the pad. A second listener here read the
+          // knob's 0..1023 as a percentage and wrote ten times the voltage
+          // over the part's, through old QEMU ADC2 indices
+          // (velxio/velxio-prod#175).
         }, 300);
 
         cleanups.push(() => clearTimeout(timeout));
@@ -1603,12 +1896,63 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // Skip when the user is typing in an input/textarea/contenteditable —
       // otherwise Backspace inside the AI chat (or any future text field)
       // would also delete the selected component.
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) {
+      if (isTypingTarget(e.target)) return;
+      // Canvas edit keys act on what was explicitly selected: the selected
+      // component, else the selected board (selectedBoardId — a board the user
+      // clicked, never merely the active one). R turns it, Ctrl+C copies it,
+      // Ctrl+V pastes the last copy (with the pointer over the canvas, so a
+      // paste meant for another panel never drops a part), Delete removes it.
+      const sim = useSimulatorStore.getState();
+      const boardId = selectedBoardId && sim.boards.some((b) => b.id === selectedBoardId)
+        ? selectedBoardId
+        : null;
+      const editable = !interactionRunningRef.current;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!editable) return;
+      if (!mod && !e.altKey && (e.key === 'r' || e.key === 'R')) {
+        // A board being dragged takes R, whatever is selected: it is the
+        // thing in the user's hand (flips a seat preview end for end).
+        const dragging = boardIdOfDrag(boardGestureRef.current);
+        if (dragging) {
+          sim.rotateBoard(dragging);
+          e.preventDefault();
           return;
         }
+        if (selectedComponentId) {
+          handleRotateComponent(selectedComponentId);
+          e.preventDefault();
+        } else if (boardId) {
+          sim.rotateBoard(boardId);
+          e.preventDefault();
+        }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'c') {
+        // Never steal a text copy (serial output, a label the user selected).
+        if ((window.getSelection()?.toString() ?? '') !== '') return;
+        if (selectedComponentId) {
+          sim.copyComponent(selectedComponentId);
+          e.preventDefault();
+        } else if (boardId) {
+          sim.copyBoard(boardId);
+          e.preventDefault();
+        }
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'v') {
+        const overCanvas = canvasRef.current?.matches(':hover') ?? false;
+        if (!sim.canvasClipboard || !overCanvas) return;
+        const pasted = sim.pasteClipboard(boardId ?? undefined);
+        if (pasted?.kind === 'component') setSelectedComponentId(pasted.id);
+        else if (pasted?.kind === 'board') selectBoard(pasted.id);
+        e.preventDefault();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !selectedComponentId && boardId) {
+        // Same confirmation the dock / inspector remove goes through.
+        setBoardToRemove(boardId);
+        e.preventDefault();
+        return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedComponentId) {
@@ -1616,19 +1960,17 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           recordRemoveComponent(selectedComponentId);
           setSelectedComponentId(null);
         }
-        // The board is intentionally NOT deletable via Delete/Backspace. It is
-        // always the "active" board (its code is shown in the editor), so keying
-        // off activeBoardId here popped the board-removal confirmation whenever
-        // the user pressed Delete to remove a wire, or after they had just
-        // deleted a component. Board removal stays on the explicit, deliberate
-        // paths: the right-click "Remove board" context menu and the touch
-        // pin-picker delete action.
+        // A board is deletable from the keyboard only through selectedBoardId
+        // (handled above), never through activeBoardId: the active board is
+        // always set, and keying off it popped the board-removal confirmation
+        // whenever the user pressed Delete to remove a wire or a component.
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedComponentId, recordRemoveComponent]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedComponentId, selectedBoardId, recordRemoveComponent]);
 
   // Where the next thing added from the picker lands — components AND boards
   // share this, so both start at the same corner and cascade over the same
@@ -1707,6 +2049,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   // Component dragging handlers
   const handleComponentMouseDown = (componentId: string, e: React.MouseEvent) => {
     if (showPropertyDialog) return;
+    // A board gesture still open from an earlier press ends before a part
+    // takes the pointer.
+    if (boardGestureRef.current) endBoardGesture(boardGestureRef, boardGestureRef.current, true);
 
     // While running, the canvas is read-only and most components
     // (pushbutton, switch, pot, …) need the raw event so their
@@ -1776,7 +2121,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       const world = toWorld(e.clientX, e.clientY);
       if (draggedComponentId.startsWith('__board__:')) {
         const boardId = draggedComponentId.slice('__board__:'.length);
-        {
+        const travel = Math.hypot(e.clientX - clickStartPos.x, e.clientY - clickStartPos.y);
+        if (boardDragReady(boardGestureRef, draggedComponentId, travel, BOARD_DRAG_SLOP_MOUSE)) {
           const nb = { x: world.x - dragOffset.x, y: world.y - dragOffset.y };
           const st = useSimulatorStore.getState();
           const b = st.boards.find((bb) => bb.id === boardId);
@@ -1805,18 +2151,24 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
               x: sock.x + (nb.x - b.x),
               y: sock.y + (nb.y - b.y),
             } as any);
-            setBoardPosition(nb, boardId);
+            st.moveBoardInDrag(boardId, nb);
           } else {
             // Socket magnet: a shield that declares boardSocket (the Round
             // Display's XIAO header) grabs a matching board dragged onto it.
+            // Otherwise the breadboard magnet: over a breadboard the board
+            // previews its seat (real scale, turned to straddle the trench).
             const seated =
               b && snapBoardToSocket(boardId, b.boardKind, nb.x, nb.y, componentsRef.current ?? []);
-            setBoardPosition(seated || nb, boardId);
+            if (seated) st.moveBoardInDrag(boardId, seated);
+            else if (!carrySeatedRunningBoard(b, nb, st.running)) dragBoardFrame(boardId, nb.x, nb.y);
           }
         }
       } else if (draggedComponentId === '__board__') {
         // legacy fallback
-        setBoardPosition({ x: world.x - dragOffset.x, y: world.y - dragOffset.y });
+        const travel = Math.hypot(e.clientX - clickStartPos.x, e.clientY - clickStartPos.y);
+        if (boardDragReady(boardGestureRef, '__board__', travel, BOARD_DRAG_SLOP_MOUSE)) {
+          dragBoardFrame(boardIdOfDrag('__board__'), world.x - dragOffset.x, world.y - dragOffset.y);
+        }
       } else {
         let nx = world.x - dragOffset.x;
         let ny = world.y - dragOffset.y;
@@ -1941,7 +2293,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     if (!draggedComponentId && !interactionRunningRef.current) {
       const world = toWorld(e.clientX, e.clientY);
       const threshold = 8 / zoomRef.current;
-      const wire = findWireNearPoint(wiresRef.current, world.x, world.y, threshold);
+      // Over a part the press would go to the part, so no wire lights up (#275).
+      const wire = partAtPress(e.clientX, e.clientY, e.target, { byBox: false })
+        ? null
+        : findWireNearPoint(wiresRef.current, world.x, world.y, threshold);
       setHoveredWireId(wire ? wire.id : null);
     }
   };
@@ -1958,7 +2313,12 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     const state = useSimulatorStore.getState();
     const comp = state.components.find((c) => c.id === componentId);
     if (!comp) return;
-    const placement = seatOnDrop(comp, comp.x, comp.y, state.components);
+    // A board plugged into the breadboard holds its pin holes and every hole
+    // under its body: a part dropped there slides to free holes instead.
+    const placement = seatOnDrop(comp, comp.x, comp.y, state.components, (bbId) => {
+      const bb = state.components.find((c) => c.id === bbId);
+      return bb ? boardOccupiedHoles(bb, state.boards, state.wires) : new Set<string>();
+    });
     if (!placement || placement.moved < 0.01) return;
     updateComponent(componentId, { x: placement.x, y: placement.y } as any);
   };
@@ -2052,6 +2412,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           // Click on a board — make it the active board (editor switches to its code)
           const boardId = draggedComponentId.slice('__board__:'.length);
           useSimulatorStore.getState().setActiveBoardId(boardId);
+          selectBoard(boardId);
         } else if (draggedComponentId !== '__board__') {
           const component = components.find((c) => c.id === draggedComponentId);
           if (component) {
@@ -2087,6 +2448,22 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                 // gallery dialog only opens for a freshly-dropped chip.
                 openChipInEditor(draggedComponentId);
               }
+            } else if (
+              getSensorControlForComponent(component) !== undefined &&
+              useSimulatorStore.getState().boards.length === 0 &&
+              !useElectricalStore.getState().paused &&
+              [...useElectricalStore.getState().pinNetMap.keys()].some((k) =>
+                k.startsWith(`${component.id}:`),
+              )
+            ) {
+              // A sensor in a circuit with no board that the solver is running
+              // (the LDR module of a light meter): its panel is how its light,
+              // temperature or distance is set, so a click opens it, as it
+              // does on a running board. interactionRunning never covers this
+              // case: it waits for a submittedNetlist the app's store port
+              // never fills (velxio/velxio-prod#267).
+              setSensorControlComponentId(draggedComponentId);
+              setSensorControlMetadataId(component.metadataId);
             } else if (
               isBreadboard(component.metadataId) &&
               (() => {
@@ -2147,6 +2524,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         }
       }
       dragStartPosRef.current = null;
+      // A board drag ends here: write the seat it previewed, or take it off
+      // the breadboard it was dragged away from. A press that never left the
+      // dead zone never began one, so a click changes nothing.
+      endBoardGesture(boardGestureRef, draggedComponentId);
 
       recalculateAllWirePositions();
       setDraggedComponentId(null);
@@ -2166,6 +2547,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     const leftButton = e.button === 0;
     const middleOrRight = e.button === 1 || e.button === 2;
     const isPanGesture = middleOrRight || (leftButton && !wireInProgress && !showPropertyDialog);
+    // A left press on the background (boards, their docks and components stop
+    // propagation) drops the board selection, so Delete no longer targets it.
+    if (leftButton && !wireInProgress) setSelectedBoardId(null);
 
     if (isPanGesture) {
       e.preventDefault();
@@ -2410,13 +2794,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // contenteditable — otherwise Backspace in a text field (e.g. the AI chat)
       // would delete the selected wire, and the color-shortcut keys below would
       // hijack normal typing.
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) {
-          return;
-        }
-      }
+      if (isTypingTarget(e.target)) return;
       // Delete / Backspace → remove selected wire (recorded for undo).
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedWireId) {
         recordRemoveWire(selectedWireId);
@@ -2722,53 +3100,72 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             pointerEvents: 'auto',
           }}
         >
-          <DynamicComponent
-            id={component.id}
-            metadata={metadata}
-            properties={component.properties}
+          <PartErrorBoundary
+            partId={component.id}
+            label={metadata.name || component.metadataId}
             x={component.x}
             y={component.y}
-            isSelected={isSelected}
-            isHovered={isHovered}
-            onMouseDown={(e) => {
-              handleComponentMouseDown(component.id, e);
-            }}
+            resetKey={component.properties}
+            onMouseDown={(e) => handleComponentMouseDown(component.id, e)}
             onContextMenu={(e) => {
-              // Right click is where properties and pins live now. Selecting
-              // first means the ants mark what the dialog is about to edit.
               e.preventDefault();
               e.stopPropagation();
-              if (interactionRunning) return;
-              setSelectedComponentId(component.id);
-              setPropertyDialogComponentId(component.id);
-              setPropertyDialogPosition({ x: e.clientX, y: e.clientY });
-              setShowPropertyDialog(true);
+              openComponentInspector(component.id, { x: e.clientX, y: e.clientY });
             }}
-          />
+          >
+            <DynamicComponent
+              id={component.id}
+              metadata={metadata}
+              properties={component.properties}
+              x={component.x}
+              y={component.y}
+              isSelected={isSelected}
+              isHovered={isHovered}
+              onMouseDown={(e) => {
+                handleComponentMouseDown(component.id, e);
+              }}
+              onContextMenu={(e) => {
+                // Right click is where properties and pins live now. Selecting
+                // first means the ants mark what the dialog is about to edit.
+                // While the simulation runs the inspector still opens (boards
+                // always did), read-only: no rotate/delete/wiring, but the
+                // datasheet, the pin roles and the SD card's live contents are
+                // exactly what a running circuit makes you want to look at.
+                e.preventDefault();
+                e.stopPropagation();
+                openComponentInspector(component.id, { x: e.clientX, y: e.clientY });
+              }}
+              onOpenInspector={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openComponentInspector(component.id, { x: e.clientX, y: e.clientY });
+              }}
+            />
 
-          {/* Green dots on pins plugged into a breadboard — always visible so
-              "seated & connected" is legible without hovering. */}
-          <SeatedPinMarkers
-            componentId={component.id}
-            componentX={component.x}
-            componentY={component.y}
-            seatedPins={seatedPinsByComponent.get(component.id) ?? []}
-            rotation={Number(component.properties?.rotation) || 0}
-          />
-
-          {/* Pin overlay for wire creation - hide while interacting/running */}
-          {!interactionRunning && (
-            <PinOverlay
+            {/* Green dots on pins plugged into a breadboard — always visible so
+                "seated & connected" is legible without hovering. */}
+            <SeatedPinMarkers
               componentId={component.id}
               componentX={component.x}
               componentY={component.y}
-              onPinClick={handlePinClick}
-              showPins={showPinsForComponent}
-              zoom={zoom}
+              seatedPins={seatedPinsByComponent.get(component.id) ?? []}
               rotation={Number(component.properties?.rotation) || 0}
-              wiring={wireInProgress}
             />
-          )}
+
+            {/* Pin overlay for wire creation - hide while interacting/running */}
+            {!interactionRunning && (
+              <PinOverlay
+                componentId={component.id}
+                componentX={component.x}
+                componentY={component.y}
+                onPinClick={handlePinClick}
+                showPins={showPinsForComponent}
+                zoom={zoom}
+                rotation={Number(component.properties?.rotation) || 0}
+                wiring={wireInProgress}
+              />
+            )}
+          </PartErrorBoundary>
         </div>
       </React.Fragment>
     );
@@ -2888,62 +3285,15 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   {t('editor.canvas.serial')}
                 </button>
 
-                {/* Webcam stream toggle, for boards with a camera: the
-                    ESP32-CAM (OV2640 over I2S0 DVP) and the XIAO ESP32S3
-                    Sense (OV2640-compatible over LCD_CAM). */}
-                {(activeBoard?.boardKind === 'esp32-cam' ||
-                  activeBoard?.boardKind === 'xiao-esp32s3-sense' ||
-                  (activeBoard &&
-                    Boolean(getProBoard(activeBoard.boardKind)?.builtInCamera))) && (
-                  <CameraToggle
-                    boardId={activeBoard.id}
-                    // The S3 esp32-camera build allocates width*height/5 bytes
-                    // for a QVGA JPEG frame (15360) and stops copying at
-                    // fb_size - one 1 KiB DMA half-buffer: frames must stay
-                    // under ~14336 or the EOI marker is truncated (NO-EOI).
-                    // Overlay boards declare their cap on builtInCamera.
-                    maxFrameBytes={
-                      activeBoard.boardKind === 'xiao-esp32s3-sense'
-                        ? 14000
-                        : ((cam) => (typeof cam === 'object' ? cam.maxFrameBytes : undefined))(
-                            getProBoard(activeBoard.boardKind)?.builtInCamera,
-                          )
-                    }
-                  />
-                )}
-
                 {/* Header toggles for COMPONENT-owned webcams (vision sensors
                     that capture the webcam themselves — see
                     componentCameraRegistry). Renders nothing when none. */}
                 <ComponentCameraToggles />
 
-                {/* Microphone stream toggle, for boards whose def declares an
-                    on-board mic (their bridge implements setMicrophoneSource).
-                    Off = the bridge's 440 Hz test tone keeps mic sketches
-                    alive, so no auto-start: taking the user's microphone is
-                    an explicit click. */}
-                {activeBoard &&
-                  getProBoard(activeBoard.boardKind)?.builtInMicrophone === true && (
-                    <MicrophoneToggle boardId={activeBoard.id} />
-                  )}
-
-                {/* Tilt pad + battery slider, for boards whose def declares an
-                    IMU or a battery gauge. Purely simulation inputs: the
-                    emulated parts are faithful but static without them (an
-                    untouched IMU reports the board flat on a table forever). */}
-                {activeBoard &&
-                  (() => {
-                    const def = getProBoard(activeBoard.boardKind);
-                    const imu = def?.builtInImu === true;
-                    const battery = def?.builtInBattery === true;
-                    return imu || battery ? (
-                      <BoardSensorControls
-                        boardId={activeBoard.id}
-                        showImu={imu}
-                        showBattery={battery}
-                      />
-                    ) : null;
-                  })()}
+                {/* Board camera / microphone / tilt + battery controls live on
+                    each board's own dock (BoardDock), not here: in the header
+                    they drove the ACTIVE board only, which is ambiguous with
+                    more than one board on the canvas. */}
 
                 {/* Overlay slot for the WiFi/network panel (local gateway
                     pairing on velxio.dev). Empty in the OSS build. */}
@@ -3183,12 +3533,29 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         <div
           ref={canvasRef}
           className="canvas-content"
+          role="region"
+          aria-label={t('editor.canvas.circuitCanvas', 'Circuit canvas')}
+          tabIndex={0}
+          onFocus={() => setEditingPane('circuit')}
+          onMouseDownCapture={(event) => {
+            // Parts and drag handles can stop the mouse event before it
+            // reaches the canvas, so focus it here, in capture. Not when
+            // what was pressed takes focus itself (a control, or a part with
+            // its own keyboard like the Cardputer): see canvasMayTakeFocus.
+            const canvas = event.currentTarget;
+            if (
+              canvasMayTakeFocus(event.nativeEvent.composedPath(), canvas, document.activeElement)
+            ) {
+              canvas.focus({ preventScroll: true });
+            }
+          }}
           onMouseDown={handleCanvasMouseDown}
           onMouseMove={handleCanvasMouseMove}
           onMouseUp={handleCanvasMouseUp}
           onMouseLeave={() => {
             isPanningRef.current = false;
             setPan({ ...panRef.current });
+            endBoardGesture(boardGestureRef, draggedComponentId);
             setDraggedComponentId(null);
             raisedThisDragRef.current = null;
       carriedSocketRef.current = null;
@@ -3202,20 +3569,27 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             // Right-click on a wire → open its color / delete context menu.
             // Right-clicks on a board are handled by the board element's own
             // onContextMenu (which stops propagation), so this only fires over
-            // empty canvas or a wire. Disabled while the simulation runs
-            // (canvas is interact-only then).
-            if (interactionRunning) return;
+            // empty canvas or a wire. While the simulation runs the canvas is
+            // interact-only: the menu opens with "Add to scope" alone, the one
+            // thing a running circuit makes you want to do to a wire
+            // (velxio/velxio-prod#272).
+            const part = partAtPress(e.clientX, e.clientY, e.target);
+            if (part) {
+              openComponentInspector(part, { x: e.clientX, y: e.clientY });
+              return;
+            }
             const world = toWorld(e.clientX, e.clientY);
             const threshold = 8 / zoomRef.current;
             const wire = findWireNearPoint(wiresRef.current, world.x, world.y, threshold);
             if (wire) {
-              setSelectedWire(wire.id);
+              if (!interactionRunning) setSelectedWire(wire.id);
               setWireContextMenu({
                 wireId: wire.id,
                 x: e.clientX,
                 y: e.clientY,
                 worldX: world.x,
                 worldY: world.y,
+                readOnly: interactionRunning,
               });
             }
           }}
@@ -3268,6 +3642,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             // a button must press it (its own handler), not select the wire
             // underneath it for editing.
             if (interactionRunning) return;
+            // A click on a part is the part's, not the wire's under it (#275).
+            if (partAtPress(e.clientX, e.clientY, e.target)) return;
             // Wire selection via canvas-level hit detection
             const world = toWorld(e.clientX, e.clientY);
             const threshold = 8 / zoomRef.current;
@@ -3277,10 +3653,13 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             } else {
               setSelectedWire(null);
               setSelectedComponentId(null);
+              // (The board selection is dropped on the background mousedown:
+              // a click on a board bubbles here too and must keep it.)
             }
           }}
           onDoubleClick={(e) => {
             if (wireInProgress || interactionRunning) return;
+            if (partAtPress(e.clientX, e.clientY, e.target)) return;
             const world = toWorld(e.clientX, e.clientY);
             const threshold = 8 / zoomRef.current;
             const wire = findWireNearPoint(wiresRef.current, world.x, world.y, threshold);
@@ -3313,7 +3692,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
               different instance of the same sensor type (e.g. a second photoresistor); the
               slider state is local and would otherwise show the previously-clicked sensor's
               value until the user manually moved it. The sensorResetNonce suffix also remounts
-              it on Reset, so the slider snaps back to the sensor's default value. */}
+              it on Reset, so the slider snaps back to the sensor's project value. */}
           {sensorControlComponentId &&
             sensorControlMetadataId &&
             (() => {
@@ -3366,7 +3745,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             {/* All boards on canvas */}
             {boards.map((board) => {
               const isHovered = hoveredBoardId === board.id;
-              const isActive = board.id === activeBoardId;
+              const isActive = boardLooksSelected(board.id, canvasSelection);
               const dialogOpen =
                 showPropertyDialog ||
                 customChipComponentId !== null ||
@@ -3386,15 +3765,19 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   isActive={isActive}
                   showPins={showPins}
                   wiring={wireInProgress}
-                  led13={Boolean(boardLedStates[board.id])}
+                  onboardLeds={board.running ? boardLedStates[board.id] : undefined}
                   onMouseEnter={() => setHoveredBoardId(board.id)}
                   onMouseLeave={() =>
                     setHoveredBoardId((curr) => (curr === board.id ? null : curr))
                   }
                   onMouseDown={(e) => {
+                    // Only the primary button drags (a chorded right or
+                    // middle press must not restart a drag in progress).
+                    if (e.button !== 0) return;
                     setClickStartTime(Date.now());
                     setClickStartPos({ x: e.clientX, y: e.clientY });
                     const world = toWorld(e.clientX, e.clientY);
+                    endBoardGesture(boardGestureRef, boardGestureRef.current, true);
                     setDraggedComponentId(`__board__:${board.id}`);
                     setDragOffset({ x: world.x - board.x, y: world.y - board.y });
                   }}
@@ -3412,6 +3795,36 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             {/* Components using wokwi-elements */}
             <div className="components-area">
               {registryLoaded && components.map(renderComponent)}
+            </div>
+
+            {/* Per-board control rows (BoardDock): above components and wires
+                so nothing placed under a board can cover them. Edit actions
+                belong to the selected (active) board only: tied to hover they
+                vanished the moment the pointer left the board for them. A
+                selected part or wire takes them away (boardSelectionLook). */}
+            <div className="board-docks-layer">
+              {boards.map((board) => (
+                <BoardDock
+                  key={board.id}
+                  board={board}
+                  zoom={zoom}
+                  running={interactionRunning}
+                  showEdit={!wireInProgress && boardLooksSelected(board.id, canvasSelection)}
+                  onOpenInspector={(x, y) => setBoardContextMenu({ boardId: board.id, x, y })}
+                  onRotate={() => rotateBoard(board.id)}
+                  onCopy={() => copyBoard(board.id)}
+                  onPaste={
+                    canvasClipboard
+                      ? () => {
+                          const pasted = pasteClipboard(board.id);
+                          if (pasted?.kind === 'component') setSelectedComponentId(pasted.id);
+                          else if (pasted?.kind === 'board') selectBoard(pasted.id);
+                        }
+                      : undefined
+                  }
+                  onRemove={() => setBoardToRemove(board.id)}
+                />
+              ))}
             </div>
 
             {/* Electrical simulation overlay (voltages / warnings).
@@ -3617,7 +4030,15 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                 let worldY: number;
                 if (pinPicker.kind === 'board') {
                   const b = boards.find((x) => x.id === targetId);
-                  const pos = calculatePinPosition(targetId, pinName, b?.x ?? 0, b?.y ?? 0, 0);
+                  const pos = calculatePinPosition(
+                    targetId,
+                    pinName,
+                    b?.x ?? 0,
+                    b?.y ?? 0,
+                    normalizeRotation(b?.rotation),
+                    b ? boardSize(b.boardKind) : undefined,
+                    normalizeScale(b?.scale),
+                  );
                   worldX = pos?.x ?? (b?.x ?? 0) + pin.x;
                   worldY = pos?.y ?? (b?.y ?? 0) + pin.y;
                 } else {
@@ -3659,6 +4080,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
               position={propertyDialogPosition}
               pinInfo={pinInfo || []}
               wireInProgress={Boolean(wireInProgress)}
+              readOnly={interactionRunning}
               onClose={() => setShowPropertyDialog(false)}
               onRotate={handleRotateComponent}
               onDelete={(id) => {
@@ -3680,7 +4102,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   }
                 }
               }}
-              onPinSelect={(id, pinName) => {
+              onPinSelect={interactionRunning ? undefined : (id, pinName) => {
                 // Resolve world coords the SAME way wires + the pin overlay do,
                 // via calculatePinPosition, which rotates the pin around the
                 // wrapper centre for the component's rotation. The old
@@ -3701,10 +4123,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           );
         })()}
 
-      {/* Board inspector — the same dialog components use. Boards do not
-          rotate, so the actions column carries Board Options / Flash and a
-          "Remove board" delete instead. It replaces the small context menu
-          that used to live here. */}
+      {/* Board inspector — the same dialog components use: Rotate, Board
+          Options / Flash and a "Remove board" delete in the actions column.
+          It replaces the small context menu that used to live here. */}
       {boardContextMenu &&
         (() => {
           const board = boards.find((b) => b.id === boardContextMenu.boardId);
@@ -3725,31 +4146,33 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           }
           // Flashing needs USB serial: the desktop shell always has it;
           // on the web the pro overlay may install a Web Serial flasher
-          // for this board kind (no-op in pure OSS builds).
-          if (isTauriRuntime || webFlashAvailable(board.boardKind)) {
-            // MicroPython boards don't compile to a flash image — the store
-            // keeps the 'micropython-loaded' sentinel. They flash only when
-            // the overlay implements the MicroPython path (firmware install
-            // + raw-REPL file upload); no compile step is required there,
-            // the workspace files are always available.
-            const isMpy = board.languageMode === 'micropython';
-            const mpyWebOk =
-              isMpy && !isTauriRuntime && webFlashMpyAvailable(board.boardKind);
-            // Arduino/ESP-IDF boards are always flashable: the Flash dialog
-            // compiles first when there is no build (or a stale one).
+          // for this board kind (no-op in pure OSS builds). RP2040 / RP2350
+          // boards also program from a .uf2 dropped on their BOOTSEL drive,
+          // which needs no flasher at all, so their entry is always there:
+          // without a flasher the dialog offers the download.
+          // The same gate the toolbar button and overlays use (lib/flashRequest).
+          // MicroPython boards don't compile to a flash image — the store
+          // keeps the 'micropython-loaded' sentinel. They flash only when
+          // the overlay implements the MicroPython path (firmware install
+          // + raw-REPL file upload); Arduino/ESP-IDF boards are always
+          // flashable: the Flash dialog compiles first when there is no build.
+          const flash = boardFlashSupport(board, isTauriRuntime);
+          if (flash.route) {
             actions.push({
               id: 'flash',
               label: t('editor.canvas.flashToBoard'),
-              disabled: isMpy ? !mpyWebOk : false,
-              title: isMpy
-                ? mpyWebOk
-                  ? t('editor.canvas.flashHint.mpy')
-                  : t('editor.canvas.flashHint.mpyUnavailable')
-                : board.compiledProgram
-                  ? t('editor.canvas.flashHint.ready')
-                  : t('editor.canvas.flashHint.willCompile'),
+              disabled: flash.disabled,
+              title: flash.micropython
+                ? flash.disabled
+                  ? t('editor.canvas.flashHint.mpyUnavailable')
+                  : t('editor.canvas.flashHint.mpy')
+                : flash.route === 'uf2'
+                  ? t('editor.canvas.flashHint.uf2Download')
+                  : board.compiledProgram
+                    ? t('editor.canvas.flashHint.ready')
+                    : t('editor.canvas.flashHint.willCompile'),
               onSelect: () => {
-                setFlashModalFor(boardContextMenu.boardId);
+                requestFlashDialog(boardContextMenu.boardId, 'context_menu');
                 setBoardContextMenu(null);
               },
             });
@@ -3771,10 +4194,12 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   defaultValues: {},
                   pinCount: boardPins?.length ?? 0,
                   tags: [],
-                  // A board with a BUILT-IN microSD slot (XIAO Sense) gets the
-                  // same SD Card upload panel a component slot gets; the files
-                  // live on board.sdFiles and feed the card image on Run.
-                  sdSlot: getProBoard(board.boardKind)?.builtInSdCsPin !== undefined,
+                  // A board with a BUILT-IN microSD slot (a XIAO Sense on SPI,
+                  // a P4 on SDMMC) gets the same SD Card upload panel a
+                  // component slot gets; the files live on board.sdFiles and
+                  // feed the card image on Run. The BUS is the bridge's
+                  // problem, not the panel's.
+                  sdSlot: getProBoard(board.boardKind)?.builtInSd !== undefined,
                 } as unknown as ComponentMetadata
               }
               componentProperties={{ sdFiles: board.sdFiles }}
@@ -3783,11 +4208,13 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
               previewTagName={element?.tagName.toLowerCase()}
               previewAttributes={{ 'board-kind': board.boardKind }}
               extraActions={actions}
+              onRotate={interactionRunning ? undefined : (id) => rotateBoard(id)}
               deleteLabel={t('editor.canvas.removeBoard')}
               // The remove-board modal (boardToRemove) is the confirmation for
               // boards — it knows the wire count; a second ask here would stack.
               skipDeleteConfirm
               wireInProgress={Boolean(wireInProgress)}
+              readOnly={interactionRunning}
               onClose={() => setBoardContextMenu(null)}
               onPropertyChange={(id, propName, value) => {
                 // The board dialog's only editable "property" is the SD
@@ -3801,14 +4228,23 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                 setBoardContextMenu(null);
                 setBoardToRemove(id);
               }}
-              onPinSelect={(id, pinName) => {
+              onPinSelect={interactionRunning ? undefined : (id, pinName) => {
                 const b = boards.find((x) => x.id === id);
                 const pin = (document.getElementById(id) as any)?.pinInfo?.find(
                   (p: { name: string }) => p.name === pinName,
                 );
                 if (!b || !pin) return;
                 setBoardContextMenu(null);
-                handlePinClick(id, pinName, b.x + pin.x, b.y + pin.y);
+                const pos = calculatePinPosition(
+                  id,
+                  pinName,
+                  b.x,
+                  b.y,
+                  normalizeRotation(b.rotation),
+                  boardSize(b.boardKind),
+                  normalizeScale(b.scale),
+                );
+                handlePinClick(id, pinName, pos?.x ?? b.x + pin.x, pos?.y ?? b.y + pin.y);
               }}
             />
           );
@@ -3860,13 +4296,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         onClose={() => setShowComponentPicker(false)}
         onSelectComponent={handleSelectComponent}
         onSelectBoard={(kind: BoardKind) => {
-          // Pro gate: STM32 + Raspberry Pi emulation is paid-only on the web.
-          // The overlay's gate returns 'block' for non-paid web users; show the
-          // upgrade prompt and skip the add. OSS / desktop / paid -> 'allow'.
-          if (boardGateDecision(kind) === 'block') {
-            triggerProUpgradePrompt(proBoardFeatureName(kind));
-            return;
-          }
+          // Pro gate, 'add' action: the overlay decides whether a non-paid
+          // web user may PLACE this board (it lets the run gate do the
+          // selling, so this normally allows). OSS / desktop / paid -> allow.
+          if (blockedByBoardGate(kind, 'add')) return;
           trackSelectBoard(kind);
           // Same landing rule as components: the visible corner, first free
           // slot. Boards used to be placed 420 world-px right of the ACTIVE
@@ -3910,59 +4343,63 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   fontSize: 13,
                 }}
               >
-                {/* Add node — first, and the reason the discoverability of the
-                    toolbar tool alone was not enough: right-clicking the wire
-                    is where people actually look for "do something to this
-                    wire", and the click position is already the drop point. */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    splitWireWithJunction(
-                      wireContextMenu.wireId,
-                      wireContextMenu.worldX,
-                      wireContextMenu.worldY,
-                      8 / zoomRef.current,
-                    );
-                    setSelectedWire(null);
-                    setWireContextMenu(null);
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    marginBottom: 8,
-                    padding: '7px 6px',
-                    background: 'none',
-                    border: 'none',
-                    borderBottom: '1px solid var(--wb-7)',
-                    color: '#e6e6e6',
-                    cursor: 'pointer',
-                    fontSize: 13,
-                    textAlign: 'left',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--wb-4)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'none';
-                  }}
-                >
-                  <svg
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  >
-                    <path d="M2 12h20M12 12v10" />
-                    <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
-                  </svg>
-                  {t('editor.canvas.addNodeHere', 'Add node here')}
-                </button>
+                {!wireContextMenu.readOnly && (
+                  <>
+                    {/* Add node — first, and the reason the discoverability of the
+                        toolbar tool alone was not enough: right-clicking the wire
+                        is where people actually look for "do something to this
+                        wire", and the click position is already the drop point. */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        splitWireWithJunction(
+                          wireContextMenu.wireId,
+                          wireContextMenu.worldX,
+                          wireContextMenu.worldY,
+                          8 / zoomRef.current,
+                        );
+                        setSelectedWire(null);
+                        setWireContextMenu(null);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        width: '100%',
+                        marginBottom: 8,
+                        padding: '7px 6px',
+                        background: 'none',
+                        border: 'none',
+                        borderBottom: '1px solid var(--wb-7)',
+                        color: 'var(--wb-13)',
+                        cursor: 'pointer',
+                        fontSize: 13,
+                        textAlign: 'left',
+                      }}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'var(--wb-4)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'none';
+                      }}
+                    >
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      >
+                        <path d="M2 12h20M12 12v10" />
+                        <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+                      </svg>
+                      {t('editor.canvas.addNodeHere', 'Add node here')}
+                    </button>
 
+                  </>
+                )}
                 {/* Put this wire on the scope. Sits beside "Add node here"
                     because both answer "do something to this wire", which is
                     what a right-click on it means. */}
@@ -3982,7 +4419,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                     background: 'none',
                     border: 'none',
                     borderBottom: '1px solid var(--wb-7)',
-                    color: '#e6e6e6',
+                    color: 'var(--wb-13)',
                     cursor: 'pointer',
                     fontSize: 13,
                     textAlign: 'left',
@@ -4009,66 +4446,70 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   {t('editor.canvas.probeWire', 'Add to scope')}
                 </button>
 
-                <div style={{ padding: '2px 4px 8px', color: 'var(--wb-10)', fontSize: 11 }}>
-                  {t('editor.selectionBar.changeColor')}
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {Object.values(WIRE_KEY_COLORS).map((color) => (
+                {!wireContextMenu.readOnly && (
+                  <>
+                    <div style={{ padding: '2px 4px 8px', color: 'var(--wb-10)', fontSize: 11 }}>
+                      {t('editor.selectionBar.changeColor')}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {Object.values(WIRE_KEY_COLORS).map((color) => (
+                        <button
+                          key={color}
+                          type="button"
+                          title={color}
+                          onClick={() => {
+                            recordUpdateWire(wireContextMenu.wireId, { color: wire.color }, { color });
+                            setWireContextMenu(null);
+                          }}
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: '50%',
+                            backgroundColor: color,
+                            border:
+                              color.toLowerCase() === wire.color?.toLowerCase()
+                                ? '2px solid var(--wb-13)'
+                                : '1px solid var(--color-border-strong)',
+                            cursor: 'pointer',
+                            padding: 0,
+                            flexShrink: 0,
+                          }}
+                        />
+                      ))}
+                    </div>
                     <button
-                      key={color}
                       type="button"
-                      title={color}
                       onClick={() => {
-                        recordUpdateWire(wireContextMenu.wireId, { color: wire.color }, { color });
+                        recordRemoveWire(wireContextMenu.wireId);
+                        setSelectedWire(null);
                         setWireContextMenu(null);
                       }}
                       style={{
-                        width: 22,
-                        height: 22,
-                        borderRadius: '50%',
-                        backgroundColor: color,
-                        border:
-                          color.toLowerCase() === wire.color?.toLowerCase()
-                            ? '2px solid var(--wb-13)'
-                            : '1px solid var(--color-border-strong)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        width: '100%',
+                        marginTop: 8,
+                        padding: '7px 6px',
+                        background: 'none',
+                        border: 'none',
+                        borderTop: '1px solid var(--wb-7)',
+                        color: 'var(--color-feedback-error)',
                         cursor: 'pointer',
-                        padding: 0,
-                        flexShrink: 0,
+                        fontSize: 13,
+                        textAlign: 'left',
                       }}
-                    />
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    recordRemoveWire(wireContextMenu.wireId);
-                    setSelectedWire(null);
-                    setWireContextMenu(null);
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    width: '100%',
-                    marginTop: 8,
-                    padding: '7px 6px',
-                    background: 'none',
-                    border: 'none',
-                    borderTop: '1px solid var(--wb-7)',
-                    color: 'var(--color-feedback-error)',
-                    cursor: 'pointer',
-                    fontSize: 13,
-                    textAlign: 'left',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'var(--wb-4)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'none';
-                  }}
-                >
-                  {t('editor.selectionBar.deleteKind.wire')}
-                </button>
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.background = 'var(--wb-4)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.background = 'none';
+                      }}
+                    >
+                      {t('editor.selectionBar.deleteKind.wire')}
+                    </button>
+                  </>
+                )}
               </div>
             </>
           );
@@ -4091,7 +4532,19 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             setFlashModalFor(null);
             return null;
           }
-          return <FlashModal board={b} fqbn={fqbn} onClose={() => setFlashModalFor(null)} />;
+          return (
+            <FlashModal
+              key={b.id}
+              board={b}
+              fqbn={fqbn}
+              suggestedOptions={flashSuggestion?.options ?? null}
+              suggestionSource={flashSuggestion?.source}
+              onClose={() => {
+                setFlashModalFor(null);
+                setFlashSuggestion(null);
+              }}
+            />
+          );
         })()}
 
       {/* Board Options modal (ESP32 only) */}
@@ -4121,8 +4574,13 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           const label = board
             ? boardDisplayName(board)
             : t('editor.canvas.removeConfirm.boardFallback');
+          // Wires the user drew: a board plugged into a breadboard also owns
+          // one invisible seat wire per pin, and those are not worth a warning.
+          // (An unseated board's bb wires, a Wokwi import's, still count.)
           const connectedWires = wires.filter(
-            (w) => w.start.componentId === boardToRemove || w.end.componentId === boardToRemove,
+            (w) =>
+              !(isSeatWire(w) && board?.seatedOn) &&
+              (w.start.componentId === boardToRemove || w.end.componentId === boardToRemove),
           ).length;
           return (
             <div

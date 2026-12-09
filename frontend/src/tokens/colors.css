@@ -47,6 +47,10 @@
   --green-600: #248a3d;
   --amber-500: #ff9f0a;
   --amber-600: #c93400;
+  /* An amber that stays amber on white: --amber-600 is a red-orange next to
+   * --red-600, and a warning in the light theme read as an error
+   * (velxio/velxio-prod#278). 4.9:1 on #ffffff. */
+  --amber-700: #9a6700;
 }
 
 /* Everything below is THEMED. The dual selector is what lets a subtree pin
@@ -306,16 +310,16 @@
    * on white, so light mode drops to the 600s. */
   --color-feedback-error:   var(--red-600);
   --color-feedback-success: var(--green-600);
-  --color-feedback-warning: var(--amber-600);
+  --color-feedback-warning: var(--amber-700);
   --color-feedback-info:    var(--blue-600);
 
   --color-feedback-error-soft:   rgba(215, 0, 21, 0.10);
   --color-feedback-success-soft: rgba(36, 138, 61, 0.12);
-  --color-feedback-warning-soft: rgba(201, 52, 0, 0.10);
+  --color-feedback-warning-soft: rgba(154, 103, 0, 0.10);
 
   --color-feedback-error-border:   rgba(215, 0, 21, 0.32);
   --color-feedback-success-border: rgba(36, 138, 61, 0.35);
-  --color-feedback-warning-border: rgba(201, 52, 0, 0.30);
+  --color-feedback-warning-border: rgba(154, 103, 0, 0.30);
   --color-accent-border:           rgba(0, 113, 227, 0.35);
 
   --color-tier-free:  var(--gray-600);

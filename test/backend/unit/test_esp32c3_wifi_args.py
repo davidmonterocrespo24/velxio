@@ -11,6 +11,8 @@ Verifies that:
 import socket
 import unittest
 
+from app.services.esp32_worker import wifi_nic_arg
+
 
 class TestEsp32C3QemuNicArgs(unittest.TestCase):
     """Test QEMU arg construction for ESP32-C3 with WiFi enabled."""
@@ -18,7 +20,9 @@ class TestEsp32C3QemuNicArgs(unittest.TestCase):
     @staticmethod
     def _simulate_args(wifi_enabled: bool, machine: str = 'esp32c3-picsimlab',
                        hostfwd_port: int = 0) -> list[bytes]:
-        """Simulate arg-building logic from esp32_worker.main() for C3."""
+        """The arguments esp32_worker.main() builds for the C3, with the NIC
+        decided by the shipped wifi_nic_arg: a copy of that decision written
+        here stayed green while every C3 run aborted on the NIC."""
         args = [
             b'qemu-system-riscv32',
             b'-M', machine.encode(),
@@ -26,11 +30,8 @@ class TestEsp32C3QemuNicArgs(unittest.TestCase):
             b'-L', b'/fake/rom',
             b'-drive', b'file=/tmp/fw.bin,if=mtd,format=raw',
         ]
-        if wifi_enabled:
-            nic_model = 'esp32c3_wifi' if 'c3' in machine else 'esp32_wifi'
-            nic_arg = f'user,model={nic_model},net=192.168.4.0/24'
-            if hostfwd_port:
-                nic_arg += f',hostfwd=tcp::{hostfwd_port}-192.168.4.15:80'
+        nic_arg = wifi_nic_arg(machine, wifi_enabled, hostfwd_port)
+        if nic_arg:
             args.extend([b'-nic', nic_arg.encode()])
         return args
 
@@ -69,7 +70,7 @@ class TestEsp32C3QemuNicArgs(unittest.TestCase):
         args = self._simulate_args(wifi_enabled=True, hostfwd_port=12345)
         nic_idx = args.index(b'-nic')
         nic_val = args[nic_idx + 1].decode()
-        self.assertIn('hostfwd=tcp::12345-192.168.4.15:80', nic_val)
+        self.assertIn('hostfwd=tcp:127.0.0.1:12345-192.168.4.15:80', nic_val)
 
     def test_c3_hostfwd_absent_when_port_zero(self):
         """No hostfwd when port is 0."""
@@ -91,7 +92,7 @@ class TestEsp32C3WifiSerialParser(unittest.TestCase):
     C3_SERIAL_OUTPUT = """I (432) wifi:wifi sta start
 I (500) wifi:new:Velxio-GUEST, old: , ASSOC
 I (800) wifi:connected with Velxio-GUEST, aid = 1, channel 6
-I (1200) esp_netif_handlers: sta ip: 192.168.4.2, mask: 255.255.255.0
+I (1200) esp_netif_handlers: sta ip: 192.168.4.15, mask: 255.255.255.0, gw: 192.168.4.2
 """
 
     C3_BLE_OUTPUT = """I (300) BT_INIT: BT controller compile version [abcd1234]
@@ -120,7 +121,7 @@ I (500) GATTS: advertising started
         wifi_events, _ = parse_serial_text(self.C3_SERIAL_OUTPUT)
         got_ip = [e for e in wifi_events if e['status'] == 'got_ip']
         self.assertEqual(len(got_ip), 1)
-        self.assertEqual(got_ip[0]['ip'], '192.168.4.2')
+        self.assertEqual(got_ip[0]['ip'], '192.168.4.15')
 
     def test_c3_ble_events_parsed(self):
         from app.services.wifi_status_parser import parse_serial_text

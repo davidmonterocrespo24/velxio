@@ -8,8 +8,16 @@
  * Every Pi draws its header at a different place on its own artwork, so the
  * geometry is a parameter: pass the header origin, the column pitch and the
  * two row offsets AS MEASURED ON THE ART, and get pin tips that land on the
- * drawn pads. Pin "1" sits top-left; odd pins on the top row, even on the
- * bottom.
+ * drawn pads.
+ *
+ * Every Pi art is drawn with the header along the top edge, the way the
+ * official board diagrams show it (USB and Ethernet on the right; on a Zero,
+ * the SD card on the left). Seen that way pin 1 (3V3) is the left-most
+ * column, the ODD pins (3V3, GPIO2, GPIO3...) are the row toward the middle
+ * of the board and the EVEN pins (5V, 5V, GND, GPIO14...) run along the
+ * board edge. The rows are named for that, not "top" and "bottom", so a
+ * new art cannot put them back the wrong way round (issue #427: every Pi
+ * showed 5V on the inner row, mirrored against the hardware).
  *
  * Names follow the Pi 3 wrapper convention (BCM GPIO numbers like
  * "GPIO14" plus power/ground labels) so example wires using those names
@@ -28,18 +36,18 @@ export interface Pi40HeaderGeometry {
   xStart: number;
   /** Column pitch in CSS pixels — 2.54 mm scaled by the art's own scale. */
   xStep: number;
-  /** y of the odd (top) row. */
-  yTop: number;
-  /** y of the even (bottom) row. */
-  yBot: number;
+  /** y of the row along the board edge: the even pins, 5V / 5V / GND... */
+  yEdge: number;
+  /** y of the row toward the middle of the board: the odd pins, 3V3 / GPIO2... */
+  yInner: number;
 }
 
 /** The 250x160 footprint the first Velxio Pi element was drawn at. */
 const DEFAULT_GEOMETRY: Pi40HeaderGeometry = {
   xStart: 20,
   xStep: 10,
-  yTop: 10,
-  yBot: 20,
+  yEdge: 10,
+  yInner: 20,
 };
 
 const PI_PIN_NAMES: Record<number, string> = {
@@ -68,22 +76,22 @@ const PI_PIN_NAMES: Record<number, string> = {
 export function buildPi40PinHeader(
   geometry: Pi40HeaderGeometry = DEFAULT_GEOMETRY,
 ): PinInfo[] {
-  const { xStart, xStep, yTop, yBot } = geometry;
+  const { xStart, xStep, yEdge, yInner } = geometry;
   const pins: PinInfo[] = [];
   for (let col = 0; col < 20; col++) {
-    const oddPin = col * 2 + 1;   // top row
-    const evenPin = col * 2 + 2;  // bottom row
+    const oddPin = col * 2 + 1;   // inner row
+    const evenPin = col * 2 + 2;  // edge row
     const px = xStart + col * xStep;
     pins.push({
       name: PI_PIN_NAMES[oddPin] ?? `P${oddPin}`,
       x: px,
-      y: yTop,
+      y: yInner,
       signals: [],
     });
     pins.push({
       name: PI_PIN_NAMES[evenPin] ?? `P${evenPin}`,
       x: px,
-      y: yBot,
+      y: yEdge,
       signals: [],
     });
   }

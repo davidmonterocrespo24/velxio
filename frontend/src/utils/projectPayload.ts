@@ -35,6 +35,18 @@ function serialisableBoard(b: BoardInstance) {
     boardKind: b.boardKind,
     x: b.x,
     y: b.y,
+    // Only a turned board carries it, so unrotated projects save unchanged.
+    ...(b.rotation ? { rotation: b.rotation } : {}),
+    // Only a board plugged into a breadboard carries these (its seat wires
+    // ride in wires_json), so every other project saves byte-identical and
+    // its autosave hash does not move. A scale without a seat (a drag
+    // preview caught mid-gesture) is never persisted.
+    ...(b.seatedOn
+      ? {
+          seatedOn: b.seatedOn,
+          ...(b.scale !== undefined && b.scale !== 1 ? { scale: b.scale } : {}),
+        }
+      : {}),
     activeFileGroupId: b.activeFileGroupId,
     languageMode: b.languageMode,
     serialBaudRate: b.serialBaudRate,
@@ -49,6 +61,11 @@ function serialisableBoard(b: BoardInstance) {
     // inside boards_json so there's no DB migration.
     boardOptions: b.boardOptions,
     spiffsFiles: b.spiffsFiles,
+    // Files the user put on the board's built-in microSD. Same shape and same
+    // reasoning as spiffsFiles above — an upload is the user's input, not
+    // derived data like compiledProgram, so it belongs to the project. Without
+    // this a project saved with files on its card came back with an empty one.
+    sdFiles: b.sdFiles,
     // P2.4 — this board's declared library manifest (compile scope). Rides in
     // boards_json so it round-trips, dirty-checks and autosaves for free.
     libraries: b.libraries,

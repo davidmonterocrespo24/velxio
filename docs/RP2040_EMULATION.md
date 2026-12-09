@@ -174,15 +174,17 @@ The Velxio backend automatically finds `sketch.ino.bin` (or `sketch.ino.uf2` as 
 
 ### 5.2 Serial Redirection (Important)
 
-The backend **automatically prepends** `#define Serial Serial1` to `sketch.ino` for RP2040 boards:
+The backend **automatically prepends** `#define Serial Serial1` to `sketch.ino` for RP2040 boards when the build is for the simulator:
 
 ```python
 # backend/app/services/arduino_cli.py
-if "rp2040" in board_fqbn and write_name == "sketch.ino":
+if self._redirects_serial(board_fqbn) and not for_hardware and write_name == "sketch.ino":
     content = "#define Serial Serial1\n" + content
 ```
 
-**Why?** The RP2040 bootrom uses UART0 for its own communication. To avoid conflicts, the Arduino `Serial` object is remapped to UART1. This means `Serial.print()` in your sketch goes through UART1, which the emulator also captures and shows in the Serial Monitor.
+**Why?** In the arduino-pico core `Serial` is the USB port, and the emulator's Serial Monitor shows UART0, which the core calls `Serial1`. With the line on top, `Serial.print()` in your sketch goes out on UART0.
+
+A real board must not have it: its user opens the USB port. A compile request with `for_hardware: true` leaves the line out, and the flash dialog sends that for RP2040 / RP2350 boards, as a build of its own that the emulator never runs.
 
 ### 5.3 Minimal Sketch for Raspberry Pi Pico
 
@@ -424,14 +426,26 @@ this.rp2040.spi[0].onTransmit = (value: number) => {
 | SCK | GPIO18 |
 | MOSI | GPIO19 |
 
-### Custom SPI Handler
+### SPI peripherals on the canvas
 
-A custom handler can replace the loopback for simulating specific SPI peripherals (displays, sensors):
+SPI0 and SPI1 are controller ports of the bus fabric (`RP2040Simulator.getBusBinding()`,
+routed live through funcsel), and a display, a card or a sensor is put on the bus by
+its wiring, from the part's own `attachEvents`:
 
 ```typescript
-simulator.setSPIHandler(bus: 0 | 1, handler: (value: number) => number): void
-// handler receives TX byte, returns RX byte
+import { attachSpiDevice } from '../buses';
+const handle = attachSpiDevice(
+  { owner: componentId, pins: { sck: 'SCK', mosi: 'MOSI', miso: 'MISO', cs: 'CS' } },
+  { transfer: (mosi, bits) => answer, boardReset: () => {} },
+);
+// cleanup: handle.dispose()
 ```
+
+The fabric hands the device a frame only while its chip select is active, and answers
+MISO for the frame, once. There is no per-engine handler to install any more
+(`setSPIHandler` was removed in board-buses F3); see
+[board-buses.md](./wiki/board-buses.md) and the
+[part author guide](./wiki/board-buses-part-authoring.md).
 
 ---
 

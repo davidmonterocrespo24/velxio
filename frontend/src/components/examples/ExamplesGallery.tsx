@@ -6,14 +6,24 @@
 
 import React, { useState, useCallback, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 import {
-  exampleProjects,
+  exampleProjects as registeredExamples,
   subscribeProExamples,
   getProExamplesVersion,
   type ExampleProject,
 } from '../../data/examples';
+import { galleryExamples } from '../../lib/galleryExampleFilter';
 import { subscribeProBoards, getProBoardsVersion } from '../../lib/proBoardRegistry';
+import {
+  facetMatches,
+  getGalleryFacets,
+  getGalleryFacetsVersion,
+  subscribeGalleryFacets,
+} from '../../lib/galleryFacets';
 import { BOARD_KIND_LABELS } from '../../types/board';
+import { parseSearchQuery, scoreSearch } from '../../utils/searchMatch';
+import { exampleSearchFields } from '../../utils/exampleSearch';
 import { ExampleThumbnail } from './ExampleThumbnail';
 import './ExamplesGallery.css';
 
@@ -69,7 +79,45 @@ function getBoardFilter(example: ExampleProject): string {
 
 export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample }) => {
   const { t } = useTranslation();
-  const [selectedBoard, setSelectedBoard] = useState<string>('all');
+  // The board filter lives in the URL (`/examples?board=xiao-esp32s3`) so a
+  // board's page can link straight to its examples and the filtered gallery
+  // is shareable; the other filters stay local state.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedBoard = searchParams.get('board') || 'all';
+  const setSelectedBoard = useCallback(
+    (id: string) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (id === 'all') next.delete('board');
+          else next.set('board', id);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  // Extension facets (lib/galleryFacets): on/off filters such as "has a 3D
+  // world", linkable like the board as `/examples?facet=<id>`.
+  useSyncExternalStore(subscribeGalleryFacets, getGalleryFacetsVersion, getGalleryFacetsVersion);
+  const facets = getGalleryFacets();
+  const selectedFacetId = searchParams.get('facet');
+  const activeFacet = facets.find((f) => f.id === selectedFacetId) ?? null;
+  const setSelectedFacet = useCallback(
+    (id: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (id) next.set('facet', id);
+          else next.delete('facet');
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   const [selectedCategory, setSelectedCategory] = useState<ExampleProject['category'] | 'all'>(
     'all',
   );
@@ -84,6 +132,7 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
   // reload.
   useSyncExternalStore(subscribeProExamples, getProExamplesVersion, getProExamplesVersion);
   useSyncExternalStore(subscribeProBoards, getProBoardsVersion, getProBoardsVersion);
+  const exampleProjects = galleryExamples(registeredExamples);
 
   // The static tabs cover the OSS boards; every other board kind that appears
   // in the (possibly overlay-extended) gallery gets a tab of its own, labelled
@@ -116,44 +165,23 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
     });
   }, []);
 
-  // Pre-tokenise the search string once per keystroke. Each token must match
-  // somewhere in the example's haystack, so users can type "esp32 oled dht"
-  // and find every project that hits all three.
-  const searchTokens = search
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  // Parsed once per keystroke. Every word must land somewhere in the
+  // example (title, tags, parts, board, category, description); words can
+  // be partial ("ultra"), misspelled ("potenciometer"), in the user's own
+  // language ("temperatura") or spaced differently ("hc sr04"), and the
+  // matches come back best-first. See utils/searchMatch.
+  const searchQuery = parseSearchQuery(search);
 
-  const exampleHaystack = (example: ExampleProject): string =>
-    [
-      example.title,
-      example.description,
-      example.category,
-      example.difficulty,
-      getBoardFilter(example),
-      ...(example.tags ?? []),
-      // Defensive. `components` is required by ExampleProject, but overlay
-      // example sets are built by factories that cast their result, so the
-      // compiler is not actually guarding this. One entry that omitted it took
-      // the entire gallery down with a TypeError the first time anyone typed in
-      // the search box — a whole page lost to one malformed example.
-      ...(example.components ?? []).map((c) => c.type),
-    ]
-      .join(' ')
-      .toLowerCase();
-
-  const filteredExamples = exampleProjects.filter((example) => {
-    const boardMatch =
-      selectedBoard === 'all' ||
-      (selectedBoard === 'retro' ? isRetro(example) : getBoardFilter(example) === selectedBoard);
-    const catMatch = selectedCategory === 'all' || example.category === selectedCategory;
-    const diffMatch = selectedDifficulty === 'all' || example.difficulty === selectedDifficulty;
-    if (!boardMatch || !catMatch || !diffMatch) return false;
-    if (searchTokens.length === 0) return true;
-    const hay = exampleHaystack(example);
-    return searchTokens.every((tok) => hay.includes(tok));
-  })
+  const browseOrder = exampleProjects
+    .filter((example) => {
+      const boardMatch =
+        selectedBoard === 'all' ||
+        (selectedBoard === 'retro' ? isRetro(example) : getBoardFilter(example) === selectedBoard);
+      const catMatch = selectedCategory === 'all' || example.category === selectedCategory;
+      const diffMatch = selectedDifficulty === 'all' || example.difficulty === selectedDifficulty;
+      const facetMatch = !activeFacet || facetMatches(activeFacet, example);
+      return boardMatch && catMatch && diffMatch && facetMatch;
+    })
     .sort((a, b) => {
       // Order by board following the boardTabs order (so Arduino Uno comes
       // first), then alphabetically by title within each board.
@@ -162,6 +190,18 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
       if (ra !== rb) return (ra < 0 ? 999 : ra) - (rb < 0 ? 999 : rb);
       return (a.title ?? '').localeCompare(b.title ?? '');
     });
+
+  const filteredExamples = searchQuery
+    ? browseOrder
+        .map((example) => ({
+          example,
+          score: scoreSearch(searchQuery, exampleSearchFields(example, getBoardFilter(example))),
+        }))
+        .filter((s) => s.score > 0)
+        // Stable sort: equal scores keep the board/title order from above.
+        .sort((a, b) => b.score - a.score)
+        .map((s) => s.example)
+    : browseOrder;
 
   // Count per board for tab badges
   const boardCounts: Record<string, number> = {
@@ -299,6 +339,13 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
       onClear: () => setSelectedDifficulty('all'),
     });
   }
+  if (activeFacet) {
+    activeChips.push({
+      key: 'facet',
+      label: activeFacet.label(),
+      onClear: () => setSelectedFacet(null),
+    });
+  }
   if (search.trim()) {
     activeChips.push({
       key: 'search',
@@ -311,6 +358,7 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
     setSelectedBoard('all');
     setSelectedCategory('all');
     setSelectedDifficulty('all');
+    setSelectedFacet(null);
   };
 
   return (
@@ -399,6 +447,44 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
             </option>
           ))}
         </select>
+
+        {facets.map((facet) => {
+          const on = activeFacet?.id === facet.id;
+          const count = exampleProjects.filter((ex) => facetMatches(facet, ex)).length;
+          return (
+            <button
+              key={facet.id}
+              type="button"
+              className={'examples-facet' + (on ? ' examples-facet--on' : '')}
+              aria-pressed={on}
+              title={facet.title?.()}
+              onClick={() => {
+                setSelectedFacet(on ? null : facet.id);
+                if (!on) facet.onActivate?.();
+              }}
+            >
+              {facet.iconPaths?.length ? (
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  {facet.iconPaths.map((d) => (
+                    <path key={d} d={d} />
+                  ))}
+                </svg>
+              ) : null}
+              <span>{facet.label()}</span>
+              <span className="examples-facet-count">{count}</span>
+            </button>
+          );
+        })}
 
         <span className="examples-count">
           {t('examples.matchCount', { count: filteredExamples.length })}
@@ -518,11 +604,11 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
       {filteredExamples.length === 0 && (
         <div className="examples-empty">
           <p>
-            {searchTokens.length > 0
+            {searchQuery !== null
               ? t('examples.emptyForQuery', { query: search.trim() })
               : t('examples.empty')}
           </p>
-          {(searchTokens.length > 0 ||
+          {(searchQuery !== null ||
             selectedBoard !== 'all' ||
             selectedCategory !== 'all' ||
             selectedDifficulty !== 'all') && (

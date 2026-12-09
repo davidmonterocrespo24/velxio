@@ -6,6 +6,7 @@
 
 import { circuitExamples } from './examples-circuits';
 import { analogExamples } from './examples-analog';
+import { analogProjectExamples } from './examples-analog-projects';
 import { digitalExamples } from './examples-digital';
 import { hundredDaysExamples } from './examples-100-days';
 // Pro overlay examples (the Pico W WiFi showcase) — resolves to the real list
@@ -18,9 +19,12 @@ import { epaperExamples } from './examples-displays-epaper';
 import { retroIntelExamples } from './examples-retro-intel';
 import { robotDesktopExamples } from './examples-robot-desktop';
 import { microsdExamples } from './examples-storage-microsd';
+import { infraredExamples } from './examples-infrared';
 import { esp32MqttExamples } from './examples-esp32-mqtt';
 import { esp32s3TftExamples } from './examples-esp32s3-tft';
 import { jsemuChipExamples } from './examples-jsemu-chips';
+import eeprom24c01C from '../components/customChips/examples/eeprom-24c01.c?raw';
+import eeprom24c01J from '../components/customChips/examples/eeprom-24c01.chip.json?raw';
 
 /** Per-board setup for multi-board examples */
 export interface ExampleBoard {
@@ -38,10 +42,27 @@ export interface ExampleBoard {
   /** Files pre-loaded into the Pi VFS (path → content). Only used for raspberry-pi-3. */
   vfsFiles?: Record<string, string>;
   /** Uploads pre-loaded onto a board's BUILT-IN microSD slot (a ProBoardDef
-   *  with builtInSdCsPin, e.g. the XIAO ESP32S3 Sense) — the same shape the
-   *  SD Card panel persists on board.sdFiles. */
-  sdFiles?: Array<{ name: string; contentB64: string }>;
+   *  with builtInSd, e.g. the XIAO ESP32S3 Sense) — the same shape the
+   *  SD Card panel persists on board.sdFiles. A file too large to ship inside
+   *  the bundle (audio, images) names a `url` instead of `contentB64`: the
+   *  loader fetches it when the example opens and stores the bytes on the
+   *  board exactly like an inline file. */
+  sdFiles?: ExampleSdFile[];
+  /** Board Options (ESP32 family) the example is written for: the flash mode
+   *  and speed, PSRAM, the core loop() runs on... Loading the example puts
+   *  them on the board, on top of what the board kind declares, so the
+   *  simulator, a download and a flash to the real board all build with
+   *  them; the Board Options dialog shows them. Only the keys given are
+   *  stored: the compiler fills the rest with its own defaults, as it does
+   *  for a board nobody configured. */
+  boardOptions?: Partial<import('../types/boardOptions').ESP32BoardOptions>;
 }
+
+/** One file on an example board's built-in microSD: inline bytes, or a URL
+ *  (same origin, e.g. /examples-media/...) fetched when the example opens. */
+export type ExampleSdFile =
+  | { name: string; contentB64: string; url?: undefined }
+  | { name: string; url: string; contentB64?: undefined };
 
 export interface ExampleProject {
   id: string;
@@ -99,10 +120,80 @@ export interface ExampleProject {
     start: { componentId: string; pinName: string };
     end: { componentId: string; pinName: string };
     color: string;
+    /** Corners the wire passes through, in canvas coordinates. Without them the
+     *  wire is drawn as one elbow, which tangles in a larger schematic. */
+    waypoints?: { x: number; y: number }[];
   }>;
   thumbnail?: string;
   /** Arduino libraries required by this example (auto-installed when loading). */
   libraries?: string[];
+}
+
+// ── Real I2C parts for the bus examples ──────────────────────────────────────
+// A bus answers only for what is wired to it, like the bench. The EEPROM the
+// I2C examples write and read is the gallery's 24C01 chip (base address 0x50,
+// 8-bit word address, the protocol those sketches speak), shipped as source so
+// Run compiles it like any custom chip. A0..A2 and WP go to GND: address 0x50,
+// writes allowed.
+
+type ExampleComponent = ExampleProject['components'][number];
+type ExampleWire = ExampleProject['wires'][number];
+
+/** Where the example's board exposes its I2C bus, by pad name. */
+interface I2cPads {
+  board: string;
+  sda: string;
+  scl: string;
+  vcc: string;
+  gnd: string;
+}
+
+const UNO_I2C: I2cPads = { board: 'arduino-uno', sda: 'A4', scl: 'A5', vcc: '5V', gnd: 'GND.1' };
+// The Pico examples name their board 'arduino-uno' like every legacy example
+// (loadExample remaps a board id to the live board); Wire is I2C0 on GP4/GP5.
+const PICO_I2C: I2cPads = { board: 'arduino-uno', sda: 'GP4', scl: 'GP5', vcc: '3V3', gnd: 'GND.1' };
+
+function i2cEeprom24c01(id: string, x: number, y: number): ExampleComponent {
+  return {
+    type: 'custom-chip',
+    id,
+    x,
+    y,
+    properties: { chipName: '24C01 EEPROM', sourceC: eeprom24c01C, chipJson: eeprom24c01J, wasmBase64: '' },
+  };
+}
+
+function i2cEepromWires(id: string, pads: I2cPads): ExampleWire[] {
+  const b = pads.board;
+  return [
+    { id: `${id}-sda`, start: { componentId: b, pinName: pads.sda }, end: { componentId: id, pinName: 'SDA' }, color: '#2196f3' },
+    { id: `${id}-scl`, start: { componentId: b, pinName: pads.scl }, end: { componentId: id, pinName: 'SCL' }, color: '#ff9800' },
+    { id: `${id}-vcc`, start: { componentId: b, pinName: pads.vcc }, end: { componentId: id, pinName: 'VCC' }, color: '#ff0000' },
+    { id: `${id}-gnd`, start: { componentId: b, pinName: pads.gnd }, end: { componentId: id, pinName: 'GND' }, color: '#000000' },
+    { id: `${id}-a0`, start: { componentId: id, pinName: 'A0' }, end: { componentId: id, pinName: 'GND' }, color: '#000000' },
+    { id: `${id}-a1`, start: { componentId: id, pinName: 'A1' }, end: { componentId: id, pinName: 'GND' }, color: '#000000' },
+    { id: `${id}-a2`, start: { componentId: id, pinName: 'A2' }, end: { componentId: id, pinName: 'GND' }, color: '#000000' },
+    { id: `${id}-wp`, start: { componentId: id, pinName: 'WP' }, end: { componentId: id, pinName: 'GND' }, color: '#000000' },
+  ];
+}
+
+/**
+ * An RTC at 0x68. On the 5 V Uno it is the DS1307 breakout; on a 3V3 board it
+ * is a DS3231, which runs from 3.3 V where a DS1307 needs 4.5 V, and keeps the
+ * same time registers at 0x00-0x06, so the sketch reads it the same way.
+ */
+function i2cRtc(kind: 'ds1307' | 'ds3231', id: string, x: number, y: number): ExampleComponent {
+  return { type: kind === 'ds1307' ? 'wokwi-ds1307' : 'velxio-ds3231', id, x, y, properties: {} };
+}
+
+function i2cRtcWires(kind: 'ds1307' | 'ds3231', id: string, pads: I2cPads): ExampleWire[] {
+  const b = pads.board;
+  return [
+    { id: `${id}-sda`, start: { componentId: b, pinName: pads.sda }, end: { componentId: id, pinName: 'SDA' }, color: '#2196f3' },
+    { id: `${id}-scl`, start: { componentId: b, pinName: pads.scl }, end: { componentId: id, pinName: 'SCL' }, color: '#ff9800' },
+    { id: `${id}-vcc`, start: { componentId: b, pinName: pads.vcc }, end: { componentId: id, pinName: kind === 'ds1307' ? '5V' : 'VCC' }, color: '#ff0000' },
+    { id: `${id}-gnd`, start: { componentId: b, pinName: pads.gnd }, end: { componentId: id, pinName: 'GND' }, color: '#000000' },
+  ];
 }
 
 const legacyExamples: ExampleProject[] = [
@@ -530,19 +621,18 @@ class SSD1306_SPI(SSD1306):
 
 static const char *TAG = "blink";
 
-void app_main(void)
-{
-    ESP_LOGI(TAG, "ESP-IDF blink starting");
-    gpio_reset_pin(LED_PIN);
-    gpio_set_direction(LED_PIN, GPIO_MODE_OUTPUT);
+void app_main(void) {
+  ESP_LOGI(TAG, "ESP-IDF blink starting");
+  gpio_reset_pin(LED_PIN);
+  gpio_set_direction(LED_PIN, GPIO_MODE_OUTPUT);
 
-    int level = 0;
-    while (1) {
-        level = !level;
-        gpio_set_level(LED_PIN, level);
-        ESP_LOGI(TAG, "LED %s", level ? "on" : "off");
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
+  int level = 0;
+  while (1) {
+    level = !level;
+    gpio_set_level(LED_PIN, level);
+    ESP_LOGI(TAG, "LED %s", level ? "on" : "off");
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
 }
 `,
       },
@@ -1264,10 +1354,14 @@ void setup() {
   Serial.begin(115200);
 }
 void loop() {
-  digitalWrite(PA1, HIGH); digitalWrite(PC13, LOW);
-  Serial.println("PA1 HIGH"); delay(700);
-  digitalWrite(PA1, LOW);  digitalWrite(PC13, HIGH);
-  Serial.println("PA1 LOW");  delay(700);
+  digitalWrite(PA1, HIGH);
+  digitalWrite(PC13, LOW);
+  Serial.println("PA1 HIGH");
+  delay(700);
+  digitalWrite(PA1, LOW);
+  digitalWrite(PC13, HIGH);
+  Serial.println("PA1 LOW");
+  delay(700);
 }`,
       },
       {
@@ -1363,10 +1457,14 @@ void setup() {
   Serial.begin(115200);
 }
 void loop() {
-  digitalWrite(PA1, HIGH); digitalWrite(PC13, LOW);
-  Serial.println("PA1 HIGH"); delay(350);
-  digitalWrite(PA1, LOW);  digitalWrite(PC13, HIGH);
-  Serial.println("PA1 LOW");  delay(350);
+  digitalWrite(PA1, HIGH);
+  digitalWrite(PC13, LOW);
+  Serial.println("PA1 HIGH");
+  delay(350);
+  digitalWrite(PA1, LOW);
+  digitalWrite(PC13, HIGH);
+  Serial.println("PA1 LOW");
+  delay(350);
 }`,
       },
       {
@@ -1611,26 +1709,37 @@ const uint8_t MPU = 0x68;
 
 void setup() {
   Serial.begin(115200);
-  Wire.begin();              // I2C1: SCL=PB6, SDA=PB7
+  Wire.begin();  // I2C1: SCL=PB6, SDA=PB7
   // Wake the device (clear SLEEP bit in PWR_MGMT_1).
-  Wire.beginTransmission(MPU); Wire.write(0x6B); Wire.write(0x00); Wire.endTransmission();
+  Wire.beginTransmission(MPU);
+  Wire.write(0x6B);
+  Wire.write(0x00);
+  Wire.endTransmission();
   // WHO_AM_I (0x75) should read 0x68.
-  Wire.beginTransmission(MPU); Wire.write(0x75); Wire.endTransmission(false);
+  Wire.beginTransmission(MPU);
+  Wire.write(0x75);
+  Wire.endTransmission(false);
   Wire.requestFrom(MPU, (uint8_t)1);
   uint8_t who = Wire.read();
-  Serial.print("MPU6050 WHO_AM_I = 0x"); Serial.println(who, HEX);
+  Serial.print("MPU6050 WHO_AM_I = 0x");
+  Serial.println(who, HEX);
 }
 
 void loop() {
   // Burst-read the 6 accelerometer bytes starting at ACCEL_XOUT_H (0x3B).
-  Wire.beginTransmission(MPU); Wire.write(0x3B); Wire.endTransmission(false);
+  Wire.beginTransmission(MPU);
+  Wire.write(0x3B);
+  Wire.endTransmission(false);
   Wire.requestFrom(MPU, (uint8_t)6);
   int16_t ax = (Wire.read() << 8) | Wire.read();
   int16_t ay = (Wire.read() << 8) | Wire.read();
   int16_t az = (Wire.read() << 8) | Wire.read();
-  Serial.print("AX="); Serial.print(ax);
-  Serial.print("  AY="); Serial.print(ay);
-  Serial.print("  AZ="); Serial.println(az);
+  Serial.print("AX=");
+  Serial.print(ax);
+  Serial.print("  AY=");
+  Serial.print(ay);
+  Serial.print("  AZ=");
+  Serial.println(az);
   delay(1000);
 }`,
       },
@@ -1669,7 +1778,7 @@ void loop() {
     id: 'stm32-bluepill-rtc',
     title: 'STM32: DS1307 RTC Clock (I2C)',
     description:
-      'Read the current time and date from a DS1307 real-time clock over I2C1 on the STM32 Blue Pill (SCL=PB6, SDA=PB7). The QEMU DS1307 slave returns the live system clock in BCD, ticking once a second in the Serial Monitor.',
+      'Read the current time and date from a DS1307 real-time clock over I2C1 on the STM32 Blue Pill (SCL=PB6, SDA=PB7). The DS1307 shows the time of your browser in BCD, ticking once a second in the Serial Monitor.',
     category: 'sensors',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
@@ -1682,24 +1791,28 @@ void loop() {
 // Wiring: SDA -> PB7  |  SCL -> PB6  |  VCC -> 3V3  |  GND -> GND
 #include <Wire.h>
 
-const uint8_t DS_ADDR = 0x68;   // 'RTC' is a reserved STM32 HAL macro
+const uint8_t DS_ADDR = 0x68;  // 'RTC' is a reserved STM32 HAL macro
 
-uint8_t bcd2dec(uint8_t b) { return (b >> 4) * 10 + (b & 0x0F); }
+uint8_t bcd2dec(uint8_t b) {
+  return (b >> 4) * 10 + (b & 0x0F);
+}
 
 void setup() {
   Serial.begin(115200);
-  Wire.begin();              // I2C1: SCL=PB6, SDA=PB7
+  Wire.begin();  // I2C1: SCL=PB6, SDA=PB7
   Serial.println("DS1307 RTC ready");
 }
 
 void loop() {
   // Read 7 timekeeping registers starting at 0x00.
-  Wire.beginTransmission(DS_ADDR); Wire.write(0x00); Wire.endTransmission(false);
+  Wire.beginTransmission(DS_ADDR);
+  Wire.write(0x00);
+  Wire.endTransmission(false);
   Wire.requestFrom(DS_ADDR, (uint8_t)7);
   uint8_t ss = bcd2dec(Wire.read() & 0x7F);
   uint8_t mm = bcd2dec(Wire.read());
   uint8_t hh = bcd2dec(Wire.read() & 0x3F);
-  Wire.read();                       // day-of-week (unused)
+  Wire.read();  // day-of-week (unused)
   uint8_t dd = bcd2dec(Wire.read());
   uint8_t mo = bcd2dec(Wire.read());
   uint8_t yy = bcd2dec(Wire.read());
@@ -1784,9 +1897,11 @@ void loop() {
   display.println("Pill F4");
   display.setTextSize(1);
   display.setCursor(0, 52);
-  display.print("count: "); display.print(counter);
+  display.print("count: ");
+  display.print(counter);
   display.display();
-  Serial.print("Frame: "); Serial.println(counter);
+  Serial.print("Frame: ");
+  Serial.println(counter);
   delay(1000);
 }`,
       },
@@ -1862,16 +1977,25 @@ void setup() {
 
 void loop() {
   float t = bmp.readTemperature();
-  float p = bmp.readPressure() / 100.0F;   // hPa
+  float p = bmp.readPressure() / 100.0F;  // hPa
   display.clearDisplay();
-  display.setTextSize(1); display.setCursor(0, 0);
+  display.setTextSize(1);
+  display.setCursor(0, 0);
   display.println("Velxio Weather");
-  display.setTextSize(2); display.setCursor(0, 16);
-  display.print(t, 1); display.println(" C");
-  display.setTextSize(1); display.setCursor(0, 52);
-  display.print(p, 1); display.print(" hPa");
+  display.setTextSize(2);
+  display.setCursor(0, 16);
+  display.print(t, 1);
+  display.println(" C");
+  display.setTextSize(1);
+  display.setCursor(0, 52);
+  display.print(p, 1);
+  display.print(" hPa");
   display.display();
-  Serial.print("T="); Serial.print(t); Serial.print(" C  P="); Serial.print(p); Serial.println(" hPa");
+  Serial.print("T=");
+  Serial.print(t);
+  Serial.print(" C  P=");
+  Serial.print(p);
+  Serial.println(" hPa");
   delay(1000);
 }`,
       },
@@ -1954,7 +2078,7 @@ void loop() {
         y: 90,
         code: `// STM32 Blue Pill (F103) — 7-segment counter 0-9
 // Segments A..G on PA0..PA6, common cathode (COM -> GND).
-const int seg[7] = { PA0, PA1, PA2, PA3, PA4, PA5, PA6 }; // A B C D E F G
+const int seg[7] = { PA0, PA1, PA2, PA3, PA4, PA5, PA6 };  // A B C D E F G
 // Bit i (i=0..6) maps to segment seg[i]. 1 = segment lit.
 const uint8_t pattern[10] = {
   0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F
@@ -1969,7 +2093,8 @@ void loop() {
   for (int d = 0; d < 10; d++) {
     uint8_t p = pattern[d];
     for (int i = 0; i < 7; i++) digitalWrite(seg[i], (p >> i) & 1);
-    Serial.print("digit = "); Serial.println(d);
+    Serial.print("digit = ");
+    Serial.println(d);
     delay(800);
   }
 }`,
@@ -2050,31 +2175,35 @@ const int PIN_R = PA0, PIN_G = PA1, PIN_B = PA2;
 
 void setup() {
   Serial.begin(115200);
-  pinMode(PIN_R, OUTPUT); pinMode(PIN_G, OUTPUT); pinMode(PIN_B, OUTPUT);
+  pinMode(PIN_R, OUTPUT);
+  pinMode(PIN_G, OUTPUT);
+  pinMode(PIN_B, OUTPUT);
 }
 
 void show(bool r, bool g, bool b, const char* name) {
-  digitalWrite(PIN_R, r); digitalWrite(PIN_G, g); digitalWrite(PIN_B, b);
+  digitalWrite(PIN_R, r);
+  digitalWrite(PIN_G, g);
+  digitalWrite(PIN_B, b);
   Serial.println(name);
   delay(700);
 }
 
 void loop() {
-  show(true,  false, false, "RED");
-  show(false, true,  false, "GREEN");
-  show(false, false, true,  "BLUE");
-  show(true,  true,  false, "YELLOW");
-  show(false, true,  true,  "CYAN");
-  show(true,  false, true,  "MAGENTA");
+  show(true, false, false, "RED");
+  show(false, true, false, "GREEN");
+  show(false, false, true, "BLUE");
+  show(true, true, false, "YELLOW");
+  show(false, true, true, "CYAN");
+  show(true, false, true, "MAGENTA");
 }`,
       },
     ],
     code: '',
     components: [
-      { type: 'wokwi-resistor', id: 'r-rgb1-r', x: 320, y: 160, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-rgb1-g', x: 320, y: 186, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-rgb1-b', x: 320, y: 212, properties: { value: '220' } },
-      { type: 'wokwi-rgb-led', id: 'rgb1', x: 470, y: 150, properties: {} }],
+      { type: 'wokwi-resistor', id: 'r-rgb1-r', x: 280, y: 140, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-rgb1-g', x: 280, y: 180, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-rgb1-b', x: 280, y: 220, properties: { value: '220' } },
+      { type: 'wokwi-rgb-led', id: 'rgb1', x: 460, y: 110, properties: {} }],
     wires: [
       {
         id: 'rgb-r',
@@ -2259,24 +2388,29 @@ const int Ap = PA0, An = PA1, Bp = PA2, Bn = PA3;
 
 // Full-step order energizing one coil at a time: A+, B+, A-, B-
 const uint8_t seq[4][4] = {
-  { 1, 0, 0, 0 },   // A+
-  { 0, 0, 1, 0 },   // B+
-  { 0, 1, 0, 0 },   // A-
-  { 0, 0, 0, 1 },   // B-
+  { 1, 0, 0, 0 },  // A+
+  { 0, 0, 1, 0 },  // B+
+  { 0, 1, 0, 0 },  // A-
+  { 0, 0, 0, 1 },  // B-
 };
 
 void setup() {
   Serial.begin(115200);
-  pinMode(Ap, OUTPUT); pinMode(An, OUTPUT);
-  pinMode(Bp, OUTPUT); pinMode(Bn, OUTPUT);
+  pinMode(Ap, OUTPUT);
+  pinMode(An, OUTPUT);
+  pinMode(Bp, OUTPUT);
+  pinMode(Bn, OUTPUT);
   Serial.println("Stepper running");
 }
 
 void loop() {
   static int s = 0;
-  digitalWrite(Ap, seq[s][0]); digitalWrite(An, seq[s][1]);
-  digitalWrite(Bp, seq[s][2]); digitalWrite(Bn, seq[s][3]);
-  Serial.print("step "); Serial.println(s);
+  digitalWrite(Ap, seq[s][0]);
+  digitalWrite(An, seq[s][1]);
+  digitalWrite(Bp, seq[s][2]);
+  digitalWrite(Bn, seq[s][3]);
+  Serial.print("step ");
+  Serial.println(s);
   s = (s + 1) % 4;
   delay(300);
 }`,
@@ -2627,21 +2761,21 @@ void loop() {
       {
         type: 'wokwi-led',
         id: 'led-red',
-        x: 460,
+        x: 500,
         y: 100,
         properties: { color: 'red', pin: 13 },
       },
       {
         type: 'wokwi-led',
         id: 'led-yellow',
-        x: 460,
+        x: 500,
         y: 200,
         properties: { color: 'yellow', pin: 12 },
       },
       {
         type: 'wokwi-led',
         id: 'led-green',
-        x: 460,
+        x: 500,
         y: 300,
         properties: { color: 'green', pin: 11 },
       },
@@ -2652,21 +2786,21 @@ void loop() {
       {
         type: 'wokwi-resistor',
         id: 'r-red',
-        x: 320,
+        x: 360,
         y: 110,
         properties: { value: '220' },
       },
       {
         type: 'wokwi-resistor',
         id: 'r-yellow',
-        x: 320,
+        x: 360,
         y: 210,
         properties: { value: '220' },
       },
       {
         type: 'wokwi-resistor',
         id: 'r-green',
-        x: 320,
+        x: 360,
         y: 310,
         properties: { value: '220' },
       },
@@ -2860,7 +2994,7 @@ void loop() {
       {
         type: 'wokwi-led',
         id: 'led-1',
-        x: 460,
+        x: 500,
         y: 150,
         properties: { color: 'blue', pin: 9 },
       },
@@ -2868,7 +3002,7 @@ void loop() {
       {
         type: 'wokwi-resistor',
         id: 'r-led',
-        x: 320,
+        x: 360,
         y: 170,
         properties: { value: '220' },
       },
@@ -2981,9 +3115,9 @@ void loop() {
   delay(1000);
 }`,
     components: [
-      { type: 'wokwi-resistor', id: 'r-rgb-led-1-r', x: 180, y: 260, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-rgb-led-1-g', x: 180, y: 286, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-rgb-led-1-b', x: 180, y: 312, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-rgb-led-1-r', x: 380, y: 120, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-rgb-led-1-g', x: 380, y: 160, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-rgb-led-1-b', x: 380, y: 200, properties: { value: '220' } },
       {
         type: 'wokwi-arduino-uno',
         id: 'arduino-uno',
@@ -2994,8 +3128,8 @@ void loop() {
       {
         type: 'wokwi-rgb-led',
         id: 'rgb-led-1',
-        x: 400,
-        y: 150,
+        x: 560,
+        y: 90,
         properties: {},
       },
     ],
@@ -3142,29 +3276,29 @@ void loop() {
       {
         type: 'wokwi-led',
         id: 'led-red',
-        x: 500,
-        y: 100,
+        x: 540,
+        y: 29,
         properties: { color: 'red', pin: 8 },
       },
       {
         type: 'wokwi-led',
         id: 'led-green',
-        x: 600,
-        y: 100,
+        x: 540,
+        y: 119,
         properties: { color: 'green', pin: 9 },
       },
       {
         type: 'wokwi-led',
         id: 'led-blue',
-        x: 500,
-        y: 200,
+        x: 540,
+        y: 209,
         properties: { color: 'blue', pin: 10 },
       },
       {
         type: 'wokwi-led',
         id: 'led-yellow',
-        x: 600,
-        y: 200,
+        x: 540,
+        y: 299,
         properties: { color: 'yellow', pin: 11 },
       },
       // Series 220Ω current limiters — one per LED.
@@ -3172,56 +3306,56 @@ void loop() {
         type: 'wokwi-resistor',
         id: 'r-led-red',
         x: 380,
-        y: 110,
+        y: 60,
         properties: { value: '220' },
       },
       {
         type: 'wokwi-resistor',
         id: 'r-led-green',
         x: 380,
-        y: 130,
+        y: 150,
         properties: { value: '220' },
       },
       {
         type: 'wokwi-resistor',
         id: 'r-led-blue',
         x: 380,
-        y: 210,
+        y: 240,
         properties: { value: '220' },
       },
       {
         type: 'wokwi-resistor',
         id: 'r-led-yellow',
         x: 380,
-        y: 230,
+        y: 330,
         properties: { value: '220' },
       },
       {
         type: 'wokwi-pushbutton',
         id: 'button-red',
-        x: 450,
-        y: 300,
+        x: 380,
+        y: 430,
         properties: {},
       },
       {
         type: 'wokwi-pushbutton',
         id: 'button-green',
-        x: 550,
-        y: 300,
+        x: 500,
+        y: 430,
         properties: {},
       },
       {
         type: 'wokwi-pushbutton',
         id: 'button-blue',
-        x: 450,
-        y: 400,
+        x: 620,
+        y: 430,
         properties: {},
       },
       {
         type: 'wokwi-pushbutton',
         id: 'button-yellow',
-        x: 550,
-        y: 400,
+        x: 740,
+        y: 430,
         properties: {},
       },
     ],
@@ -3376,13 +3510,13 @@ void loop() {
 #include <Adafruit_ILI9341.h>
 #include <math.h>
 
-#define TFT_CS    17
-#define TFT_DC    20
-#define TFT_RST   21
-#define TFT_LED   22
-#define BTN_FWD   10
-#define BTN_BACK  11
-#define BTN_LEFT  12
+#define TFT_CS 17
+#define TFT_DC 20
+#define TFT_RST 21
+#define TFT_LED 22
+#define BTN_FWD 10
+#define BTN_BACK 11
+#define BTN_LEFT 12
 #define BTN_RIGHT 13
 
 Adafruit_ILI9341 tft(TFT_CS, TFT_DC, TFT_RST);
@@ -3390,22 +3524,22 @@ Adafruit_ILI9341 tft(TFT_CS, TFT_DC, TFT_RST);
 #define MAP_W 16
 #define MAP_H 16
 const uint8_t worldMap[MAP_H][MAP_W] = {
-  {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-  {1,0,0,0,0,0,0,2,2,2,0,0,0,0,0,1},
-  {1,0,1,1,0,0,0,0,0,0,0,0,1,1,0,1},
-  {1,0,1,0,0,0,3,3,0,0,0,0,0,0,0,1},
-  {1,0,1,0,0,0,0,0,0,0,4,4,4,0,0,1},
-  {1,0,1,1,1,0,0,5,5,0,0,0,0,0,0,1},
-  {1,0,0,0,0,0,0,0,0,0,0,2,0,0,0,1},
-  {1,0,3,3,3,3,0,0,0,2,2,0,0,0,0,1},
-  {1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1},
-  {1,0,0,0,0,5,5,0,0,3,0,0,0,0,0,1},
-  {1,4,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-  {1,4,0,0,0,2,2,2,0,0,0,0,0,5,0,1},
-  {1,4,0,0,0,0,0,0,0,0,3,3,3,0,0,1},
-  {1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1},
-  {1,0,0,4,4,4,4,4,4,0,0,0,0,0,0,1},
-  {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+  { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+  { 1, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 0, 1 },
+  { 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1 },
+  { 1, 0, 1, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0, 0, 1 },
+  { 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 0, 0, 1 },
+  { 1, 0, 1, 1, 1, 0, 0, 5, 5, 0, 0, 0, 0, 0, 0, 1 },
+  { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1 },
+  { 1, 0, 3, 3, 3, 3, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1 },
+  { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1 },
+  { 1, 0, 0, 0, 0, 5, 5, 0, 0, 3, 0, 0, 0, 0, 0, 1 },
+  { 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 },
+  { 1, 4, 0, 0, 0, 2, 2, 2, 0, 0, 0, 0, 0, 5, 0, 1 },
+  { 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3, 0, 0, 1 },
+  { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 },
+  { 1, 0, 0, 4, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0, 0, 1 },
+  { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
 };
 
 float posX = 8.5f, posY = 8.5f;
@@ -3414,20 +3548,25 @@ float planeX = 0.0f, planeY = 0.66f;
 
 #define SCREEN_W 320
 #define SCREEN_H 240
-#define HUD_H    40
-#define VIEW_H   (SCREEN_H - HUD_H)
-#define HALF_VH  (VIEW_H / 2)
-#define SKY_COLOR   0x18C3
+#define HUD_H 40
+#define VIEW_H (SCREEN_H - HUD_H)
+#define HALF_VH (VIEW_H / 2)
+#define SKY_COLOR 0x18C3
 #define FLOOR_COLOR 0x4208
 
 uint16_t wallColor(uint8_t tile, bool nsFace) {
   uint16_t c;
   switch (tile) {
-    case 1: c = 0x8410; break;  // slate gray
-    case 2: c = 0xC800; break;  // blood red
-    case 3: c = 0x4A60; break;  // brown
-    case 4: c = 0x32A0; break;  // toxic green
-    case 5: c = 0xFD20; break;  // bronze door
+    // slate gray
+    case 1: c = 0x8410; break;
+    // blood red
+    case 2: c = 0xC800; break;
+    // brown
+    case 3: c = 0x4A60; break;
+    // toxic green
+    case 4: c = 0x32A0; break;
+    // bronze door
+    case 5: c = 0xFD20; break;
     default: c = 0xFFFF; break;
   }
   if (nsFace) c = (c >> 1) & 0x7BEFu;
@@ -3453,7 +3592,7 @@ void drawTitleScreen() {
   tft.setCursor(56, 200);
   tft.print("Press FWD to start");
   while (digitalRead(BTN_FWD) == HIGH) delay(40);
-  while (digitalRead(BTN_FWD) == LOW)  delay(40);
+  while (digitalRead(BTN_FWD) == LOW) delay(40);
 }
 
 void drawHUD() {
@@ -3466,7 +3605,7 @@ void drawHUD() {
 }
 
 void renderFrame() {
-  tft.fillRect(0, 0,       SCREEN_W, HALF_VH, SKY_COLOR);
+  tft.fillRect(0, 0, SCREEN_W, HALF_VH, SKY_COLOR);
   tft.fillRect(0, HALF_VH, SCREEN_W, HALF_VH, FLOOR_COLOR);
 
   for (int x = 0; x < SCREEN_W; x += 2) {
@@ -3480,34 +3619,51 @@ void renderFrame() {
 
     int stepX, stepY;
     float sideDistX, sideDistY;
-    if (rayDirX < 0) { stepX = -1; sideDistX = (posX - mapX)        * deltaDistX; }
-    else             { stepX =  1; sideDistX = (mapX + 1.0f - posX) * deltaDistX; }
-    if (rayDirY < 0) { stepY = -1; sideDistY = (posY - mapY)        * deltaDistY; }
-    else             { stepY =  1; sideDistY = (mapY + 1.0f - posY) * deltaDistY; }
+    if (rayDirX < 0) {
+      stepX = -1;
+      sideDistX = (posX - mapX) * deltaDistX;
+    } else {
+      stepX = 1;
+      sideDistX = (mapX + 1.0f - posX) * deltaDistX;
+    }
+    if (rayDirY < 0) {
+      stepY = -1;
+      sideDistY = (posY - mapY) * deltaDistY;
+    } else {
+      stepY = 1;
+      sideDistY = (mapY + 1.0f - posY) * deltaDistY;
+    }
 
     bool hit = false, nsFace = false;
-    int  iter = 0;
+    int iter = 0;
     while (!hit && iter++ < 64) {
-      if (sideDistX < sideDistY) { sideDistX += deltaDistX; mapX += stepX; nsFace = false; }
-      else                       { sideDistY += deltaDistY; mapY += stepY; nsFace = true;  }
+      if (sideDistX < sideDistY) {
+        sideDistX += deltaDistX;
+        mapX += stepX;
+        nsFace = false;
+      } else {
+        sideDistY += deltaDistY;
+        mapY += stepY;
+        nsFace = true;
+      }
       if (mapX < 0 || mapY < 0 || mapX >= MAP_W || mapY >= MAP_H) break;
       if (worldMap[mapY][mapX] > 0) hit = true;
     }
     if (!hit) continue;
 
     float perpDist = nsFace
-      ? (mapY - posY + (1.0f - stepY) * 0.5f) / rayDirY
-      : (mapX - posX + (1.0f - stepX) * 0.5f) / rayDirX;
+                       ? (mapY - posY + (1.0f - stepY) * 0.5f) / rayDirY
+                       : (mapX - posX + (1.0f - stepX) * 0.5f) / rayDirX;
     if (perpDist < 0.0001f) perpDist = 0.0001f;
 
     int lineH = (int)(VIEW_H / perpDist);
     int drawStart = HALF_VH - lineH / 2;
-    int drawEnd   = HALF_VH + lineH / 2;
-    if (drawStart < 0)      drawStart = 0;
-    if (drawEnd   > VIEW_H) drawEnd   = VIEW_H;
+    int drawEnd = HALF_VH + lineH / 2;
+    if (drawStart < 0) drawStart = 0;
+    if (drawEnd > VIEW_H) drawEnd = VIEW_H;
 
     uint16_t color = wallColor(worldMap[mapY][mapX], nsFace);
-    tft.drawFastVLine(x,     drawStart, drawEnd - drawStart, color);
+    tft.drawFastVLine(x, drawStart, drawEnd - drawStart, color);
     tft.drawFastVLine(x + 1, drawStart, drawEnd - drawStart, color);
   }
 }
@@ -3516,9 +3672,9 @@ void setup() {
   Serial.begin(115200);
   pinMode(TFT_LED, OUTPUT);
   digitalWrite(TFT_LED, HIGH);
-  pinMode(BTN_FWD,   INPUT_PULLUP);
-  pinMode(BTN_BACK,  INPUT_PULLUP);
-  pinMode(BTN_LEFT,  INPUT_PULLUP);
+  pinMode(BTN_FWD, INPUT_PULLUP);
+  pinMode(BTN_BACK, INPUT_PULLUP);
+  pinMode(BTN_LEFT, INPUT_PULLUP);
   pinMode(BTN_RIGHT, INPUT_PULLUP);
   tft.begin();
   tft.setRotation(3);
@@ -3530,7 +3686,7 @@ void setup() {
 
 unsigned long lastFrameMs = 0;
 const float MOVE_SPEED = 0.10f;
-const float ROT_SPEED  = 0.08f;
+const float ROT_SPEED = 0.08f;
 
 void loop() {
   unsigned long now = millis();
@@ -3554,8 +3710,14 @@ void loop() {
     x = x * cosf(a) - y * sinf(a);
     y = ox * sinf(a) + y * cosf(a);
   };
-  if (digitalRead(BTN_LEFT) == LOW)  { rotate(dirX, dirY,  ROT_SPEED); rotate(planeX, planeY,  ROT_SPEED); }
-  if (digitalRead(BTN_RIGHT) == LOW) { rotate(dirX, dirY, -ROT_SPEED); rotate(planeX, planeY, -ROT_SPEED); }
+  if (digitalRead(BTN_LEFT) == LOW) {
+    rotate(dirX, dirY, ROT_SPEED);
+    rotate(planeX, planeY, ROT_SPEED);
+  }
+  if (digitalRead(BTN_RIGHT) == LOW) {
+    rotate(dirX, dirY, -ROT_SPEED);
+    rotate(planeX, planeY, -ROT_SPEED);
+  }
   renderFrame();
 }
 `,
@@ -3797,7 +3959,7 @@ void loop() {
       {
         type: 'wokwi-ili9341',
         id: 'tft1',
-        x: 300,
+        x: 360,
         y: 30,
         properties: {},
       },
@@ -4055,9 +4217,9 @@ void loop() {
 }
 `,
     components: [
-      { type: 'wokwi-resistor', id: 'r-led-1-a', x: 280, y: 120, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-led-1-a', x: 360, y: 120, properties: { value: '220' } },
       { type: 'wokwi-arduino-uno', id: 'arduino-uno', x: 100, y: 100, properties: {} },
-      { type: 'wokwi-led', id: 'led-1', x: 400, y: 120, properties: { color: 'green' } },
+      { type: 'wokwi-led', id: 'led-1', x: 480, y: 120, properties: { color: 'green' } },
     ],
     wires: [
       {
@@ -4084,14 +4246,15 @@ void loop() {
     id: 'i2c-scanner',
     title: 'I2C Scanner (TWI)',
     description:
-      'Scans the I2C bus and reports all devices found. SSD1306 OLED (0x3C) is wired on canvas; virtual devices at 0x48, 0x50, 0x68 also respond.',
+      'Scans the I2C bus and reports all devices found: the SSD1306 OLED (0x3C), the 24C01 EEPROM (0x50) and the DS1307 RTC (0x68) wired on the canvas. Only what is wired answers, as on the bench.',
     category: 'communication',
     difficulty: 'intermediate',
     code: `// I2C Bus Scanner — TWI Protocol Test
-// Scans all 127 I2C addresses and reports which ones respond with ACK.
-// The emulator has virtual devices at:
-//   0x48 = Temperature sensor
-//   0x50 = EEPROM
+// Scans the 7-bit addresses 1-126 (0 is the general call, 127 is reserved)
+// every 10 seconds and reports which ones respond with ACK.
+// Wired on the canvas (SDA = A4, SCL = A5):
+//   0x3C = SSD1306 OLED
+//   0x50 = 24C01 EEPROM
 //   0x68 = DS1307 RTC
 
 #include <Wire.h>
@@ -4103,6 +4266,9 @@ void setup() {
   Serial.println("===========================");
   Serial.println("  I2C Bus Scanner (TWI)");
   Serial.println("===========================");
+}
+
+void loop() {
   Serial.println("Scanning...");
   Serial.println();
 
@@ -4124,8 +4290,8 @@ void setup() {
         case 0x48: Serial.print("  (Temperature sensor)"); break;
         case 0x50: Serial.print("  (EEPROM)"); break;
         case 0x68: Serial.print("  (DS1307 RTC)"); break;
-        case 0x76: Serial.print("  (BME280 sensor)"); break;
-        case 0x77: Serial.print("  (BMP180/BMP280)"); break;
+        case 0x76: Serial.print("  (BMP280/BME280)"); break;
+        case 0x77: Serial.print("  (BMP280/BME280/BMP180)"); break;
       }
       Serial.println();
       devicesFound++;
@@ -4140,19 +4306,18 @@ void setup() {
   if (devicesFound == 0) {
     Serial.println("No I2C devices found. Check connections.");
   }
-}
 
-void loop() {
   // Rescan every 10 seconds
   delay(10000);
-  Serial.println("\\nRescanning...");
-  setup();
+  Serial.println();
+  Serial.println("Rescanning...");
 }
 `,
     components: [
       { type: 'wokwi-arduino-uno', id: 'arduino-uno', x: 100, y: 100, properties: {} },
       { type: 'wokwi-ssd1306', id: 'ssd1306-1', x: 420, y: 100, properties: {} },
       { type: 'wokwi-ds1307', id: 'rtc1', x: 420, y: 280, properties: {} },
+      i2cEeprom24c01('eeprom1', 620, 280),
     ],
     wires: [
       // SDA bus (shared)
@@ -4203,9 +4368,10 @@ void loop() {
       {
         id: 'wire-vcc-rtc',
         start: { componentId: 'ssd1306-1', pinName: 'VIN' },
-        end: { componentId: 'rtc1', pinName: 'VCC' },
+        end: { componentId: 'rtc1', pinName: '5V' },
         color: '#ff0000',
       },
+      ...i2cEepromWires('eeprom1', UNO_I2C),
     ],
   },
   {
@@ -4317,11 +4483,11 @@ void loop() {
     id: 'i2c-eeprom-rw',
     title: 'I2C EEPROM Read/Write',
     description:
-      'Writes data to a virtual I2C EEPROM (0x50) and reads it back. Tests TWI write+read transactions.',
+      'Writes data to a 24C01 I2C EEPROM (0x50) wired to A4/A5 and reads it back. Tests TWI write+read transactions.',
     category: 'communication',
     difficulty: 'intermediate',
     code: `// I2C EEPROM Read/Write Test
-// Virtual EEPROM at address 0x50
+// 24C01 EEPROM at address 0x50 (A0-A2 to GND), SDA = A4, SCL = A5.
 // Writes values to registers, then reads them back.
 
 #include <Wire.h>
@@ -4404,8 +4570,11 @@ void loop() {
   delay(1000);
 }
 `,
-    components: [{ type: 'wokwi-arduino-uno', id: 'arduino-uno', x: 100, y: 100, properties: {} }],
-    wires: [],
+    components: [
+      { type: 'wokwi-arduino-uno', id: 'arduino-uno', x: 100, y: 100, properties: {} },
+      i2cEeprom24c01('eeprom1', 480, 200),
+    ],
+    wires: i2cEepromWires('eeprom1', UNO_I2C),
   },
   {
     id: 'spi-loopback',
@@ -4481,7 +4650,7 @@ void loop() {
     id: 'multi-protocol',
     title: 'Multi-Protocol Demo',
     description:
-      'Uses Serial + I2C + SPI together. Reads RTC via I2C, sends SPI data, and logs everything to Serial.',
+      'Uses Serial + I2C + SPI together. Reads a DS1307 RTC and a 24C01 EEPROM on the I2C bus, sends SPI data, and logs everything to Serial.',
     category: 'communication',
     difficulty: 'advanced',
     code: `// Multi-Protocol Demo: Serial + I2C + SPI
@@ -4616,8 +4785,12 @@ void loop() {
   delay(2000);
 }
 `,
-    components: [{ type: 'wokwi-arduino-uno', id: 'arduino-uno', x: 100, y: 100, properties: {} }],
-    wires: [],
+    components: [
+      { type: 'wokwi-arduino-uno', id: 'arduino-uno', x: 100, y: 100, properties: {} },
+      i2cRtc('ds1307', 'rtc1', 480, 120),
+      i2cEeprom24c01('eeprom1', 480, 280),
+    ],
+    wires: [...i2cRtcWires('ds1307', 'rtc1', UNO_I2C), ...i2cEepromWires('eeprom1', UNO_I2C)],
   },
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -4812,7 +4985,7 @@ void loop() {
   {
     id: 'pico-i2c-scanner',
     title: '[Pico] I2C Scanner',
-    description: 'Scan the I2C bus on the Pico for connected devices',
+    description: 'Scan the I2C bus on the Pico: a DS3231 RTC (0x68) and a 24C01 EEPROM (0x50) are wired to GP4/GP5',
     category: 'communication',
     difficulty: 'intermediate',
     boardType: 'raspberry-pi-pico',
@@ -4848,7 +5021,7 @@ void loop() {
       switch (addr) {
         case 0x48: Serial.print(" (Temperature sensor)"); break;
         case 0x50: Serial.print(" (EEPROM)"); break;
-        case 0x68: Serial.print(" (DS1307 RTC)"); break;
+        case 0x68: Serial.print(" (DS1307/DS3231 RTC)"); break;
         case 0x27: Serial.print(" (LCD backpack)"); break;
         case 0x3C: Serial.print(" (SSD1306 OLED)"); break;
         default: break;
@@ -4865,12 +5038,16 @@ void loop() {
 }
 `,
     components: [
+      i2cRtc('ds3231', 'rtc1', 560, 100),
+      i2cEeprom24c01('eeprom1', 560, 240),
       { type: 'wokwi-resistor', id: 'r-led-scan-a', x: 280, y: 100, properties: { value: '220' } },
       { type: 'wokwi-resistor', id: 'r-led-found-a', x: 280, y: 180, properties: { value: '220' } },
       { type: 'wokwi-led', id: 'led-scan', x: 400, y: 100, properties: { color: 'blue' } },
       { type: 'wokwi-led', id: 'led-found', x: 400, y: 180, properties: { color: 'green' } },
     ],
     wires: [
+      ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
+      ...i2cEepromWires('eeprom1', PICO_I2C),
       {
         id: 'w1',
         start: { componentId: 'arduino-uno', pinName: 'GP12' },
@@ -4913,12 +5090,13 @@ void loop() {
   {
     id: 'pico-i2c-rtc-read',
     title: '[Pico] I2C RTC Read',
-    description: 'Read time from a virtual DS1307 RTC over I2C on Raspberry Pi Pico',
+    description: 'Read time from a DS3231 RTC wired to GP4/GP5 over I2C on Raspberry Pi Pico',
     category: 'communication',
     difficulty: 'intermediate',
     boardType: 'raspberry-pi-pico',
-    code: `// Raspberry Pi Pico — I2C DS1307 RTC Read
-// Reads time from virtual RTC at address 0x68
+    code: `// Raspberry Pi Pico - I2C RTC Read
+// Reads time from the DS3231 at address 0x68 (SDA = GP4, SCL = GP5).
+// A DS3231 runs from the Pico's 3.3 V and keeps the DS1307 time registers.
 
 #include <Wire.h>
 
@@ -4931,7 +5109,7 @@ void setup() {
   delay(500);
   Wire.begin();
   Serial.println("=== Pico I2C RTC Read ===");
-  Serial.println("Reading DS1307 at 0x68 (system time)");
+  Serial.println("Reading DS3231 at 0x68");
   Serial.println();
 }
 
@@ -4944,25 +5122,39 @@ void loop() {
   // Read 7 bytes: sec, min, hr, dow, date, month, year
   Wire.requestFrom(0x68, 7);
   if (Wire.available() >= 7) {
-    byte sec   = bcdToDec(Wire.read() & 0x7F);
-    byte min   = bcdToDec(Wire.read());
-    byte hr    = bcdToDec(Wire.read() & 0x3F);
-    byte dow   = bcdToDec(Wire.read());
-    byte date  = bcdToDec(Wire.read());
+    byte sec = bcdToDec(Wire.read() & 0x7F);
+    byte min = bcdToDec(Wire.read());
+    byte hr = bcdToDec(Wire.read() & 0x3F);
+    byte dow = bcdToDec(Wire.read());
+    byte date = bcdToDec(Wire.read());
     byte month = bcdToDec(Wire.read());
-    byte year  = bcdToDec(Wire.read());
+    byte year = bcdToDec(Wire.read());
 
-    const char* days[] = {"", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    // The chip counts the day of week 1 to 7 and leaves the meaning of the
+    // numbers to whoever sets it. A clock nobody set counts Monday as 1.
+    const char* days[] = { "", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
 
     Serial.print("Time: ");
-    if (hr < 10) Serial.print('0'); Serial.print(hr); Serial.print(':');
-    if (min < 10) Serial.print('0'); Serial.print(min); Serial.print(':');
-    if (sec < 10) Serial.print('0'); Serial.print(sec);
+    if (hr < 10) Serial.print('0');
+    Serial.print(hr);
+    Serial.print(':');
+    if (min < 10) Serial.print('0');
+    Serial.print(min);
+    Serial.print(':');
+    if (sec < 10) Serial.print('0');
+    Serial.print(sec);
     Serial.print("  Date: ");
-    Serial.print(days[dow]); Serial.print(' ');
-    if (date < 10) Serial.print('0'); Serial.print(date); Serial.print('/');
-    if (month < 10) Serial.print('0'); Serial.print(month); Serial.print('/');
-    Serial.print("20"); if (year < 10) Serial.print('0'); Serial.println(year);
+    Serial.print(days[dow]);
+    Serial.print(' ');
+    if (date < 10) Serial.print('0');
+    Serial.print(date);
+    Serial.print('/');
+    if (month < 10) Serial.print('0');
+    Serial.print(month);
+    Serial.print('/');
+    Serial.print("20");
+    if (year < 10) Serial.print('0');
+    Serial.println(year);
   } else {
     Serial.println("RTC not responding!");
   }
@@ -4971,12 +5163,14 @@ void loop() {
 }
 `,
     components: [
+      i2cRtc('ds3231', 'rtc1', 560, 140),
       { type: 'wokwi-resistor', id: 'r-led-i2c-a', x: 280, y: 80, properties: { value: '220' } },
       { type: 'wokwi-resistor', id: 'r-led-rtc-a', x: 280, y: 180, properties: { value: '220' } },
       { type: 'wokwi-led', id: 'led-i2c', x: 400, y: 100, properties: { color: 'blue' } },
       { type: 'wokwi-led', id: 'led-rtc', x: 400, y: 180, properties: { color: 'yellow' } },
     ],
     wires: [
+      ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
       {
         id: 'w-sda',
         start: { componentId: 'arduino-uno', pinName: 'GP12' },
@@ -5019,12 +5213,12 @@ void loop() {
   {
     id: 'pico-i2c-eeprom-rw',
     title: '[Pico] I2C EEPROM R/W',
-    description: 'Write and read back data to a virtual I2C EEPROM on the Pico',
+    description: 'Write and read back data to a 24C01 I2C EEPROM wired to GP4/GP5 on the Pico',
     category: 'communication',
     difficulty: 'intermediate',
     boardType: 'raspberry-pi-pico',
     code: `// Raspberry Pi Pico — I2C EEPROM Read/Write
-// Writes data to virtual EEPROM at 0x50 and reads it back
+// Writes data to the 24C01 EEPROM at 0x50 (SDA = GP4, SCL = GP5) and reads it back
 
 #include <Wire.h>
 
@@ -5035,7 +5229,7 @@ void eepromWrite(byte memAddr, byte data) {
   Wire.write(memAddr);
   Wire.write(data);
   Wire.endTransmission();
-  delay(5); // EEPROM write cycle
+  delay(5);  // EEPROM write cycle
 }
 
 byte eepromRead(byte memAddr) {
@@ -5055,10 +5249,11 @@ void setup() {
 
   // Write 8 bytes
   Serial.println("Writing 8 bytes...");
-  byte testData[] = {0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE};
+  byte testData[] = { 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE };
   for (int i = 0; i < 8; i++) {
     eepromWrite(i, testData[i]);
-    Serial.print("  ["); Serial.print(i);
+    Serial.print("  [");
+    Serial.print(i);
     Serial.print("] = 0x");
     if (testData[i] < 16) Serial.print('0');
     Serial.println(testData[i], HEX);
@@ -5070,7 +5265,8 @@ void setup() {
   int pass = 0;
   for (int i = 0; i < 8; i++) {
     byte val = eepromRead(i);
-    Serial.print("  ["); Serial.print(i);
+    Serial.print("  [");
+    Serial.print(i);
     Serial.print("] = 0x");
     if (val < 16) Serial.print('0');
     Serial.print(val, HEX);
@@ -5095,12 +5291,14 @@ void loop() {
 }
 `,
     components: [
+      i2cEeprom24c01('eeprom1', 560, 140),
       { type: 'wokwi-resistor', id: 'r-led-write-a', x: 280, y: 100, properties: { value: '220' } },
       { type: 'wokwi-resistor', id: 'r-led-read-a', x: 280, y: 180, properties: { value: '220' } },
       { type: 'wokwi-led', id: 'led-write', x: 400, y: 100, properties: { color: 'red' } },
       { type: 'wokwi-led', id: 'led-read', x: 400, y: 180, properties: { color: 'green' } },
     ],
     wires: [
+      ...i2cEepromWires('eeprom1', PICO_I2C),
       {
         id: 'w-sda',
         start: { componentId: 'arduino-uno', pinName: 'GP12' },
@@ -5283,14 +5481,19 @@ void loop() {
 
   // Internal temperature sensor on channel 4
   // T = 27 - (V - 0.706) / 0.001721
-  int tempRaw = analogRead(A3); // Channel 4 mapped to A3 by Pico core
+  int tempRaw = analogRead(A3);  // Channel 4 mapped to A3 by Pico core
   float voltage = tempRaw * 3.3f / 4095.0f;
   float tempC = 27.0f - (voltage - 0.706f) / 0.001721f;
 
-  Serial.print("A0: "); Serial.print(a0);
-  Serial.print("  A1: "); Serial.print(a1);
-  Serial.print("  A2: "); Serial.print(a2);
-  Serial.print("  Temp: "); Serial.print(tempC, 1); Serial.println(" C");
+  Serial.print("A0: ");
+  Serial.print(a0);
+  Serial.print("  A1: ");
+  Serial.print(a1);
+  Serial.print("  A2: ");
+  Serial.print(a2);
+  Serial.print("  Temp: ");
+  Serial.print(tempC, 1);
+  Serial.println(" C");
 
   delay(1000);
 }
@@ -5362,7 +5565,7 @@ void loop() {
   {
     id: 'pico-multi-protocol',
     title: '[Pico] Multi-Protocol Demo',
-    description: 'Comprehensive test: Serial + I2C + SPI + ADC on the Raspberry Pi Pico',
+    description: 'Comprehensive test: Serial + I2C (a DS3231 RTC and a 24C01 EEPROM on GP4/GP5) + SPI + ADC on the Raspberry Pi Pico',
     category: 'communication',
     difficulty: 'advanced',
     boardType: 'raspberry-pi-pico',
@@ -5395,14 +5598,15 @@ void setup() {
       Serial.println(addr, HEX);
     }
   }
-  Serial.print("  Total devices: "); Serial.println(found);
+  Serial.print("  Total devices: ");
+  Serial.println(found);
   Serial.println();
 
   // ── 2. I2C EEPROM R/W ──
   Serial.println("[I2C] EEPROM test at 0x50...");
   Wire.beginTransmission(0x50);
-  Wire.write(0x00); // register 0
-  Wire.write(0x42); // data
+  Wire.write(0x00);  // register 0
+  Wire.write(0x42);  // data
   Wire.endTransmission();
   delay(5);
 
@@ -5419,7 +5623,7 @@ void setup() {
   Serial.println();
 
   // ── 3. I2C RTC ──
-  Serial.println("[I2C] Reading DS1307 RTC at 0x68...");
+  Serial.println("[I2C] Reading RTC at 0x68...");
   Wire.beginTransmission(0x68);
   Wire.write(0x00);
   Wire.endTransmission();
@@ -5427,7 +5631,8 @@ void setup() {
   if (Wire.available() >= 3) {
     byte sec = ((Wire.read() & 0x7F) >> 4) * 10 + (Wire.read() & 0x0F);
     byte min2 = Wire.read();
-    (void)sec; (void)min2;
+    (void)sec;
+    (void)min2;
     Serial.println("  RTC responded OK");
   }
   Serial.println();
@@ -5438,8 +5643,10 @@ void setup() {
   SPI.beginTransaction(SPISettings(1000000, MSBFIRST, SPI_MODE0));
   byte tx = 0xAB;
   byte rx = SPI.transfer(tx);
-  Serial.print("  TX: 0x"); Serial.print(tx, HEX);
-  Serial.print("  RX: 0x"); Serial.println(rx, HEX);
+  Serial.print("  TX: 0x");
+  Serial.print(tx, HEX);
+  Serial.print("  RX: 0x");
+  Serial.println(rx, HEX);
   SPI.endTransaction();
   Serial.println();
 
@@ -5447,7 +5654,8 @@ void setup() {
   Serial.println("[ADC] Reading analog channels...");
   analogReadResolution(12);
   int a0 = analogRead(A0);
-  Serial.print("  A0 (GP26): "); Serial.println(a0);
+  Serial.print("  A0 (GP26): ");
+  Serial.println(a0);
   Serial.println();
 
   // ── 6. GPIO ──
@@ -5476,6 +5684,8 @@ void loop() {
 }
 `,
     components: [
+      i2cRtc('ds3231', 'rtc1', 560, 60),
+      i2cEeprom24c01('eeprom1', 560, 200),
       { type: 'wokwi-resistor', id: 'r-led-i2c-a', x: 280, y: 80, properties: { value: '220' } },
       { type: 'wokwi-resistor', id: 'r-led-spi-a', x: 280, y: 160, properties: { value: '220' } },
       { type: 'wokwi-resistor', id: 'r-led-gpio-a', x: 280, y: 360, properties: { value: '220' } },
@@ -5485,6 +5695,8 @@ void loop() {
       { type: 'wokwi-led', id: 'led-gpio', x: 400, y: 360, properties: { color: 'green' } },
     ],
     wires: [
+      ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
+      ...i2cEepromWires('eeprom1', PICO_I2C),
       {
         id: 'w-i2c',
         start: { componentId: 'arduino-uno', pinName: 'GP12' },
@@ -5570,7 +5782,6 @@ void loop() {
     boardType: 'esp32',
     code: `// ESP32 Blink LED
 // Blinks the built-in LED (GPIO2) and an external LED (GPIO4)
-// Requires arduino-esp32 2.0.17 (IDF 4.4.x) — see docs/ESP32_EMULATION.md
 
 
 #define LED_BUILTIN_PIN 2   // Built-in blue LED on ESP32 DevKit
@@ -5626,6 +5837,136 @@ void loop() {
     ],
   },
   {
+    // The gallery had NO example using neopixel / led-ring / neopixel-matrix,
+    // which is why nothing ever executed them and they were dark on every
+    // board except the AVR for months. One per decode path, so the deploy's
+    // pixel smoke and a human both have something to look at: the AVR
+    // bit-bangs the line, the ESP32 hands it to the RMT peripheral, and the
+    // RP2040 drives it from PIO.
+    id: 'uno-neopixel-colours',
+    title: 'Arduino Uno NeoPixel colours',
+    description:
+      'Cycle one WS2812 pixel through red, green and blue on an Uno. The AVR bit-bangs the data line, so the part decodes it from the pin edges.',
+    category: 'basics',
+    difficulty: 'beginner',
+    boardType: 'arduino-uno',
+    libraries: ['Adafruit NeoPixel'],
+    code: `// Arduino Uno — one WS2812 pixel, three colours.
+#include <Adafruit_NeoPixel.h>
+
+#define PIN 6  // DIN. Any digital pin works.
+#define NUM_PIXELS 1
+
+Adafruit_NeoPixel pixels(NUM_PIXELS, PIN, NEO_GRB + NEO_KHZ800);
+
+void setup() {
+  Serial.begin(9600);
+  pixels.begin();
+  pixels.setBrightness(255);
+}
+
+void loop() {
+  // The colour ORDER flag only permutes these three bytes — it can never turn
+  // a dark pixel on, so it is not the thing to change when nothing lights.
+  pixels.setPixelColor(0, pixels.Color(255, 0, 0));
+  pixels.show();
+  Serial.println("red");
+  delay(1000);
+  pixels.setPixelColor(0, pixels.Color(0, 255, 0));
+  pixels.show();
+  Serial.println("green");
+  delay(1000);
+  pixels.setPixelColor(0, pixels.Color(0, 0, 255));
+  pixels.show();
+  Serial.println("blue");
+  delay(1000);
+}`,
+    components: [
+      { type: 'wokwi-neopixel', id: 'npx', x: 470, y: 180, properties: { r: 0, g: 0, b: 0 } },
+    ],
+    wires: [
+      {
+        id: 'w-npx-vdd',
+        start: { componentId: 'arduino-uno', pinName: '5V' },
+        end: { componentId: 'npx', pinName: 'VDD' },
+        color: '#e74c3c',
+      },
+      {
+        id: 'w-npx-vss',
+        start: { componentId: 'arduino-uno', pinName: 'GND.1' },
+        end: { componentId: 'npx', pinName: 'VSS' },
+        color: '#2c3e50',
+      },
+      {
+        id: 'w-npx-din',
+        start: { componentId: 'npx', pinName: 'DIN' },
+        end: { componentId: 'arduino-uno', pinName: '6' },
+        color: '#22c55e',
+      },
+    ],
+  },
+  {
+    id: 'esp32-neopixel-colours',
+    title: 'ESP32 NeoPixel colours',
+    description:
+      'The same pixel on an ESP32. Adafruit_NeoPixel drives it through the RMT peripheral here, so the pad never toggles at bit rate and the engine hands the decoded frame to the part.',
+    category: 'basics',
+    difficulty: 'beginner',
+    boardType: 'esp32',
+    libraries: ['Adafruit NeoPixel'],
+    code: `// ESP32 — one WS2812 pixel on GPIO18, driven over RMT.
+#include <Adafruit_NeoPixel.h>
+
+#define PIN 18
+#define NUM_PIXELS 1
+
+Adafruit_NeoPixel pixels(NUM_PIXELS, PIN, NEO_GRB + NEO_KHZ800);
+
+void setup() {
+  Serial.begin(115200);
+  pixels.begin();
+  pixels.setBrightness(255);
+}
+
+void loop() {
+  pixels.setPixelColor(0, pixels.Color(255, 0, 0));
+  pixels.show();
+  Serial.println("red");
+  delay(1000);
+  pixels.setPixelColor(0, pixels.Color(0, 255, 0));
+  pixels.show();
+  Serial.println("green");
+  delay(1000);
+  pixels.setPixelColor(0, pixels.Color(0, 0, 255));
+  pixels.show();
+  Serial.println("blue");
+  delay(1000);
+}`,
+    components: [
+      { type: 'wokwi-neopixel', id: 'npx', x: 470, y: 180, properties: { r: 0, g: 0, b: 0 } },
+    ],
+    wires: [
+      {
+        id: 'w-npx-vdd',
+        start: { componentId: 'esp32', pinName: '3V3' },
+        end: { componentId: 'npx', pinName: 'VDD' },
+        color: '#e74c3c',
+      },
+      {
+        id: 'w-npx-vss',
+        start: { componentId: 'esp32', pinName: 'GND' },
+        end: { componentId: 'npx', pinName: 'VSS' },
+        color: '#2c3e50',
+      },
+      {
+        id: 'w-npx-din',
+        start: { componentId: 'npx', pinName: 'DIN' },
+        end: { componentId: 'esp32', pinName: '18' },
+        color: '#22c55e',
+      },
+    ],
+  },
+  {
     id: 'esp32-serial-echo',
     title: 'ESP32 Serial Echo',
     description:
@@ -5670,6 +6011,7 @@ void loop() {
     category: 'communication',
     difficulty: 'advanced',
     code: '', // unused — each board has its own code in boards[]
+    boardFilter: 'raspberry-pi-3',
     boards: [
       {
         boardKind: 'raspberry-pi-3',
@@ -5742,8 +6084,8 @@ cleanup()
 //   LED2_ON  / LED2_OFF  - Green LED (pin 9)
 //   ALL_ON   / ALL_OFF   - Both LEDs
 
-const int LED1 = 8;   // Red
-const int LED2 = 9;   // Green
+const int LED1 = 8;  // Red
+const int LED2 = 9;  // Green
 
 String buf = "";
 
@@ -5768,13 +6110,30 @@ void loop() {
 }
 
 void processCommand(const String& cmd) {
-  if      (cmd == "LED1_ON")  { digitalWrite(LED1, HIGH); Serial.println("LED1: ON");  }
-  else if (cmd == "LED1_OFF") { digitalWrite(LED1, LOW);  Serial.println("LED1: OFF"); }
-  else if (cmd == "LED2_ON")  { digitalWrite(LED2, HIGH); Serial.println("LED2: ON");  }
-  else if (cmd == "LED2_OFF") { digitalWrite(LED2, LOW);  Serial.println("LED2: OFF"); }
-  else if (cmd == "ALL_ON")   { digitalWrite(LED1, HIGH); digitalWrite(LED2, HIGH); Serial.println("Both: ON");  }
-  else if (cmd == "ALL_OFF")  { digitalWrite(LED1, LOW);  digitalWrite(LED2, LOW);  Serial.println("Both: OFF"); }
-  else if (cmd.length() > 0)  { Serial.print("Unknown: "); Serial.println(cmd); }
+  if (cmd == "LED1_ON") {
+    digitalWrite(LED1, HIGH);
+    Serial.println("LED1: ON");
+  } else if (cmd == "LED1_OFF") {
+    digitalWrite(LED1, LOW);
+    Serial.println("LED1: OFF");
+  } else if (cmd == "LED2_ON") {
+    digitalWrite(LED2, HIGH);
+    Serial.println("LED2: ON");
+  } else if (cmd == "LED2_OFF") {
+    digitalWrite(LED2, LOW);
+    Serial.println("LED2: OFF");
+  } else if (cmd == "ALL_ON") {
+    digitalWrite(LED1, HIGH);
+    digitalWrite(LED2, HIGH);
+    Serial.println("Both: ON");
+  } else if (cmd == "ALL_OFF") {
+    digitalWrite(LED1, LOW);
+    digitalWrite(LED2, LOW);
+    Serial.println("Both: OFF");
+  } else if (cmd.length() > 0) {
+    Serial.print("Unknown: ");
+    Serial.println(cmd);
+  }
 }
 `,
       },
@@ -6512,25 +6871,25 @@ void loop() {
   }
 }`,
     components: [
-      { type: 'wokwi-led', id: 'led2', x: 420, y: 80, properties: { color: 'red' } },
-      { type: 'wokwi-led', id: 'led3', x: 460, y: 80, properties: { color: 'orange' } },
-      { type: 'wokwi-led', id: 'led4', x: 500, y: 80, properties: { color: 'yellow' } },
-      { type: 'wokwi-led', id: 'led5', x: 540, y: 80, properties: { color: 'green' } },
-      { type: 'wokwi-led', id: 'led6', x: 580, y: 80, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'led7', x: 620, y: 80, properties: { color: 'purple' } },
-      { type: 'wokwi-led', id: 'led8', x: 660, y: 80, properties: { color: 'white' } },
-      { type: 'wokwi-led', id: 'led9', x: 700, y: 80, properties: { color: 'red' } },
+      { type: 'wokwi-led', id: 'led2', x: 480, y: 80, properties: { color: 'red' } },
+      { type: 'wokwi-led', id: 'led3', x: 520, y: 80, properties: { color: 'orange' } },
+      { type: 'wokwi-led', id: 'led4', x: 560, y: 80, properties: { color: 'yellow' } },
+      { type: 'wokwi-led', id: 'led5', x: 600, y: 80, properties: { color: 'green' } },
+      { type: 'wokwi-led', id: 'led6', x: 640, y: 80, properties: { color: 'blue' } },
+      { type: 'wokwi-led', id: 'led7', x: 680, y: 80, properties: { color: 'purple' } },
+      { type: 'wokwi-led', id: 'led8', x: 720, y: 80, properties: { color: 'white' } },
+      { type: 'wokwi-led', id: 'led9', x: 760, y: 80, properties: { color: 'red' } },
       // 220 ohm between each GPIO and its LED — (5V - ~2V) / 220R ~= 14 mA,
       // under the LED's 20 mA. One series resistor per LED: without them the
       // circuit checker sees a short and blocks Run for the whole example.
-      { type: 'wokwi-resistor', id: 'mr-led2', x: 420, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'mr-led3', x: 460, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'mr-led4', x: 500, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'mr-led5', x: 540, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'mr-led6', x: 580, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'mr-led7', x: 620, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'mr-led8', x: 660, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'mr-led9', x: 700, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led2', x: 480, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led3', x: 520, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led4', x: 560, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led5', x: 600, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led6', x: 640, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led7', x: 680, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led8', x: 720, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'mr-led9', x: 760, y: 20, properties: { value: '220' } },
     ],
     wires: [
       {
@@ -6691,9 +7050,9 @@ void loop() {
 // Send '1' through '8' to toggle individual LEDs on pins 2-9
 // Send 'a' to turn all on, 'x' to turn all off
 
-const int LEDS[] = {2, 3, 4, 5, 6, 7, 8, 9};
+const int LEDS[] = { 2, 3, 4, 5, 6, 7, 8, 9 };
 const int N = 8;
-bool states[8] = {false};
+bool states[8] = { false };
 
 void setup() {
   for (int i = 0; i < N; i++) {
@@ -6712,36 +7071,43 @@ void loop() {
       int idx = c - '1';
       states[idx] = !states[idx];
       digitalWrite(LEDS[idx], states[idx] ? HIGH : LOW);
-      Serial.print("LED "); Serial.print(idx+1);
+      Serial.print("LED ");
+      Serial.print(idx + 1);
       Serial.println(states[idx] ? " ON" : " OFF");
     } else if (c == 'a') {
-      for (int i = 0; i < N; i++) { states[i] = true; digitalWrite(LEDS[i], HIGH); }
+      for (int i = 0; i < N; i++) {
+        states[i] = true;
+        digitalWrite(LEDS[i], HIGH);
+      }
       Serial.println("All LEDs ON");
     } else if (c == 'x') {
-      for (int i = 0; i < N; i++) { states[i] = false; digitalWrite(LEDS[i], LOW); }
+      for (int i = 0; i < N; i++) {
+        states[i] = false;
+        digitalWrite(LEDS[i], LOW);
+      }
       Serial.println("All LEDs OFF");
     }
   }
 }`,
     components: [
-      { type: 'wokwi-led', id: 'mled2', x: 420, y: 80, properties: { color: 'red' } },
-      { type: 'wokwi-led', id: 'mled3', x: 460, y: 80, properties: { color: 'orange' } },
-      { type: 'wokwi-led', id: 'mled4', x: 500, y: 80, properties: { color: 'yellow' } },
-      { type: 'wokwi-led', id: 'mled5', x: 540, y: 80, properties: { color: 'green' } },
-      { type: 'wokwi-led', id: 'mled6', x: 580, y: 80, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'mled7', x: 620, y: 80, properties: { color: 'purple' } },
-      { type: 'wokwi-led', id: 'mled8', x: 660, y: 80, properties: { color: 'white' } },
-      { type: 'wokwi-led', id: 'mled9', x: 700, y: 80, properties: { color: 'red' } },
+      { type: 'wokwi-led', id: 'mled2', x: 480, y: 80, properties: { color: 'red' } },
+      { type: 'wokwi-led', id: 'mled3', x: 520, y: 80, properties: { color: 'orange' } },
+      { type: 'wokwi-led', id: 'mled4', x: 560, y: 80, properties: { color: 'yellow' } },
+      { type: 'wokwi-led', id: 'mled5', x: 600, y: 80, properties: { color: 'green' } },
+      { type: 'wokwi-led', id: 'mled6', x: 640, y: 80, properties: { color: 'blue' } },
+      { type: 'wokwi-led', id: 'mled7', x: 680, y: 80, properties: { color: 'purple' } },
+      { type: 'wokwi-led', id: 'mled8', x: 720, y: 80, properties: { color: 'white' } },
+      { type: 'wokwi-led', id: 'mled9', x: 760, y: 80, properties: { color: 'red' } },
       // 220 ohm between each GPIO and its LED — (5V - ~2V) / 220R ~= 14 mA,
       // under the LED's 20 mA. One series resistor per LED, as everywhere else.
-      { type: 'wokwi-resistor', id: 'msr-mled2', x: 420, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'msr-mled3', x: 460, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'msr-mled4', x: 500, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'msr-mled5', x: 540, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'msr-mled6', x: 580, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'msr-mled7', x: 620, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'msr-mled8', x: 660, y: 20, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'msr-mled9', x: 700, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled2', x: 480, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled3', x: 520, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled4', x: 560, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled5', x: 600, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled6', x: 640, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled7', x: 680, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled8', x: 720, y: 20, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'msr-mled9', x: 760, y: 20, properties: { value: '220' } },
     ],
     wires: [
       {
@@ -7010,20 +7376,36 @@ void setRGB(bool r, bool g, bool b) {
 }
 
 void loop() {
-  setRGB(1,0,0); Serial.println("RED");   delay(600);
-  setRGB(0,1,0); Serial.println("GREEN"); delay(600);
-  setRGB(0,0,1); Serial.println("BLUE");  delay(600);
-  setRGB(1,1,0); Serial.println("YELLOW");delay(600);
-  setRGB(0,1,1); Serial.println("CYAN");  delay(600);
-  setRGB(1,0,1); Serial.println("MAGENTA");delay(600);
-  setRGB(1,1,1); Serial.println("WHITE"); delay(600);
-  setRGB(0,0,0); Serial.println("OFF");   delay(300);
+  setRGB(1, 0, 0);
+  Serial.println("RED");
+  delay(600);
+  setRGB(0, 1, 0);
+  Serial.println("GREEN");
+  delay(600);
+  setRGB(0, 0, 1);
+  Serial.println("BLUE");
+  delay(600);
+  setRGB(1, 1, 0);
+  Serial.println("YELLOW");
+  delay(600);
+  setRGB(0, 1, 1);
+  Serial.println("CYAN");
+  delay(600);
+  setRGB(1, 0, 1);
+  Serial.println("MAGENTA");
+  delay(600);
+  setRGB(1, 1, 1);
+  Serial.println("WHITE");
+  delay(600);
+  setRGB(0, 0, 0);
+  Serial.println("OFF");
+  delay(300);
 }`,
     components: [
-      { type: 'wokwi-resistor', id: 'r-c3-rgb1-r', x: 320, y: 160, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-c3-rgb1-g', x: 320, y: 186, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-c3-rgb1-b', x: 320, y: 212, properties: { value: '220' } },
-      { type: 'wokwi-rgb-led', id: 'c3-rgb1', x: 440, y: 160, properties: {} }],
+      { type: 'wokwi-resistor', id: 'r-c3-rgb1-r', x: 240, y: 120, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-c3-rgb1-g', x: 240, y: 160, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-c3-rgb1-b', x: 240, y: 200, properties: { value: '220' } },
+      { type: 'wokwi-rgb-led', id: 'c3-rgb1', x: 420, y: 90, properties: {} }],
     wires: [
       {
         id: 'c3-rw1',
@@ -7399,19 +7781,19 @@ void loop() {
 // Segments: a=12, b=13, c=14, d=25, e=26, f=27, g=32
 
 
-const int SEG[7] = {12, 13, 14, 25, 26, 27, 32};
+const int SEG[7] = { 12, 13, 14, 25, 26, 27, 32 };
 
 const bool DIGITS[10][7] = {
-  {1,1,1,1,1,1,0}, // 0
-  {0,1,1,0,0,0,0}, // 1
-  {1,1,0,1,1,0,1}, // 2
-  {1,1,1,1,0,0,1}, // 3
-  {0,1,1,0,0,1,1}, // 4
-  {1,0,1,1,0,1,1}, // 5
-  {1,0,1,1,1,1,1}, // 6
-  {1,1,1,0,0,0,0}, // 7
-  {1,1,1,1,1,1,1}, // 8
-  {1,1,1,1,0,1,1}, // 9
+  { 1, 1, 1, 1, 1, 1, 0 },  // 0
+  { 0, 1, 1, 0, 0, 0, 0 },  // 1
+  { 1, 1, 0, 1, 1, 0, 1 },  // 2
+  { 1, 1, 1, 1, 0, 0, 1 },  // 3
+  { 0, 1, 1, 0, 0, 1, 1 },  // 4
+  { 1, 0, 1, 1, 0, 1, 1 },  // 5
+  { 1, 0, 1, 1, 1, 1, 1 },  // 6
+  { 1, 1, 1, 0, 0, 0, 0 },  // 7
+  { 1, 1, 1, 1, 1, 1, 1 },  // 8
+  { 1, 1, 1, 1, 0, 1, 1 },  // 9
 };
 
 
@@ -7429,7 +7811,8 @@ void setup() {
 void loop() {
   for (int d = 0; d <= 9; d++) {
     showDigit(d);
-    Serial.print("Digit: "); Serial.println(d);
+    Serial.print("Digit: ");
+    Serial.println(d);
     delay(700);
   }
 }`,
@@ -7574,20 +7957,36 @@ void setup() {
 }
 
 void loop() {
-  setColor(255,   0,   0); Serial.println("RED");     delay(600);
-  setColor(  0, 255,   0); Serial.println("GREEN");   delay(600);
-  setColor(  0,   0, 255); Serial.println("BLUE");    delay(600);
-  setColor(255, 255,   0); Serial.println("YELLOW");  delay(600);
-  setColor(  0, 255, 255); Serial.println("CYAN");    delay(600);
-  setColor(255,   0, 255); Serial.println("MAGENTA"); delay(600);
-  setColor(255, 255, 255); Serial.println("WHITE");   delay(600);
-  setColor(  0,   0,   0); Serial.println("OFF");     delay(300);
+  setColor(255, 0, 0);
+  Serial.println("RED");
+  delay(600);
+  setColor(0, 255, 0);
+  Serial.println("GREEN");
+  delay(600);
+  setColor(0, 0, 255);
+  Serial.println("BLUE");
+  delay(600);
+  setColor(255, 255, 0);
+  Serial.println("YELLOW");
+  delay(600);
+  setColor(0, 255, 255);
+  Serial.println("CYAN");
+  delay(600);
+  setColor(255, 0, 255);
+  Serial.println("MAGENTA");
+  delay(600);
+  setColor(255, 255, 255);
+  Serial.println("WHITE");
+  delay(600);
+  setColor(0, 0, 0);
+  Serial.println("OFF");
+  delay(300);
 }`,
     components: [
-      { type: 'wokwi-resistor', id: 'r-rgb1-r', x: 320, y: 160, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-rgb1-g', x: 320, y: 186, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-rgb1-b', x: 320, y: 212, properties: { value: '220' } },
-      { type: 'wokwi-rgb-led', id: 'rgb1', x: 440, y: 160, properties: {} }],
+      { type: 'wokwi-resistor', id: 'r-rgb1-r', x: 380, y: 120, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-rgb1-g', x: 380, y: 160, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-rgb1-b', x: 380, y: 200, properties: { value: '220' } },
+      { type: 'wokwi-rgb-led', id: 'rgb1', x: 560, y: 90, properties: {} }],
     wires: [
       {
         id: 'w-r',
@@ -7731,19 +8130,33 @@ void setup() {
 }
 
 void loop() {
-  setRGB(1,0,0); Serial.println("RED");    delay(600);
-  setRGB(0,1,0); Serial.println("GREEN");  delay(600);
-  setRGB(0,0,1); Serial.println("BLUE");   delay(600);
-  setRGB(1,1,0); Serial.println("YELLOW"); delay(600);
-  setRGB(0,1,1); Serial.println("CYAN");   delay(600);
-  setRGB(1,0,1); Serial.println("MAGENTA");delay(600);
-  setRGB(0,0,0); Serial.println("OFF");    delay(300);
+  setRGB(1, 0, 0);
+  Serial.println("RED");
+  delay(600);
+  setRGB(0, 1, 0);
+  Serial.println("GREEN");
+  delay(600);
+  setRGB(0, 0, 1);
+  Serial.println("BLUE");
+  delay(600);
+  setRGB(1, 1, 0);
+  Serial.println("YELLOW");
+  delay(600);
+  setRGB(0, 1, 1);
+  Serial.println("CYAN");
+  delay(600);
+  setRGB(1, 0, 1);
+  Serial.println("MAGENTA");
+  delay(600);
+  setRGB(0, 0, 0);
+  Serial.println("OFF");
+  delay(300);
 }`,
     components: [
-      { type: 'wokwi-resistor', id: 'r-pico-rgb1-r', x: 320, y: 160, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-pico-rgb1-g', x: 320, y: 186, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-pico-rgb1-b', x: 320, y: 212, properties: { value: '220' } },
-      { type: 'wokwi-rgb-led', id: 'pico-rgb1', x: 440, y: 160, properties: {} }],
+      { type: 'wokwi-resistor', id: 'r-pico-rgb1-r', x: 220, y: 120, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-pico-rgb1-g', x: 220, y: 160, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-pico-rgb1-b', x: 220, y: 200, properties: { value: '220' } },
+      { type: 'wokwi-rgb-led', id: 'pico-rgb1', x: 400, y: 90, properties: {} }],
     wires: [
       {
         id: 'pr-r',
@@ -7805,7 +8218,7 @@ void loop() {
 
 #include <DHT.h>
 
-#define DHT_PIN  7
+#define DHT_PIN 7
 #define DHT_TYPE DHT22
 
 DHT dht(DHT_PIN, DHT_TYPE);
@@ -7819,19 +8232,26 @@ void setup() {
 void loop() {
   delay(2000);
   float humidity = dht.readHumidity();
-  float tempC    = dht.readTemperature();
-  float tempF    = dht.readTemperature(true);
+  float tempC = dht.readTemperature();
+  float tempF = dht.readTemperature(true);
 
   if (isnan(humidity) || isnan(tempC)) {
     Serial.println("ERROR: Failed to read from DHT22!");
     return;
   }
 
-  Serial.print("Humidity   : "); Serial.print(humidity, 1); Serial.println(" %");
-  Serial.print("Temperature: "); Serial.print(tempC, 1);  Serial.print(" C  /  ");
-  Serial.print(tempF, 1); Serial.println(" F");
+  Serial.print("Humidity   : ");
+  Serial.print(humidity, 1);
+  Serial.println(" %");
+  Serial.print("Temperature: ");
+  Serial.print(tempC, 1);
+  Serial.print(" C  /  ");
+  Serial.print(tempF, 1);
+  Serial.println(" F");
   float heatIdx = dht.computeHeatIndex(tempF, humidity);
-  Serial.print("Heat Index : "); Serial.print(heatIdx, 1); Serial.println(" F");
+  Serial.print("Heat Index : ");
+  Serial.print(heatIdx, 1);
+  Serial.println(" F");
   Serial.println("---");
 }`,
     components: [
@@ -7902,7 +8322,9 @@ void loop() {
   if (cm < 0) {
     Serial.println("Out of range (> 4 m)");
   } else {
-    Serial.print("Distance: "); Serial.print(cm); Serial.println(" cm");
+    Serial.print("Distance: ");
+    Serial.print(cm);
+    Serial.println(" cm");
   }
   delay(500);
 }`,
@@ -8064,7 +8486,7 @@ void loop() {
     id: 'uno-photoresistor',
     title: 'Uno: Photoresistor Light Sensor',
     description:
-      'Read analog light level from a photoresistor module on A0. An LED on pin 9 dims proportionally to compensate for darkness.',
+      'Read the light level from a photoresistor module on A0. Its output falls as the light rises (the LDR sits between AO and GND, as on the real module), so the sketch inverts the reading into a light percentage. An LED on pin 9 glows brighter as the room gets darker.',
     category: 'sensors',
     difficulty: 'beginner',
     boardFilter: 'arduino-uno',
@@ -8073,7 +8495,7 @@ void loop() {
 // LED    : pin 9 (PWM), current-limiting resistor 220 Ω
 
 #define PHOTO_PIN A0
-#define LED_PIN   9
+#define LED_PIN 9
 
 void setup() {
   Serial.begin(9600);
@@ -8082,25 +8504,30 @@ void setup() {
 }
 
 void loop() {
-  int raw     = analogRead(PHOTO_PIN);          // 0–1023
-  int percent = map(raw, 0, 1023, 0, 100);
-  // Invert: brighter environment → lower LED brightness
-  int ledPWM  = map(raw, 0, 1023, 255, 0);
+  // 0–1023. The module's AO FALLS as the light rises: its LDR sits between
+  // AO and GND under a 10 kΩ resistor, so darkness reads high.
+  int raw = analogRead(PHOTO_PIN);
+  int percent = map(raw, 0, 1023, 100, 0);
+  // The darker the room (the higher the reading), the brighter the LED
+  int ledPWM = map(raw, 0, 1023, 0, 255);
   analogWrite(LED_PIN, ledPWM);
 
-  Serial.print("Light: "); Serial.print(percent);
-  Serial.print("%  ADC="); Serial.print(raw);
-  Serial.print("  LED="); Serial.println(ledPWM);
+  Serial.print("Light: ");
+  Serial.print(percent);
+  Serial.print("%  ADC=");
+  Serial.print(raw);
+  Serial.print("  LED=");
+  Serial.println(ledPWM);
   delay(200);
 }`,
     components: [
-      { type: 'wokwi-photoresistor-sensor', id: 'uno-photo1', x: 430, y: 140, properties: {} },
-      { type: 'wokwi-led', id: 'uno-photo-led', x: 430, y: 280, properties: { color: 'yellow' } },
+      { type: 'wokwi-photoresistor-sensor', id: 'uno-photo1', x: 400, y: 230, properties: {} },
+      { type: 'wokwi-led', id: 'uno-photo-led', x: 400, y: 40, properties: { color: 'yellow' } },
       {
         type: 'wokwi-resistor',
         id: 'uno-photo-r',
-        x: 430,
-        y: 340,
+        x: 480,
+        y: 110,
         properties: { value: '220' },
       },
     ],
@@ -8157,22 +8584,22 @@ void loop() {
 #define NTC_PIN A1
 
 // Thermistor parameters for a 10 kΩ NTC (B = 3950)
-const float VCC         = 5.0;
-const float SERIES_R    = 10000.0;  // series resistor (10 kΩ)
-const float NOM_R       = 10000.0;  // nominal resistance at 25 °C
-const float B_COEFF     = 3950.0;   // Beta coefficient
-const float NOM_TEMP_K  = 298.15;   // 25 °C in Kelvin
+const float VCC = 5.0;
+const float SERIES_R = 10000.0;   // series resistor (10 kΩ)
+const float NOM_R = 10000.0;      // nominal resistance at 25 °C
+const float B_COEFF = 3950.0;     // Beta coefficient
+const float NOM_TEMP_K = 298.15;  // 25 °C in Kelvin
 
 float readTempC() {
-  int   raw  = analogRead(NTC_PIN);
-  float v    = raw * (VCC / 1023.0);
+  int raw = analogRead(NTC_PIN);
+  float v = raw * (VCC / 1023.0);
   // Divider modelled by Velxio's ntc-temperature-sensor:
   //   VCC → R_pull (10k) → A1 → R_NTC → GND.
   // Higher temperature → R_NTC drops → V FALLS, so
   //   r = R_pull * v / (VCC - v)
-  float r    = SERIES_R * v / (VCC - v);
+  float r = SERIES_R * v / (VCC - v);
   // Steinhart–Hart simplified equation
-  float st   = log(r / NOM_R) / B_COEFF + 1.0 / NOM_TEMP_K;
+  float st = log(r / NOM_R) / B_COEFF + 1.0 / NOM_TEMP_K;
   return (1.0 / st) - 273.15;
 }
 
@@ -8185,8 +8612,10 @@ void loop() {
   float tc = readTempC();
   float tf = tc * 9.0 / 5.0 + 32.0;
   Serial.print("Temperature: ");
-  Serial.print(tc, 2); Serial.print(" C  /  ");
-  Serial.print(tf, 2); Serial.println(" F");
+  Serial.print(tc, 2);
+  Serial.print(" C  /  ");
+  Serial.print(tf, 2);
+  Serial.println(" F");
   delay(1000);
 }`,
     components: [
@@ -8237,7 +8666,7 @@ void loop() {
 
 #include <DHT.h>
 
-#define DHT_PIN  7   // GPIO 7
+#define DHT_PIN 7  // GPIO 7
 #define DHT_TYPE DHT22
 
 DHT dht(DHT_PIN, DHT_TYPE);
@@ -8257,8 +8686,12 @@ void loop() {
     Serial.println("DHT22 read error!");
     return;
   }
-  Serial.print("Temp: "); Serial.print(t, 1); Serial.print(" C   ");
-  Serial.print("Humidity: "); Serial.print(h, 1); Serial.println(" %");
+  Serial.print("Temp: ");
+  Serial.print(t, 1);
+  Serial.print(" C   ");
+  Serial.print("Humidity: ");
+  Serial.print(h, 1);
+  Serial.println(" %");
 }`,
     components: [
       {
@@ -8327,7 +8760,9 @@ void loop() {
   if (cm < 0) {
     Serial.println("Out of range");
   } else {
-    Serial.print("Distance: "); Serial.print(cm); Serial.println(" cm");
+    Serial.print("Distance: ");
+    Serial.print(cm);
+    Serial.println(" cm");
   }
   delay(500);
 }`,
@@ -8449,10 +8884,18 @@ void setup() {
 }
 
 void loop() {
-  for (int a = 0; a <= 180; a += 3) { myServo.write(a); delay(20); }
-  Serial.println("180°"); delay(300);
-  for (int a = 180; a >= 0; a -= 3) { myServo.write(a); delay(20); }
-  Serial.println("0°");   delay(300);
+  for (int a = 0; a <= 180; a += 3) {
+    myServo.write(a);
+    delay(20);
+  }
+  Serial.println("180°");
+  delay(300);
+  for (int a = 180; a >= 0; a -= 3) {
+    myServo.write(a);
+    delay(20);
+  }
+  Serial.println("0°");
+  delay(300);
 }`,
     components: [{ type: 'wokwi-servo', id: 'pico-sv1', x: 420, y: 150, properties: {} }],
     wires: [
@@ -8490,18 +8933,18 @@ void loop() {
 
 #define NTC_PIN A0  // GP26 on Pico
 
-const float VCC        = 3.3;
-const float SERIES_R   = 10000.0;
-const float NOM_R      = 10000.0;
-const float B_COEFF    = 3950.0;
-const float NOM_TEMP_K = 298.15; // 25 °C
+const float VCC = 3.3;
+const float SERIES_R = 10000.0;
+const float NOM_R = 10000.0;
+const float B_COEFF = 3950.0;
+const float NOM_TEMP_K = 298.15;  // 25 °C
 
 float readTempC() {
-  int   raw = analogRead(NTC_PIN);
-  float v   = raw * (VCC / 1023.0);
+  int raw = analogRead(NTC_PIN);
+  float v = raw * (VCC / 1023.0);
   // VCC → R_pull → A1 → R_NTC → GND (the divider Velxio models)
-  float r   = SERIES_R * v / (VCC - v);
-  float st  = log(r / NOM_R) / B_COEFF + 1.0 / NOM_TEMP_K;
+  float r = SERIES_R * v / (VCC - v);
+  float st = log(r / NOM_R) / B_COEFF + 1.0 / NOM_TEMP_K;
   return (1.0 / st) - 273.15;
 }
 
@@ -8513,7 +8956,9 @@ void setup() {
 
 void loop() {
   float tc = readTempC();
-  Serial.print("Temperature: "); Serial.print(tc, 2); Serial.println(" C");
+  Serial.print("Temperature: ");
+  Serial.print(tc, 2);
+  Serial.println(" C");
   delay(1000);
 }`,
     components: [
@@ -8559,9 +9004,9 @@ void loop() {
 // Wiring: VERT → A0(GP26)  |  HORZ → A1(GP27)  |  SEL → D4(GP16)
 //         VCC → 3.3V  |  GND → GND
 
-#define JOY_VERT A0   // GP26
-#define JOY_HORZ A1   // GP27
-#define JOY_BTN  16   // GP16 (D4)
+#define JOY_VERT A0  // GP26
+#define JOY_HORZ A1  // GP27
+#define JOY_BTN 16   // GP16 (D4)
 
 void setup() {
   Serial.begin(115200);
@@ -8571,17 +9016,20 @@ void setup() {
 }
 
 void loop() {
-  int x   = analogRead(JOY_HORZ); // 0–1023
-  int y   = analogRead(JOY_VERT); // 0–1023
+  int x = analogRead(JOY_HORZ);  // 0–1023
+  int y = analogRead(JOY_VERT);  // 0–1023
   bool btn = (digitalRead(JOY_BTN) == LOW);
 
   // Map to -100..+100
   int xP = map(x, 0, 1023, -100, 100);
   int yP = map(y, 0, 1023, -100, 100);
 
-  Serial.print("X="); Serial.print(xP);
-  Serial.print("  Y="); Serial.print(yP);
-  Serial.print("  BTN="); Serial.println(btn ? "PRESSED" : "---");
+  Serial.print("X=");
+  Serial.print(xP);
+  Serial.print("  Y=");
+  Serial.print(yP);
+  Serial.print("  BTN=");
+  Serial.println(btn ? "PRESSED" : "---");
   delay(150);
 }`,
     components: [
@@ -8984,7 +9432,7 @@ void loop() {
     id: 'esp32-joystick',
     title: 'ESP32: Analog Joystick',
     description:
-      'Read X/Y axes and button click from an analog joystick on the ESP32. X on D35, Y on D34, button on GPIO15.',
+      'Read X/Y axes and button click from an analog joystick on the ESP32. X on D35, Y on D34, button on GPIO15. The sketch learns the rest position at start-up, so a centred stick reads 0 %.',
     category: 'sensors',
     difficulty: 'beginner',
     boardType: 'esp32',
@@ -8998,20 +9446,40 @@ void loop() {
 #define JOY_VERT 34  // input-only ADC pin
 #define JOY_BTN  15  // GPIO with pull-up
 
+// The ESP32's ADC is not linear: a stick at rest (half of 3.3 V) reads
+// about 1870, not 2048. So the sketch learns the rest value at start-up
+// (leave the stick alone while it boots) and maps each half on its own.
+// The ends still reach 0 and 4095.
+int centreX, centreY;
+
+int readAverage(int pin) {
+  long sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogRead(pin);
+  return sum / 16;
+}
+
+// -100..0 below the rest value, 0..100 above it
+int toPercent(int raw, int centre) {
+  if (raw < centre) return map(raw, 0, centre, -100, 0);
+  if (centre >= 4095) return 0;
+  return map(raw, centre, 4095, 0, 100);
+}
 
 void setup() {
   Serial.begin(115200);
   pinMode(JOY_BTN, INPUT_PULLUP);
-  Serial.println("ESP32 Joystick ready");
+  centreX = readAverage(JOY_HORZ);
+  centreY = readAverage(JOY_VERT);
+  Serial.printf("ESP32 Joystick ready (rest X=%d Y=%d)\\n", centreX, centreY);
 }
 
 void loop() {
-  int x    = analogRead(JOY_HORZ); // 0–4095
-  int y    = analogRead(JOY_VERT); // 0–4095
+  int x    = analogRead(JOY_HORZ); // raw 12-bit code
+  int y    = analogRead(JOY_VERT);
   bool btn = (digitalRead(JOY_BTN) == LOW);
 
-  int xPct = map(x, 0, 4095, -100, 100);
-  int yPct = map(y, 0, 4095, -100, 100);
+  int xPct = toPercent(x, centreX);
+  int yPct = toPercent(y, centreY);
 
   Serial.printf("X=%4d(%4d%%) Y=%4d(%4d%%) BTN=%s\\n",
     x, xPct, y, yPct, btn ? "PRESSED" : "---");
@@ -9282,10 +9750,18 @@ void setup() {
 }
 
 void loop() {
-  for (int a = 0; a <= 180; a += 3) { myServo.write(a); delay(20); }
-  Serial.println("180 deg"); delay(300);
-  for (int a = 180; a >= 0; a -= 3) { myServo.write(a); delay(20); }
-  Serial.println("0 deg");   delay(300);
+  for (int a = 0; a <= 180; a += 3) {
+    myServo.write(a);
+    delay(20);
+  }
+  Serial.println("180 deg");
+  delay(300);
+  for (int a = 180; a >= 0; a -= 3) {
+    myServo.write(a);
+    delay(20);
+  }
+  Serial.println("0 deg");
+  delay(300);
 }`,
     components: [{ type: 'wokwi-servo', id: 'c3-sv1', x: 420, y: 150, properties: {} }],
     wires: [
@@ -9487,7 +9963,7 @@ void loop() {
 #include <BLEUtils.h>
 #include <BLE2902.h>
 
-#define SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+#define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
 
 BLEServer* pServer = nullptr;
@@ -9495,7 +9971,7 @@ BLECharacteristic* pCharacteristic = nullptr;
 bool deviceConnected = false;
 int counter = 0;
 
-class MyServerCallbacks: public BLEServerCallbacks {
+class MyServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) {
     deviceConnected = true;
     Serial.println("BLE client connected!");
@@ -9520,18 +9996,15 @@ void setup() {
   pServer = BLEDevice::createServer();
   pServer->setCallbacks(new MyServerCallbacks());
 
-  BLEService *pService = pServer->createService(SERVICE_UUID);
+  BLEService* pService = pServer->createService(SERVICE_UUID);
   pCharacteristic = pService->createCharacteristic(
     CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_READ |
-    BLECharacteristic::PROPERTY_WRITE |
-    BLECharacteristic::PROPERTY_NOTIFY
-  );
+    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
   pCharacteristic->addDescriptor(new BLE2902());
   pCharacteristic->setValue("Hello from Velxio C3!");
 
   pService->start();
-  BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
+  BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
   pAdvertising->setScanResponse(true);
   pAdvertising->start();
@@ -9733,7 +10206,7 @@ void loop() {
 #include <BLEUtils.h>
 #include <BLE2902.h>
 
-#define SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+#define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
 
 BLEServer* pServer = nullptr;
@@ -9741,7 +10214,7 @@ BLECharacteristic* pCharacteristic = nullptr;
 bool deviceConnected = false;
 int counter = 0;
 
-class MyServerCallbacks: public BLEServerCallbacks {
+class MyServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* pServer) {
     deviceConnected = true;
     Serial.println("BLE client connected!");
@@ -9767,18 +10240,15 @@ void setup() {
   pServer = BLEDevice::createServer();
   pServer->setCallbacks(new MyServerCallbacks());
 
-  BLEService *pService = pServer->createService(SERVICE_UUID);
+  BLEService* pService = pServer->createService(SERVICE_UUID);
   pCharacteristic = pService->createCharacteristic(
     CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_READ |
-    BLECharacteristic::PROPERTY_WRITE |
-    BLECharacteristic::PROPERTY_NOTIFY
-  );
+    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
   pCharacteristic->addDescriptor(new BLE2902());
   pCharacteristic->setValue("Hello from Velxio!");
 
   pService->start();
-  BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
+  BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
   pAdvertising->addServiceUUID(SERVICE_UUID);
   pAdvertising->setScanResponse(true);
   pAdvertising->start();
@@ -10306,22 +10776,22 @@ void loop() {
 #include "esp_camera.h"
 
 // AI-Thinker ESP32-CAM pinout
-#define PWDN_GPIO_NUM     32
-#define RESET_GPIO_NUM    -1
-#define XCLK_GPIO_NUM      0
-#define SIOD_GPIO_NUM     26
-#define SIOC_GPIO_NUM     27
-#define Y9_GPIO_NUM       35
-#define Y8_GPIO_NUM       34
-#define Y7_GPIO_NUM       39
-#define Y6_GPIO_NUM       36
-#define Y5_GPIO_NUM       21
-#define Y4_GPIO_NUM       19
-#define Y3_GPIO_NUM       18
-#define Y2_GPIO_NUM        5
-#define VSYNC_GPIO_NUM    25
-#define HREF_GPIO_NUM     23
-#define PCLK_GPIO_NUM     22
+#define PWDN_GPIO_NUM 32
+#define RESET_GPIO_NUM -1
+#define XCLK_GPIO_NUM 0
+#define SIOD_GPIO_NUM 26
+#define SIOC_GPIO_NUM 27
+#define Y9_GPIO_NUM 35
+#define Y8_GPIO_NUM 34
+#define Y7_GPIO_NUM 39
+#define Y6_GPIO_NUM 36
+#define Y5_GPIO_NUM 21
+#define Y4_GPIO_NUM 19
+#define Y3_GPIO_NUM 18
+#define Y2_GPIO_NUM 5
+#define VSYNC_GPIO_NUM 25
+#define HREF_GPIO_NUM 23
+#define PCLK_GPIO_NUM 22
 
 void setup() {
   Serial.begin(115200);
@@ -10330,25 +10800,29 @@ void setup() {
 
   camera_config_t cfg = {};
   cfg.ledc_channel = LEDC_CHANNEL_0;
-  cfg.ledc_timer   = LEDC_TIMER_0;
-  cfg.pin_d0 = Y2_GPIO_NUM; cfg.pin_d1 = Y3_GPIO_NUM;
-  cfg.pin_d2 = Y4_GPIO_NUM; cfg.pin_d3 = Y5_GPIO_NUM;
-  cfg.pin_d4 = Y6_GPIO_NUM; cfg.pin_d5 = Y7_GPIO_NUM;
-  cfg.pin_d6 = Y8_GPIO_NUM; cfg.pin_d7 = Y9_GPIO_NUM;
-  cfg.pin_xclk     = XCLK_GPIO_NUM;
-  cfg.pin_pclk     = PCLK_GPIO_NUM;
-  cfg.pin_vsync    = VSYNC_GPIO_NUM;
-  cfg.pin_href     = HREF_GPIO_NUM;
+  cfg.ledc_timer = LEDC_TIMER_0;
+  cfg.pin_d0 = Y2_GPIO_NUM;
+  cfg.pin_d1 = Y3_GPIO_NUM;
+  cfg.pin_d2 = Y4_GPIO_NUM;
+  cfg.pin_d3 = Y5_GPIO_NUM;
+  cfg.pin_d4 = Y6_GPIO_NUM;
+  cfg.pin_d5 = Y7_GPIO_NUM;
+  cfg.pin_d6 = Y8_GPIO_NUM;
+  cfg.pin_d7 = Y9_GPIO_NUM;
+  cfg.pin_xclk = XCLK_GPIO_NUM;
+  cfg.pin_pclk = PCLK_GPIO_NUM;
+  cfg.pin_vsync = VSYNC_GPIO_NUM;
+  cfg.pin_href = HREF_GPIO_NUM;
   cfg.pin_sccb_sda = SIOD_GPIO_NUM;
   cfg.pin_sccb_scl = SIOC_GPIO_NUM;
-  cfg.pin_pwdn     = PWDN_GPIO_NUM;
-  cfg.pin_reset    = RESET_GPIO_NUM;
+  cfg.pin_pwdn = PWDN_GPIO_NUM;
+  cfg.pin_reset = RESET_GPIO_NUM;
   cfg.xclk_freq_hz = 20000000;
   cfg.pixel_format = PIXFORMAT_JPEG;
-  cfg.frame_size   = FRAMESIZE_QVGA;
+  cfg.frame_size = FRAMESIZE_QVGA;
   cfg.jpeg_quality = 12;
-  cfg.fb_count     = 1;
-  cfg.fb_location  = CAMERA_FB_IN_DRAM;
+  cfg.fb_count = 1;
+  cfg.fb_location = CAMERA_FB_IN_DRAM;
 
   esp_err_t err = esp_camera_init(&cfg);
   if (err != ESP_OK) {
@@ -10406,35 +10880,35 @@ void loop() {
 //   MOSI→ 13   SCK → 12   MISO unused
 
 #include "esp_camera.h"
-#include "img_converters.h"   // jpg2rgb565 — built into esp32-camera
+#include "img_converters.h"  // jpg2rgb565 — built into esp32-camera
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ILI9341.h>
 
 // Camera pins (AI-Thinker)
-#define PWDN_GPIO_NUM     32
-#define RESET_GPIO_NUM    -1
-#define XCLK_GPIO_NUM      0
-#define SIOD_GPIO_NUM     26
-#define SIOC_GPIO_NUM     27
-#define Y9_GPIO_NUM       35
-#define Y8_GPIO_NUM       34
-#define Y7_GPIO_NUM       39
-#define Y6_GPIO_NUM       36
-#define Y5_GPIO_NUM       21
-#define Y4_GPIO_NUM       19
-#define Y3_GPIO_NUM       18
-#define Y2_GPIO_NUM        5
-#define VSYNC_GPIO_NUM    25
-#define HREF_GPIO_NUM     23
-#define PCLK_GPIO_NUM     22
+#define PWDN_GPIO_NUM 32
+#define RESET_GPIO_NUM -1
+#define XCLK_GPIO_NUM 0
+#define SIOD_GPIO_NUM 26
+#define SIOC_GPIO_NUM 27
+#define Y9_GPIO_NUM 35
+#define Y8_GPIO_NUM 34
+#define Y7_GPIO_NUM 39
+#define Y6_GPIO_NUM 36
+#define Y5_GPIO_NUM 21
+#define Y4_GPIO_NUM 19
+#define Y3_GPIO_NUM 18
+#define Y2_GPIO_NUM 5
+#define VSYNC_GPIO_NUM 25
+#define HREF_GPIO_NUM 23
+#define PCLK_GPIO_NUM 22
 
 // TFT pins
-#define TFT_CS    15
-#define TFT_DC    14
-#define TFT_RST    2
-#define TFT_MOSI  13
-#define TFT_SCK   12
+#define TFT_CS 15
+#define TFT_DC 14
+#define TFT_RST 2
+#define TFT_MOSI 13
+#define TFT_SCK 12
 
 SPIClass tftSPI(VSPI);
 Adafruit_ILI9341 tft = Adafruit_ILI9341(&tftSPI, TFT_DC, TFT_CS, TFT_RST);
@@ -10444,8 +10918,8 @@ Adafruit_ILI9341 tft = Adafruit_ILI9341(&tftSPI, TFT_DC, TFT_CS, TFT_RST);
 // no longer the dominant cost in the emulator.
 #define PREVIEW_W 160
 #define PREVIEW_H 120
-#define PREVIEW_X  80
-#define PREVIEW_Y  60
+#define PREVIEW_X 80
+#define PREVIEW_Y 60
 static uint8_t rgbBuf[PREVIEW_W * PREVIEW_H * 2];
 
 #define STATUS_REFRESH_EVERY 5
@@ -10469,7 +10943,7 @@ void draw_status_bar(uint32_t bytes_in, bool decoded) {
   tft.printf("fps %4.1f   fails %u   nulls %u",
              fps, (unsigned)decode_fails, (unsigned)null_fb);
   tft.fillCircle(308, 14, 6,
-    (frame_count & 1) ? ILI9341_GREEN : ILI9341_DARKGREEN);
+                 (frame_count & 1) ? ILI9341_GREEN : ILI9341_DARKGREEN);
 }
 
 void setup() {
@@ -10483,7 +10957,8 @@ void setup() {
   tft.fillScreen(ILI9341_NAVY);
   tft.setTextSize(3);
   tft.setTextColor(ILI9341_WHITE);
-  tft.setCursor(20, 10); tft.print("VELXIO");
+  tft.setCursor(20, 10);
+  tft.print("VELXIO");
   tft.setTextSize(1);
   tft.setCursor(20, 38);
   tft.setTextColor(ILI9341_CYAN);
@@ -10491,23 +10966,29 @@ void setup() {
 
   camera_config_t cfg = {};
   cfg.ledc_channel = LEDC_CHANNEL_0;
-  cfg.ledc_timer   = LEDC_TIMER_0;
-  cfg.pin_d0 = Y2_GPIO_NUM; cfg.pin_d1 = Y3_GPIO_NUM;
-  cfg.pin_d2 = Y4_GPIO_NUM; cfg.pin_d3 = Y5_GPIO_NUM;
-  cfg.pin_d4 = Y6_GPIO_NUM; cfg.pin_d5 = Y7_GPIO_NUM;
-  cfg.pin_d6 = Y8_GPIO_NUM; cfg.pin_d7 = Y9_GPIO_NUM;
-  cfg.pin_xclk = XCLK_GPIO_NUM;  cfg.pin_pclk = PCLK_GPIO_NUM;
-  cfg.pin_vsync = VSYNC_GPIO_NUM; cfg.pin_href = HREF_GPIO_NUM;
+  cfg.ledc_timer = LEDC_TIMER_0;
+  cfg.pin_d0 = Y2_GPIO_NUM;
+  cfg.pin_d1 = Y3_GPIO_NUM;
+  cfg.pin_d2 = Y4_GPIO_NUM;
+  cfg.pin_d3 = Y5_GPIO_NUM;
+  cfg.pin_d4 = Y6_GPIO_NUM;
+  cfg.pin_d5 = Y7_GPIO_NUM;
+  cfg.pin_d6 = Y8_GPIO_NUM;
+  cfg.pin_d7 = Y9_GPIO_NUM;
+  cfg.pin_xclk = XCLK_GPIO_NUM;
+  cfg.pin_pclk = PCLK_GPIO_NUM;
+  cfg.pin_vsync = VSYNC_GPIO_NUM;
+  cfg.pin_href = HREF_GPIO_NUM;
   cfg.pin_sccb_sda = SIOD_GPIO_NUM;
   cfg.pin_sccb_scl = SIOC_GPIO_NUM;
   cfg.pin_pwdn = PWDN_GPIO_NUM;
   cfg.pin_reset = RESET_GPIO_NUM;
   cfg.xclk_freq_hz = 20000000;
   cfg.pixel_format = PIXFORMAT_JPEG;
-  cfg.frame_size   = FRAMESIZE_QVGA;
+  cfg.frame_size = FRAMESIZE_QVGA;
   cfg.jpeg_quality = 12;
-  cfg.fb_count     = 1;
-  cfg.fb_location  = CAMERA_FB_IN_DRAM;
+  cfg.fb_count = 1;
+  cfg.fb_location = CAMERA_FB_IN_DRAM;
 
   esp_err_t err = esp_camera_init(&cfg);
   if (err != ESP_OK) {
@@ -10634,252 +11115,1088 @@ void loop() {
 
   {
     id: 'esp32-doom',
-    title: 'ESP32 Doom — Raycaster (ILI9341)',
+    title: 'ESP32 Doom: Handheld Shooter (ILI9341)',
     description:
-      'A Wolfenstein / early-Doom style first-person raycaster on an ESP32 + ILI9341 320x240 colour TFT. The whole screen is redrawn every frame over hardware SPI (VSPI) with Adafruit_ILI9341 block writes (one startWrite/endWrite burst per frame), plus distance fog and darker E/W faces for depth. Four buttons move and turn the player; an auto-demo walks the 16x16 map when idle. Built as an emulation-speed benchmark — it overlays the on-device FPS and prints frame/FPS stats over Serial.',
+      'A first-person shooter on an ESP32 wired like a handheld console: an ILI9341 320x240 TFT, a four-button D-pad and A/B action buttons. Textured walls, a cast floor and ceiling with distance fog, robots that chase you, slimes that spit acid, doors, medkits, ammo, a blaster with muzzle flash, a status bar and harder waves each time the map is cleared. Every view column is built in a buffer and sent as one SPI burst, so nothing flickers. An attract-mode demo plays until you press a button, and FPS stats go out over Serial. On a computer, play with the arrow keys, Z for A and X for B.',
     libraries: ['Adafruit GFX Library', 'Adafruit ILI9341', 'Adafruit BusIO'],
     category: 'games',
     difficulty: 'advanced',
     boardType: 'esp32',
-    tags: ['esp32', 'doom', 'raycaster', 'ili9341', 'tft', '3d', 'game', 'benchmark'],
+    tags: ['esp32', 'doom', 'fps', 'raycaster', 'ili9341', 'tft', '3d', 'game', 'gamepad', 'benchmark'],
     code: `/*
- * VELXIO DOOM - ESP32 raycaster on an ILI9341 320x240 color TFT.
+ * VELXIO DOOM - a first-person shooter on an ESP32 + ILI9341 320x240 TFT.
  *
- * Purpose: stress-test Velxio's QEMU ESP32 emulation by redrawing the whole
- * 320x240 screen every frame with a Wolfenstein/early-Doom style raycaster.
- * Rendering uses Adafruit_ILI9341 over HARDWARE SPI (VSPI) with the fast
- * block-transfer transaction API: a single startWrite()/endWrite() per frame
- * and writeFastVLine() column fills, so each frame is one big SPI burst
- * (the path QEMU forwards to the display sim as batched bytes).
+ * Textured walls, a cast floor and ceiling with distance fog, robots that
+ * hunt you down, slimes that spit acid, doors, medkits and ammo, a blaster
+ * with muzzle flash, a status bar and levels that get harder each time the
+ * map is cleared. With no input an attract-mode demo plays itself.
  *
- * Every 10 frames it prints "STAT frame=.. t_ms=.. devfps=.." over Serial so
- * the host can compute BOTH on-device FPS (frames per emulated second) and
- * emulation speed (frames per real wall-clock second).
+ * Controls (console layout, every button active-LOW to GND):
+ *   D-pad  UP=32  DOWN=33  LEFT=25  RIGHT=15   walk / turn
+ *   A = 22  FIRE (hold for auto-fire)
+ *   B = 21  tap: open the door in front of you
+ *           hold + LEFT/RIGHT: strafe
+ *
+ * Rendering: each of the 320 view columns is built in a 200-pixel buffer
+ * (walls, floor, ceiling, sprites, weapon, text) and sent as ONE SPI burst
+ * (setAddrWindow + writePixels) over hardware SPI (VSPI). Nothing is ever
+ * painted twice, so the picture does not flicker. The status bar below the
+ * view is redrawn only when a number changes.
+ *
+ * Every 10 frames it prints "STAT frame=.. t_ms=.. devfps=.." over Serial,
+ * plus one "EVT ..." line per kill, pickup, level and death.
  *
  * Wiring (VSPI):  SCK=18  MOSI=23  MISO=19  CS=5  DC=2  RST=4  LED/VCC=3V3
- * Buttons (active-LOW, INPUT_PULLUP, other leg to GND):
- *   FWD=32  BACK=33  LEFT=25  RIGHT=26   (auto-demo runs with no input)
  */
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ILI9341.h>
 #include <math.h>
+#include "glcdfont.c"  // the 5x7 font Adafruit GFX uses, for in-view text
 
-#define TFT_SCK  18
+#define TFT_SCK 18
 #define TFT_MOSI 23
 #define TFT_MISO 19
-#define TFT_DC    2
-#define TFT_CS    5
-#define TFT_RST   4
+#define TFT_DC 2
+#define TFT_CS 5
+#define TFT_RST 4
 
-#define BTN_FWD   32
-#define BTN_BACK  33
-#define BTN_LEFT  25
-#define BTN_RIGHT 26
+#define BTN_UP 32
+#define BTN_DOWN 33
+#define BTN_LEFT 25
+#define BTN_RIGHT 15
+#define BTN_A 22
+#define BTN_B 21
 
 #define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+#define INK RGB565(8, 8, 8)  // "black" that is not the transparent key 0
 
 SPIClass tftSPI(VSPI);
 Adafruit_ILI9341 tft = Adafruit_ILI9341(&tftSPI, TFT_DC, TFT_CS, TFT_RST);
 
-static const int SCREEN_W = 320;
-static const int SCREEN_H = 240;
+#define SCREEN_W 320
+#define VIEW_H 200
+#define HORIZON 100
+#define WALL_SCALE 240.0f
+#define HUD_Y 200
 
-#define MAP_W 16
-#define MAP_H 16
-const uint8_t worldMap[MAP_H][MAP_W] = {
-  {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
-  {1,0,0,0,0,0,0,2,2,2,0,0,0,0,0,1},
-  {1,0,1,1,0,0,0,0,0,0,0,0,3,3,0,1},
-  {1,0,1,0,0,0,4,4,0,0,0,0,0,0,0,1},
-  {1,0,1,0,0,0,0,0,0,0,5,5,5,0,0,1},
-  {1,0,1,1,1,0,0,2,2,0,0,0,0,0,0,1},
-  {1,0,0,0,0,0,0,0,0,0,0,3,0,0,0,1},
-  {1,0,4,4,4,4,0,0,0,2,2,0,0,0,0,1},
-  {1,0,0,0,0,0,0,0,0,0,0,0,0,5,5,1},
-  {1,0,0,0,0,3,3,0,0,4,0,0,0,0,0,1},
-  {1,0,2,2,0,0,0,0,0,0,0,1,1,0,0,1},
-  {1,0,0,0,0,0,5,5,0,0,0,0,0,0,0,1},
-  {1,0,3,0,0,0,0,0,0,2,2,2,0,0,0,1},
-  {1,0,0,0,4,4,0,0,0,0,0,0,0,3,0,1},
-  {1,0,0,0,0,0,0,0,5,0,0,0,0,0,0,1},
-  {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
+// ---------------------------------------------------------------- the map
+// 1-5 walls (texture = digit), 9 = door (opens with B).
+#define MAP_W 20
+#define MAP_H 20
+const char *const MAP_SRC[MAP_H] = {
+  "11111111111111111111",
+  "12222210000000444441",
+  "12000020000000400041",
+  "12000090000000900041",
+  "12000020000000400041",
+  "12222220000000444441",
+  "10000000000000000001",
+  "10000330000000033001",
+  "10000300000000003001",
+  "10000000000000000001",
+  "10000000055000000001",
+  "10000000055000000001",
+  "10000000000000000001",
+  "11111191111111911111",
+  "15000000050000000051",
+  "15000000050000000051",
+  "15005500000000550051",
+  "15000000050000000051",
+  "15555555555555555551",
+  "11111111111111111111",
 };
+uint8_t level[MAP_H][MAP_W];
 
-static uint16_t wallColor(uint8_t t) {
-  switch (t) {
-    case 1: return RGB565(150, 150, 165); // slate
-    case 2: return RGB565(190,  35,  35); // blood
-    case 3: return RGB565(165, 100,  45); // brown
-    case 4: return RGB565( 45, 180,  70); // toxic green
-    case 5: return RGB565(180, 140,  50); // bronze door
+// ---------------------------------------------------------------- textures
+#define TEX 32
+#define NTEX 7  // 1..5 walls, 6 door
+uint16_t tex[NTEX][TEX * TEX];  // column-major: [x * TEX + y]
+
+static uint32_t rngState = 0x1234567;
+static uint32_t rnd() {
+  rngState ^= rngState << 13;
+  rngState ^= rngState >> 17;
+  rngState ^= rngState << 5;
+  return rngState;
+}
+static int clamp255(int v) {
+  return v < 0 ? 0 : (v > 255 ? 255 : v);
+}
+static uint16_t rgbn(int r, int g, int b, int n) {
+  int d = n ? (int)(rnd() % (2 * n + 1)) - n : 0;
+  return RGB565(clamp255(r + d), clamp255(g + d), clamp255(b + d));
+}
+static void tput(int t, int x, int y, uint16_t c) {
+  tex[t][x * TEX + y] = c;
+}
+
+static void makeTextures() {
+  for (int x = 0; x < TEX; x++) {
+    for (int y = 0; y < TEX; y++) {
+      // 1: slate blocks
+      bool m1 = (y % 16 == 0) || (x == ((y / 16) % 2 ? 16 : 0));
+      tput(1, x, y, m1 ? rgbn(45, 45, 55, 6) : rgbn(125, 125, 140, 14));
+      // 2: red brick
+      int off = (y / 8) % 2 ? 8 : 0;
+      bool m2 = (y % 8 == 0) || ((x + off) % 16 == 0);
+      tput(2, x, y, m2 ? rgbn(70, 60, 55, 5) : rgbn(165, 40, 32, 18));
+      // 3: wooden planks
+      int plank = x / 8;
+      int grain = (int)(18.0f * sinf(y * 0.55f + plank * 1.7f + x * 0.3f));
+      tput(3, x, y, (x % 8 == 0) ? rgbn(50, 30, 15, 4) : rgbn(150 + grain, 92 + grain / 2, 42, 8));
+      // 4: tech panel with a glowing strip
+      uint16_t c4 = rgbn(40, 70, 55, 6);
+      if (x == 0 || y == 0) c4 = rgbn(90, 120, 105, 4);
+      if (x == 31 || y == 31) c4 = rgbn(20, 35, 28, 3);
+      if (y >= 14 && y <= 17) c4 = (x % 4 == 0) ? RGB565(20, 90, 40) : RGB565(60, 255, 120);
+      tput(4, x, y, c4);
+      // 5: bronze plates with a bevel
+      int px = x % 16, py = y % 16;
+      uint16_t c5 = rgbn(170, 125, 50, 10);
+      if (px == 0 || py == 0) c5 = rgbn(220, 180, 90, 6);
+      if (px == 15 || py == 15) c5 = rgbn(90, 60, 25, 5);
+      tput(5, x, y, c5);
+      // 6: steel door, hazard band, centre seam
+      uint16_t c6 = rgbn(105, 110, 120, 8);
+      if (y >= 12 && y <= 19) c6 = ((x + y) / 4) % 2 ? RGB565(230, 190, 20) : INK;
+      if (x == 15 || x == 16) c6 = RGB565(30, 30, 36);
+      if (x == 0 || x == 31) c6 = RGB565(60, 60, 70);
+      tput(6, x, y, c6);
+    }
   }
-  return RGB565(100, 100, 100);
+  // bolts on the bronze plates
+  for (int bx = 0; bx < 2; bx++)
+    for (int by = 0; by < 2; by++) {
+      tput(5, bx * 16 + 7, by * 16 + 7, RGB565(250, 230, 160));
+      tput(5, bx * 16 + 8, by * 16 + 8, RGB565(80, 55, 20));
+    }
+  // rivets on the tech panel
+  tput(4, 3, 3, RGB565(170, 190, 180));
+  tput(4, 28, 3, RGB565(170, 190, 180));
+  tput(4, 3, 28, RGB565(170, 190, 180));
+  tput(4, 28, 28, RGB565(170, 190, 180));
 }
 
-// Darken an RGB565 colour by a 0..256 factor (256 = unchanged).
-static uint16_t shade(uint16_t c, uint16_t f) {
-  uint16_t r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
-  r = (r * f) >> 8; g = (g * f) >> 8; b = (b * f) >> 8;
-  return (uint16_t)((r << 11) | (g << 5) | b);
+// ---------------------------------------------------------------- sprites
+#define SPR 32
+enum {
+  S_BOT_A,
+  S_BOT_B,
+  S_BOT_HIT,
+  S_BOT_DEAD,
+  S_SLIME_A,
+  S_SLIME_B,
+  S_SLIME_DEAD,
+  S_ACID,
+  S_MED,
+  S_AMMO,
+  NSPR
+};
+uint16_t spr[NSPR][SPR * SPR];  // column-major, 0 = transparent
+
+static void sRect(int s, int x0, int y0, int x1, int y1, uint16_t c) {
+  for (int x = x0; x <= x1; x++)
+    for (int y = y0; y <= y1; y++)
+      if (x >= 0 && x < SPR && y >= 0 && y < SPR) spr[s][x * SPR + y] = c;
+}
+static void sEll(int s, int cx, int cy, int rx, int ry, uint16_t c) {
+  for (int x = cx - rx; x <= cx + rx; x++)
+    for (int y = cy - ry; y <= cy + ry; y++) {
+      float dx = (float)(x - cx) / rx, dy = (float)(y - cy) / ry;
+      if (dx * dx + dy * dy <= 1.0f && x >= 0 && x < SPR && y >= 0 && y < SPR) spr[s][x * SPR + y] = c;
+    }
 }
 
-const uint16_t CEIL_COLOR  = RGB565(28, 28, 44);
-const uint16_t FLOOR_COLOR = RGB565(48, 42, 36);
+static void drawBot(int s, int legShift, bool hit) {
+  uint16_t dark = RGB565(55, 58, 70), mid = RGB565(120, 124, 140), hi = RGB565(190, 195, 210);
+  // legs and feet
+  sRect(s, 9, 22 - legShift, 12, 31 - legShift, dark);
+  sRect(s, 19, 22 + legShift - 2, 22, 29 + legShift, dark);
+  sRect(s, 7, 30 - legShift, 13, 31 - legShift, mid);
+  sRect(s, 18, 30, 24, 31, mid);
+  // claws
+  int armY = hit ? 7 : 14;
+  sRect(s, 2, armY, 5, armY + 7, dark);
+  sRect(s, 26, armY, 29, armY + 7, dark);
+  sRect(s, 1, armY, 2, armY + 2, hi);
+  sRect(s, 29, armY, 30, armY + 2, hi);
+  // body, band, dome
+  sEll(s, 16, 15, 11, 9, mid);
+  sRect(s, 6, 18, 26, 20, dark);
+  sEll(s, 16, 10, 7, 3, hi);
+  // eye
+  sEll(s, 16, 14, 4, 4, INK);
+  sEll(s, 16, 14, 2, 2, hit ? RGB565(255, 240, 120) : RGB565(235, 30, 30));
+  spr[s][15 * SPR + 13] = RGB565(255, 200, 200);
+  // antenna
+  sRect(s, 16, 2, 16, 6, dark);
+  sRect(s, 15, 1, 17, 2, RGB565(255, 60, 60));
+}
 
-// Player camera (DDA raycaster state).
-float posX = 8.5f, posY = 8.5f;
-float dirX = -1.0f, dirY = 0.0f;
-float planeX = 0.0f, planeY = 0.66f;
+static void makeSprites() {
+  memset(spr, 0, sizeof(spr));
+  drawBot(S_BOT_A, 0, false);
+  drawBot(S_BOT_B, 2, false);
+  drawBot(S_BOT_HIT, 0, true);
+  // bot scrap pile
+  sEll(S_BOT_DEAD, 16, 28, 13, 4, RGB565(55, 58, 70));
+  sRect(S_BOT_DEAD, 6, 24, 11, 27, RGB565(120, 124, 140));
+  sRect(S_BOT_DEAD, 20, 25, 26, 28, RGB565(90, 92, 105));
+  sEll(S_BOT_DEAD, 15, 26, 2, 1, RGB565(120, 20, 20));
 
-uint32_t frames = 0;
-uint32_t fpsT0 = 0;
+  uint16_t g = RGB565(60, 190, 60), gd = RGB565(25, 110, 30), gl = RGB565(170, 255, 150);
+  for (int f = 0; f < 2; f++) {
+    int s = f ? S_SLIME_B : S_SLIME_A;
+    int cy = f ? 24 : 22, rx = f ? 14 : 12, ry = f ? 7 : 9;
+    sEll(s, 16, cy, rx, ry, gd);
+    sEll(s, 16, cy - 1, rx - 1, ry - 1, g);
+    sEll(s, 11, cy - 4, 3, 2, gl);
+    sEll(s, 12, cy - 1, 3, 3, RGB565(240, 240, 240));
+    sEll(s, 21, cy - 1, 3, 3, RGB565(240, 240, 240));
+    sEll(s, 13, cy, 1, 1, INK);
+    sEll(s, 22, cy, 1, 1, INK);
+    sRect(s, 12, cy + 4, 20, cy + 5, gd);
+    sRect(s, 7, cy + ry - 1, 8, 31, g);  // drips
+    sRect(s, 24, cy + ry - 2, 24, 31, g);
+  }
+  sEll(S_SLIME_DEAD, 16, 30, 14, 2, gd);
+  sEll(S_SLIME_DEAD, 14, 30, 8, 1, g);
+
+  sEll(S_ACID, 16, 16, 7, 7, RGB565(70, 200, 40));
+  sEll(S_ACID, 16, 16, 5, 5, RGB565(140, 255, 90));
+  sEll(S_ACID, 15, 15, 2, 2, RGB565(230, 255, 210));
+
+  // medkit
+  sRect(S_MED, 6, 16, 25, 31, RGB565(150, 150, 150));
+  sRect(S_MED, 7, 17, 24, 30, RGB565(235, 235, 235));
+  sRect(S_MED, 14, 18, 17, 29, RGB565(220, 30, 30));
+  sRect(S_MED, 9, 22, 22, 25, RGB565(220, 30, 30));
+  // ammo crate
+  sRect(S_AMMO, 6, 20, 25, 31, RGB565(70, 80, 30));
+  sRect(S_AMMO, 7, 21, 24, 30, RGB565(105, 120, 45));
+  for (int k = 0; k < 3; k++) {
+    sRect(S_AMMO, 8 + k * 6, 12, 11 + k * 6, 20, RGB565(230, 200, 40));
+    sRect(S_AMMO, 8 + k * 6, 12, 11 + k * 6, 13, RGB565(255, 245, 170));
+  }
+  sRect(S_AMMO, 7, 25, 24, 26, RGB565(60, 66, 25));
+}
+
+// ---------------------------------------------------------------- weapon
+#define WPN_W 48
+#define WPN_H 40
+uint16_t wpn[2][WPN_W * WPN_H];  // [0] idle, [1] firing
+static void wRect(int f, int x0, int y0, int x1, int y1, uint16_t c) {
+  for (int x = x0; x <= x1; x++)
+    for (int y = y0; y <= y1; y++)
+      if (x >= 0 && x < WPN_W && y >= 0 && y < WPN_H) wpn[f][x * WPN_H + y] = c;
+}
+static void wDisc(int f, int cx, int cy, int r, uint16_t c) {
+  for (int x = cx - r; x <= cx + r; x++)
+    for (int y = cy - r; y <= cy + r; y++)
+      if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) wRect(f, x, y, x, y, c);
+}
+static void makeWeapon() {
+  memset(wpn, 0, sizeof(wpn));
+  for (int f = 0; f < 2; f++) {
+    if (f) {
+      wDisc(f, 24, 7, 8, RGB565(255, 140, 20));
+      wDisc(f, 24, 7, 5, RGB565(255, 220, 60));
+      wDisc(f, 24, 7, 2, RGB565(255, 255, 230));
+    }
+    wRect(f, 20, 12, 27, 27, RGB565(60, 62, 72));   // barrel
+    wRect(f, 22, 12, 23, 27, RGB565(130, 134, 150));  // highlight
+    wRect(f, 19, 12, 28, 14, RGB565(35, 36, 42));   // muzzle
+    wRect(f, 14, 24, 33, 36, RGB565(90, 92, 105));  // body
+    wRect(f, 14, 24, 33, 25, RGB565(150, 152, 165));
+    wRect(f, 17, 28, 30, 31, f ? RGB565(200, 255, 220) : RGB565(40, 220, 120));  // energy cell
+    wRect(f, 11, 33, 36, 39, RGB565(200, 150, 110));  // hand
+    for (int k = 0; k < 4; k++) wRect(f, 14 + k * 6, 34, 14 + k * 6, 39, RGB565(150, 100, 70));
+  }
+}
+
+// ---------------------------------------------------------------- game state
+float posX, posY, dirX, dirY, planeX, planeY;
+int health = 100, ammo = 30, kills = 0, killsNeeded = 0, levelNo = 1;
+
+enum { M_DEMO, M_PLAY, M_DEAD };
+int mode = M_DEMO;
+
+enum { K_BOT, K_SLIME, K_ACID, K_MED, K_AMMO };
+enum { ST_ALIVE, ST_DEAD, ST_GONE };
+struct Actor {
+  float x, y, vx, vy;
+  uint8_t kind, state;
+  int8_t hp;
+  uint8_t pain;
+  int16_t cool;   // ms until it may attack again
+  uint16_t anim;  // ms accumulator for the walk cycle
+  bool seen, moving;
+};
+#define MAX_ACT 32
+Actor act[MAX_ACT];
+
+struct Spawn {
+  float x, y;
+  uint8_t kind;
+};
+const Spawn ENEMIES[] = {
+  { 3.5f, 3.5f, K_BOT }, { 16.5f, 3.5f, K_SLIME }, { 4.5f, 9.5f, K_SLIME }, { 16.5f, 9.5f, K_BOT },
+  { 11.5f, 15.5f, K_BOT }, { 3.5f, 15.5f, K_SLIME }, { 16.5f, 16.5f, K_BOT }, { 13.5f, 7.5f, K_BOT },
+  { 6.5f, 11.5f, K_SLIME }, { 2.5f, 14.5f, K_BOT },
+};
+const Spawn PICKUPS[] = {
+  { 2.5f, 2.5f, K_MED }, { 17.5f, 4.5f, K_AMMO }, { 10.5f, 15.5f, K_MED },
+  { 2.5f, 16.5f, K_AMMO }, { 12.5f, 6.5f, K_AMMO }, { 17.5f, 14.5f, K_MED },
+};
+#define N_ENEMIES (sizeof(ENEMIES) / sizeof(ENEMIES[0]))
+#define N_PICKUPS (sizeof(PICKUPS) / sizeof(PICKUPS[0]))
+
+// effects and timers (ms)
+int fireCool = 0, flashMs = 0, hurtMs = 0, gotMs = 0, bannerMs = 0, clearMs = 0;
+float bobPhase = 0;
+bool walking = false;
+uint32_t levelStartMs = 0;  // enemies hold fire for the first 3 s of a level
+bool hudDirty = true;  // repaint the whole status bar on the next frame
+char banner1[28] = "", banner2[28] = "";
+uint16_t bannerColor = 0;
+
+// input
+bool bUp, bDown, bLeft, bRight, bA, bB, prevA = false, prevB = false;
+uint32_t lastMs = 0;
+
+// per-frame render data
+float zbuf[SCREEN_W];
+struct Proj {
+  int16_t left, top, size;
+  float depth;
+  uint8_t sprite, actor, white;
+  uint16_t fog;
+};
+Proj proj[MAX_ACT];
+int nproj = 0;
+uint16_t colbuf[VIEW_H];
+uint16_t floorCol[VIEW_H][2], ceilCol[VIEW_H][2];
+float rowDist[VIEW_H];
+
+uint32_t frames = 0, fpsT0 = 0;
 int fpsWhole = 0, fpsFrac = 0;
 
-static void rotate(float a) {
-  float od = dirX;
-  dirX = dirX * cosf(a) - dirY * sinf(a);
-  dirY = od   * sinf(a) + dirY * cosf(a);
-  float op = planeX;
-  planeX = planeX * cosf(a) - planeY * sinf(a);
-  planeY = op     * sinf(a) + planeY * cosf(a);
+// ---------------------------------------------------------------- helpers
+static uint16_t shade(uint16_t c, uint16_t f) {
+  uint16_t r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+  r = (r * f) >> 8;
+  g = (g * f) >> 8;
+  b = (b * f) >> 8;
+  return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
 static bool isWall(float x, float y) {
   int mx = (int)x, my = (int)y;
-  if (mx < 0 || mx >= MAP_W || my < 0 || my >= MAP_H) return true;
-  return worldMap[my][mx] != 0;
+  if (x < 0 || y < 0 || mx >= MAP_W || my >= MAP_H) return true;
+  return level[my][mx] != 0;
 }
 
-static void moveStep(float dist) {
-  float nx = posX + dirX * dist;
-  float ny = posY + dirY * dist;
-  if (!isWall(nx, posY)) posX = nx;
-  if (!isWall(posX, ny)) posY = ny;
+static bool blocked(float x, float y) {
+  const float r = 0.22f;
+  return isWall(x - r, y - r) || isWall(x + r, y - r) || isWall(x - r, y + r) || isWall(x + r, y + r);
 }
 
-static void handleInput() {
-  bool any = false;
-  if (digitalRead(BTN_FWD)   == LOW) { moveStep( 0.10f); any = true; }
-  if (digitalRead(BTN_BACK)  == LOW) { moveStep(-0.10f); any = true; }
-  if (digitalRead(BTN_LEFT)  == LOW) { rotate( 0.06f);   any = true; }
-  if (digitalRead(BTN_RIGHT) == LOW) { rotate(-0.06f);   any = true; }
-  if (!any) {
-    // Auto-demo: walk forward, slowly pan, and turn hard if about to hit a wall.
-    rotate(0.013f);
-    moveStep(0.05f);
-    if (isWall(posX + dirX * 0.25f, posY + dirY * 0.25f)) rotate(0.25f);
+static bool lineOfSight(float ax, float ay, float bx, float by) {
+  float dx = bx - ax, dy = by - ay;
+  int n = (int)(sqrtf(dx * dx + dy * dy) * 4.0f) + 1;
+  for (int i = 1; i < n; i++)
+    if (isWall(ax + dx * i / n, ay + dy * i / n)) return false;
+  return true;
+}
+
+static void rotate(float a) {
+  float c = cosf(a), s = sinf(a);
+  float od = dirX;
+  dirX = dirX * c - dirY * s;
+  dirY = od * s + dirY * c;
+  float op = planeX;
+  planeX = planeX * c - planeY * s;
+  planeY = op * s + planeY * c;
+}
+
+static void playerMove(float dx, float dy) {
+  if (!blocked(posX + dx, posY)) posX += dx;
+  if (!blocked(posX, posY + dy)) posY += dy;
+}
+
+static void setBanner(const char *a, const char *b, uint16_t color, int ms) {
+  strncpy(banner1, a, sizeof(banner1) - 1);
+  strncpy(banner2, b, sizeof(banner2) - 1);
+  bannerColor = color;
+  bannerMs = ms;
+}
+
+static int addActor(float x, float y, uint8_t kind) {
+  for (int i = 0; i < MAX_ACT; i++) {
+    if (act[i].state != ST_GONE) continue;
+    memset(&act[i], 0, sizeof(Actor));
+    act[i].x = x;
+    act[i].y = y;
+    act[i].kind = kind;
+    act[i].state = ST_ALIVE;
+    act[i].hp = (kind == K_BOT ? 3 : 2) + (levelNo - 1) / 2;
+    act[i].cool = kind == K_SLIME ? 600 + rnd() % 900 : 0;
+    return i;
+  }
+  return -1;
+}
+
+static void loadLevel(int n) {
+  levelNo = n;
+  for (int y = 0; y < MAP_H; y++)
+    for (int x = 0; x < MAP_W; x++) level[y][x] = MAP_SRC[y][x] - '0';
+  for (int i = 0; i < MAX_ACT; i++) act[i].state = ST_GONE;
+  int count = 3 + 2 * n;
+  if (count > (int)N_ENEMIES) count = N_ENEMIES;
+  for (int i = 0; i < count; i++) addActor(ENEMIES[i].x, ENEMIES[i].y, ENEMIES[i].kind);
+  for (unsigned i = 0; i < N_PICKUPS; i++) addActor(PICKUPS[i].x, PICKUPS[i].y, PICKUPS[i].kind);
+  kills = 0;
+  killsNeeded = count;
+  levelStartMs = millis();
+  hudDirty = true;
+  posX = 9.5f;
+  posY = 8.5f;
+  dirX = 0.0f;
+  dirY = -1.0f;
+  planeX = 0.66f;
+  planeY = 0.0f;
+  char buf[20];
+  snprintf(buf, sizeof(buf), "LEVEL %d", n);
+  setBanner(buf, mode == M_DEMO ? "PRESS ANY BUTTON" : "CLEAR THE MAP", RGB565(255, 220, 60), 2500);
+  Serial.print("EVT level ");
+  Serial.println(n);
+}
+
+static void newGame() {
+  health = 100;
+  ammo = 30;
+  loadLevel(1);
+}
+
+static void hurtPlayer(int dmg) {
+  if (mode != M_PLAY) return;  // the demo is invincible
+  health -= dmg;
+  hurtMs = 250;
+  if (health <= 0) {
+    health = 0;
+    mode = M_DEAD;
+    setBanner("YOU DIED", "PRESS FIRE", RGB565(255, 60, 40), 0);
+    Serial.println("EVT died");
   }
 }
 
+// ---------------------------------------------------------------- input
+static void readInput() {
+  bUp = digitalRead(BTN_UP) == LOW;
+  bDown = digitalRead(BTN_DOWN) == LOW;
+  bLeft = digitalRead(BTN_LEFT) == LOW;
+  bRight = digitalRead(BTN_RIGHT) == LOW;
+  bA = digitalRead(BTN_A) == LOW;
+  bB = digitalRead(BTN_B) == LOW;
+}
+
+static void tryOpenDoor() {
+  for (float d = 0.5f; d <= 1.5f; d += 0.25f) {
+    int mx = (int)(posX + dirX * d), my = (int)(posY + dirY * d);
+    if (mx < 0 || my < 0 || mx >= MAP_W || my >= MAP_H) return;
+    if (level[my][mx] == 9) {
+      level[my][mx] = 0;
+      Serial.println("EVT door");
+      return;
+    }
+    if (level[my][mx] != 0) return;
+  }
+}
+
+static void shoot() {
+  if (fireCool > 0) return;
+  if (ammo <= 0) {
+    if (mode == M_PLAY) setBanner("NO AMMO", "", RGB565(255, 80, 40), 600);
+    fireCool = 300;
+    return;
+  }
+  if (mode == M_PLAY) ammo--;
+  fireCool = 280;
+  flashMs = 90;
+  // Hitscan along the crosshair: the nearest enemy whose sprite covers the
+  // centre column in front of the wall there (proj is sorted far to near).
+  for (int p = nproj - 1; p >= 0; p--) {
+    Actor &a = act[proj[p].actor];
+    if (a.state != ST_ALIVE || (a.kind != K_BOT && a.kind != K_SLIME)) continue;
+    int margin = proj[p].size / 5;
+    if (SCREEN_W / 2 < proj[p].left + margin || SCREEN_W / 2 > proj[p].left + proj[p].size - margin) continue;
+    if (proj[p].depth > zbuf[SCREEN_W / 2]) continue;
+    a.pain = 3;
+    a.seen = true;
+    if (--a.hp <= 0) {
+      a.state = ST_DEAD;
+      kills++;
+      Serial.print("EVT kill ");
+      Serial.print(kills);
+      Serial.print('/');
+      Serial.println(killsNeeded);
+    }
+    return;
+  }
+}
+
+static void playerControl(float dt) {
+  float move = 2.6f * dt, turn = 2.3f * dt;
+  walking = false;
+  if (bUp) {
+    playerMove(dirX * move, dirY * move);
+    walking = true;
+  }
+  if (bDown) {
+    playerMove(-dirX * move, -dirY * move);
+    walking = true;
+  }
+  if (bB) {  // B held: LEFT/RIGHT strafe along the camera plane
+    float sx = planeX / 0.66f * move, sy = planeY / 0.66f * move;
+    if (bLeft) playerMove(-sx, -sy), walking = true;
+    if (bRight) playerMove(sx, sy), walking = true;
+  } else {
+    if (bLeft) rotate(-turn);
+    if (bRight) rotate(turn);
+  }
+  if (bB && !prevB) tryOpenDoor();
+  if (bA) shoot();
+}
+
+// Attract mode: wander, face the nearest visible enemy and shoot it.
+static void demoPilot(float dt) {
+  int target = -1;
+  float best = 9.0f;
+  for (int i = 0; i < MAX_ACT; i++) {
+    Actor &a = act[i];
+    if (a.state != ST_ALIVE || (a.kind != K_BOT && a.kind != K_SLIME)) continue;
+    float dx = a.x - posX, dy = a.y - posY, d = sqrtf(dx * dx + dy * dy);
+    if (d < best && lineOfSight(posX, posY, a.x, a.y)) {
+      best = d;
+      target = i;
+    }
+  }
+  walking = true;
+  if (target >= 0) {
+    float dx = act[target].x - posX, dy = act[target].y - posY, d = sqrtf(dx * dx + dy * dy);
+    float cross = dirX * dy - dirY * dx;  // > 0: target is to the right
+    float dot = (dirX * dx + dirY * dy) / d;
+    if (cross > 0.05f * d || dot < 0) rotate(2.0f * dt);
+    else if (cross < -0.05f * d) rotate(-2.0f * dt);
+    else shoot();
+    if (best > 3.0f) playerMove(dirX * 1.2f * dt, dirY * 1.2f * dt);
+  } else {
+    rotate(0.35f * dt);
+    float step = 1.6f * dt;
+    if (blocked(posX + dirX * 0.6f, posY + dirY * 0.6f)) {
+      tryOpenDoor();
+      rotate(1.2f);
+    } else {
+      playerMove(dirX * step, dirY * step);
+    }
+  }
+  if (bUp || bDown || bLeft || bRight || bA || bB) {
+    mode = M_PLAY;
+    newGame();
+    Serial.println("EVT start");
+  }
+}
+
+// ---------------------------------------------------------------- actors
+static void actorMove(int i, float dx, float dy) {
+  Actor &a = act[i];
+  if (!blocked(a.x + dx, a.y)) a.x += dx;
+  if (!blocked(a.x, a.y + dy)) a.y += dy;
+}
+
+static void updateActors(float dt) {
+  int ms = (int)(dt * 1000.0f);
+  for (int i = 0; i < MAX_ACT; i++) {
+    Actor &a = act[i];
+    if (a.pain) a.pain--;  // the hit flash fades on corpses too
+    if (a.state != ST_ALIVE) continue;
+    float dx = posX - a.x, dy = posY - a.y;
+    float d = sqrtf(dx * dx + dy * dy);
+    if (a.cool > -1000) a.cool -= ms;
+    a.moving = false;
+
+    if (a.kind == K_MED || a.kind == K_AMMO) {
+      if (d < 0.5f && mode != M_DEAD) {
+        if (a.kind == K_MED && health < 100) {
+          health = health + 25 > 100 ? 100 : health + 25;
+          a.state = ST_GONE;
+          gotMs = 200;
+          setBanner("+25 HEALTH", "", RGB565(120, 255, 120), 900);
+          Serial.println("EVT medkit");
+        } else if (a.kind == K_AMMO) {
+          ammo += 12;
+          a.state = ST_GONE;
+          gotMs = 200;
+          setBanner("+12 AMMO", "", RGB565(255, 230, 80), 900);
+          Serial.println("EVT ammo");
+        }
+      }
+      continue;
+    }
+    if (a.kind == K_ACID) {
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+      if (isWall(a.x, a.y)) a.state = ST_GONE;
+      else if (d < 0.4f) {
+        a.state = ST_GONE;
+        hurtPlayer(7);
+      }
+      continue;
+    }
+    if (!a.seen && d < 8.0f && lineOfSight(a.x, a.y, posX, posY)) a.seen = true;
+    if (!a.seen || mode == M_DEAD) continue;
+    bool armed = millis() - levelStartMs > 3000;
+    float ux = dx / d, uy = dy / d;
+    if (a.kind == K_BOT) {
+      if (d > 0.75f) {
+        float sp = (1.1f + 0.15f * levelNo) * dt;
+        actorMove(i, ux * sp, uy * sp);
+        a.moving = true;
+      } else if (armed && a.cool <= 0) {
+        hurtPlayer(5);
+        a.cool = 1000;
+        a.pain = 0;
+      }
+    } else {  // slime: keep its distance and spit
+      if (d > 3.0f) {
+        actorMove(i, ux * 0.8f * dt, uy * 0.8f * dt);
+        a.moving = true;
+      }
+      if (armed && a.cool <= 0 && d < 9.0f && lineOfSight(a.x, a.y, posX, posY)) {
+        int b = addActor(a.x + ux * 0.4f, a.y + uy * 0.4f, K_ACID);
+        if (b >= 0) {
+          act[b].vx = ux * 3.0f;
+          act[b].vy = uy * 3.0f;
+        }
+        a.cool = 2000 + rnd() % 1500 - levelNo * 100;
+      }
+    }
+    if (a.moving) a.anim += ms;
+  }
+}
+
+// ---------------------------------------------------------------- rendering
+static void precomputeRows() {
+  for (int y = 0; y < VIEW_H; y++) {
+    int dy = (y >= HORIZON) ? y - HORIZON : HORIZON - 1 - y;
+    float d = (WALL_SCALE * 0.5f) / (dy + 0.5f);
+    rowDist[y] = d;
+    float fog = 1.0f - d / 12.0f;
+    if (fog < 0.12f) fog = 0.12f;
+    uint16_t f = (uint16_t)(fog * 256.0f);
+    floorCol[y][0] = shade(RGB565(92, 80, 66), f);
+    floorCol[y][1] = shade(RGB565(64, 55, 46), f);
+    ceilCol[y][0] = shade(RGB565(52, 54, 70), f);
+    ceilCol[y][1] = shade(RGB565(38, 40, 52), f);
+  }
+}
+
+static int spriteFor(int i) {
+  Actor &a = act[i];
+  bool step = (a.anim / 220) % 2;
+  switch (a.kind) {
+    case K_BOT:
+      if (a.state == ST_DEAD) return S_BOT_DEAD;
+      if (a.cool > 600) return S_BOT_HIT;  // just struck
+      return step ? S_BOT_B : S_BOT_A;
+    case K_SLIME:
+      if (a.state == ST_DEAD) return S_SLIME_DEAD;
+      return step ? S_SLIME_B : S_SLIME_A;
+    case K_ACID: return S_ACID;
+    case K_MED: return S_MED;
+  }
+  return S_AMMO;
+}
+
+static void projectSprites() {
+  nproj = 0;
+  float invDet = 1.0f / (planeX * dirY - dirX * planeY);
+  for (int i = 0; i < MAX_ACT; i++) {
+    Actor &a = act[i];
+    if (a.state == ST_GONE) continue;
+    float sx = a.x - posX, sy = a.y - posY;
+    float tx = invDet * (dirY * sx - dirX * sy);
+    float ty = invDet * (-planeY * sx + planeX * sy);
+    if (ty < 0.2f || ty > 16.0f) continue;
+    float scale = (a.kind == K_MED || a.kind == K_AMMO) ? 0.45f : (a.kind == K_ACID ? 0.4f : 0.9f);
+    float lift = (a.kind == K_ACID) ? 0.3f : 0.0f;
+    int size = (int)(scale * WALL_SCALE / ty);
+    if (size < 2) continue;
+    int cx = (int)((SCREEN_W / 2) * (1.0f + tx / ty));
+    int bottom = HORIZON + (int)(WALL_SCALE * (0.5f - lift) / ty);
+    Proj &p = proj[nproj++];
+    p.left = cx - size / 2;
+    p.top = bottom - size;
+    p.size = size;
+    p.depth = ty;
+    p.sprite = spriteFor(i);
+    p.actor = i;
+    p.white = a.pain > 0;
+    float fog = 1.0f - ty / 14.0f;
+    if (a.kind == K_ACID) fog = 1.0f;  // it glows
+    p.fog = (uint16_t)((fog < 0.2f ? 0.2f : fog) * 256.0f);
+  }
+  // far to near (insertion sort; there are only a few)
+  for (int i = 1; i < nproj; i++) {
+    Proj t = proj[i];
+    int j = i - 1;
+    while (j >= 0 && proj[j].depth < t.depth) {
+      proj[j + 1] = proj[j];
+      j--;
+    }
+    proj[j + 1] = t;
+  }
+}
+
+static void textColumn(int x, const char *s, int scale, int y0, uint16_t color) {
+  int len = strlen(s);
+  if (!len) return;
+  int cw = 6 * scale, w = len * cw, x0 = SCREEN_W / 2 - w / 2;
+  if (x < x0 - 6 || x >= x0 + w + 6) return;
+  for (int y = y0 - 4; y < y0 + 8 * scale + 3 && y < VIEW_H; y++)
+    if (y >= 0) colbuf[y] = (colbuf[y] >> 2) & 0x39E7;
+  int rel = x - x0;
+  if (rel < 0 || rel >= w) return;
+  int cx = (rel % cw) / scale;
+  if (cx >= 5) return;
+  uint8_t bits = pgm_read_byte(&font[(uint8_t)s[rel / cw] * 5 + cx]);
+  for (int r = 0; r < 8; r++)
+    if ((bits >> r) & 1)
+      for (int k = 0; k < scale; k++) colbuf[y0 + r * scale + k] = color;
+}
+
 static void renderFrame() {
+  projectSprites();
+  int wbx = 0, wby = 0;  // weapon bob / recoil
+  if (walking) {
+    wbx = (int)(sinf(bobPhase) * 7.0f);
+    wby = (int)(fabsf(cosf(bobPhase)) * 6.0f);
+  }
+  if (flashMs > 0) wby -= 6;
+  int wx0 = SCREEN_W / 2 - WPN_W + wbx, wy0 = VIEW_H - WPN_H * 2 + 8 + wby;
+  int wf = flashMs > 0 ? 1 : 0;
+  bool showText = banner1[0] && (bannerMs > 0 || mode == M_DEAD);
+  bool demoBlink = mode == M_DEMO && !showText && (millis() / 600) % 2;
+
   tft.startWrite();
   for (int x = 0; x < SCREEN_W; x++) {
     float cameraX = 2.0f * x / (float)SCREEN_W - 1.0f;
-    float rayDirX = dirX + planeX * cameraX;
-    float rayDirY = dirY + planeY * cameraX;
+    float rdx = dirX + planeX * cameraX;
+    float rdy = dirY + planeY * cameraX;
 
     int mapX = (int)posX, mapY = (int)posY;
-    float deltaX = (rayDirX == 0.0f) ? 1e30f : fabsf(1.0f / rayDirX);
-    float deltaY = (rayDirY == 0.0f) ? 1e30f : fabsf(1.0f / rayDirY);
-
+    float deltaX = (rdx == 0.0f) ? 1e30f : fabsf(1.0f / rdx);
+    float deltaY = (rdy == 0.0f) ? 1e30f : fabsf(1.0f / rdy);
     int stepX, stepY;
     float sideX, sideY;
-    if (rayDirX < 0) { stepX = -1; sideX = (posX - mapX) * deltaX; }
-    else             { stepX =  1; sideX = (mapX + 1.0f - posX) * deltaX; }
-    if (rayDirY < 0) { stepY = -1; sideY = (posY - mapY) * deltaY; }
-    else             { stepY =  1; sideY = (mapY + 1.0f - posY) * deltaY; }
-
+    if (rdx < 0) {
+      stepX = -1;
+      sideX = (posX - mapX) * deltaX;
+    } else {
+      stepX = 1;
+      sideX = (mapX + 1.0f - posX) * deltaX;
+    }
+    if (rdy < 0) {
+      stepY = -1;
+      sideY = (posY - mapY) * deltaY;
+    } else {
+      stepY = 1;
+      sideY = (mapY + 1.0f - posY) * deltaY;
+    }
     int side = 0;
     uint8_t tile = 1;
     for (int guard = 0; guard < 64; guard++) {
-      if (sideX < sideY) { sideX += deltaX; mapX += stepX; side = 0; }
-      else               { sideY += deltaY; mapY += stepY; side = 1; }
-      if (mapX < 0 || mapX >= MAP_W || mapY < 0 || mapY >= MAP_H) { tile = 1; break; }
-      tile = worldMap[mapY][mapX];
+      if (sideX < sideY) {
+        sideX += deltaX;
+        mapX += stepX;
+        side = 0;
+      } else {
+        sideY += deltaY;
+        mapY += stepY;
+        side = 1;
+      }
+      if (mapX < 0 || mapX >= MAP_W || mapY < 0 || mapY >= MAP_H) {
+        tile = 1;
+        break;
+      }
+      tile = level[mapY][mapX];
       if (tile != 0) break;
     }
-
     float perp = (side == 0) ? (sideX - deltaX) : (sideY - deltaY);
     if (perp < 0.05f) perp = 0.05f;
+    zbuf[x] = perp;
 
-    int lineH = (int)(SCREEN_H / perp);
-    int drawStart = SCREEN_H / 2 - lineH / 2;
-    int drawEnd   = SCREEN_H / 2 + lineH / 2;
-    if (drawStart < 0) drawStart = 0;
-    if (drawEnd > SCREEN_H - 1) drawEnd = SCREEN_H - 1;
-
-    // Distance fog + darker E/W faces for a sense of depth.
-    float fog = 1.0f - perp / 16.0f;
-    if (fog < 0.18f) fog = 0.18f;
+    // texture column, shaded once for this distance
+    float wallX = (side == 0) ? posY + perp * rdy : posX + perp * rdx;
+    wallX -= floorf(wallX);
+    int texX = (int)(wallX * TEX);
+    if ((side == 0 && rdx < 0) || (side == 1 && rdy > 0)) texX = TEX - 1 - texX;
+    float fog = 1.0f - perp / 12.0f;
+    if (fog < 0.12f) fog = 0.12f;
     uint16_t f = (uint16_t)(fog * 256.0f);
-    if (side == 1) f = (f * 180) >> 8;
-    uint16_t col = shade(wallColor(tile), f);
+    if (side == 1) f = (f * 190) >> 8;
+    const uint16_t *src = &tex[tile == 9 ? 6 : (tile > 5 ? 1 : tile)][texX * TEX];
+    uint16_t texcol[TEX];
+    for (int t = 0; t < TEX; t++) texcol[t] = shade(src[t], f);
 
-    if (drawStart > 0)
-      tft.writeFastVLine(x, 0, drawStart, CEIL_COLOR);
-    tft.writeFastVLine(x, drawStart, drawEnd - drawStart + 1, col);
-    if (drawEnd < SCREEN_H - 1)
-      tft.writeFastVLine(x, drawEnd + 1, SCREEN_H - 1 - drawEnd, FLOOR_COLOR);
+    int lineH = (int)(WALL_SCALE / perp);
+    int drawStart = HORIZON - lineH / 2;
+    int drawEnd = HORIZON + lineH / 2;
+    if (drawStart < 0) drawStart = 0;
+    if (drawEnd > VIEW_H - 1) drawEnd = VIEW_H - 1;
+
+    // ceiling and floor: cast each row onto the map for a tiled pattern
+    for (int y = 0; y < drawStart; y++) {
+      float d = rowDist[y];
+      int tx = (int)((posX + d * rdx) * 2.0f), ty = (int)((posY + d * rdy) * 2.0f);
+      colbuf[y] = ceilCol[y][(tx ^ ty) & 1];
+    }
+    uint32_t step = ((uint32_t)TEX << 16) / (uint32_t)lineH;
+    uint32_t texPos = (uint32_t)(drawStart - HORIZON + lineH / 2) * step;
+    for (int y = drawStart; y <= drawEnd; y++) {
+      colbuf[y] = texcol[(texPos >> 16) & (TEX - 1)];
+      texPos += step;
+    }
+    for (int y = drawEnd + 1; y < VIEW_H; y++) {
+      float d = rowDist[y];
+      int tx = (int)((posX + d * rdx) * 2.0f), ty = (int)((posY + d * rdy) * 2.0f);
+      colbuf[y] = floorCol[y][(tx ^ ty) & 1];
+    }
+
+    // sprites, far to near, clipped by the wall depth
+    for (int p = 0; p < nproj; p++) {
+      Proj &s = proj[p];
+      if (x < s.left || x >= s.left + s.size || s.depth >= perp) continue;
+      int sx = ((x - s.left) * SPR) / s.size;
+      const uint16_t *sc = &spr[s.sprite][sx * SPR];
+      uint16_t scol[SPR];
+      for (int t = 0; t < SPR; t++)
+        scol[t] = sc[t] ? (s.white ? RGB565(255, 255, 255) : shade(sc[t], s.fog)) : 0;
+      int y0 = s.top < 0 ? 0 : s.top;
+      int y1 = s.top + s.size;
+      if (y1 > VIEW_H) y1 = VIEW_H;
+      uint32_t sstep = ((uint32_t)SPR << 16) / (uint32_t)s.size;
+      uint32_t spos = (uint32_t)(y0 - s.top) * sstep;
+      for (int y = y0; y < y1; y++) {
+        uint16_t c = scol[(spos >> 16) & (SPR - 1)];
+        if (c) colbuf[y] = c;
+        spos += sstep;
+      }
+    }
+
+    // crosshair
+    if (mode != M_DEAD) {
+      if (x >= SCREEN_W / 2 - 4 && x <= SCREEN_W / 2 + 4 && x != SCREEN_W / 2) colbuf[HORIZON] = RGB565(120, 255, 140);
+      if (x == SCREEN_W / 2)
+        for (int y = HORIZON - 4; y <= HORIZON + 4; y++)
+          if (y != HORIZON) colbuf[y] = RGB565(120, 255, 140);
+    }
+
+    // weapon, 2x scaled
+    if (mode != M_DEAD && x >= wx0 && x < wx0 + WPN_W * 2) {
+      const uint16_t *wc = &wpn[wf][((x - wx0) >> 1) * WPN_H];
+      for (int y = wy0 < 0 ? 0 : wy0; y < VIEW_H; y++) {
+        int wy = (y - wy0) >> 1;
+        if (wy >= WPN_H) break;
+        if (wc[wy]) colbuf[y] = wc[wy];
+      }
+    }
+
+    // full-screen tints
+    if (mode == M_DEAD) {
+      for (int y = 0; y < VIEW_H; y++) colbuf[y] = ((colbuf[y] >> 1) & 0x7BEF) + 0x7800;
+    } else if (hurtMs > 0) {  // 3/4 picture + a quarter of red
+      for (int y = 0; y < VIEW_H; y++) {
+        uint16_t c = colbuf[y];
+        colbuf[y] = ((c >> 1) & 0x7BEF) + ((c >> 2) & 0x39E7) + 0x3800;
+      }
+    } else if (gotMs > 0) {
+      for (int y = 0; y < VIEW_H; y++) colbuf[y] = ((colbuf[y] >> 1) & 0x7BEF) + 0x39E0;
+    }
+
+    if (showText) {
+      textColumn(x, banner1, 3, 46, bannerColor);
+      textColumn(x, banner2, 1, 78, RGB565(230, 230, 230));
+    } else if (demoBlink) {
+      textColumn(x, "DEMO - PRESS ANY BUTTON", 1, 12, RGB565(255, 220, 60));
+    }
+
+    tft.setAddrWindow(x, 0, 1, VIEW_H);
+    tft.writePixels(colbuf, VIEW_H);
   }
   tft.endWrite();
 }
 
-static void drawHud() {
-  tft.fillRect(0, 0, 168, 16, RGB565(0, 0, 0));
-  tft.setTextSize(1);
-  tft.setTextColor(RGB565(0, 255, 80));
-  tft.setCursor(4, 4);
-  tft.print("VELXIO DOOM  FPS ");
-  tft.print(fpsWhole);
-  tft.print('.');
-  tft.print(fpsFrac);
+// ---------------------------------------------------------------- status bar
+const uint16_t HUD_BG = RGB565(28, 28, 34);
+
+static void hudField(int x, int w, const char *txt, uint16_t color) {
+  tft.setTextSize(2);
+  tft.setTextColor(color, HUD_BG);
+  tft.setCursor(x, HUD_Y + 18);
+  char buf[12];
+  snprintf(buf, sizeof(buf), "%-*s", w, txt);
+  tft.print(buf);
 }
 
+static void drawHud(bool force) {
+  static int cHp = -1, cAmmo = -1, cKills = -1, cLvl = -1, cFps = -1;
+  char buf[16];
+  if (force) {
+    tft.fillRect(0, HUD_Y, SCREEN_W, 240 - HUD_Y, HUD_BG);
+    tft.drawFastHLine(0, HUD_Y, SCREEN_W, RGB565(90, 90, 110));
+    tft.setTextSize(1);
+    tft.setTextColor(RGB565(150, 150, 165), HUD_BG);
+    tft.setCursor(8, HUD_Y + 6);
+    tft.print("HEALTH");
+    tft.setCursor(92, HUD_Y + 6);
+    tft.print("AMMO");
+    tft.setCursor(160, HUD_Y + 6);
+    tft.print("KILLS");
+    tft.setCursor(246, HUD_Y + 6);
+    tft.print("LEVEL");
+    cHp = cAmmo = cKills = cLvl = cFps = -1;
+  }
+  if (health != cHp) {
+    cHp = health;
+    snprintf(buf, sizeof(buf), "%d%%", health);
+    uint16_t c = health > 50 ? RGB565(90, 255, 110) : (health > 25 ? RGB565(255, 220, 60) : RGB565(255, 70, 50));
+    hudField(8, 4, buf, c);
+  }
+  if (ammo != cAmmo) {
+    cAmmo = ammo;
+    snprintf(buf, sizeof(buf), "%d", ammo);
+    hudField(92, 3, buf, ammo > 5 ? RGB565(255, 220, 60) : RGB565(255, 70, 50));
+  }
+  int k = kills * 100 + killsNeeded;
+  if (k != cKills) {
+    cKills = k;
+    snprintf(buf, sizeof(buf), "%d/%d", kills, killsNeeded);
+    hudField(160, 5, buf, RGB565(235, 235, 240));
+  }
+  if (levelNo != cLvl) {
+    cLvl = levelNo;
+    snprintf(buf, sizeof(buf), "%d", levelNo);
+    hudField(246, 2, buf, RGB565(120, 200, 255));
+  }
+  int fps10 = fpsWhole * 10 + fpsFrac;
+  if (fps10 != cFps) {
+    cFps = fps10;
+    tft.setTextSize(1);
+    tft.setTextColor(RGB565(0, 200, 80), HUD_BG);
+    tft.setCursor(290, HUD_Y + 6);
+    snprintf(buf, sizeof(buf), "%2d.%d", fpsWhole, fpsFrac);
+    tft.print(buf);
+    tft.setCursor(290, HUD_Y + 18);
+    tft.print("FPS");
+  }
+}
+
+// ---------------------------------------------------------------- main
 void setup() {
   Serial.begin(115200);
   delay(200);
-  Serial.println("VELXIO DOOM raycaster -- ESP32 + ILI9341 (Adafruit, HW SPI)");
-  pinMode(BTN_FWD,   INPUT_PULLUP);
-  pinMode(BTN_BACK,  INPUT_PULLUP);
-  pinMode(BTN_LEFT,  INPUT_PULLUP);
+  Serial.println("VELXIO DOOM -- ESP32 + ILI9341 (Adafruit, HW SPI)");
+  pinMode(BTN_UP, INPUT_PULLUP);
+  pinMode(BTN_DOWN, INPUT_PULLUP);
+  pinMode(BTN_LEFT, INPUT_PULLUP);
   pinMode(BTN_RIGHT, INPUT_PULLUP);
+  pinMode(BTN_A, INPUT_PULLUP);
+  pinMode(BTN_B, INPUT_PULLUP);
 
   tftSPI.begin(TFT_SCK, TFT_MISO, TFT_MOSI, TFT_CS);
-  tft.begin(40000000); // 40 MHz nominal SPI
-  tft.setRotation(1);  // landscape 320x240
-  tft.fillScreen(RGB565(0, 0, 0));
-  tft.setTextSize(3);
-  tft.setTextColor(RGB565(0, 255, 80));
-  tft.setCursor(36, 96);
+  tft.begin(40000000);  // 40 MHz nominal SPI
+  tft.setRotation(1);   // landscape 320x240
+  tft.fillScreen(INK);
+  tft.setTextSize(4);
+  tft.setTextColor(RGB565(200, 30, 20));
+  tft.setCursor(30, 70);
   tft.print("VELXIO DOOM");
   tft.setTextSize(1);
   tft.setTextColor(RGB565(180, 180, 180));
-  tft.setCursor(60, 140);
-  tft.print("raycaster emulation benchmark");
-  delay(600);
-  fpsT0 = millis();
+  tft.setCursor(52, 130);
+  tft.print("D-PAD move   A fire   B door/strafe");
+
+  makeTextures();
+  makeSprites();
+  makeWeapon();
+  precomputeRows();
+  for (int i = 0; i < MAX_ACT; i++) act[i].state = ST_GONE;
+  loadLevel(1);
+  delay(800);
+  lastMs = fpsT0 = millis();
 }
 
 void loop() {
-  handleInput();
+  uint32_t now = millis();
+  float dt = (now - lastMs) / 1000.0f;
+  if (dt > 0.1f) dt = 0.1f;
+  int ms = (int)(dt * 1000.0f);
+  lastMs = now;
+
+  readInput();
+  if (mode == M_DEMO) demoPilot(dt);
+  else if (mode == M_PLAY) playerControl(dt);
+  else if (bA && !prevA) {  // dead: FIRE restarts
+    mode = M_PLAY;
+    newGame();
+  }
+  prevA = bA;
+  prevB = bB;
+
+  updateActors(dt);
+  if (walking) bobPhase += dt * 9.0f;
+  fireCool -= ms;
+  flashMs -= ms;
+  hurtMs -= ms;
+  gotMs -= ms;
+  if (bannerMs > 0) {
+    bannerMs -= ms;
+    if (bannerMs <= 0 && mode != M_DEAD) banner1[0] = banner2[0] = 0;
+  }
+  if (kills >= killsNeeded && mode != M_DEAD) {
+    if (clearMs == 0) {
+      clearMs = 2500;
+      setBanner("LEVEL CLEAR", "NEXT WAVE INCOMING", RGB565(90, 255, 110), 2500);
+      Serial.println("EVT clear");
+    } else {
+      clearMs -= ms;
+      if (clearMs <= 0) {
+        clearMs = 0;
+        loadLevel(levelNo + 1);
+      }
+    }
+  }
+
   renderFrame();
-  drawHud();
+  drawHud(hudDirty);
+  hudDirty = false;
   frames++;
 
   if (frames % 10 == 0) {
-    uint32_t now = millis();
-    uint32_t dms = now - fpsT0;
+    uint32_t t = millis();
+    uint32_t dms = t - fpsT0;
     if (dms == 0) dms = 1;
-    // FPS x10 (tenths), integer math to avoid %f (nano newlib has no float printf).
+    // FPS x10 (tenths), integer math (nano newlib has no float printf).
     uint32_t fps_x10 = (10u * 1000u * 10u) / dms;
     fpsWhole = fps_x10 / 10;
-    fpsFrac  = fps_x10 % 10;
-    fpsT0 = now;
+    fpsFrac = fps_x10 % 10;
+    fpsT0 = t;
     Serial.print("STAT frame=");
     Serial.print(frames);
     Serial.print(" t_ms=");
-    Serial.print(now);
+    Serial.print(t);
     Serial.print(" devfps=");
     Serial.print(fpsWhole);
     Serial.print('.');
@@ -10888,17 +12205,23 @@ void loop() {
 }
 `,
     components: [
-      { type: 'wokwi-ili9341', id: 'tft1', x: 380, y: 40, properties: {} },
-      { type: 'wokwi-pushbutton', id: 'btn_fwd', x: 360, y: 330, properties: { color: 'green' } },
-      { type: 'wokwi-pushbutton', id: 'btn_back', x: 470, y: 330, properties: { color: 'red' } },
-      { type: 'wokwi-pushbutton', id: 'btn_left', x: 580, y: 330, properties: { color: 'blue' } },
       {
-        type: 'wokwi-pushbutton',
-        id: 'btn_right',
-        x: 690,
-        y: 330,
-        properties: { color: 'yellow' },
+        type: 'wokwi-ili9341',
+        id: 'tft1',
+        x: 358,
+        y: 2,
+        // Turned a quarter clockwise: the sketch draws landscape
+        // (setRotation(1)), so this is the angle at which the picture reads
+        // upright, and it brings the pin header to the left edge, facing the
+        // board.
+        properties: { rotation: 90 },
       },
+      { type: 'wokwi-pushbutton', id: 'btn_up', x: 107, y: 370, properties: { color: 'black', key: 'ArrowUp' } },
+      { type: 'wokwi-pushbutton', id: 'btn_down', x: 107, y: 486, properties: { color: 'black', key: 'ArrowDown' } },
+      { type: 'wokwi-pushbutton', id: 'btn_left', x: 38, y: 428, properties: { color: 'black', key: 'ArrowLeft' } },
+      { type: 'wokwi-pushbutton', id: 'btn_right', x: 176, y: 428, properties: { color: 'black', key: 'ArrowRight' } },
+      { type: 'wokwi-pushbutton', id: 'btn_b', x: 340, y: 430, properties: { color: 'blue', key: 'x' } },
+      { type: 'wokwi-pushbutton', id: 'btn_a', x: 430, y: 400, properties: { color: 'red', key: 'z' } },
     ],
     wires: [
       {
@@ -10951,67 +12274,93 @@ void loop() {
       },
       {
         id: 'd-gnd',
-        start: { componentId: 'esp32', pinName: 'GND' },
+        start: { componentId: 'esp32', pinName: 'GND2' },
         end: { componentId: 'tft1', pinName: 'GND' },
         color: '#2c3e50',
       },
       {
-        id: 'd-bf-s',
+        id: 'd-btn_up',
         start: { componentId: 'esp32', pinName: '32' },
-        end: { componentId: 'btn_fwd', pinName: '1.l' },
+        end: { componentId: 'btn_up', pinName: '1.l' },
         color: '#16a085',
       },
       {
-        id: 'd-bf-g',
-        start: { componentId: 'esp32', pinName: 'GND' },
-        end: { componentId: 'btn_fwd', pinName: '2.l' },
-        color: '#000000',
-      },
-      {
-        id: 'd-bb-s',
+        id: 'd-btn_down',
         start: { componentId: 'esp32', pinName: '33' },
-        end: { componentId: 'btn_back', pinName: '1.l' },
-        color: '#c0392b',
+        end: { componentId: 'btn_down', pinName: '1.l' },
+        color: '#27ae60',
       },
       {
-        id: 'd-bb-g',
-        start: { componentId: 'esp32', pinName: 'GND2' },
-        end: { componentId: 'btn_back', pinName: '2.l' },
-        color: '#000000',
-      },
-      {
-        id: 'd-bl-s',
+        id: 'd-btn_left',
         start: { componentId: 'esp32', pinName: '25' },
         end: { componentId: 'btn_left', pinName: '1.l' },
         color: '#2980b9',
       },
       {
-        id: 'd-bl-g',
+        id: 'd-btn_right',
+        start: { componentId: 'esp32', pinName: '15' },
+        end: { componentId: 'btn_right', pinName: '1.r' },
+        color: '#8e44ad',
+      },
+      {
+        id: 'd-btn_b',
+        start: { componentId: 'esp32', pinName: '21' },
+        end: { componentId: 'btn_b', pinName: '1.l' },
+        color: '#f39c12',
+      },
+      {
+        id: 'd-btn_a',
+        start: { componentId: 'esp32', pinName: '22' },
+        end: { componentId: 'btn_a', pinName: '1.l' },
+        color: '#c0392b',
+      },
+      {
+        id: 'd-gnd0',
         start: { componentId: 'esp32', pinName: 'GND' },
         end: { componentId: 'btn_left', pinName: '2.l' },
         color: '#000000',
       },
       {
-        id: 'd-br-s',
-        start: { componentId: 'esp32', pinName: '26' },
-        end: { componentId: 'btn_right', pinName: '1.l' },
-        color: '#f39c12',
+        id: 'd-gnd1',
+        start: { componentId: 'btn_up', pinName: '2.r' },
+        end: { componentId: 'btn_right', pinName: '2.l' },
+        color: '#000000',
       },
       {
-        id: 'd-br-g',
-        start: { componentId: 'esp32', pinName: 'GND2' },
+        id: 'd-gnd2',
+        start: { componentId: 'btn_left', pinName: '2.r' },
+        end: { componentId: 'btn_down', pinName: '2.l' },
+        color: '#000000',
+      },
+      {
+        id: 'd-gnd3',
+        start: { componentId: 'btn_down', pinName: '2.r' },
         end: { componentId: 'btn_right', pinName: '2.l' },
+        color: '#000000',
+      },
+      {
+        id: 'd-gnd4',
+        start: { componentId: 'btn_right', pinName: '2.r' },
+        end: { componentId: 'btn_b', pinName: '2.l' },
+        color: '#000000',
+      },
+      {
+        id: 'd-gnd5',
+        start: { componentId: 'btn_b', pinName: '2.r' },
+        end: { componentId: 'btn_a', pinName: '2.l' },
         color: '#000000',
       },
     ],
   },
 
   // ── Raspberry Pi 3 / 4 / 5 — single-board GPIO examples ──────────────────
-  // These run a Python (gpiozero) script on the QEMU Linux board. gpiozero is
-  // board-agnostic (works on Pi 3/4/5). Only DIGITAL GPIO is wired — output
-  // (LEDs, RGB) and input (button, PIR) — since the Pi has no ADC and PWM is
-  // not simulated. To run: Start the Pi, click Upload in the File System
-  // panel, then `python3 /home/pi/script.py`.
+  // These run a Python (gpiozero) script on the Pi board. gpiozero is
+  // board-agnostic (works on Pi 3/4/5). Only DIGITAL GPIO is wired here —
+  // output (LEDs, RGB) and input (button, PIR): the Pi has no ADC (an analog
+  // part needs an MCP3008 or ADS1115). PWM reaches the canvas (servo, dimmed
+  // LED), and I2C parts answer through the board's PiBridgeShim. Run uploads
+  // the file group and starts `script.py` (or the first .py when there is
+  // none).
   {
     id: 'pi3-blink-led',
     title: '[Pi 3] Blink an LED',
@@ -11020,6 +12369,7 @@ void loop() {
     category: 'basics',
     difficulty: 'beginner',
     code: '',
+    boardFilter: 'raspberry-pi-3',
     boards: [
       {
         boardKind: 'raspberry-pi-3',
@@ -11083,6 +12433,7 @@ except KeyboardInterrupt:
     category: 'basics',
     difficulty: 'intermediate',
     code: '',
+    boardFilter: 'raspberry-pi-3',
     boards: [
       {
         boardKind: 'raspberry-pi-3',
@@ -11230,6 +12581,7 @@ except KeyboardInterrupt:
     category: 'basics',
     difficulty: 'beginner',
     code: '',
+    boardFilter: 'raspberry-pi-4',
     boards: [
       {
         boardKind: 'raspberry-pi-4',
@@ -11307,6 +12659,7 @@ except KeyboardInterrupt:
     category: 'basics',
     difficulty: 'intermediate',
     code: '',
+    boardFilter: 'raspberry-pi-4',
     boards: [
       {
         boardKind: 'raspberry-pi-4',
@@ -11345,10 +12698,10 @@ except KeyboardInterrupt:
       },
     ],
     components: [
-      { type: 'wokwi-resistor', id: 'r-pi4-rgb-r', x: 440, y: 160, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-pi4-rgb-g', x: 440, y: 186, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-pi4-rgb-b', x: 440, y: 212, properties: { value: '220' } },
-      { type: 'wokwi-rgb-led', id: 'pi4-rgb', x: 560, y: 160, properties: {} }],
+      { type: 'wokwi-resistor', id: 'r-pi4-rgb-r', x: 470, y: 140, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-pi4-rgb-g', x: 470, y: 180, properties: { value: '220' } },
+      { type: 'wokwi-resistor', id: 'r-pi4-rgb-b', x: 470, y: 220, properties: { value: '220' } },
+      { type: 'wokwi-rgb-led', id: 'pi4-rgb', x: 650, y: 110, properties: {} }],
     wires: [
       {
         id: 'w-r',
@@ -11402,6 +12755,7 @@ except KeyboardInterrupt:
     category: 'sensors',
     difficulty: 'intermediate',
     code: '',
+    boardFilter: 'raspberry-pi-5',
     boards: [
       {
         boardKind: 'raspberry-pi-5',
@@ -11484,6 +12838,7 @@ except KeyboardInterrupt:
     category: 'basics',
     difficulty: 'intermediate',
     code: '',
+    boardFilter: 'raspberry-pi-5',
     boards: [
       {
         boardKind: 'raspberry-pi-5',
@@ -11594,6 +12949,7 @@ export const exampleProjects: ExampleProject[] = [
   ...legacyExamples,
   ...circuitExamples,
   ...analogExamples,
+  ...analogProjectExamples,
   ...digitalExamples,
   ...hundredDaysExamples,
   ...proExamples,
@@ -11601,6 +12957,7 @@ export const exampleProjects: ExampleProject[] = [
   ...retroIntelExamples,
   ...robotDesktopExamples,
   ...microsdExamples,
+  ...infraredExamples,
   ...esp32MqttExamples,
   ...esp32s3TftExamples,
   ...jsemuChipExamples,

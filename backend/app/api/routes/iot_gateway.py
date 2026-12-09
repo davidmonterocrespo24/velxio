@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import re
+import urllib.parse
 
 import httpx
 from fastapi import APIRouter, Request, Response
@@ -147,6 +148,267 @@ _HEAD_RE = re.compile(rb'<head[^>]*>', re.IGNORECASE)
 _HTML_RE = re.compile(rb'<html[^>]*>', re.IGNORECASE)
 
 
+# ── Redirects a board sends ──────────────────────────────────────────────────
+# The shim above only runs once a page has loaded. A redirect is followed by
+# the browser before any script runs: "303 See Other" with "Location: /" after
+# a form POST, or arduino-esp32's own SimpleAuthentification example sending
+# "/login", resolved against velxio.dev's root and left the board for the
+# site's home page, inside the device panel's iframe on the in-browser
+# engines (velxio/velxio-prod#179). So the headers that carry a URL are
+# pointed under the prefix here, by the shim's rules.
+
+# The board's own addresses, as the shim's BOARD pattern: ESP32 via QEMU
+# slirp, the Pico W and the in-browser ESP32 engines via the virtual net.
+_BOARD_HOST_RE = re.compile(r'^(?:192\.168\.4\.\d{1,3}|10\.13\.37\.\d{1,3})$')
+_URL_SCHEME_RE = re.compile(r'^[a-z][a-z0-9+.-]*:', re.IGNORECASE)
+_REFRESH_URL_HEAD_RE = re.compile(r';\s*url\s*=\s*', re.IGNORECASE)
+
+
+def board_url_under_prefix(value: str, prefix: str) -> str:
+    """A URL the board sent, pointed under the gateway prefix the way the
+    shim points the page's own requests: a path-absolute '/x', and an
+    absolute URL on a board address, become prefix + 'x'. A relative
+    reference already resolves under the prefix, a URL that carries it is
+    left alone, and another host's URL is the board's to send the browser to.
+    """
+    url = value.strip()
+    if not url:
+        return value
+    if url.startswith('//') or _URL_SCHEME_RE.match(url):
+        try:
+            parts = urllib.parse.urlsplit('http:' + url if url.startswith('//') else url)
+            host = parts.hostname
+        except ValueError:
+            return value
+        if parts.scheme.lower() not in ('http', 'https') or not host or not _BOARD_HOST_RE.match(host):
+            return value
+        out = prefix + parts.path.lstrip('/')
+        if parts.query:
+            out += '?' + parts.query
+        if parts.fragment:
+            out += '#' + parts.fragment
+        return out
+    if not url.startswith('/') or url.startswith(prefix):
+        return value
+    return prefix + url[1:]
+
+
+def _refresh_url(value: str) -> tuple[int, str, str, str] | None:
+    r"""Where the URL of a Refresh header ("3; url=/next") is: (start of
+    the `; url=` head, the head, the quote around the URL or '', the URL),
+    or None. The same as re.search(r'(;\s*url\s*=\s*)(["\']?)([^"\']*)\2\s*$',
+    value, re.IGNORECASE) gives (its start and groups 1 to 3), read in time
+    linear in the value.
+
+    The URL runs to the end of the value: after the head comes either no
+    quote at all, and the URL is the rest, or the second-to-last quote of
+    the value, and the URL ends at the last one, the same quote, with
+    nothing but spaces after it. So the first head followed by one of those
+    is the match. The regex itself read the rest of the value again after
+    every `; url=` it tried."""
+    last = max(value.rfind('"'), value.rfind("'"))
+    before = max(value.rfind('"', 0, last), value.rfind("'", 0, last)) if last > 0 else -1
+    quoted = before >= 0 and value[before] == value[last] and not value[last + 1:].strip()
+    for head in _REFRESH_URL_HEAD_RE.finditer(value):
+        url_at = head.end()
+        if url_at > last:
+            return head.start(), head.group(), '', value[url_at:]
+        if quoted and url_at == before:
+            return head.start(), head.group(), value[before], value[before + 1:last]
+    return None
+
+
+def _rewrite_url_headers(resp: Response, prefix: str) -> Response:
+    """Point the board response's URL headers (Location, Content-Location,
+    and Refresh's url=) under the prefix. Changed in place."""
+    for name in ('location', 'content-location'):
+        value = resp.headers.get(name)
+        if value is not None:
+            moved = board_url_under_prefix(value, prefix)
+            if moved != value:
+                resp.headers[name] = moved
+    refresh = resp.headers.get('refresh')
+    if refresh is not None:
+        found = _refresh_url(refresh)
+        if found:
+            start, head, quote, url = found
+            moved = board_url_under_prefix(url, prefix)
+            if moved != url:
+                resp.headers['refresh'] = refresh[:start] + head + quote + moved + quote
+    return resp
+
+
+# ── What a board's reply may set in the browser ─────────────────────────────
+# The page is served on this site's own origin, so a response header the
+# board sends is applied to the site for whoever follows the link, and that
+# visitor need not be the board's owner: cookies, the session cookie
+# included; a service worker's scope widened past the board's path; the
+# site's stored data cleared; CORS grants to other origins; transport,
+# reporting and isolation policy for the origin; instructions to the proxy
+# in front of the app. As on the request side (_BOARD_REQUEST_HEADERS below),
+# the browser gets an allow-list: what the body is, how it may be cached and
+# revalidated, where a redirect or a refresh goes, the HTTP authentication
+# challenge, and Allow / Retry-After. Every other header is dropped, whatever
+# its name: new ones that act on a whole origin keep being added to browsers.
+_BOARD_RESPONSE_HEADERS = frozenset({
+    'content-type',
+    'content-length',
+    'content-encoding',
+    'content-language',
+    'content-disposition',
+    'content-range',
+    'accept-ranges',
+    'cache-control',
+    'expires',
+    'pragma',
+    'etag',
+    'last-modified',
+    'age',
+    'vary',
+    'location',
+    'content-location',
+    'refresh',
+    'www-authenticate',
+    'allow',
+    'retry-after',
+})
+
+
+def _board_headers_only(resp: Response) -> Response:
+    """Drop every header of a board's reply that the browser is not given.
+    Changed in place."""
+    for name in {k.lower() for k in resp.headers.keys()} - _BOARD_RESPONSE_HEADERS:
+        del resp.headers[name]
+    return resp
+
+
+# ── Saying "there is no server here" so the user can read it ────────────────
+# Two things ate every word of the old answer.
+#
+# The status: a proxy with nothing to proxy to is a textbook 502, and that is
+# what this route returned. But velxio.dev is behind Cloudflare, and Cloudflare
+# replaces an origin 502 (and 504) with its own branded interstitial — "Bad
+# gateway / Error code 502 / velxio.dev Host Error". The careful explanation
+# below never left the building. Reported by a user running the 100-days
+# "Smart Indoor Security System": a MicroPython sketch that joins WiFi and
+# POSTs to a cloud API, starting no server at all, so the WiFi badge's gateway
+# link was always going to land here. So these answers carry a 4xx, which
+# every CDN passes through untouched; the machine-readable `error` key keeps
+# the distinction a 502 used to carry.
+#
+# The body: the frontend opens the gateway with window.open(_blank), so a JSON
+# body dumps as raw text in a fresh tab. Same content negotiation the plan gate
+# above already does — HTML to a browser navigation, JSON to fetch/XHR.
+_ERROR_PAGE_CSS = (
+    'body{background:#1e1e1e;color:#ddd;font-family:-apple-system,'
+    'BlinkMacSystemFont,sans-serif;display:flex;min-height:100vh;margin:0;'
+    'align-items:center;justify-content:center;text-align:center}'
+    '.box{max-width:520px;padding:32px}h1{font-size:20px;color:#fff}'
+    'p{color:#aaa;line-height:1.6;font-size:14px}'
+    'code{background:#2a2a2a;color:#ddd;padding:2px 6px;border-radius:4px}'
+)
+
+
+def _gateway_error(
+    request: Request,
+    *,
+    error: str,
+    title: str,
+    html_body: str,
+    message: str,
+    status_code: int,
+) -> Response:
+    """The one shape every dead end of this proxy answers with."""
+    if 'text/html' in (request.headers.get('accept') or ''):
+        return Response(
+            content=(
+                '<!doctype html><html><head><meta charset="utf-8">'
+                f'<title>Velxio — {title}</title>'
+                '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                f'<style>{_ERROR_PAGE_CSS}</style></head><body><div class="box">'
+                f'<h1>{title}</h1>{html_body}'
+                '</div></body></html>'
+            ),
+            status_code=status_code,
+            media_type='text/html',
+        )
+    return Response(
+        content=json.dumps({'error': error, 'message': message}),
+        status_code=status_code,
+        media_type='application/json',
+    )
+
+
+_NO_SERVER_MESSAGE = (
+    'The board is on the network, but nothing answered on port 80. The IoT '
+    'gateway forwards HTTP to a web server your sketch starts — a sketch that '
+    'only reads sensors, prints to the serial monitor or POSTs to a cloud API '
+    'has no page to show. Start a server (WebServer on Arduino, socket / '
+    'microdot on MicroPython) and listen on port 80.'
+)
+
+_NO_SERVER_HTML = (
+    '<p>The board is on the network, but nothing answered on port 80.</p>'
+    '<p>This gateway forwards HTTP to a <b>web server your sketch starts</b>. '
+    'A sketch that only reads sensors, prints to the serial monitor or POSTs '
+    'to a cloud API has no page to serve — there is nothing broken here, and '
+    'the simulation keeps running.</p>'
+    '<p>To get a page: listen on port 80 (<code>WebServer</code> on Arduino, '
+    '<code>socket</code> or microdot on MicroPython), then open this link '
+    'again once the sketch prints that the server started.</p>'
+)
+
+
+def no_server_response(request: Request) -> Response:
+    """The board is reachable, but nothing is listening on port 80.
+
+    Exported because the overlay resolver for browser-side lwIP boards (Pico W
+    and the esp32*js engines) reaches the same dead end and must not answer it
+    with a 502 either.
+    """
+    return _gateway_error(
+        request,
+        error='no_server_on_board',
+        title='No web server on this board',
+        html_body=_NO_SERVER_HTML,
+        message=_NO_SERVER_MESSAGE,
+        status_code=404,
+    )
+
+
+def board_timeout_response(request: Request, seconds: float) -> Response:
+    """The board did not reply within `seconds`.
+
+    That says nothing about a server being there: a slow handler, a busy or
+    throttled simulation and a board that has not answered the connection yet
+    all end here. The page used to say "A web server is listening on this
+    board" on the QEMU lane, and the browser-side boards answered every
+    timeout with "No web server on this board" (velxio/velxio-prod#180).
+    Exported for the overlay's proxy, whose waits differ from this one's.
+    """
+    secs = f'{seconds:g}'
+    return _gateway_error(
+        request,
+        error='board_server_timeout',
+        title='The board did not answer in time',
+        html_body=(
+            f'<p>The board did not reply within {secs} seconds.</p>'
+            '<p>A simulated board runs slower than real silicon, so a handler '
+            'that blocks — a long <code>delay()</code>, a sensor read in the '
+            'request path — can overrun, and a simulation in a background tab '
+            'runs slower still. Keep the simulation tab in the foreground and '
+            'try again.</p>'
+        ),
+        message=(
+            f'The board did not reply within {secs} seconds. A handler that '
+            'blocks (a long delay(), a sensor read in the request path) can '
+            'overrun in the simulator, and a background tab runs slower '
+            'still: keep the simulation tab in the foreground and try again.'
+        ),
+        status_code=408,
+    )
+
+
 def _gateway_prefix(request: Request, path: str) -> str:
     """The '/api/gateway/<client_id>/' this request came through, taken from
     the request itself so it carries the browser's own encoding of the id."""
@@ -159,8 +421,11 @@ def _gateway_prefix(request: Request, path: str) -> str:
 
 
 def _rewrite_html(resp: Response, prefix: str) -> Response:
-    """Inject the shim into an HTML response. Any other content type, or a
-    body we cannot decode, is passed through untouched."""
+    """A board's reply as the browser gets it, on either lane: only the
+    headers in _BOARD_RESPONSE_HEADERS, and the shim injected into an HTML
+    page. The body of any other content type, or one we cannot decode, is
+    passed through untouched."""
+    _board_headers_only(resp)
     ctype = resp.media_type or resp.headers.get('content-type') or ''
     if 'html' not in ctype.lower():
         return resp
@@ -187,6 +452,12 @@ def _rewrite_html(resp: Response, prefix: str) -> Response:
     )
 
 
+def _serve_under_prefix(resp: Response, prefix: str) -> Response:
+    """A board's response as the browser gets it under the gateway prefix:
+    its URL headers pointed under it, and the shim in an HTML page."""
+    return _rewrite_html(_rewrite_url_headers(resp, prefix), prefix)
+
+
 @router.api_route(
     '/{client_id}/{path:path}',
     methods=['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'],
@@ -205,6 +476,7 @@ async def gateway_proxy(client_id: str, path: str, request: Request) -> Response
         accepts_html = 'text/html' in (request.headers.get('accept') or '')
         upgrade_url = block_detail.get('upgrade_url', '/pricing')
         msg = block_detail.get('message', 'This is a paid feature.')
+        title = block_detail.get('title', 'IoT gateway is a Maker feature')
         if accepts_html:
             html = (
                 '<!doctype html><html><head><meta charset="utf-8">'
@@ -217,7 +489,7 @@ async def gateway_proxy(client_id: str, path: str, request: Request) -> Response
                 'p{color:#aaa;line-height:1.6}a{display:inline-block;margin-top:16px;'
                 'background:#2563eb;color:#fff;padding:10px 20px;border-radius:6px;'
                 'text-decoration:none;font-weight:600}</style></head><body><div class="box">'
-                '<h1>IoT gateway is a Maker feature</h1>'
+                f'<h1>{title}</h1>'
                 f'<p>{msg} Upgrade to access live ESP32 web servers running in your '
                 'simulated circuit.</p>'
                 f'<a href="https://velxio.dev{upgrade_url}">See plans</a>'
@@ -241,7 +513,7 @@ async def gateway_proxy(client_id: str, path: str, request: Request) -> Response
         # ── ESP32: the server runs in QEMU, reachable via slirp hostfwd. ──
         inst = esp_lib_manager.get_instance(client_id)
         if inst and inst.wifi_enabled and inst.wifi_hostfwd_port != 0:
-            return _rewrite_html(
+            return _serve_under_prefix(
                 await _proxy_esp32(inst, path, request),
                 _gateway_prefix(request, path),
             )
@@ -253,7 +525,7 @@ async def gateway_proxy(client_id: str, path: str, request: Request) -> Response
         if overlay_resp is not None:
             # Same treatment for the Pico W path: its lwIP server serves
             # root-relative pages through this very prefix too.
-            return _rewrite_html(overlay_resp, _gateway_prefix(request, path))
+            return _serve_under_prefix(overlay_resp, _gateway_prefix(request, path))
 
     # Wording matters here. The old text said "make sure your sketch connected
     # to WiFi", which reads as an accusation to the one sketch that most often
@@ -262,56 +534,91 @@ async def gateway_proxy(client_id: str, path: str, request: Request) -> Response
     # the access point, so it never gets a DHCP lease, never reaches 'got_ip',
     # and never registers the bridge this proxy looks up — there is nothing to
     # reach and nothing the user did wrong. Name that case first.
-    return Response(
-        content=json.dumps({
-            'error': 'no_reachable_board',
-            'message': (
-                'Nothing is registered for this client, so there is no server '
-                'to reach. If your sketch calls WiFi.softAP(), that is why: '
-                'the simulator can reach a board that JOINED a network, not a '
-                'board that created one. Join a simulated network instead '
-                '(WiFi.begin("Velxio-GUEST") — open, no password) and start '
-                'your server on port 80. If the sketch does join a network, '
-                'wait for it to print its IP before opening the gateway.'
-            ),
-        }),
+    return _gateway_error(
+        request,
+        error='no_reachable_board',
+        title='No board to reach',
+        html_body=(
+            '<p>Nothing is registered for this simulation, so there is no '
+            'server to reach.</p>'
+            '<p>If your sketch calls <code>WiFi.softAP()</code>, that is why: '
+            'the simulator can reach a board that <b>joined</b> a network, not '
+            'one that created one. Join a simulated network instead — '
+            '<code>WiFi.begin("Velxio-GUEST")</code>, open, no password — and '
+            'start your server on port 80.</p>'
+            '<p>If the sketch does join a network, wait for it to print its IP '
+            'before opening the gateway.</p>'
+        ),
+        message=(
+            'Nothing is registered for this client, so there is no server '
+            'to reach. If your sketch calls WiFi.softAP(), that is why: '
+            'the simulator can reach a board that JOINED a network, not a '
+            'board that created one. Join a simulated network instead '
+            '(WiFi.begin("Velxio-GUEST") — open, no password) and start '
+            'your server on port 80. If the sketch does join a network, '
+            'wait for it to print its IP before opening the gateway.'
+        ),
         status_code=404,
-        media_type='application/json',
     )
+
+
+# The request headers a board's web server is given. The rest of what the
+# browser sent (the visitor's cookies, our own proxies' headers, the CDN's)
+# belongs to velxio's side of the gateway: the board runs whatever firmware
+# its owner wrote, and the visitor who follows a gateway link may be someone
+# else. These cover what sketches read: forms and JSON bodies, content
+# negotiation, conditional and ranged requests, and HTTP authentication.
+_BOARD_REQUEST_HEADERS = frozenset({
+    'accept',
+    'accept-language',
+    'authorization',
+    'cache-control',
+    'content-type',
+    'if-match',
+    'if-modified-since',
+    'if-none-match',
+    'if-range',
+    'if-unmodified-since',
+    'range',
+    'user-agent',
+    'x-requested-with',
+})
+
+
+def board_request_headers(request: Request) -> dict[str, str]:
+    """The headers of `request` that are passed on to the board."""
+    return {
+        k: v for k, v in request.headers.items()
+        if k.lower() in _BOARD_REQUEST_HEADERS
+    }
+
+
+# How long the QEMU lane's proxy waits for the board's reply.
+_QEMU_REPLY_TIMEOUT_S = 10.0
 
 
 async def _proxy_esp32(inst, path: str, request: Request) -> Response:
     """Reverse-proxy to an ESP32 web server via QEMU slirp hostfwd."""
     target_url = f'http://127.0.0.1:{inst.wifi_hostfwd_port}/{path}'
     body = await request.body()
-
-    # Forward relevant headers (skip hop-by-hop)
-    skip_headers = {'host', 'transfer-encoding', 'connection'}
-    headers = {
-        k: v for k, v in request.headers.items()
-        if k.lower() not in skip_headers
-    }
+    headers = board_request_headers(request)
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=_QEMU_REPLY_TIMEOUT_S) as client:
             resp = await client.request(
                 method=request.method,
                 url=target_url,
                 content=body,
                 headers=headers,
             )
-    except httpx.ConnectError:
-        return Response(
-            content='{"error":"ESP32 HTTP server is not responding. Make sure your sketch starts a WebServer on port 80."}',
-            status_code=502,
-            media_type='application/json',
-        )
     except httpx.TimeoutException:
-        return Response(
-            content='{"error":"ESP32 HTTP server timed out"}',
-            status_code=504,
-            media_type='application/json',
-        )
+        return board_timeout_response(request, _QEMU_REPLY_TIMEOUT_S)
+    except (httpx.NetworkError, httpx.RemoteProtocolError):
+        # slirp's host forward accepts the connection before it dials the
+        # board, so a board with nothing on port 80 shows up as a connection
+        # closed or reset without a reply (on the read, or on the write of a
+        # request body), not as a refused connect. It used to escape as a 500.
+        return no_server_response(request)
 
     # Forward response back to browser
     resp_headers = dict(resp.headers)

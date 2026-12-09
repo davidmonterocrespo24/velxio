@@ -18,6 +18,7 @@ import {
   formatKeyLabel,
 } from '../../utils/keyButtonBindings';
 import './ComponentPropertyDialog.css';
+import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
 
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
@@ -263,18 +264,21 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
             .filter((p: any) => isEditable(p))
             .map((prop: any) => {
               const current = String(componentProperties[prop.name] ?? prop.defaultValue ?? '');
+              const { label, help } = propertyLabel(prop);
               if (prop.control === 'select' && prop.options) {
                 return (
                   <div key={prop.name} className="property-edit-row">
-                    <label className="property-edit-label">{prop.description || prop.name}</label>
+                    <label className="property-edit-label" title={help ?? label}>
+                      {label}
+                    </label>
                     <select
                       className="property-edit-select"
                       value={current}
                       onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.value)}
                     >
-                      {prop.options.map((opt: string) => (
+                      {selectOptions(prop.options, current).map((opt: string) => (
                         <option key={opt} value={opt}>
-                          {opt.toUpperCase()}
+                          {optionLabel(opt)}
                         </option>
                       ))}
                     </select>
@@ -283,7 +287,9 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
               }
               return (
                 <div key={prop.name} className="property-edit-row">
-                  <label className="property-edit-label">{prop.description || prop.name}</label>
+                  <label className="property-edit-label" title={help ?? label}>
+                    {label}
+                  </label>
                   <input
                     type={prop.control === 'number' ? 'number' : 'text'}
                     className="property-edit-input"
@@ -329,6 +335,7 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
               )}
             </div>
           </div>
+          <div className="keybind-help">{t('editor.componentProps.keyboardHint')}</div>
           {keyInUseElsewhere && (
             <div className="keybind-hint">{t('editor.componentProps.keyInUse')}</div>
           )}
@@ -344,6 +351,8 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
         <SdCardPanel
           files={(componentProperties.sdFiles as UploadedSdFile[] | undefined) ?? []}
           onChange={(next) => onPropertyChange?.(componentId, 'sdFiles', next)}
+          boardId={componentMetadata.sdSlot === true ? componentId : undefined}
+          componentId={componentMetadata.sdSlot === true ? undefined : componentId}
         />
       )}
 

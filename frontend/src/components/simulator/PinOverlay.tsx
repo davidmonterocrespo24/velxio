@@ -11,6 +11,7 @@
 import React, { useEffect, useState } from 'react';
 import { useIsCoarsePointer } from '../../utils/useTouchDevice';
 import { rotatePinLocal } from '../../utils/pinPositionCalculator';
+import { readPinInfo } from '../../utils/readPinInfo';
 
 /** Minimum visual pin size in *world* pixels at zoom 1 */
 const PIN_VISUAL = 12;
@@ -51,6 +52,13 @@ interface PinOverlayProps {
    * boxes follow the visually-rotated pin tips.
    */
   rotation?: number;
+  /** Explicit unrotated box to rotate the pins about, top-left at the
+   *  wrapper origin. Boards pass their footprint (no DynamicComponent
+   *  wrapper to measure). */
+  pivotBox?: { w: number; h: number };
+  /** Uniform drawing scale about the pivotBox centre (a board seated on a
+   *  breadboard is shown at the breadboard's real scale). Default 1. */
+  scale?: number;
   /** True while a wire is in progress — paints every square even on dense
    * components (breadboards) because they're all valid wire targets. */
   wiring?: boolean;
@@ -66,6 +74,8 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
   wrapperOffsetY = 6,
   zoom = 1,
   rotation = 0,
+  pivotBox,
+  scale = 1,
   wiring = false,
 }) => {
   const [pins, setPins] = useState<PinInfo[]>([]);
@@ -77,8 +87,9 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tryRead = () => {
       const element = document.getElementById(componentId);
-      if (element && (element as any).pinInfo) {
-        setPins((element as any).pinInfo);
+      const info = readPinInfo<PinInfo>(element);
+      if (element && info) {
+        setPins(info);
         // Capture the wrapper's unrotated bounding box for the rotation
         // pivot. offsetWidth/Height stay constant regardless of CSS
         // transforms, so they reflect the LAYOUT box — exactly what
@@ -115,9 +126,12 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
   // On touch-primary devices, compute world-space size so the pin is at least
   // TOUCH_MIN_SCREEN_PX on screen — but clamp to PIN_WORLD_MAX so very low
   // zoom levels can't produce gigantic overlays. On desktop, keep PIN_VISUAL.
+  // A board drawn below scale 1 (seated on a breadboard, 9.6 px pitch) gets
+  // squares to match, or each one would cover the free hole beside its pin
+  // and a wire meant for that hole would start on the board pin instead.
   const pinSize = isCoarse
     ? Math.min(PIN_WORLD_MAX, Math.max(PIN_VISUAL, TOUCH_MIN_SCREEN_PX / zoom))
-    : PIN_VISUAL;
+    : PIN_VISUAL * Math.min(1, scale > 0 ? scale : 1);
   const pinHalf = pinSize / 2;
 
   // On hover, squares stay invisible and only the ONE under the cursor lights
@@ -126,6 +140,23 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
   const subtle = !wiring;
   const baseBackground = subtle ? 'transparent' : 'rgba(0, 200, 255, 0.8)';
   const baseBorder = subtle ? '1.5px solid transparent' : '1.5px solid white';
+  // Some elements expose one pad under two names at the same coordinates
+  // (a XIAO's "D8" and its GPIO "7", a DevKit's "TX" and "16"). Only the
+  // top-most square is hoverable, so its tooltip carries every name of that
+  // pad — a user reading "7" on a pad silk-screened D8 wired an RGB LED one
+  // pin off (2026-09-05) because the alias was the only name they could see.
+  const namesAtPad = new Map<string, string[]>();
+  for (const p of pins) {
+    const key = `${p.x},${p.y}`;
+    const names = namesAtPad.get(key) ?? [];
+    names.push(p.name);
+    namesAtPad.set(key, names);
+  }
+  const titleFor = (pin: PinInfo): string => {
+    const names = namesAtPad.get(`${pin.x},${pin.y}`) ?? [pin.name];
+    const others = names.filter((n) => n !== pin.name);
+    return others.length ? `${pin.name} (${others.join(', ')})` : pin.name;
+  };
 
   return (
     <div
@@ -152,9 +183,10 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
           pin.x,
           pin.y,
           rotation,
-          wrapperBox,
+          pivotBox ?? wrapperBox,
           wrapperOffsetX,
           wrapperOffsetY,
+          pivotBox ? scale : 1,
         );
 
         return (
@@ -209,7 +241,7 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
               e.currentTarget.style.border = baseBorder;
               e.currentTarget.style.transform = 'scale(1)';
             }}
-            title={pin.name}
+            title={titleFor(pin)}
           />
         );
       })}

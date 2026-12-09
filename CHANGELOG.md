@@ -89,6 +89,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- Board-to-board SPI with an ATmega as the slave: two AVR boards wired SPI
+  header to SPI header now talk, as in the classic master/slave lab. A slave
+  (SPE set, MSTR clear) receives every frame in SPDR with SPIF set, so
+  `ISR(SPI_STC_vect)` runs, and the byte it loads goes back on MISO. Engines
+  publish slave ports as `EngineBinding.spiPeripheral`, and
+  `BusRegistry.relinkSpiSlaves` puts a slave board on the bus of the board its
+  SCK is wired to, selected by the master's pin on the slave's SS net
+- Board-to-board I2C with an ATmega as the slave: after `Wire.begin(address)`
+  an AVR board is a target at that address on the bus of the board its SDA
+  and SCL are wired to. Every event of a transaction (SLA+W, data, STOP,
+  SLA+R, data out) raises the slave status in TWSR with TWINT and runs the
+  slave until its `ISR(TWI_vect)` answers, so `onReceive` and `onRequest`
+  behave as on the bench. Engines publish slave ports as
+  `EngineBinding.i2cPeripheral`, linked by `BusRegistry.relinkI2cSlaves`
 - Browser flashing seam (`lib/proWebFlash.ts`): the board context menu's
   "Flash to real board" and the FlashModal can now be backed by a Web Serial
   flasher installed at runtime (used by velxio.dev for ESP32-family boards);

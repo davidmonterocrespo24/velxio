@@ -31,9 +31,16 @@ import {
   type ExampleProject,
 } from '../../data/examples';
 import { stripBrandPrefix } from '../../utils/exampleToBuildNetlistInput';
+import { galleryExamples } from '../../lib/galleryExampleFilter';
 import { SdCardPanel } from './SdCardPanel';
 import type { UploadedSdFile } from '../../utils/sdCardFiles';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
+import {
+  useSimulatorStore,
+  projectComponentProperties,
+  commitSensorProjectValue,
+} from '../../store/useSimulatorStore';
+import { sensorProjectFields } from '../../simulation/sensorControlConfig';
+import { SensorProjectFields } from './SensorProjectFields';
 import {
   isKeyBindable,
   isModifierKey,
@@ -56,11 +63,14 @@ import {
   type PinLayoutResult,
 } from '../../utils/pinInspectorLayout';
 import { showConfirmDialog } from '../../store/useMessageDialogStore';
+import { scalableSvgThumbnail } from '../../utils/svgThumbnail';
+import { elementValueOf, fieldIsRead, valueFieldOf, readoutOf } from '../../simulation/spice/valueFields';
 // The keybind chips and the SD Card panel keep their existing class names and
 // styles — both live in ComponentPropertyDialog.css, imported here so the old
 // dialog file can eventually retire without orphaning them.
 import './ComponentPropertyDialog.css';
 import './PartInspectorDialog.css';
+import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
 
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
@@ -81,7 +91,7 @@ function displayCategory(cat: string): string {
  * metadata.id, so one lookup serves both dialogs.
  */
 function examplesForPart(id: string): ExampleProject[] {
-  return exampleProjects.filter(
+  return galleryExamples(exampleProjects).filter(
     (ex) =>
       ex.boardType === id ||
       ex.boardFilter === id ||
@@ -129,6 +139,12 @@ interface PartInspectorDialogProps {
   previewTagName?: string;
   /** Attributes to set on the preview element (boards need board-kind). */
   previewAttributes?: Record<string, string>;
+  /** The simulation is running: the part can be inspected (pins, datasheet,
+      the SD card's live contents) but not edited. Rotate/Delete are hidden
+      and the property editors are disabled; the canvas already withholds
+      onPinSelect so pins are labels, not wire starts. A sensor's project
+      values stay editable: the running part takes them at once. */
+  readOnly?: boolean;
 }
 
 /**
@@ -160,10 +176,14 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
   skipDeleteConfirm,
   previewTagName,
   previewAttributes,
+  readOnly = false,
 }) => {
   const { t } = useTranslation();
   const dialogRef = useRef<HTMLDivElement>(null);
   const previewHostRef = useRef<HTMLDivElement>(null);
+  // Header thumbnail of a part with no SVG art: a second, small instance of
+  // the live element (filled in by the preview effect once it has measured).
+  const thumbHostRef = useRef<HTMLDivElement>(null);
   const [dialogPos, setDialogPos] = useState<{ x: number; y: number } | null>(null);
   const [tab, setTab] = useState<'properties' | 'datasheet'>('properties');
   // The pin the pointer is on — its leader line and dot light up together, so
@@ -254,42 +274,48 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
       pinInfo?: Array<{ name: string; x: number; y: number; signals?: any[] }>;
     };
     const tag = previewTagName || metaRef.current.tagName;
-    let el: PreviewEl | null = null;
-    if (tag && customElements.get(tag)) {
-      el = document.createElement(tag) as PreviewEl;
-      // Apply the instance's properties (an LED's color/flip changes both the
-      // art and, for flip, the pinInfo itself), then the metadata defaults for
-      // whatever the instance does not carry.
-      for (const [k, v] of Object.entries({
-        ...metaRef.current.defaultValues,
-        ...componentProperties,
-      })) {
-        try {
-          (el as any)[k] = v;
-        } catch {
-          /* read-only prop on some element - ignore */
+    const makeElement = (): PreviewEl | null => {
+      if (tag && customElements.get(tag)) {
+        const made = document.createElement(tag) as PreviewEl;
+        // Apply the instance's properties (an LED's color/flip changes both the
+        // art and, for flip, the pinInfo itself), then the metadata defaults for
+        // whatever the instance does not carry.
+        for (const [k, v] of Object.entries({
+          ...metaRef.current.defaultValues,
+          ...componentProperties,
+        })) {
+          try {
+            // The drawing shows the number the simulation uses (a resistor's
+            // bands for "4k7"), as on the canvas (velxio/velxio-prod#230).
+            (made as any)[k] = elementValueOf(metaRef.current.id, k, v);
+          } catch {
+            /* read-only prop on some element - ignore */
+          }
         }
+        // Boards select their art through an ATTRIBUTE (board-kind), not a
+        // property: velxio-esp32 renders nothing until it has one.
+        for (const [k, v] of Object.entries(previewAttributes ?? {})) made.setAttribute(k, v);
+        return made;
       }
-      // Boards select their art through an ATTRIBUTE (board-kind), not a
-      // property: velxio-esp32 renders nothing until it has one.
-      for (const [k, v] of Object.entries(previewAttributes ?? {})) el!.setAttribute(k, v);
-    } else {
       // Not a registered custom element. The Pi Linux family draws on the
       // canvas as a plain <img> React wrapper carrying pinInfo as a JS
       // property — so the old "unregistered tag → give up" path showed the
       // Pi 3/4/5 inspector with NO pins at all. Clone the live canvas node
       // instead: same art, same natural size, pins from the pinInfo prop.
       const live = document.getElementById(componentId);
-      if (live) {
-        el = live.cloneNode(true) as HTMLElement;
-        el.removeAttribute('id');
-        // Neutralize the canvas placement so the clone lays out at its
-        // natural size inside the preview box.
-        el.style.position = 'static';
-        el.style.left = '';
-        el.style.top = '';
-      }
-    }
+      if (!live) return null;
+      const clone = live.cloneNode(true) as HTMLElement;
+      clone.removeAttribute('id');
+      // Neutralize the canvas placement so the clone lays out at its
+      // natural size inside the preview box.
+      clone.style.position = 'static';
+      clone.style.left = '';
+      clone.style.top = '';
+      return clone;
+    };
+    const el = makeElement();
+    const thumbHost = thumbHostRef.current;
+    if (thumbHost) thumbHost.textContent = '';
     if (!el) {
       // No element and no live node: the header thumbnail already shows the
       // art, so the preview just reports there is nothing live to mount.
@@ -340,6 +366,23 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
         : `scale(${result.scale})`;
       pel.style.transformOrigin = 'top left';
       setLayout(result);
+      if (thumbHost && !thumbHost.firstChild) paintThumb(w, h);
+    };
+
+    // The header thumbnail, for a part whose metadata has no SVG art: the same
+    // element again, scaled to fit the 40px box and centred in it. It has the
+    // same properties as the preview, so the preview's measured size is its.
+    const paintThumb = (w: number, h: number) => {
+      const t = makeElement();
+      if (!t || !thumbHost) return;
+      const box = thumbHost.clientWidth || 40;
+      const s = Math.min(box / w, box / h);
+      t.classList.add('pid-thumb-element');
+      t.style.transform = `scale(${s})`;
+      t.style.transformOrigin = 'top left';
+      t.style.left = `${(box - w * s) / 2}px`;
+      t.style.top = `${(box - h * s) / 2}px`;
+      thumbHost.appendChild(t);
     };
     requestAnimationFrame(measure);
 
@@ -350,6 +393,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
       cancelled = true;
       pel.removeEventListener('pininfo-change', onPinsChange);
       host.textContent = '';
+      if (thumbHost) thumbHost.textContent = '';
     };
     // propsKey/pinsKey stand in for componentProperties/pinInfo: a real change
     // (a colour edit, an LED flip) changes the digest and repaints; a bare
@@ -456,18 +500,40 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
     pro_only: componentMetadata.pro_only,
   };
 
-  const svgThumb =
-    componentMetadata.thumbnail && componentMetadata.thumbnail.trim().startsWith('<svg')
-      ? componentMetadata.thumbnail
-      : null;
+  // The art scaled to the header's 40px box (scalableSvgThumbnail adds the
+  // viewBox the catalogue's 64px drawings leave out, which cropped them).
+  // Drawn as an image, never as inline markup: an SVG inside <img> cannot run
+  // script or reach the page, so a thumbnail from any source is inert.
+  const svgThumbMarkup = scalableSvgThumbnail(componentMetadata.thumbnail);
+  const svgThumb = svgThumbMarkup
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgThumbMarkup)}`
+    : null;
 
   // Same http(s)-only guard the picker card applies — docs are a surface the
   // pro overlay can write to, so the validation is load-bearing.
   const buyHref = safeHref(doc?.buy);
 
-  const editableProps = componentMetadata.properties.filter((p: any) => isEditable(p));
+  // A sensor's project values (the sliders of its panel), from the control
+  // definition itself. They replace any metadata entry for the same property
+  // (the DS3231's plain number box, the IR remote's text), which had no range
+  // or unit. Read from the project's properties: a live value a running part
+  // mirrored in is not a project value.
+  const sensorFields = sensorProjectFields({
+    id: componentId,
+    metadataId: componentMetadata.id,
+    properties: projectComponentProperties(componentId) ?? componentProperties,
+  });
+  const sensorProps = new Set(sensorFields.map((f) => f.property));
+  const textSensorProps = new Set(
+    componentMetadata.properties
+      .filter((p: any) => sensorProps.has(p.name) && p.type === 'string')
+      .map((p: any) => p.name as string),
+  );
+  const editableProps = componentMetadata.properties.filter(
+    (p: any) => isEditable(p) && !sensorProps.has(p.name),
+  );
   const readOnlyProps = componentMetadata.properties.filter(
-    (p: any) => !isEditable(p) && !HIDDEN_PROPS.has(p.name),
+    (p: any) => !isEditable(p) && !HIDDEN_PROPS.has(p.name) && !sensorProps.has(p.name),
   );
 
   const pinTitle = (name: string, description?: string) => {
@@ -490,7 +556,13 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
     >
       {/* Header: art + name + badges + brand, like the picker card. */}
       <div className="pid-header">
-        {svgThumb && <div className="pid-thumb" dangerouslySetInnerHTML={{ __html: svgThumb }} />}
+        {svgThumb ? (
+          <div className="pid-thumb">
+            <img src={svgThumb} alt="" draggable={false} />
+          </div>
+        ) : (
+          <div className="pid-thumb pid-thumb--live" ref={thumbHostRef} aria-hidden="true" />
+        )}
         <div className="pid-title">
           <span className="pid-name">{componentMetadata.name}</span>
           <span className="pid-badges">
@@ -528,7 +600,9 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
             />
             {previewFailed && !svgThumb && <div className="pid-preview-missing">—</div>}
             {previewFailed && svgThumb && (
-              <div className="pid-preview-fallback" dangerouslySetInnerHTML={{ __html: svgThumb }} />
+              <div className="pid-preview-fallback">
+                <img src={svgThumb} alt="" draggable={false} />
+              </div>
             )}
 
             {/* Pin markers + labels, at their true positions. */}
@@ -638,36 +712,94 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
               {/* Editable properties (select / text / number) */}
               {editableProps.map((prop: any) => {
                 const current = String(componentProperties[prop.name] ?? prop.defaultValue ?? '');
+                const { label, help } = propertyLabel(prop);
                 if (prop.control === 'select' && prop.options) {
                   return (
-                    <div key={prop.name} className="pid-row">
-                      <label className="pid-row-label">{prop.description || prop.name}</label>
-                      <select
-                        className="pid-select"
-                        value={current}
-                        onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.value)}
-                      >
-                        {prop.options.map((opt: string) => (
-                          <option key={opt} value={opt}>
-                            {opt.toUpperCase()}
-                          </option>
-                        ))}
-                      </select>
+                    <div key={prop.name} className="pid-row-group">
+                      <div className="pid-row">
+                        <label className="pid-row-label" title={help ?? label}>
+                          {label}
+                        </label>
+                        <select
+                          className="pid-select"
+                          value={current}
+                          disabled={readOnly}
+                          onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.value)}
+                        >
+                          {selectOptions(prop.options, current).map((opt: string) => (
+                            <option key={opt} value={opt}>
+                              {optionLabel(opt)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {help && <div className="pid-row-help">{help}</div>}
                     </div>
                   );
                 }
+                // A number the simulator reads (a resistance, a supply voltage, a
+                // generator frequency): say what the text means ("= 4.7 kΩ"), or
+                // that it is not a value and what the simulation uses instead.
+                // A field the part's current mode does not read (a DC supply's
+                // frequency) is never flagged: nothing simulates it.
+                const valueField = valueFieldOf(componentMetadata.id, prop.name);
+                const parsedReadout = valueField ? readoutOf(valueField, current) : null;
+                const readout =
+                  parsedReadout &&
+                  !parsedReadout.ok &&
+                  !fieldIsRead({ metadataId: componentMetadata.id, properties: componentProperties }, valueField!)
+                    ? null
+                    : parsedReadout;
                 return (
-                  <div key={prop.name} className="pid-row">
-                    <label className="pid-row-label">{prop.description || prop.name}</label>
-                    <input
-                      type={prop.control === 'number' ? 'number' : 'text'}
-                      className="pid-input"
-                      value={current}
-                      onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.value)}
-                    />
+                  <div key={prop.name} className="pid-row-group">
+                    <div className="pid-row">
+                      <label className="pid-row-label" title={help ?? label}>
+                        {label}
+                      </label>
+                      <input
+                        type={prop.control === 'number' ? 'number' : 'text'}
+                        className={`pid-input${readout && !readout.ok ? ' pid-input--invalid' : ''}`}
+                        value={current}
+                        disabled={readOnly}
+                        aria-invalid={readout && !readout.ok ? true : undefined}
+                        title={readout && !readout.ok ? readout.why : undefined}
+                        onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.value)}
+                      />
+                    </div>
+                    {readout &&
+                      (readout.ok ? (
+                        <div className="pid-value-readout">= {readout.text}</div>
+                      ) : (
+                        <div className="pid-value-error" role="alert">
+                          {readout.comma
+                            ? t('editor.inspector.valueComma', {
+                                defaultValue: 'Use a dot for decimals (4.7k, not 4,7k).',
+                              })
+                            : t('editor.inspector.valueInvalid', {
+                                defaultValue: 'Not a value: write e.g. 4.7k, 4k7, 100n or 1M.',
+                              })}{' '}
+                          {t('editor.inspector.valueSimulatesAs', { defaultValue: 'Simulates as' })}{' '}
+                          {readout.fallback}
+                        </div>
+                      ))}
+                    {help && <div className="pid-row-help">{help}</div>}
                   </div>
                 );
               })}
+
+              {/* Sensor project values. Editable while running too: an
+                  edit here is a project edit, and the running part gets it at
+                  once (commitSensorProjectValue). */}
+              <SensorProjectFields
+                title={t('editor.inspector.sensorValues')}
+                hint={t('editor.inspector.sensorValuesHint')}
+                fields={sensorFields}
+                textProperties={textSensorProps}
+                onChange={(field, stored) => {
+                  onPropertyChange?.(componentId, field.property, stored);
+                  commitSensorProjectValue(componentId, field.key);
+                }}
+              />
 
               {/* Custom chip attribute defaults — declared in chip.json's
                   `attributes`, read by the chip via vx_attr_read. These are
@@ -748,7 +880,13 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
               {isKeyBindable(componentMetadata.id) && (
                 <div className="pid-keybind">
                   <div className="pid-row">
-                    <label className="pid-row-label">{t('editor.componentProps.keyboardKey')}</label>
+                    <label className="pid-keybind-title">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="2" y="6" width="20" height="12" rx="2" />
+                        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+                      </svg>
+                      {t('editor.componentProps.keyboardKey')}
+                    </label>
                     <div className="keybind-controls">
                       <button
                         type="button"
@@ -775,6 +913,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                       )}
                     </div>
                   </div>
+                  <div className="pid-keybind-help">{t('editor.componentProps.keyboardHint')}</div>
                   {keyInUseElsewhere && (
                     <div className="keybind-hint">{t('editor.componentProps.keyInUse')}</div>
                   )}
@@ -783,14 +922,15 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
 
               {/* microSD upload panel: the standalone card and any part that
                   declares its own TF slot (metadata.sdSlot). For a board
-                  (sdSlot) the componentId IS the board id, which lets the
-                  panel read the live card off that board's bridge; the
-                  standalone card falls back to the active board inside. */}
+                  (sdSlot) the componentId IS the board id. For a card on the
+                  canvas it names the card itself, so the listing comes from
+                  THAT card's model even when the canvas holds two of them. */}
               {(componentMetadata.id === 'microsd-card' || componentMetadata.sdSlot === true) && (
                 <SdCardPanel
                   files={(componentProperties.sdFiles as UploadedSdFile[] | undefined) ?? []}
                   onChange={(next) => onPropertyChange?.(componentId, 'sdFiles', next)}
                   boardId={componentMetadata.sdSlot === true ? componentId : undefined}
+                  componentId={componentMetadata.sdSlot === true ? undefined : componentId}
                 />
               )}
 
@@ -808,39 +948,44 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
 
               {/* Gallery examples that use this part — each opens the live
                   editor (/example/:id) in a new tab, so the running project
-                  is never disturbed. */}
+                  is never disturbed. ALL of them, in a list that scrolls on
+                  its own: a board like the Stellar Unicorn has 30+, and the
+                  first eight were all anyone could discover from here. */}
               {partExamples.length > 0 && (
                 <div className="pid-examples">
                   <div className="pid-examples-title">
                     {t('editor.inspector.examplesTitle')}
+                    <span className="pid-examples-count">{partExamples.length}</span>
                   </div>
-                  {partExamples.slice(0, 8).map((ex) => (
-                    <a
-                      key={ex.id}
-                      className="pid-example-link"
-                      href={`/example/${ex.id}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={ex.description}
-                    >
-                      <svg
-                        width="11"
-                        height="11"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
+                  <div className="pid-examples-list">
+                    {partExamples.map((ex) => (
+                      <a
+                        key={ex.id}
+                        className="pid-example-link"
+                        href={`/example/${ex.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={ex.description}
                       >
-                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                        <polyline points="15 3 21 3 21 9" />
-                        <line x1="10" y1="14" x2="21" y2="3" />
-                      </svg>
-                      <span>{ex.title}</span>
-                    </a>
-                  ))}
+                        <svg
+                          width="11"
+                          height="11"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                          <polyline points="15 3 21 3 21 9" />
+                          <line x1="10" y1="14" x2="21" y2="3" />
+                        </svg>
+                        <span>{ex.title}</span>
+                      </a>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -855,7 +1000,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
         <div className="pid-actions">
           {/* Boards pass no onRotate (they do not rotate); they pass
               Board Options / Flash as extraActions instead. */}
-          {onRotate && (
+          {onRotate && !readOnly && (
             <button
               className="pid-action-button"
               onClick={() => onRotate(componentId)}
@@ -875,13 +1020,15 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
               {a.label}
             </button>
           ))}
-          <button
-            className="pid-action-button pid-action-delete"
-            onClick={handleDeleteClick}
-            title={t('editor.componentProps.deleteTitle')}
-          >
-            {deleteLabel ?? t('editor.componentProps.delete')}
-          </button>
+          {!readOnly && (
+            <button
+              className="pid-action-button pid-action-delete"
+              onClick={handleDeleteClick}
+              title={t('editor.componentProps.deleteTitle')}
+            >
+              {deleteLabel ?? t('editor.componentProps.delete')}
+            </button>
+          )}
 
           {/* Buy lives here, right-aligned, so it is reachable from BOTH
               tabs — it used to sit at the end of the datasheet body, which
