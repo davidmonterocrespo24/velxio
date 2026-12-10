@@ -503,6 +503,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   private lines: LineSensorHub | null = null;
   private pioStepAccum = 0;
   private usbCDC: USBCDC | null = null;
+  /** The guest configured its CDC device: there is a port to type into. */
+  private usbConsoleOpen = false;
   private micropythonMode = false;
   // Real-time scheduler state (see IdleSpinDetector + runFrameForTime).
   private lastTimestamp = 0;
@@ -523,13 +525,15 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   private boardKind = '';
 
   /**
-   * Serial output callback: each byte the Pico sends on UART0 (or the USB-CDC
-   * in MicroPython mode), the console. UART1's bytes still arrive here too,
-   * tagged with their unit, until the last consumer that hears the console
-   * for them (the custom-chip bridge of simulatorBridges.ts) is on the bus
-   * fabric; the parts themselves hear UART1 from its port.
+   * Serial output callback: each byte of the console. On a compiled firmware
+   * that is UART0 (tagged with its unit) and the USB CDC port (no unit, and
+   * `source` 'usb': a byte that never was on a UART's wire); in MicroPython
+   * mode it is the USB CDC alone (no unit, no source). UART1's bytes still arrive here too, tagged
+   * with their unit, until the last consumer that hears the console for them
+   * (the custom-chip bridge of simulatorBridges.ts) is on the bus fabric; the
+   * parts themselves hear UART1 from its port.
    */
-  public onSerialData: ((char: string, uart?: number) => void) | null = null;
+  public onSerialData: ((char: string, uart?: number, source?: 'usb') => void) | null = null;
 
   /** The line the console is clocking: UART0's PL011 settings on a compiled sketch
    *  (rate AND frame format), or the USB-CDC "no wire" link in MicroPython mode.
@@ -950,20 +954,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     // Keep a flash copy for reset
     this.flashCopy = new Uint8Array(this.rp2040.flash);
 
-    // 5. Set up USBCDC for serial REPL (instead of UART)
-    this.usbCDC = new USBCDC(this.rp2040.usbCtrl);
-    this.usbCDC.onDeviceConnected = () => {
-      // Send newline to trigger the REPL prompt
-      this.usbCDC!.sendSerialByte('\r'.charCodeAt(0));
-      this.usbCDC!.sendSerialByte('\n'.charCodeAt(0));
-    };
-    this.usbCDC.onSerialData = (buffer: Uint8Array) => {
-      for (const byte of buffer) {
-        if (this.onSerialData) {
-          this.onSerialData(String.fromCharCode(byte));
-        }
-      }
-    };
+    // 5. The REPL is on the USB CDC port (instead of a UART).
+    this.attachUsbConsole();
     // The REPL is a USB device endpoint: no wire, no baud, the terminal's setting is
     // discarded here exactly as it is on the real board.
     this.onBaudRateChange?.(0, USB_CDC_LINK);
@@ -1016,6 +1008,63 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   /** Returns true if currently in MicroPython mode */
   isMicroPythonMode(): boolean {
     return this.micropythonMode;
+  }
+
+  /**
+   * Plug the current SoC's USB port into a host that opens its CDC serial
+   * port, and make that port part of the console. Every path that builds a
+   * SoC calls this: a new SoC has no host until it is called again.
+   *
+   * arduino-pico's `Serial` and the MicroPython REPL are this port. Velxio's
+   * own build of a sketch maps `Serial` to UART0, so a compiled sketch never
+   * needed it, and a firmware built for the hardware printed nothing here.
+   * The host enumerates the device when the guest enables its controller,
+   * as a computer does; a firmware that never does costs nothing (no event
+   * is scheduled, the host only answers), and one that does but prints on a
+   * UART adds no byte to the console. An idle firmware with its port open
+   * costs nothing either since rp2040js 1.4.3; before it the host answered
+   * every OUT transfer with an empty packet, and the interrupts that made
+   * tripled the cost of an idle guest second (measured on 1.3.2).
+   *
+   * What arrives goes to onSerialData with no UART index; from a compiled
+   * firmware it carries `source` 'usb', so that nothing takes it for a byte
+   * on UART0's wire. The MicroPython REPL gets the newline that makes it
+   * print its prompt; a compiled firmware gets no byte nobody typed.
+   */
+  attachUsbConsole(): void {
+    const mcu = this.rp2040;
+    if (!mcu) return;
+    const cdc = new USBCDC(mcu.usbCtrl);
+    this.usbCDC = cdc;
+    this.usbConsoleOpen = false;
+    let announced = false;
+    cdc.onDeviceConnected = () => {
+      if (this.rp2040 !== mcu) return;
+      this.usbConsoleOpen = true;
+      if (this.micropythonMode) {
+        // Send newline to trigger the REPL prompt
+        cdc.sendSerialByte('\r'.charCodeAt(0));
+        cdc.sendSerialByte('\n'.charCodeAt(0));
+      }
+    };
+    cdc.onSerialData = (buffer: Uint8Array) => {
+      // A host of a SoC that has been replaced reaches nobody.
+      if (this.rp2040 !== mcu) return;
+      if (!announced && !this.micropythonMode) {
+        announced = true;
+        // A firmware that prints over USB and clocks no UART line: the
+        // monitor is told its console has no wire and no baud. One that
+        // programmed UART0 keeps that line (watchRpUartLine).
+        if (!rpUartLink(mcu.uart[0] as unknown as RpUartLike)) {
+          this.onBaudRateChange?.(0, USB_CDC_LINK);
+        }
+      }
+      if (!this.onSerialData) return;
+      // The REPL's bytes go out as they always have, untagged: a peer board
+      // wired to this one has been hearing MicroPython's print() that way.
+      const source = this.micropythonMode ? undefined : ('usb' as const);
+      for (const byte of buffer) this.onSerialData(String.fromCharCode(byte), undefined, source);
+    };
   }
 
   // ── Pico W (CYW43439) attachment ────────────────────────────────────────
@@ -1308,6 +1357,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     // Both PL011s clock into their ports (the console is UART0's, in
     // uartTransmitted); the fabric hears them from there.
     this.wireUart(this.rp2040);
+
+    // ── The USB CDC port: `Serial` of a firmware built for the hardware ──
+    this.micropythonMode = false;
+    this.attachUsbConsole();
 
     // ── Wire I2C0 and I2C1 ───────────────────────────────────────────
     this.wireI2C(0);
@@ -1872,17 +1925,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         this.rp2040.flash.set(this.flashCopy);
         this.rp2040.core.PC = 0x10000000;
 
-        // Re-wire USBCDC
-        this.usbCDC = new USBCDC(this.rp2040.usbCtrl);
-        this.usbCDC.onDeviceConnected = () => {
-          this.usbCDC!.sendSerialByte('\r'.charCodeAt(0));
-          this.usbCDC!.sendSerialByte('\n'.charCodeAt(0));
-        };
-        this.usbCDC.onSerialData = (buffer: Uint8Array) => {
-          for (const byte of buffer) {
-            if (this.onSerialData) this.onSerialData(String.fromCharCode(byte));
-          }
-        };
+        this.attachUsbConsole();
         this.onBaudRateChange?.(0, USB_CDC_LINK);
 
         // Re-wire peripherals: the same ports as every other rebuild.
@@ -2050,8 +2093,12 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   }
 
   /**
-   * Send text to UART0 RX (or USBCDC in MicroPython mode). A UART byte goes
-   * down the wire at the line's rate, so a pasted line is not cut at 32 bytes.
+   * Type into the console. In MicroPython mode that is the USB CDC port
+   * alone. On a compiled firmware it is UART0 RX and, once the guest has
+   * opened its USB CDC port, that port too: which of the two the sketch's
+   * `Serial` is depends on how it was built, and a monitor has one input
+   * line. A UART byte goes down the wire at the line's rate, so a pasted
+   * line is not cut at 32 bytes.
    */
   serialWrite(text: string): void {
     if (!this.rp2040) return;
@@ -2059,8 +2106,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
       for (let i = 0; i < text.length; i++) {
         this.usbCDC.sendSerialByte(text.charCodeAt(i));
       }
-    } else {
-      for (let i = 0; i < text.length; i++) this.queueUartByte(0, text.charCodeAt(i) & 0xff);
+      return;
+    }
+    for (let i = 0; i < text.length; i++) this.queueUartByte(0, text.charCodeAt(i) & 0xff);
+    if (this.usbCDC && this.usbConsoleOpen) {
+      for (let i = 0; i < text.length; i++) this.usbCDC.sendSerialByte(text.charCodeAt(i) & 0xff);
     }
   }
 

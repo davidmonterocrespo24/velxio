@@ -187,6 +187,20 @@ describe('Raspberry Pi 3B ↔ Pico W — UART', () => {
     expect(matched).toBe(true);
   });
 
+  it('what the Pico prints on its USB port does not go down the UART0 wire', () => {
+    // A firmware built for the hardware prints `Serial` over USB and may talk
+    // to the Pi on `Serial1` (GP0): only the second is on the wire.
+    const { piId, picoId } = setupPi3Pico();
+    const piBridge = getBoardBridge(piId) as any;
+    const simPico = getBoardSimulator(picoId) as any;
+    simPico.onSerialData('U', undefined, 'usb');
+    expect(piBridge.sendSerialBytes).not.toHaveBeenCalled();
+    simPico.onSerialData('R', 0);
+    expect(
+      (piBridge.sendSerialBytes as any).mock.calls.some((c: any[]) => c[0][0] === 'R'.charCodeAt(0)),
+    ).toBe(true);
+  });
+
   it('a wire drawn from the RX end routes the same way (the TX side is read off the pins, not off the wire)', () => {
     const store = useSimulatorStore.getState();
     const piId = store.addBoard('raspberry-pi-3', 100, 100);

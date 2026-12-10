@@ -79,7 +79,7 @@ interface BoardEntry {
   id: string;
   kind: BoardKind;
   /** Original onSerialData (so we don't clobber the store's serial-monitor) */
-  origSerialCallback?: ((ch: string, uart?: number) => void) | null;
+  origSerialCallback?: ((ch: string, uart?: number, source?: string) => void) | null;
   /** Original bridge.onPinChange (so we don't clobber whatever the store wired) */
   origPinChangeCallback?: ((pin: number, state: boolean) => void) | null;
   /** Per-pin fan-out map (used for bridges where only one onPinChange slot exists) */
@@ -791,9 +791,13 @@ function ensureSerialHook(entry: BoardEntry): void {
     if ((sim as any).__icSerialHookInstalled) return;
     (sim as any).__icSerialHookInstalled = true;
     entry.origSerialCallback = sim.onSerialData ?? null;
-    sim.onSerialData = (ch: string, uart?: number) => {
+    sim.onSerialData = (ch: string, uart?: number, source?: string) => {
       const liveEntry = boards.get(boardId);
-      liveEntry?.origSerialCallback?.(ch, uart);
+      liveEntry?.origSerialCallback?.(ch, uart, source);
+      // A byte of the board's USB port (the RP2040's USB CDC console on a
+      // compiled firmware) is console output that never was on a UART's
+      // wire: the monitor hears it, a peer wired to GP0 does not.
+      if (source === 'usb') return;
       // Browser sims (e.g. RP2040) currently lump UART0 + UART1 into the
       // same callback. Default to UART0 for routing.
       const u = uart ?? 0;
