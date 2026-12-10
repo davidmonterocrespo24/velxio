@@ -400,8 +400,8 @@
 }
 
 .tree-row:focus-visible {
-  outline: 1px solid var(--color-action-primary);
-  outline-offset: -1px;
+  outline: 2px solid var(--color-action-primary);
+  outline-offset: -2px;
 }
 
 .tree-row--selected,
