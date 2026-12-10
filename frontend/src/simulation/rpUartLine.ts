@@ -104,7 +104,12 @@ const ROSC_HZ = 6_500_000;
 /**
  * Keep the engine's `clkPeri` at what the guest selected in CLK_PERI_CTRL.
  *
- * Both engines hold `clkPeri` at a fixed 125 MHz and never look at the CLOCKS
+ * For an engine that does not do it itself. rp2040js does since 1.4.0 (it
+ * derives clk_sys and clk_peri from the PLL and CLOCKS registers and re-reports
+ * a UART's rate when clk_peri moves), so RP2040Simulator no longer calls this;
+ * rp2350js still needs it.
+ *
+ * Such an engine holds `clkPeri` at a fixed 125 MHz and never looks at the CLOCKS
  * block, but the guest does: arduino-pico's main() calls set_sys_clock_khz(), and
  * pico-sdk's set_sys_clock_pll parks clk_peri on the 48 MHz USB PLL and leaves it
  * there (PICO_CLOCK_ADJUST_PERI_CLOCK_WITH_SYS_CLOCK defaults to 0). The UART divisor

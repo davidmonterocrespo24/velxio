@@ -5,16 +5,13 @@ import { ExternalPinScopeFeed } from './externalPinScope';
 import { I2CBusManager, wireRpI2cToBus, nullI2CMaster } from './I2CBusManager';
 import type { I2CDevice } from './I2CBusManager';
 import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
-import { trackRpSysClock, type RpSysClockMcu } from './rpSysClock';
 import { bootromB1 } from './rp2040-bootrom';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
 import { requestElectricalResolve } from './spice/electricalResolveHook';
 import {
-  RP2040_CLOCKS_KEY,
   USB_CDC_LINK,
   rpUartLink,
-  watchRpPeriClock,
   watchRpUartLine,
   type RpUartLike,
 } from './rpUartLine';
@@ -67,6 +64,14 @@ import { boardPinsFromPinManager } from './buses/boardPins';
  */
 const PIO_PERIPHERAL_PINS = new Set([23, 24, 25, 29]);
 
+// The rate this wrapper runs the core at: every CPU cycle is 8 ns of guest
+// time, whatever clk_sys the guest programs. It is NOT the guest's clk_sys:
+// arduino-pico sets its PLL to 200 MHz (pico-sdk 2.1.1), and rp2040js 1.4
+// follows that in `RP2040.clkSys`, which the SysTick, the PWM slices, the DMA
+// timers and (through clk_peri) the UART and SPI rates are counted from. A
+// rate the guest derives from clk_sys is read from `clkSys`; the cycle
+// counter, the PIO step and the frame budget stay on this constant, so the
+// cost of one guest second does not move with the guest's PLL.
 const F_CPU = 125_000_000; // 125 MHz
 const CYCLE_NANOS = 1e9 / F_CPU; // nanoseconds per cycle (~8 ns)
 const FPS = 60;
@@ -798,9 +803,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    */
   private readonly i2cScopes: [I2cScopeSynth, I2cScopeSynth];
   private readonly spiScopes: [SpiScopeSynth, SpiScopeSynth];
-  /** The clk_sys the guest programmed (rpSysClock.ts); the I2C counts are in it. */
-  private guestSysHz: (() => number) | null = null;
-
   constructor(pinManager: PinManager) {
     this.pinManager = pinManager;
     // Each manager is also that controller's port for the bus fabric, with
@@ -824,9 +826,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         timing: () => {
           // SCL's LOW and HIGH counts of the speed mode in use, in clk_sys
           // cycles (IC_SS/FS_SCL_LCNT, _HCNT), as pico-sdk's
-          // i2c_set_baudrate computes them from the clk_sys the guest set up.
+          // i2c_set_baudrate computes them from the clk_sys the guest set up,
+          // which the engine follows from the PLL and CLOCKS registers.
           const i2c = this.rp2040?.i2c[unit];
-          const hz = this.guestSysHz?.() ?? this.rp2040?.clkSys ?? F_CPU;
+          const hz = this.rp2040?.clkSys ?? F_CPU;
           if (!i2c || !(hz > 0)) return null;
           return { lowMs: (i2c.sclLowPeriod / hz) * 1000, highMs: (i2c.sclHighPeriod / hz) * 1000 };
         },
@@ -934,7 +937,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     this.rp2040 = new RP2040();
     this.rp2040.logger = new ConsoleLogger(LogLevel.Error, false);
     this.rp2040.loadBootrom(bootromB1);
-    this.followGuestClock(this.rp2040);
 
     // 3. Load UF2 firmware into flash
     loadUF2(firmware, this.rp2040.flash);
@@ -1296,17 +1298,13 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     // ── Wire UART0 (default Serial port for Arduino-Pico) ────────────
     // The line it clocks goes to the monitor: Serial.begin(9600) on the Pico is
     // a real PL011 divisor, and a terminal at 115200 really decodes garbage.
-    const line = watchRpUartLine(this.rp2040.uart[0], (link) =>
+    watchRpUartLine(this.rp2040.uart[0], (link) =>
       this.onBaudRateChange?.(link.baud, link),
     );
-    // arduino-pico parks clk_peri on the 48 MHz USB PLL at boot (set_sys_clock_khz);
-    // the engine must follow, or every rate reads 125/48 too fast.
-    watchRpPeriClock(
-      this.rp2040 as unknown as Parameters<typeof watchRpPeriClock>[0],
-      RP2040_CLOCKS_KEY,
-      () => line.publish(),
-    );
-    this.followGuestClock(this.rp2040);
+    // arduino-pico parks clk_peri on the 48 MHz USB PLL at boot
+    // (set_sys_clock_khz). The engine follows CLK_PERI_CTRL itself and
+    // re-reports a programmed divisor's rate through onBaudRateChange, the
+    // slot watchRpUartLine took: the line is republished from there.
     // Both PL011s clock into their ports (the console is UART0's, in
     // uartTransmitted); the fabric hears them from there.
     this.wireUart(this.rp2040);
@@ -1871,7 +1869,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         this.rp2040 = new RP2040();
         this.rp2040.logger = new ConsoleLogger(LogLevel.Error, false);
         this.rp2040.loadBootrom(bootromB1);
-        this.followGuestClock(this.rp2040);
         this.rp2040.flash.set(this.flashCopy);
         this.rp2040.core.PC = 0x10000000;
 
@@ -1932,15 +1929,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     return this.clockMs();
   }
 
-  /**
-   * Follow the clk_sys a new SoC's guest programs (rpSysClock.ts), before it
-   * runs: the engine keeps its own at 125 MHz, and the scope draws I2C at the
-   * SCL rate the guest counted for its clock (velxio/velxio-prod#160).
-   */
-  private followGuestClock(mcu: RP2040): void {
-    this.guestSysHz = trackRpSysClock(mcu as unknown as RpSysClockMcu, RP2040_CLOCKS_KEY);
-  }
-
   /** Guest time in ms, the base every digital scope sample on this board uses. */
   private clockMs(): number {
     // IClock interface exposes `nanos` (not `timeUs`)
@@ -1952,7 +1940,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     return clk?.nanos != null ? clk.nanos / 1_000_000 : 0;
   }
 
-  /** Returns the CPU clock frequency in Hz. */
+  /** The rate the core is run at, in cycles per guest second (not the guest's clk_sys). */
   getClockHz(): number {
     return F_CPU;
   }
