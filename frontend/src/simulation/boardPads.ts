@@ -48,6 +48,9 @@ function padKey(entry: PinInfoEntry): string {
   return `${entry.x},${entry.y}`;
 }
 
+/** A name that is already a pin number a sketch can write. */
+const PIN_STYLE = /^(?:D|A|GP|GPIO|IO|P[A-Z])\d+$/i;
+
 /** Between two names for one pad, the one a human reads off the board wins. */
 function friendlier(candidate: string, held: string): boolean {
   const silkscreen = (s: string) => (/[A-Za-z]/.test(s) ? 1 : 0);
@@ -79,7 +82,7 @@ export function boardPads(boardId: string, boardKind: BoardKind): BoardPad[] {
   const info = el?.pinInfo;
   if (!Array.isArray(info)) return [];
 
-  const pads = new Map<string, { pin: number; label: string }>();
+  const pads = new Map<string, { pin: number; label: string; number?: string }>();
   for (const entry of info) {
     const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
     if (!name) continue;
@@ -91,10 +94,22 @@ export function boardPads(boardId: string, boardKind: BoardKind): BoardPad[] {
     // the label from whichever reads best.
     if (held) {
       if (held.pin < 0 && pin >= 0) held.pin = pin;
+      if (/^\d+$/.test(name)) held.number ??= name;
       if (friendlier(name, held.label)) held.label = name;
       continue;
     }
-    pads.set(key, { pin, label: name });
+    pads.set(key, { pin, label: name, ...(/^\d+$/.test(name) ? { number: name } : {}) });
+  }
+  // A pad whose silkscreen names its function (the DevKit's RX2 and TX2 are
+  // GPIO 16 and 17) is listed with the number a sketch writes for it too,
+  // "RX2 (16)": the book's LEDC sketch drives GPIO 16 and found only RX2
+  // (velxio/velxio-prod#302). A pin-style name (D2, A0, GP15, PA0) is
+  // already what a sketch writes; a XIAO's "10" beside its "D2" is the chip
+  // pin, which no sketch on it writes.
+  for (const pad of pads.values()) {
+    if (pad.number !== undefined && pad.label !== pad.number && !PIN_STYLE.test(pad.label)) {
+      pad.label = `${pad.label} (${pad.number})`;
+    }
   }
 
   // One entry per pin: a pin broken out on two pads is one channel.

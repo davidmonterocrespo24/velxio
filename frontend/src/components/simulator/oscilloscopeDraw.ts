@@ -195,11 +195,22 @@ export function drawWaveform(
   const HIGH_Y = Math.round(height * 0.15);
   const LOW_Y = Math.round(height * 0.85);
 
+  // A sample with `pwm` holds a wave until the next sample (OscSample.pwm,
+  // velxio/velxio-prod#302): its level at `t`, from the phase it rose at.
+  const levelAt = (smp: OscSample, t: number): boolean => {
+    if (!smp.pwm || !(smp.pwm.freqHz > 0)) return smp.state;
+    const period = 1000 / smp.pwm.freqHz;
+    const phase = (((t - smp.timeMs) % period) + period) % period;
+    return phase < smp.pwm.duty * period;
+  };
+
   let initState = false;
   let known = false;
+  let inForce: OscSample | null = null;
   for (let i = samples.length - 1; i >= 0; i--) {
     if (samples[i]!.timeMs <= windowStartMs) {
-      initState = samples[i]!.state;
+      inForce = samples[i]!;
+      initState = levelAt(inForce, windowStartMs);
       known = true;
       break;
     }
@@ -219,22 +230,66 @@ export function drawWaveform(
   ctx.lineWidth = 1.5;
   ctx.beginPath();
 
-  let currentY = initState ? HIGH_Y : LOW_Y;
-  ctx.moveTo(startX, currentY);
+  const xOf = (t: number) => Math.max(0, Math.min(width, toX(t)));
+  let penY = initState ? HIGH_Y : LOW_Y;
+  ctx.moveTo(startX, penY);
+  /** An edge at x: along the current level to x, then up or down. */
+  const edge = (x: number, y: number) => {
+    if (y === penY) return;
+    ctx.lineTo(x, penY);
+    ctx.lineTo(x, y);
+    penY = y;
+  };
+  // A PWM wave whose period is under this many pixels is drawn as the band
+  // a scope shows at that time base, not as pulses that merge.
+  const MIN_PERIOD_PX = 3;
+  const bands: Array<[number, number]> = [];
+  /** The row from t0 to t1, with `smp` the sample in force (null: initState). */
+  const stretch = (smp: OscSample | null, t0: number, t1: number) => {
+    const x0 = xOf(t0);
+    const x1 = xOf(t1);
+    const pwm = smp?.pwm;
+    const periodMs = pwm && pwm.freqHz > 0 ? 1000 / pwm.freqHz : 0;
+    if (!smp || !pwm) {
+      edge(x0, (smp ? smp.state : initState) ? HIGH_Y : LOW_Y);
+    } else if ((periodMs / windowMs) * width < MIN_PERIOD_PX) {
+      edge(x0, LOW_Y);
+      if (x1 > x0) bands.push([x0, x1]);
+    } else {
+      edge(x0, levelAt(smp, t0) ? HIGH_Y : LOW_Y);
+      const highMs = pwm.duty * periodMs;
+      for (let k = Math.floor((t0 - smp.timeMs) / periodMs); ; k++) {
+        const rise = smp.timeMs + k * periodMs;
+        if (rise >= t1) break;
+        if (rise > t0) edge(xOf(rise), HIGH_Y);
+        const fall = rise + highMs;
+        if (fall > t0 && fall < t1) edge(xOf(fall), LOW_Y);
+      }
+    }
+    ctx.lineTo(x1, penY);
+  };
 
+  let fromMs = known ? windowStartMs : samples[0]!.timeMs;
   for (const s of samples) {
     if (s.timeMs < windowStartMs) continue;
     if (s.timeMs > windowEndMs) break;
-
-    const x = Math.max(0, Math.min(width, toX(s.timeMs)));
-    const nextY = s.state ? HIGH_Y : LOW_Y;
-    ctx.lineTo(x, currentY);
-    ctx.lineTo(x, nextY);
-    currentY = nextY;
+    stretch(inForce, fromMs, s.timeMs);
+    inForce = s;
+    fromMs = s.timeMs;
   }
-
-  ctx.lineTo(width, currentY);
+  stretch(inForce, fromMs, windowEndMs);
   ctx.stroke();
+
+  for (const [x0, x1] of bands) {
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = color;
+    ctx.fillRect(x0, HIGH_Y, x1 - x0, LOW_Y - HIGH_Y);
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, HIGH_Y);
+    ctx.lineTo(x1, HIGH_Y);
+    ctx.stroke();
+  }
 
   ctx.fillStyle = color;
   ctx.font = '9px monospace';

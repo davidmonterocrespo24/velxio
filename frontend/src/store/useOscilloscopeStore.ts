@@ -258,6 +258,15 @@ export interface OscSample {
    * cleared while its board ran and this sample is the level the pin had then.
    */
   unknownBefore?: true;
+  /**
+   * From this sample on, until the next one, the pin carries a PWM wave of
+   * this duty (0..1, exclusive) and frequency, rising at `timeMs`: a pin a
+   * peripheral drives (the ESP32's LEDC) reports its duty and frequency, not
+   * its edges, and the row draws the pulses from them
+   * (velxio/velxio-prod#302). `state` is true, the level the wave starts at.
+   * freqHz is 0 when the engine did not say: the row draws the band.
+   */
+  pwm?: { duty: number; freqHz: number };
 }
 
 /** Where a digital channel starts when its board is already running: the
@@ -374,6 +383,13 @@ interface OscilloscopeState {
    * it keeps, of every run, only the samples up to the edge that fired it.
    */
   pushSampleRuns: (runs: readonly OscRun[]) => void;
+  /**
+   * The PWM a peripheral puts on a board pin, as its engine reports it (duty
+   * 0..1 and frequency, no edges), for every digital channel on that pin:
+   * a level at 0 and at 1, a sample carrying the wave in between
+   * (OscSample.pwm). The same PWM reported again adds nothing.
+   */
+  pushPinPwm: (boardId: string, pin: number, duty: number, freqHz: number, timeMs: number) => void;
   /**
    * Append a whole transient capture to an analog channel in ONE update.
    *
@@ -854,6 +870,28 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
       ...(running !== s.running ? { running } : {}),
       ...(triggerStatus !== s.triggerStatus ? { triggerStatus } : {}),
     });
+  },
+
+  pushPinPwm: (boardId, pin, duty, freqHz, timeMs) => {
+    const s = get();
+    if (!s.running) return;
+    const d = Math.min(1, Math.max(0, duty));
+    const sample: OscSample =
+      d > 0 && d < 1
+        ? { timeMs, state: true, pwm: { duty: d, freqHz: freqHz > 0 ? freqHz : 0 } }
+        : { timeMs, state: d >= 1 };
+    const runs: OscRun[] = [];
+    for (const ch of s.channels) {
+      if (ch.kind !== 'digital' || ch.boardId !== boardId || ch.pin !== pin) continue;
+      const last = s.samples[ch.id]?.at(-1);
+      const same =
+        last !== undefined &&
+        last.state === sample.state &&
+        last.pwm?.duty === sample.pwm?.duty &&
+        last.pwm?.freqHz === sample.pwm?.freqHz;
+      if (!same) runs.push({ channelId: ch.id, samples: [sample] });
+    }
+    if (runs.length > 0) get().pushSampleRuns(runs);
   },
 
   pushAnalogBlock: (channelId, timesMs, volts) => {

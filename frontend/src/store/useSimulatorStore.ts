@@ -1014,6 +1014,7 @@ function makeLedcDutyHandler(boardId: string) {
     // all of them — each gets its own update.
     for (const pin of router.pinsForSignal(signalId)) {
       applyPinPwm(boardPm, pin, duty.duty_pct, duty.freq_hz);
+      scopePinPwm(boardId, boardPm, pin, duty.duty_pct, duty.freq_hz);
     }
   };
 }
@@ -1022,8 +1023,27 @@ function makeLedcDutyHandler(boardId: string) {
 function makePinPwmHandler(boardId: string) {
   return (pwm: { gpio: number; duty_pct: number; freq_hz?: number }) => {
     const boardPm = pinManagerMap.get(boardId);
-    if (boardPm) applyPinPwm(boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
+    if (!boardPm) return;
+    applyPinPwm(boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
+    scopePinPwm(boardId, boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
   };
+}
+
+/**
+ * The PWM on a pin, to the scope channels that watch it: an LEDC pin moves no
+ * GPIO edge, and its row stayed flat at the pin's last GPIO level, at 100 %
+ * duty too (velxio/velxio-prod#302). Stamped on the board's scope clock, as
+ * its edges are. The frequency is the one the engine gave, else the last
+ * one the pin had.
+ */
+function scopePinPwm(boardId: string, pm: PinManager, pin: number, dutyPct: number, freqHz?: number): void {
+  const osc = useOscilloscopeStore.getState();
+  if (!osc.running) return;
+  if (!osc.channels.some((c) => c.kind === 'digital' && c.boardId === boardId && c.pin === pin)) return;
+  const timeMs = boardScopeClockMs(boardId);
+  if (timeMs === null) return;
+  const freq = freqHz && freqHz > 0 ? freqHz : pm.getPwmFreq(pin);
+  osc.pushPinPwm(boardId, pin, Math.min(100, Math.max(0, dutyPct)) / 100, freq > 0 ? freq : 0, timeMs);
 }
 
 /** The one place a PWM observation reaches a pin, whichever path it came by. */
