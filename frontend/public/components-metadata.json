@@ -672,7 +672,8 @@
           "type": "number",
           "defaultValue": 50,
           "control": "text",
-          "description": "Frequency in Hz (AC mode only)"
+          "description": "AC mode only",
+          "label": "Frequency (Hz)"
         },
         {
           "name": "currentLimit",
@@ -716,28 +717,33 @@
             "sine",
             "square",
             "dc"
-          ]
+          ],
+          "label": "Waveform",
+          "description": "The output shape: Sine, Square, or DC (the offset alone)"
         },
         {
           "name": "frequency",
           "type": "number",
           "defaultValue": 1000,
           "control": "text",
-          "description": "Frequency in Hz (ignored for DC)"
+          "description": "Ignored for DC",
+          "label": "Frequency (Hz)"
         },
         {
           "name": "amplitude",
           "type": "number",
           "defaultValue": 1,
           "control": "text",
-          "description": "Peak amplitude in V (ignored for DC)"
+          "description": "Peak amplitude, from the offset to a peak. Ignored for DC",
+          "label": "Amplitude (V)"
         },
         {
           "name": "offset",
           "type": "number",
           "defaultValue": 0,
           "control": "text",
-          "description": "DC offset in V"
+          "description": "The level the wave swings around; the whole output for DC",
+          "label": "Offset (V)"
         }
       ],
       "defaultValues": {
@@ -1320,14 +1326,16 @@
             "green",
             "blue"
           ],
-          "description": "LCD panel colour"
+          "description": "LCD panel color",
+          "label": "Panel color"
         },
         {
           "name": "color",
           "type": "string",
           "defaultValue": "black",
           "control": "text",
-          "description": "Pixel colour"
+          "description": "Pixel color",
+          "label": "Pixel color"
         }
       ],
       "defaultValues": {
@@ -1361,7 +1369,8 @@
           "type": "string",
           "defaultValue": "0x27",
           "control": "text",
-          "description": "I2C address of the PCF8574 backpack"
+          "description": "I2C address of the PCF8574 backpack",
+          "label": "I2C address"
         }
       ],
       "defaultValues": {
@@ -1666,7 +1675,8 @@
           "type": "boolean",
           "defaultValue": true,
           "control": "boolean",
-          "description": "Integrated flyback diode across coil"
+          "description": "Integrated flyback diode across the coil",
+          "label": "Flyback diode"
         }
       ],
       "defaultValues": {
@@ -1918,7 +1928,8 @@
           "name": "pressed",
           "type": "string",
           "defaultValue": false,
-          "control": "text"
+          "control": "text",
+          "label": "Pressed"
         },
         {
           "name": "label",
@@ -2714,7 +2725,7 @@
             "cathode",
             "anode"
           ],
-          "description": "Which end of the segment LEDs the common pins are. cathode: a segment lights while its pin is HIGH. anode: the common pins go to the supply and a segment lights while its pin is LOW, as a 74LS47 or a pin that sinks it drives one.",
+          "description": "Which end of the segment LEDs the common pins are. Cathode: a segment lights while its pin is HIGH. Anode: the common pins go to the supply and a segment lights while its pin is LOW, as a 74LS47 or a pin that sinks it drives one.",
           "label": "Common pin"
         }
       ],
@@ -3355,7 +3366,8 @@
             "orange",
             "white",
             "purple"
-          ]
+          ],
+          "label": "Color"
         },
         {
           "name": "lightColor",
@@ -3522,7 +3534,7 @@
             "cathode",
             "anode"
           ],
-          "description": "Which end of the three LEDs COM is. auto reads the wiring: COM on a supply rail is a common anode, anywhere else (ground) a common cathode.",
+          "description": "Which end of the three LEDs COM is. Cathode: COM goes to ground and a color lights while its pin is HIGH. Anode: COM goes to the supply and a color lights while its pin is LOW. Auto reads the wiring: COM on a supply rail is a common anode, anywhere else (ground) a common cathode.",
           "label": "Common pin"
         }
       ],
@@ -3793,7 +3805,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "1u",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "voltage",
@@ -3811,7 +3824,9 @@
             "200",
             "400"
           ],
-          "defaultValue": "25"
+          "defaultValue": "25",
+          "label": "Voltage rating (V)",
+          "description": "The highest voltage the capacitor is rated for; the circuit check warns above it"
         }
       ],
       "defaultValues": {
@@ -3838,7 +3853,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "10u",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "voltage",
@@ -3856,7 +3872,9 @@
             "200",
             "400"
           ],
-          "defaultValue": "25"
+          "defaultValue": "25",
+          "label": "Voltage rating (V)",
+          "description": "The highest voltage the capacitor is rated for; the circuit check warns above it"
         }
       ],
       "defaultValues": {
@@ -3883,7 +3901,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "100u",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "voltage",
@@ -3901,7 +3920,9 @@
             "200",
             "400"
           ],
-          "defaultValue": "25"
+          "defaultValue": "25",
+          "label": "Voltage rating (V)",
+          "description": "The highest voltage the capacitor is rated for; the circuit check warns above it"
         }
       ],
       "defaultValues": {
@@ -3928,7 +3949,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "1000u",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "voltage",
@@ -3946,7 +3968,9 @@
             "200",
             "400"
           ],
-          "defaultValue": "25"
+          "defaultValue": "25",
+          "label": "Voltage rating (V)",
+          "description": "The highest voltage the capacitor is rated for; the circuit check warns above it"
         }
       ],
       "defaultValues": {
@@ -3973,7 +3997,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "47u",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "voltage",
@@ -3991,7 +4016,9 @@
             "200",
             "400"
           ],
-          "defaultValue": "25"
+          "defaultValue": "25",
+          "label": "Voltage rating (V)",
+          "description": "The highest voltage the capacitor is rated for; the circuit check warns above it"
         }
       ],
       "defaultValues": {
@@ -4018,7 +4045,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "470u",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "voltage",
@@ -4036,7 +4064,9 @@
             "200",
             "400"
           ],
-          "defaultValue": "25"
+          "defaultValue": "25",
+          "label": "Voltage rating (V)",
+          "description": "The highest voltage the capacitor is rated for; the circuit check warns above it"
         }
       ],
       "defaultValues": {
@@ -4062,7 +4092,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "10u",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "voltage",
@@ -4080,7 +4111,9 @@
             "200",
             "400"
           ],
-          "defaultValue": "25"
+          "defaultValue": "25",
+          "label": "Voltage rating (V)",
+          "description": "The highest voltage the capacitor is rated for; the circuit check warns above it"
         }
       ],
       "defaultValues": {
@@ -4343,7 +4376,8 @@
           "name": "value",
           "type": "string",
           "defaultValue": "1000",
-          "control": "text"
+          "control": "text",
+          "label": "Value"
         },
         {
           "name": "power",
@@ -4360,7 +4394,8 @@
             "10",
             "25"
           ],
-          "description": "Power rating (W)"
+          "description": "Power rating (W)",
+          "label": "Power rating (W)"
         }
       ],
       "defaultValues": {
@@ -5022,7 +5057,8 @@
           "defaultValue": 10000,
           "control": "number",
           "min": 1,
-          "description": "NTC resistance at 25 °C, ohm"
+          "description": "NTC resistance at 25 °C, ohm",
+          "label": "R0 (Ω)"
         },
         {
           "name": "beta",

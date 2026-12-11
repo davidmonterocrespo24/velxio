@@ -29,6 +29,9 @@ export interface PropertyDescriptor {
   max?: number;
   control?: 'text' | 'range' | 'color' | 'boolean' | 'select';
   description?: string;
+  /** The short name the inspector shows ("Coil voltage (V)"); without one it
+   *  falls back to the description, then to the stored name. */
+  label?: string;
 }
 
 /**

@@ -222,7 +222,7 @@ describe('the inspector edits on/off fields (#290)', () => {
 
   it('the relay\'s diode is a checkbox with its label, showing the project\'s value', () => {
     openDialog('k1', meta('relay'), { coil_voltage: 5, include_flyback: false });
-    const diode = box('Integrated flyback diode across coil');
+    const diode = box('Flyback diode');
     expect(diode, 'the checkbox').not.toBeNull();
     expect(diode!.checked).toBe(false);
     click(diode!);
@@ -234,13 +234,13 @@ describe('the inspector edits on/off fields (#290)', () => {
 
   it('a saved "false" reads unticked, and a missing value takes the catalogue default', () => {
     openDialog('k2', meta('relay'), { include_flyback: 'false' });
-    expect(box('Integrated flyback diode across coil')!.checked).toBe(false);
+    expect(box('Flyback diode')!.checked).toBe(false);
     unsubscribe?.();
     unsubscribe = null;
     act(() => root.unmount());
     root = createRoot(host);
     openDialog('k3', meta('relay'), {});
-    expect(box('Integrated flyback diode across coil')!.checked).toBe(true);
+    expect(box('Flyback diode')!.checked).toBe(true);
   });
 
   it('a power transistor\'s heatsink can be ticked', () => {

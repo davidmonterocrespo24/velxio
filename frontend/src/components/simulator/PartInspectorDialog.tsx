@@ -894,7 +894,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                 <div className="pid-defaults">
                   {readOnlyProps.slice(0, 8).map((p) => (
                     <div className="pid-row pid-row--dim" key={p.name}>
-                      <span className="pid-row-label">{p.name}</span>
+                      <span className="pid-row-label">{p.label ?? p.name}</span>
                       <span className="pid-row-value">{formatValue(p)}</span>
                     </div>
                   ))}

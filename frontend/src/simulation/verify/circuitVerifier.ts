@@ -985,7 +985,9 @@ export async function verifyCircuit(
         supplyV = nominalOnNets(reachable);
       }
       if (supplyV === undefined) continue; // unpowered coil — Rule A covers it
-      const coilField = relay.voltageField ? ` (${relay.voltageField} = ${coilV})` : '';
+      // Where to change it, named as the inspector names it ("Coil voltage
+      // (V)"), not by the stored property (velxio/velxio-prod#291).
+      const coilField = relay.voltageField ? ' (its Coil voltage property)' : '';
       // The contacts close only ABOVE the pull-in voltage (SW: v > Vt + Vh).
       if (supplyV <= coilV * RELAY_PULL_IN_FRACTION) {
         const pct = Math.round(RELAY_PULL_IN_FRACTION * 100);
