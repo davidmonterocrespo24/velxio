@@ -37,7 +37,7 @@ import {
 import { LibraryManagerModal } from '../simulator/LibraryManagerModal';
 import { InstallLibrariesModal } from '../simulator/InstallLibrariesModal';
 import { mergeSuggestedLibraries } from '../../utils/libraryManifest';
-import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET_ID } from '../../utils/compilationLogger';
+import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET } from '../../utils/compilationLogger';
 import type { CompilationLog, CompileTarget } from '../../utils/compilationLogger';
 import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
@@ -63,11 +63,6 @@ import { isSeatWire } from '../../utils/breadboardNets';
  * Proteus-style. id is matched when clearing so the findings survive an
  * auto-compile triggered by the same Run.
  */
-const CIRCUIT_CHECK_TARGET: CompileTarget = {
-  id: CIRCUIT_CHECK_TARGET_ID,
-  label: 'Circuit check',
-  kind: 'board',
-};
 
 /**
  * Clear the output drives of every custom chip on the canvas and re-solve, so

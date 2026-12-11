@@ -145,6 +145,8 @@
   /* Semantic — feedback */
   --color-feedback-error:   var(--red-500);
   --color-feedback-success: var(--green-500);
+  /* The Output console's success line ("Compilation successful"). */
+  --color-console-success:  #66bb6a;
   --color-feedback-warning: var(--amber-500);
   --color-feedback-info:    var(--blue-400);
 
@@ -310,6 +312,8 @@
    * on white, so light mode drops to the 600s. */
   --color-feedback-error:   var(--red-600);
   --color-feedback-success: var(--green-600);
+  /* 5.3:1 on the console's white; #66bb6a was 2.4:1 (velxio/velxio-prod#282). */
+  --color-console-success:  #1e7b34;
   --color-feedback-warning: var(--amber-700);
   --color-feedback-info:    var(--blue-600);
 

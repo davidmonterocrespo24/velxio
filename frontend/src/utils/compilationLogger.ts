@@ -13,7 +13,8 @@ import type { WorkspaceFile } from '../store/useEditorStore';
 export interface CompileTarget {
   id: string;
   label: string;
-  kind: 'board' | 'chip';
+  /** 'check' is the Circuit check's group: the console gives it no tag. */
+  kind: 'board' | 'chip' | 'check';
 }
 
 export interface CompilationLog {
@@ -28,6 +29,15 @@ export interface CompilationLog {
  *  and the runtime faults (EditorToolbar). They share the compile log and its
  *  'error' type, and they are not the compiler's. */
 export const CIRCUIT_CHECK_TARGET_ID = 'circuit-check';
+
+/** The console group of the pre-run findings and the runtime faults. Not a
+ *  board: on a canvas with no board it said BOARD all the same
+ *  (velxio/velxio-prod#294). */
+export const CIRCUIT_CHECK_TARGET: CompileTarget = {
+  id: CIRCUIT_CHECK_TARGET_ID,
+  label: 'Circuit check',
+  kind: 'check',
+};
 
 /** The error lines a compile wrote: every error line but the Circuit check's
  *  (velxio/velxio-prod#222). A short or a burnt LED on a build that compiled

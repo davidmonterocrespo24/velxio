@@ -209,7 +209,9 @@ export const CompilationConsole: React.FC<CompilationConsoleProps> = React.memo(
                     {statusGlyph(groupStatus(group.entries))}
                   </span>
                   <span style={styles.targetLabel}>{group.target.label}</span>
-                  <span style={styles.targetKind}>{group.target.kind}</span>
+                  {group.target.kind !== 'check' && (
+                    <span style={styles.targetKind}>{group.target.kind}</span>
+                  )}
                 </div>
                 <div style={styles.targetBody}>
                   {group.entries.map(({ log, index }) => (
@@ -283,7 +285,7 @@ function logColor(type: CompilationLog['type']): string {
     case 'warning':
       return 'var(--color-feedback-warning)';
     case 'success':
-      return '#66bb6a';
+      return 'var(--color-console-success)';
     case 'core-install':
       return '#4fc3f7';
     default:
@@ -434,7 +436,9 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     gap: 8,
     whiteSpace: 'pre-wrap' as const,
-    wordBreak: 'break-all' as const,
+    // Break between words; inside one only when it does not fit on a line of
+    // its own (break-all cut "pro / perties", velxio/velxio-prod#294).
+    overflowWrap: 'anywhere' as const,
   },
   timestamp: {
     color: 'var(--wb-8)',
