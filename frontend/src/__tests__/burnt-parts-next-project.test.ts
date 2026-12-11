@@ -78,4 +78,29 @@ describe('burnt parts and the next project (#257)', () => {
     useSimulatorStore.getState().removeComponent('R1');
     expect([...useSimulatorStore.getState().burntComponents]).toEqual(['D1']);
   });
+
+  // velxio/velxio-prod#285: the canvas deletes through the undoable path
+  // (Delete key, the action bar, the inspector, the pin picker), which left
+  // the id in the burnt set: a part added later under that id came in burnt.
+  it('deleting a burnt part from the canvas takes it out too, and undo brings it back burnt', () => {
+    useSimulatorStore.getState().loadProjectState(project());
+    useSimulatorStore.getState().markComponentBurnt('R1');
+    useSimulatorStore.getState().markComponentBurnt('D1');
+    useSimulatorStore.getState().recordRemoveComponent('R1');
+    expect([...useSimulatorStore.getState().burntComponents]).toEqual(['D1']);
+
+    useSimulatorStore.getState().undo();
+    expect(useSimulatorStore.getState().components.some((c) => c.id === 'R1')).toBe(true);
+    expect([...useSimulatorStore.getState().burntComponents].sort()).toEqual(['D1', 'R1']);
+
+    useSimulatorStore.getState().redo();
+    expect([...useSimulatorStore.getState().burntComponents]).toEqual(['D1']);
+  });
+
+  it('undoing the removal of a part that was not burnt does not burn it', () => {
+    useSimulatorStore.getState().loadProjectState(project());
+    useSimulatorStore.getState().recordRemoveComponent('R1');
+    useSimulatorStore.getState().undo();
+    expect([...useSimulatorStore.getState().burntComponents]).toEqual([]);
+  });
 });

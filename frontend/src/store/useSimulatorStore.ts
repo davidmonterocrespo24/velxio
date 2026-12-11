@@ -6061,10 +6061,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       };
       let removedWires: Wire[] = [];
       let seatedBoards: SeatSnapshot[] = [];
+      // A burnt part leaves the burnt set with it (a part placed later under
+      // the same id is a new one, as in removeComponent), and undo gives the
+      // same part back still burnt.
+      let wasBurnt = false;
       get().pushCommand({
         description: `Remove ${removed.metadataId}`,
         execute: () => {
           const now = get();
+          wasBurnt = now.burntComponents.has(id);
           // Capture wires that will be cascaded too — undo must restore both
           // the component AND its wires together.
           removedWires = now.wires.filter(
@@ -6085,6 +6090,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           set((s) => ({
             components: s.components.filter((c) => c.id !== id),
             wires: s.wires.filter((w) => w.start.componentId !== id && w.end.componentId !== id),
+            ...(wasBurnt
+              ? { burntComponents: new Set([...s.burntComponents].filter((b) => b !== id)) }
+              : {}),
             ...(seatedBoards.length > 0
               ? {
                   boards: s.boards.map((b) =>
@@ -6128,6 +6136,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           set((s) => ({
             components: [...s.components, removed],
             wires: [...s.wires, ...wiresBack],
+            ...(wasBurnt ? { burntComponents: new Set(s.burntComponents).add(id) } : {}),
             ...(restorable.size > 0
               ? {
                   boards: s.boards.map((b) => {
