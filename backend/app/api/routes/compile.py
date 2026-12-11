@@ -151,12 +151,17 @@ def _artifact_load(key: str) -> dict | None:
         return None
 
 
-_SIZE_LINE = re.compile(r"^\s*(Sketch uses .*|Global variables use .*)$", re.MULTILINE)
+_SIZE_LINE = re.compile(
+    r"^\s*(Sketch uses .*|Global variables use .*|\[velxio\] SSID .*)$", re.MULTILINE
+)
 
 
 def _size_summary(stdout: str) -> list[str]:
-    """arduino-cli's two size lines ("Sketch uses ..." / "Global variables
-    use ..."), as the build printed them."""
+    """The lines that belong to the build rather than the run, as the build
+    printed them: arduino-cli's two size lines ("Sketch uses ..." / "Global
+    variables use ...", which an ESP-IDF build prints too, velxio/velxio-prod#288)
+    and the note naming an SSID the build swapped for the emulated network
+    (velxio/velxio-prod#295)."""
     return [m.group(1).rstrip() for m in _SIZE_LINE.finditer(stdout)]
 
 
@@ -176,7 +181,8 @@ def _artifact_store_sync(key: str, result: dict) -> None:
         # says so in its place rather than replaying someone else's ninja run.
         # The size summary is the build's, not the run's: it rides along, so a
         # cache hit still says how much flash and RAM the sketch takes
-        # (velxio/velxio-prod#256).
+        # (velxio/velxio-prod#256), and which SSID it connects to instead of
+        # the one in the code (velxio/velxio-prod#295).
         slim = dict(result)
         slim["stdout"] = "\n".join(
             ["[served from the build cache - identical sources]", *_size_summary(result.get("stdout") or "")]

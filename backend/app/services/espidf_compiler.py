@@ -1750,6 +1750,45 @@ def _wifi_rewrite_notes(replaced: list[str]) -> list[str]:
     ]
 
 
+def _app_size_line(app_bytes: int, partition_csv: str) -> Optional[str]:
+    """The flash line arduino-cli prints, for an ESP-IDF build: the app image
+    against the smallest app partition, the limit check_sizes.py applies.
+    ESP-IDF prints only check_sizes.py's own line, in hex ("binary size
+    0x327a0 bytes ... 93% free"), so an ESP32 build said nothing a reader of
+    an Uno build would recognise, and the build cache, which keeps
+    arduino-cli's size lines, had nothing to keep (velxio/velxio-prod#288).
+    None when the table has no app partition."""
+    apps = [
+        e['size'] for e in ESPIDFCompiler._parse_partition_csv(partition_csv)
+        if e['type'] == 'app' and e['size'] > 0
+    ]
+    if not apps:
+        return None
+    limit = min(apps)
+    return (
+        f'Sketch uses {app_bytes} bytes ({app_bytes * 100 // limit}%) of program '
+        f'storage space. Maximum is {limit} bytes.'
+    )
+
+
+def _success_stdout(
+    stdout: str, app_bytes: int, partition_csv: str, wifi_replaced: list[str],
+) -> str:
+    """A successful build's output: the build log, then the notes that belong
+    to the build rather than to the run, which the build cache keeps
+    (compile.py, _artifact_store_sync): the SSIDs it swapped for the emulated
+    network, which went only to the live log before and so never reached a
+    cached build (velxio/velxio-prod#295), and the flash line."""
+    tail = [note.rstrip('\n') for note in _wifi_rewrite_notes(wifi_replaced)]
+    size = _app_size_line(app_bytes, partition_csv)
+    if size:
+        tail.append(size)
+    if not tail:
+        return stdout
+    head = stdout if not stdout or stdout.endswith('\n') else stdout + '\n'
+    return head + '\n'.join(tail) + '\n'
+
+
 def _ino_sketch(files: list[dict]) -> tuple[str, dict | None]:
     """(the text compiled as the sketch, the file it is when there is no .ino).
 
@@ -8243,6 +8282,20 @@ class ESPIDFCompiler:
 
         binary_b64 = base64.b64encode(merged_path.read_bytes()).decode('ascii')
         logger.info(f'[espidf] Compilation successful — {len(binary_b64) // 1024} KB (base64), has_wifi={has_wifi}')
+
+        # The flash line arduino-cli prints, on the live log too, so a fresh
+        # ESP32 build reads like an Uno build and like its cached copy.
+        try:
+            app_bytes = (build_dir / 'velxio-sketch.bin').stat().st_size
+        except OSError:
+            app_bytes = 0
+        size_line = _app_size_line(app_bytes, partition_csv) if app_bytes else None
+        if size_line and progress_callback is not None:
+            try:
+                progress_callback(size_line + '\n')
+            except Exception:
+                pass
+        all_stdout = _success_stdout(all_stdout, app_bytes, partition_csv if app_bytes else '', wifi_replaced)
 
         result_ok: dict = {
             'success': True,
