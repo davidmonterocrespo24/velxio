@@ -21,6 +21,7 @@ import {
   clearPartPinOwnership,
   withPartPinOwnership,
 } from '../simulation/partPinOwnership';
+import { registerMappedPartDrivesPins, registerSpiceMapper } from '../simulation/spice/componentToSpice';
 
 describe('part pin ownership', () => {
   beforeEach(() => clearPartPinOwnership());
@@ -82,6 +83,19 @@ describe('part pin ownership', () => {
     wrapped.setPinState(2, false);
     expect(sim.setPinState).toHaveBeenCalledWith(2, false);
     expect(isPartOwnedPin('uno', 2)).toBe(false);
+  });
+
+  it('a mapped part that drives other pins itself keeps claiming them (a gear motor and its encoder)', () => {
+    const sim = { setPinState: () => {}, registerSensor: () => true };
+    // In the netlist by its winding only: like any mapped part, it claims nothing.
+    registerSpiceMapper('test-encoder-motor', () => null);
+    (withPartPinOwnership(sim, 'uno', 'm-1', 'test-encoder-motor') as typeof sim).setPinState(2, true);
+    expect(isPartOwnedPin('uno', 2)).toBe(false);
+    // Registered as driving the pins its mapper leaves out, it keeps the
+    // encoder line it puts edges on.
+    registerMappedPartDrivesPins('test-encoder-motor');
+    (withPartPinOwnership(sim, 'uno', 'm-1', 'test-encoder-motor') as typeof sim).setPinState(2, true);
+    expect(isPartOwnedPin('uno', 2)).toBe(true);
   });
 
   it('leaves lazy getters and method binding intact', () => {

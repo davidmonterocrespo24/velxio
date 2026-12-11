@@ -2075,6 +2075,28 @@ export function registerSpiceMapper(id: string, mapper: Mapper): void {
 }
 
 /**
+ * Overlay seam: a part the netlist maps by SOME of its pins that also drives
+ * OTHER board pins from its own model. A gear motor with an encoder is its
+ * winding across M1 and M2 in the solve, and its encoder puts edges on the
+ * board pins wired to A and B, which no card describes. Such a part keeps
+ * claiming the board pins it drives (partPinOwnership), as a part with no
+ * mapper does: a mapped part claims none, and then the solve's threshold of
+ * the encoder's net can override its edges. The part's own code only drives
+ * the pins its mapper leaves out, so the pins the circuit models stay the
+ * circuit's. Registered with the mapper; empty in a pure OSS build.
+ */
+const mappedPartsDrivingPins = new Set<string>();
+
+export function registerMappedPartDrivesPins(metadataId: string): void {
+  mappedPartsDrivingPins.add(metadataId);
+}
+
+/** True for a mapped part that drives board pins its mapper leaves out. */
+export function mappedPartDrivesPins(metadataId: string): boolean {
+  return mappedPartsDrivingPins.has(metadataId);
+}
+
+/**
  * The frequency of the periodic source a part emits (a SIN or a PULSE), in
  * hertz, or null when it emits none or a DC one. pickDynamicAnalysis sizes
  * the transient window from it (storeAdapter), so it lives next to the
