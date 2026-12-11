@@ -17,6 +17,7 @@ import { resolve } from 'node:path';
 import { PartInspectorDialog } from '../components/simulator/PartInspectorDialog';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import type { ComponentMetadata } from '../types/component-metadata';
+import { ldrParams } from '../simulation/spice/ldrModel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
@@ -160,3 +161,46 @@ describe('the inspector shows what a number field means', () => {
     expect(note).toContain('5 V');
   });
 });
+
+// velxio/velxio-prod#289: a resistor's value took "39k" and "4k7", but the
+// sensors' constants were number boxes that refused them: the NTC module's
+// "Fixed resistor (Ω)" and the photoresistor's "RL10 (kΩ)" wanted 39000.
+describe('the sensors\' magnitude fields take value notation (#289)', () => {
+  const inputOf = (label: string) => {
+    const row = [...document.querySelectorAll('.pid-row')].find(
+      (r) => r.querySelector('.pid-row-label')?.textContent === label,
+    );
+    return row?.querySelector<HTMLInputElement>('input') ?? null;
+  };
+  const props = (id: string) => useSimulatorStore.getState().components.find((c) => c.id === id)!.properties;
+
+  it('the NTC module\'s fixed resistor takes "39k" and reads 39 kΩ', () => {
+    openDialog('rt1', meta('ntc-temperature-sensor'), { pullup: 10000 });
+    const input = inputOf('Fixed resistor (Ω)');
+    expect(input, 'the field').not.toBeNull();
+    expect(input!.type).toBe('text');
+    type(input!, '39k');
+    expect(props('rt1').pullup).toBe('39k');
+    expect(readouts()).toContain('= 39 kΩ');
+  });
+
+  it('the photoresistor\'s RL10 (kΩ) takes "39k" as 39 kΩ, and a plain number stays in kΩ', () => {
+    openDialog('ldr1', meta('photoresistor-sensor'), { rl10: 15 });
+    const input = inputOf('RL10 (kΩ)');
+    expect(input, 'the field').not.toBeNull();
+    expect(input!.type).toBe('text');
+    type(input!, '39k');
+    expect(ldrParams(props('ldr1')).rl10).toBe(39);
+    type(input!, '6');
+    expect(ldrParams(props('ldr1')).rl10).toBe(6);
+  });
+
+  it('a field that is not a magnitude stays a number box', () => {
+    openDialog('hb', meta('heart-beat-sensor'), { bpm: 72 });
+    const box = [...document.querySelectorAll<HTMLInputElement>('.pid-tab-body input.pid-input')].find(
+      (i) => i.value === '72',
+    );
+    expect(box?.type).toBe('number');
+  });
+});
+

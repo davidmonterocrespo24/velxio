@@ -71,6 +71,9 @@ import './ComponentPropertyDialog.css';
 import './PartInspectorDialog.css';
 import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
 
+/** A label that ends in an electrical unit: "RL10 (kΩ)", "DO threshold (V)". */
+const MAGNITUDE_LABEL = /\((?:[pnuµmkM]|Meg)?(?:Ω|ohm|V|A|Hz|F|H)\)$/;
+
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
   if (prop.control === 'text' || prop.control === 'number') return true;
@@ -706,6 +709,11 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                 // frequency) is never flagged: nothing simulates it.
                 const valueField = valueFieldOf(componentMetadata.id, prop.name);
                 const parsedReadout = valueField ? readoutOf(valueField, current) : null;
+                // A number field holding a magnitude takes value notation like
+                // the resistor's ("39k", "4k7"): a number box refused it, so the
+                // NTC module's fixed resistor wanted 39000 (velxio/velxio-prod#289).
+                const takesNotation =
+                  prop.control === 'number' && (!!valueField || MAGNITUDE_LABEL.test(label));
                 const readout =
                   parsedReadout &&
                   !parsedReadout.ok &&
@@ -719,7 +727,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                         {label}
                       </label>
                       <input
-                        type={prop.control === 'number' ? 'number' : 'text'}
+                        type={prop.control === 'number' && !takesNotation ? 'number' : 'text'}
                         className={`pid-input${readout && !readout.ok ? ' pid-input--invalid' : ''}`}
                         value={current}
                         disabled={readOnly}

@@ -19,7 +19,7 @@
  * project keeps its values: `rl10` (kΩ at 10 lux) and `gamma`. `dark` is the
  * dark resistance in ohms with SPICE suffixes ("1Meg").
  */
-import { parseValueWithUnits } from './valueParser';
+import { parseValue, parseValueWithUnits } from './valueParser';
 
 /** GL5528 (Senba GL55 series manual): R10 10-20 kΩ, γ 0.6, dark ≥ 1 MΩ. */
 export const LDR_DEFAULTS = { rl10: 15, gamma: 0.6, darkOhms: 1_000_000 } as const;
@@ -40,6 +40,20 @@ function positive(raw: unknown, fallback: number): number {
 }
 
 /**
+ * RL10, in kΩ. A plain number is kΩ, as the field's label says; a value with
+ * a scale factor or a unit ("39k", "39 kΩ", "4k7") is read in ohms the way the
+ * resistor's field reads it, so "39k" is 39 kΩ, not 39 MΩ
+ * (velxio/velxio-prod#289).
+ */
+function kiloOhms(raw: unknown, fallback: number): number {
+  if (typeof raw === 'string' && !/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(raw)) {
+    const parsed = parseValue(raw);
+    return parsed.ok && parsed.value > 0 ? parsed.value / 1000 : fallback;
+  }
+  return positive(raw, fallback);
+}
+
+/**
  * The LDR parameters a part's properties ask for, with the GL5528 defaults.
  * `onBadDark` hears about a dark value too small to be one (see below).
  */
@@ -47,7 +61,7 @@ export function ldrParams(
   properties: Record<string, unknown>,
   onBadDark?: (raw: unknown, parsed: number) => void,
 ): LdrParams {
-  const rl10 = positive(properties.rl10, LDR_DEFAULTS.rl10);
+  const rl10 = kiloOhms(properties.rl10, LDR_DEFAULTS.rl10);
   // The dark resistance scales with R10 across the GL55 series (1 MΩ at 15 kΩ).
   let darkOhms = LDR_DEFAULTS.darkOhms * (rl10 / LDR_DEFAULTS.rl10);
   // `dark` goes through the SPICE suffix convention, where M is MILLI and
