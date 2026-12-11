@@ -72,6 +72,14 @@ export interface SpiceEmission {
    * #164). Without it, any C or L card makes the pad's network reactive.
    */
   pwmStatic?: boolean;
+  /**
+   * These cards leave some of the part's wired pins out: a relay with
+   * nothing on COM is its coil, and its throws are in no card. Only the nets
+   * the cards name then count as backed by the part (NetlistBuilder: sourced,
+   * joined to its other nets), as for a part registered with
+   * registerMappedPartDrivesPins.
+   */
+  partial?: boolean;
 }
 
 export type NetLookup = (pinName: string) => string | null;

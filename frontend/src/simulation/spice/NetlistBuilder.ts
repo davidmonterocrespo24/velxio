@@ -23,6 +23,7 @@ import {
   componentToSpice,
   isHandSwitch,
   logicGateLinks,
+  mappedPartDrivesPins,
   OPEN_CONTACT_OHMS,
   saturatingOpampGain,
 } from './componentToSpice';
@@ -378,10 +379,20 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     emitted.push({ id: comp.id, cards: emission.cards });
     for (const m of emission.modelsUsed) modelLines.add(m);
     // Every net this component connects to now has a real SPICE element on it.
+    // A part whose cards leave some of its wired pins out puts an element on
+    // the nets its cards name and on no other: a part mapped by only some of
+    // its pins (registerMappedPartDrivesPins: a gear motor's winding is in
+    // its cards, its encoder's lines are driven by its own code), or one
+    // that says so of this emission (SpiceEmission.partial: a relay with
+    // nothing on COM). The rest stay what they were with no model on them,
+    // neither sourced nor joined to the others.
+    const named =
+      mappedPartDrivesPins(comp.metadataId) || emission.partial ? wordsOf(emission.cards) : null;
     const joined = new Set<string>();
     for (const pinName of pinsReferencedByWires(comp.id, wires)) {
       const n = netLookup(comp.id, pinName);
       if (!n) continue;
+      if (named && !named.has(n)) continue;
       sourcedNets.add(n);
       if (!isRailNet(n)) joined.add(n);
     }
@@ -1021,6 +1032,20 @@ function solveDense(a: Float64Array[], b: Float64Array): Float64Array | null {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
+
+/**
+ * Every word of `cards`: among them, the names of the nets they are on, as a
+ * terminal or inside a B source's V(...). Words end at blanks and at the
+ * marks of an expression, not at a hyphen: an element's name carries its
+ * part's id, and an id like `m-n3-a` must not yield a net called n3.
+ */
+function wordsOf(cards: readonly string[]): Set<string> {
+  const words = new Set<string>();
+  for (const card of cards) {
+    for (const word of card.split(/[\s(),=*+/]+/)) if (word) words.add(word);
+  }
+  return words;
+}
 
 function pinsReferencedByWires(componentId: string, wires: WireForSpice[]): string[] {
   const pins = new Set<string>();
