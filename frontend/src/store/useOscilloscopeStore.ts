@@ -86,15 +86,26 @@ export interface OscRun {
  * transition), while a transient capture arrives as a dense block on every
  * re-solve. Sharing the digital cap would let one busy net evict every other
  * channel's history within a second.
+ *
+ * A capture replaces the last one (pushAnalogBlock), so the cap bounds one
+ * capture, and it is high enough to keep a whole one: the draw reduces the
+ * part of it in the window by pixel column at whatever time base. At 2000
+ * the store reduced every capture by sample index first, and the book's
+ * debounce capture (32 800 points over 0.2 s) lost its 0.25 ms bounces at
+ * 10 ms/div and left a 1 ms window a handful of points
+ * (velxio/velxio-prod#304).
  */
-export const ANALOG_MAX_SAMPLES = 2_000;
+export const ANALOG_MAX_SAMPLES = 50_000;
 
 /**
  * Reduce a capture to at most `limit` points by min/max pairs.
  *
  * Plain stride sampling would drop the peak of a spike between two strides and
  * quietly redraw the waveform as smooth. Taking BOTH extremes of each bucket
- * keeps the envelope, which is what a scope trace is for.
+ * keeps the envelope, which is what a scope trace is for. The buckets are
+ * equal stretches of TIME: ngspice's step shrinks around every edge, and
+ * buckets of equal sample counts spent the points on the edges and left the
+ * flat stretches a point or two (velxio/velxio-prod#304).
  */
 export function decimateMinMax(
   timesMs: number[],
@@ -109,23 +120,37 @@ export function decimateMinMax(
     return out;
   }
   const buckets = Math.max(1, Math.floor(limit / 2));
-  const width = n / buckets;
+  const t0 = timesMs[0]!;
+  const span = timesMs[n - 1]! - t0;
+  // Equal stretches of time; a capture with no time span falls back to equal
+  // shares of the samples.
+  const bucketOf =
+    span > 0
+      ? (i: number) => Math.min(buckets - 1, Math.floor(((timesMs[i]! - t0) / span) * buckets))
+      : (i: number) => Math.min(buckets - 1, Math.floor((i / n) * buckets));
   const out: { timeMs: number; volts: number }[] = [];
-  for (let b = 0; b < buckets; b++) {
-    const from = Math.floor(b * width);
-    const to = Math.min(n, Math.floor((b + 1) * width));
-    if (to <= from) continue;
-    let lo = from;
-    let hi = from;
-    for (let i = from; i < to; i++) {
-      if (volts[i]! < volts[lo]!) lo = i;
-      if (volts[i]! > volts[hi]!) hi = i;
-    }
+  const flush = (lo: number, hi: number) => {
     // Emit in time order so the polyline never doubles back on itself.
     const [a, c] = lo <= hi ? [lo, hi] : [hi, lo];
     out.push({ timeMs: timesMs[a]!, volts: volts[a]! });
     if (c !== a) out.push({ timeMs: timesMs[c]!, volts: volts[c]! });
+  };
+  let bucket = bucketOf(0);
+  let lo = 0;
+  let hi = 0;
+  for (let i = 1; i < n; i++) {
+    const b = bucketOf(i);
+    if (b !== bucket) {
+      flush(lo, hi);
+      bucket = b;
+      lo = i;
+      hi = i;
+      continue;
+    }
+    if (volts[i]! < volts[lo]!) lo = i;
+    if (volts[i]! > volts[hi]!) hi = i;
   }
+  flush(lo, hi);
   return out;
 }
 
@@ -430,6 +455,47 @@ function resolveTriggerChannelId(
     return triggerChannelId;
   }
   return channels[0]?.id ?? null;
+}
+
+/**
+ * Where the trigger fires in the analog capture already on screen: the time
+ * of the first crossing of its level, on its edge, in the source channel's
+ * stored samples, or null. A board-less capture arrives once per solve, so a
+ * trigger set or changed after it arrived was left ARMED until the circuit
+ * was solved again (velxio/velxio-prod#303). The level defaults to the
+ * capture's midpoint, as in pushAnalogBlock.
+ */
+function storedAnalogTrigger(s: {
+  triggerMode: TriggerMode;
+  triggerChannelId: string | null;
+  triggerEdge: TriggerEdge;
+  triggerLevelV: number | null;
+  channels: OscChannel[];
+  samples: Record<string, OscSample[]>;
+}): number | null {
+  if (s.triggerMode === 'auto') return null;
+  const source = resolveTriggerChannelId(s.triggerChannelId, s.channels);
+  const ch = s.channels.find((c) => c.id === source);
+  if (!ch || ch.kind !== 'analog') return null;
+  const buf = s.samples[ch.id];
+  if (!buf || buf.length < 2) return null;
+  const shift = ch.coupling === 'ac' ? (ch.meanV ?? 0) : 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of buf) {
+    if (p.volts === undefined) continue;
+    if (p.volts < lo) lo = p.volts;
+    if (p.volts > hi) hi = p.volts;
+  }
+  if (!(hi >= lo)) return null;
+  const level = s.triggerLevelV ?? (lo + hi) / 2 - shift;
+  for (let i = 1; i < buf.length; i++) {
+    const a = buf[i - 1]!.volts;
+    const b = buf[i]!.volts;
+    if (a === undefined || b === undefined) continue;
+    if (matchesLevelCrossing(a - shift, b - shift, level, s.triggerEdge)) return buf[i]!.timeMs;
+  }
+  return null;
 }
 
 /**
@@ -952,6 +1018,7 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
       // they want.
       running: mode === 'auto' ? s.running : true,
     }));
+    retriggerOnStoredCapture();
   },
 
   setTriggerChannel: (channelId) => {
@@ -960,6 +1027,7 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
       triggeredAtMs: null,
       triggerStatus: get().triggerMode === 'auto' ? 'idle' : 'armed',
     });
+    retriggerOnStoredCapture();
   },
 
   setTriggerEdge: (edge) => {
@@ -968,9 +1036,18 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
       triggeredAtMs: null,
       triggerStatus: get().triggerMode === 'auto' ? 'idle' : 'armed',
     });
+    retriggerOnStoredCapture();
   },
 
-  setTriggerLevelV: (volts) => set({ triggerLevelV: volts }),
+  setTriggerLevelV: (volts) => {
+    set({ triggerLevelV: volts });
+    // A new level is a new trigger on the capture on screen; on a board's
+    // live channel it applies from the next edge, as before.
+    if (storedAnalogTriggerSource(get())) {
+      set({ triggeredAtMs: null, triggerStatus: get().triggerMode === 'auto' ? 'idle' : 'armed' });
+      retriggerOnStoredCapture();
+    }
+  },
 
   setTriggerPosition: (pos) => {
     set({ triggerPosition: Math.max(0, Math.min(1, pos)) });
@@ -984,3 +1061,29 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
     }));
   },
 }));
+
+/** Whether the trigger's source is an analog channel holding a capture. */
+function storedAnalogTriggerSource(s: ReturnType<typeof useOscilloscopeStore.getState>): boolean {
+  if (s.triggerMode === 'auto') return false;
+  const source = resolveTriggerChannelId(s.triggerChannelId, s.channels);
+  const ch = s.channels.find((c) => c.id === source);
+  return ch?.kind === 'analog' && (s.samples[ch.id]?.length ?? 0) > 1;
+}
+
+/**
+ * After the trigger is re-armed (mode, source, edge or level), fire it on the
+ * analog capture already on screen if it crosses there, as a capture arriving
+ * now would (velxio/velxio-prod#303). A board's live channel waits for its
+ * next edge, as before.
+ */
+function retriggerOnStoredCapture(): void {
+  const s = useOscilloscopeStore.getState();
+  const at = storedAnalogTrigger(s);
+  if (at === null) return;
+  const single = s.triggerMode === 'single';
+  useOscilloscopeStore.setState({
+    triggeredAtMs: at,
+    triggerStatus: single ? 'captured' : 'triggered',
+    ...(single ? { running: false } : {}),
+  });
+}

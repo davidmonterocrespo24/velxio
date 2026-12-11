@@ -290,12 +290,19 @@ export function drawAnalogWaveform(
   // for a generator, 20 ms for a circuit that is only DC. On a longer time
   // base the rest of the screen is not a flat line at 0 V, it is "no data"
   // (velxio/velxio-prod#196).
+  // Samples are in time order: the capture's ends are its first and last
+  // samples that carry volts.
   let firstMs = Infinity;
   let lastMs = -Infinity;
   for (const smp of samples) {
     if (smp.volts === undefined) continue;
-    if (smp.timeMs < firstMs) firstMs = smp.timeMs;
-    if (smp.timeMs > lastMs) lastMs = smp.timeMs;
+    firstMs = smp.timeMs;
+    break;
+  }
+  for (let i = samples.length - 1; i >= 0; i--) {
+    if (samples[i]!.volts === undefined) continue;
+    lastMs = samples[i]!.timeMs;
+    break;
   }
   if (firstMs <= lastMs) {
     drawNoData(ctx, size, chrome, 0, toX(firstMs), noDataLabel);
@@ -341,11 +348,7 @@ export function drawAnalogWaveform(
       if (yB !== yA) ctx.lineTo(col, yB);
     };
 
-    for (const smp of samples) {
-      if (smp.volts === undefined) continue;
-      if (smp.timeMs < windowStartMs || smp.timeMs > windowEndMs) continue;
-      const v = smp.volts - shiftV;
-      const x = Math.round(Math.max(0, Math.min(width, toX(smp.timeMs))));
+    const addPoint = (x: number, v: number) => {
       if (x !== col) {
         flushColumn();
         col = x;
@@ -355,7 +358,41 @@ export function drawAnalogWaveform(
         if (v < colMin) colMin = v;
         if (v > colMax) colMax = v;
       }
+    };
+    // The volts the trace has at `t`, between the samples around it: a
+    // window that starts or ends between two samples draws the trace in
+    // from its left edge and out to its right one. It began at the first
+    // sample inside the window, a third of the way in on a 1 ms window over
+    // a sparse capture (velxio/velxio-prod#304).
+    const at = (a: OscSample, b: OscSample, t: number): number => {
+      const span = b.timeMs - a.timeMs;
+      const f = span > 0 ? (t - a.timeMs) / span : 0;
+      return a.volts! + (b.volts! - a.volts!) * f - shiftV;
+    };
+    // First sample at or after the window's start (samples are in time order).
+    let lo = 0;
+    let hi = samples.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid]!.timeMs < windowStartMs) lo = mid + 1;
+      else hi = mid;
     }
+    const before = lo > 0 ? samples[lo - 1] : undefined;
+    const firstIn = samples[lo];
+    if (before?.volts !== undefined && firstIn?.volts !== undefined) {
+      addPoint(0, at(before, firstIn, windowStartMs));
+    }
+    let last: OscSample | undefined = before?.volts !== undefined ? before : undefined;
+    let i = lo;
+    for (; i < samples.length; i++) {
+      const smp = samples[i]!;
+      if (smp.timeMs > windowEndMs) break;
+      if (smp.volts === undefined) continue;
+      addPoint(Math.round(Math.max(0, Math.min(width, toX(smp.timeMs)))), smp.volts - shiftV);
+      last = smp;
+    }
+    const after = samples[i];
+    if (last && after?.volts !== undefined) addPoint(Math.round(width), at(last, after, windowEndMs));
     flushColumn();
     if (started) ctx.stroke();
   }
