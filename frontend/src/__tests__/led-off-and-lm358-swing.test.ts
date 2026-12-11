@@ -215,3 +215,44 @@ describe('the LM358 model (#134)', () => {
     expect(v('u1', 'OUT')).toBeCloseTo(2.5022, 3);
   });
 });
+
+// velxio/velxio-prod#286: a voltmeter across an open switch is a 10 MΩ path
+// around it, and the LED behind the switch carried its ~0.6 µA. Run warned
+// "LED D1 carries only 628.1 nA ... check the value of its series resistor"
+// for an LED that is off on purpose, as soon as an instrument was on the
+// switch (the book's ch02 open-close project).
+describe('an instrument does not starve an LED that is off (#286)', () => {
+  const circuit = (meter: boolean, series = '330') => {
+    const parts = [
+      supply,
+      part('sw1', 'pushbutton', { pressed: false }),
+      part('r1', 'resistor', { value: series }),
+      part('d1', 'led', { color: 'red' }),
+    ];
+    const links: Link[] = [
+      ['ps1', 'SIG', 'sw1', '1.l'], ['sw1', '2.l', 'r1', '1'], ['r1', '2', 'd1', 'A'], ['d1', 'C', 'ps1', 'GND'],
+    ];
+    if (meter) {
+      parts.push(part('vm1', 'instr-voltmeter'));
+      links.push(['vm1', 'V+', 'sw1', '1.l'], ['vm1', 'V-', 'sw1', '2.l']);
+    }
+    return input(parts, links);
+  };
+
+  it('a voltmeter across the open switch leaves the LED off without a warning', { timeout: 60_000 }, async () => {
+    expect(await ledFindings(circuit(false))).toEqual([]);
+    expect(await ledFindings(circuit(true))).toEqual([]);
+  });
+
+  it('an LED starved by its own series resistor still warns, voltmeter or not', { timeout: 60_000 }, async () => {
+    const closed = (meter: boolean) => {
+      const i = circuit(meter, '10Meg');
+      const sw = i.components.find((c) => c.id === 'sw1')!;
+      sw.properties = { ...sw.properties, pressed: true };
+      return i;
+    };
+    expect((await ledFindings(closed(false))).map((w) => w.code)).toEqual(['led-no-current']);
+    expect((await ledFindings(closed(true))).map((w) => w.code)).toEqual(['led-no-current']);
+  });
+});
+

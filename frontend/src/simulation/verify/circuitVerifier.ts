@@ -1064,6 +1064,32 @@ export async function verifyCircuit(
 
   const branchCurrents = solve.branchCurrents;
 
+  // A voltmeter's input (10 MΩ) is a path too: across an open switch it feeds
+  // the LED behind it ~0.6 µA, which reads as starved although the LED is off
+  // on purpose (velxio/velxio-prod#286). When an LED looks starved and the
+  // circuit has a voltmeter, the circuit is solved once more with the
+  // voltmeters' inputs opened (1 TΩ, so no net is left floating); a current
+  // that then falls under ledOffAmps came through the instrument.
+  const voltmeterInput = /^(R_\S+_vmR \S+ \S+) 10Meg$/gm;
+  let solvedWithoutInstruments: Promise<Record<string, number> | null> | undefined;
+  const fedByAnInstrument = async (key: string): Promise<boolean> => {
+    if (!/^R_\S+_vmR \S+ \S+ 10Meg$/m.test(netlist)) return false;
+    solvedWithoutInstruments ??= runSpice(netlist.replace(voltmeterInput, '$1 1T')).then(
+      (cooked) => {
+        const currents: Record<string, number> = {};
+        for (const name of cooked.variableNames) {
+          if (!name.startsWith('i(')) continue;
+          const v = cooked.dcValue(name);
+          if (Number.isFinite(v)) currents[name.slice(2, -1)] = v;
+        }
+        return currents;
+      },
+      () => null,
+    );
+    const without = (await solvedWithoutInstruments)?.[key];
+    return without !== undefined && Math.abs(without) < config.ledOffAmps;
+  };
+
   // ── What a moving source does over its window ─────────────────────────
   // The checks below read an operating point: the circuit at t = 0, where a
   // sine with no offset is 0 V and a square wave sits at its low level. A
@@ -1242,7 +1268,7 @@ export async function verifyCircuit(
               : ''),
           metric: bias,
         });
-      } else if (forward >= config.ledOffAmps) {
+      } else if (forward >= config.ledOffAmps && !(await fedByAnInstrument(senseBranchKey(led.id)))) {
         warnings.push({
           severity: 'warning',
           code: 'led-no-current',
@@ -1292,7 +1318,12 @@ export async function verifyCircuit(
               : `${what} is carrying ${formatAmps(i)} — above its 20 mA absolute maximum. Add or increase its series resistor.`,
           metric: i,
         });
-      } else if (!commonAnode && i >= config.ledOffAmps && i < config.ledMinAmps) {
+      } else if (
+        !commonAnode &&
+        i >= config.ledOffAmps &&
+        i < config.ledMinAmps &&
+        !(await fedByAnInstrument(key))
+      ) {
         // As for a single LED (velxio/velxio-prod#134): below ledOffAmps the
         // colour is held off on purpose (an open contact, an off transistor)
         // and conducts leakage only; between the two it is starved.
