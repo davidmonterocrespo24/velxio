@@ -8,7 +8,13 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
-import { clearGateOutputs, gateOutputLevel, recordGateOutputs } from '../simulation/digital/latchHandoff';
+import {
+  clearGateOutputs,
+  digitalPowerUpLevels,
+  gateOutputLevel,
+  recordGateOutputs,
+} from '../simulation/digital/latchHandoff';
+import { buildDigitalNetwork } from '../simulation/digital/digitalGateEngine';
 import type { BuildNetlistInput } from '../simulation/spice/types';
 import type { Wire } from '../types/wire';
 
@@ -68,3 +74,51 @@ describe('a latch handed from the digital engine to ngspice (#250)', () => {
     expect(seeds(latch({ handoff: (k) => gateOutputLevel(8, k) }))).toEqual(seeds(latch()));
   });
 });
+
+// velxio/velxio-prod#284: a project saved with the voltmeter already on the
+// latch opens on ngspice, which had no digital state to inherit and seeded
+// the latch by its own rule (Q = 1), while the same project without the
+// voltmeter opens on the digital engine (Q = 0). With nothing handed on, the
+// analog deck now starts from the digital engine's power-up of the same
+// circuit without its probes.
+describe('a latch that opens on ngspice powers up as the digital engine does (#284)', () => {
+  beforeEach(() => clearGateOutputs());
+
+  const digitalLevels = (input: BuildNetlistInput) => {
+    const parts = input.components.filter((c) => c.metadataId !== 'instr-voltmeter');
+    const net = buildDigitalNetwork(parts as never, input.wires as never);
+    expect(net.ok).toBe(true);
+    return { q: net.readNet(net.netOf('N1', 'Y')!), qbar: net.readNet(net.netOf('N2', 'Y')!) };
+  };
+
+  it('the levels are the digital engine\'s, voltmeter or not', () => {
+    const input = latch();
+    const levels = digitalPowerUpLevels(input.components as never, input.wires as never);
+    expect({ q: levels.get('N1:Y'), qbar: levels.get('N2:Y') }).toEqual(digitalLevels(input));
+  });
+
+  it('the analog deck seeds the latch with them', () => {
+    const input = latch();
+    const levels = digitalPowerUpLevels(input.components as never, input.wires as never);
+    const { q, qbar } = digitalLevels(input);
+    expect(seeds(latch({ handoff: (k) => levels.get(k) }))).toEqual({ q: q * 5, qbar: qbar * 5 });
+  });
+
+  it('a circuit with a part the digital engine cannot model gives no levels', () => {
+    const input = latch();
+    const withOpamp = [...input.components, { id: 'U1', metadataId: 'opamp-lm358', properties: {} }];
+    expect(digitalPowerUpLevels(withOpamp as never, input.wires as never).size).toBe(0);
+  });
+
+  it('an ammeter in series is a wire to the digital engine', () => {
+    const input = latch();
+    const comps = [...input.components, { id: 'AM1', metadataId: 'instr-ammeter', properties: {} }];
+    // N2's output reaches N1's B through the ammeter instead of a wire.
+    const wires = input.wires
+      .filter((x) => x.id !== 'w4')
+      .concat([w('w8', ['N2', 'Y'], ['AM1', 'A+']), w('w9', ['AM1', 'A-'], ['N1', 'B'])]);
+    const levels = digitalPowerUpLevels(comps as never, wires as never);
+    expect({ q: levels.get('N1:Y'), qbar: levels.get('N2:Y') }).toEqual(digitalLevels(input));
+  });
+});
+

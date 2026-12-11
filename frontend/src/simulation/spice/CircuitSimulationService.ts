@@ -35,7 +35,7 @@ import { PadTimeline, stateKey, type WindowResult, type WindowState } from './Pa
 import { transientShortfall } from './transientShortfall';
 import { mixCaptures } from './waveformStats';
 import type { SolveAnalysis, SolveResult } from './ports/SolverPort';
-import { gateOutputLevel } from '../digital/latchHandoff';
+import { digitalPowerUpLevels, gateOutputLevel } from '../digital/latchHandoff';
 
 /** What the service needs from the simulator store. */
 export interface SimulatorStorePort {
@@ -1821,10 +1821,21 @@ export class CircuitSimulationService {
     // The analysis the deck's card runs, with the start-up a periodic source
     // settles through before the stored window (velxio/velxio-prod#143).
     const seq = state.hydrationSeq;
+    // A latch with no memory starts where the digital engine left it (#250),
+    // or, on a canvas that opened on ngspice and never ran there, where the
+    // digital engine would power the same circuit up without its probes
+    // (velxio/velxio-prod#284). Asked only for a latch the deck has no memory
+    // of, so the power-up is settled at most once per solve.
+    let powerUp: Map<string, 0 | 1> | undefined;
     input.memory = {
       switches: this.switchMemory,
       nodes: this.nodeMemory,
-      handoff: (key) => gateOutputLevel(seq ?? -1, key),
+      handoff: (key) => {
+        const level = gateOutputLevel(seq ?? -1, key);
+        if (level !== undefined) return level;
+        powerUp ??= digitalPowerUpLevels(state.components as never, state.wires as never);
+        return powerUp.get(key);
+      },
     };
     const built = buildNetlist(input);
     const { netlist, pinNetMap, nets, voltageSources, sourcedNets, staticPads, memoryCells, nodeMemoryCells } = built;
