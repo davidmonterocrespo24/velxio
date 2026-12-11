@@ -5,6 +5,7 @@
  * Shows pin roles, rotation, and delete options.
  */
 
+import { flagProperty, flagPropertyOr } from '../../utils/flagProperty';
 import { DropdownSelect } from '../ui/DropdownSelect';
 import React, { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +21,7 @@ import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
   if (prop.control === 'text' || prop.control === 'number') return true;
+  if (prop.control === 'boolean') return true; // a checkbox (velxio/velxio-prod#290)
   return false;
 }
 
@@ -223,6 +225,20 @@ export const ComponentPropertyDialog: React.FC<ComponentPropertyDialogProps> = (
             .map((prop: any) => {
               const current = String(componentProperties[prop.name] ?? prop.defaultValue ?? '');
               const { label, help } = propertyLabel(prop);
+              if (prop.control === 'boolean') {
+                return (
+                  <div key={prop.name} className="property-edit-row">
+                    <label className="property-edit-label" title={help ?? label}>
+                      <input
+                        type="checkbox"
+                        checked={flagPropertyOr(componentProperties[prop.name], flagProperty(prop.defaultValue))}
+                        onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.checked)}
+                      />{' '}
+                      {label}
+                    </label>
+                  </div>
+                );
+              }
               if (prop.control === 'select' && prop.options) {
                 return (
                   <div key={prop.name} className="property-edit-row">

@@ -30,7 +30,7 @@ import {
   ldrParams,
   ldrResistance,
 } from './ldrModel';
-import { flagProperty } from '../../utils/flagProperty';
+import { flagProperty, flagPropertyOr } from '../../utils/flagProperty';
 import { RGB_LED_CHANNELS, rgbLedCommon, rgbLedSenseSource, type RgbLedChannel } from '../rgbLed';
 
 export interface SpiceEmission {
@@ -1769,7 +1769,9 @@ const MAPPERS: Record<string, Mapper> = {
     // the deck starts the switches in: released on a fresh deck (3.3 V on a
     // 5 V coil solves open), and where the last solve left them once the
     // circuit service carries it (ctx.operated, velxio/velxio-prod#109).
-    const includeFlyback = comp.properties.include_flyback !== false;
+    // On unless the project turned it off; a saved "false" is off too
+    // (velxio/velxio-prod#290: the inspector now edits it as a checkbox).
+    const includeFlyback = flagPropertyOr(comp.properties.include_flyback, true);
     // A relay coil is a wire-wound inductor: R (of the copper) in SERIES
     // with ideal L. Modelling R and L in parallel would make the coil a DC
     // short — V(COIL+) ≡ V(COIL-) in .op analysis — so the switch control

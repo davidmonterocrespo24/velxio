@@ -18,3 +18,13 @@ export function flagProperty(value: unknown): boolean {
   if (typeof value === 'string') return value === 'true' || value === '1';
   return Boolean(value);
 }
+
+/**
+ * The same flag with a default for a field the project does not set: the
+ * catalogue's default (a relay's include_flyback is on unless the project
+ * turned it off). An empty text counts as not set.
+ */
+export function flagPropertyOr(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null || value === '') return fallback;
+  return flagProperty(value);
+}

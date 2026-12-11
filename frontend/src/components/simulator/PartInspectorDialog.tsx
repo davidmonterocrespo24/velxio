@@ -20,6 +20,7 @@
  * undo, colors and running-state gating.
  */
 
+import { flagProperty, flagPropertyOr } from '../../utils/flagProperty';
 import { ExternalLink } from 'lucide-react';
 import { DropdownSelect } from '../ui/DropdownSelect';
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -77,6 +78,9 @@ const MAGNITUDE_LABEL = /\((?:[pnuµmkM]|Meg)?(?:Ω|ohm|V|A|Hz|F|H)\)$/;
 function isEditable(prop: any): boolean {
   if (prop.control === 'select' && prop.options) return true;
   if (prop.control === 'text' || prop.control === 'number') return true;
+  // An on/off field (a relay's integrated diode, a transistor's heatsink) is
+  // a checkbox; it sat among the read-only defaults (velxio/velxio-prod#290).
+  if (prop.control === 'boolean') return true;
   return false;
 }
 
@@ -674,10 +678,31 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                 </div>
               )}
 
-              {/* Editable properties (select / text / number) */}
+              {/* Editable properties (select / text / number / on-off) */}
               {editableProps.map((prop: any) => {
                 const current = String(componentProperties[prop.name] ?? prop.defaultValue ?? '');
                 const { label, help } = propertyLabel(prop);
+                if (prop.control === 'boolean') {
+                  const boxId = `pid-flag-${componentId}-${prop.name}`;
+                  return (
+                    <div key={prop.name} className="pid-row-group">
+                      <div className="pid-row">
+                        <label className="pid-row-label" htmlFor={boxId} title={help ?? label}>
+                          {label}
+                        </label>
+                        <input
+                          id={boxId}
+                          type="checkbox"
+                          className="pid-checkbox"
+                          checked={flagPropertyOr(componentProperties[prop.name], flagProperty(prop.defaultValue))}
+                          disabled={readOnly}
+                          onChange={(e) => onPropertyChange?.(componentId, prop.name, e.target.checked)}
+                        />
+                      </div>
+                      {help && <div className="pid-row-help">{help}</div>}
+                    </div>
+                  );
+                }
                 if (prop.control === 'select' && prop.options) {
                   return (
                     <div key={prop.name} className="pid-row-group">
