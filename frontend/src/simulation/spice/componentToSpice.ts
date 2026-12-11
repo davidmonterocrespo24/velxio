@@ -14,6 +14,7 @@
 
 import type { ComponentForSpice } from './types';
 import { parseValueWithUnits } from './valueParser';
+import { gateLoadCard } from './gateLoad';
 import { isAuxRailNet } from './boardPinGroups';
 import { LM358_SUBCKT } from './models/lm358Subckt';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
@@ -305,11 +306,19 @@ function logicStep(net: string, threshold: number | string): string {
 const LATCH_GATE_OHMS = 25;
 
 /** The node a gate's B source drives: its output pin, or, on a feedback loop
- *  (MapperContext.latchNets), an internal node behind LATCH_GATE_OHMS. */
-function gateOutput(id: string, y: string, ctx: MapperContext): { node: string; cards: string[] } {
+ *  (MapperContext.latchNets), an internal node behind LATCH_GATE_OHMS, with
+ *  the input of the gate it feeds on the pin (gateLoad.ts). Such an output
+ *  leaves a PWM pad static (`pwmStatic`): its load settles within each level. */
+function gateOutput(
+  id: string, y: string, ctx: MapperContext,
+): { node: string; cards: string[]; pwmStatic?: true } {
   if (!ctx.latchNets?.has(y)) return { node: y, cards: [] };
   const node = `${id}_yi`;
-  return { node, cards: [`R_${id}_ro ${node} ${y} ${LATCH_GATE_OHMS}`] };
+  return {
+    node,
+    cards: [`R_${id}_ro ${node} ${y} ${LATCH_GATE_OHMS}`, gateLoadCard(id, y)],
+    pwmStatic: true,
+  };
 }
 
 /**
@@ -1450,6 +1459,7 @@ const MAPPERS: Record<string, Mapper> = {
           `R_${comp.id}_load ${y} 0 1Meg`,
         ],
         modelsUsed: new Set(),
+        ...(out.pwmStatic ? { pwmStatic: true } : {}),
       };
     };
     return {
@@ -1482,6 +1492,7 @@ const MAPPERS: Record<string, Mapper> = {
         `R_${comp.id}_load ${y} 0 1Meg`,
       ],
       modelsUsed: new Set(),
+      ...(out.pwmStatic ? { pwmStatic: true } : {}),
     };
   },
 
@@ -1510,6 +1521,7 @@ const MAPPERS: Record<string, Mapper> = {
             `R_${comp.id}_load ${y} 0 1Meg`,
           ],
           modelsUsed: new Set(),
+          ...(out.pwmStatic ? { pwmStatic: true } : {}),
         };
       };
     }
@@ -1632,6 +1644,7 @@ const MAPPERS: Record<string, Mapper> = {
       return (comp, netLookup, ctx) => {
         const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
+        let pwmStatic = false;
         const ground = netLookup('GND') || '0';
         for (let i = 1; i <= 4; i++) {
           const a = gateInput(netLookup(`${i}A`), ground);
@@ -1642,9 +1655,10 @@ const MAPPERS: Record<string, Mapper> = {
           cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, b, y, T, span)}`);
           cards.push(...out.cards);
           cards.push(`R_${comp.id}_${i}_load ${y} 0 1Meg`);
+          if (out.pwmStatic) pwmStatic = true;
         }
         if (cards.length === 0) return null;
-        return { cards, modelsUsed: new Set() };
+        return { cards, modelsUsed: new Set(), ...(pwmStatic ? { pwmStatic } : {}) };
       };
     }
 
@@ -1654,6 +1668,7 @@ const MAPPERS: Record<string, Mapper> = {
       return (comp, netLookup, ctx) => {
         const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
+        let pwmStatic = false;
         const ground = netLookup('GND') || '0';
         for (let i = 1; i <= 6; i++) {
           const a = gateInput(netLookup(`${i}A`), ground);
@@ -1663,9 +1678,10 @@ const MAPPERS: Record<string, Mapper> = {
           cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, y, T, span, floor)}`);
           cards.push(...out.cards);
           cards.push(`R_${comp.id}_${i}_load ${y} 0 1Meg`);
+          if (out.pwmStatic) pwmStatic = true;
         }
         if (cards.length === 0) return null;
-        return { cards, modelsUsed: new Set() };
+        return { cards, modelsUsed: new Set(), ...(pwmStatic ? { pwmStatic } : {}) };
       };
     }
 
