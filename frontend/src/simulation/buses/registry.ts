@@ -1057,6 +1057,29 @@ export class BusRegistry {
     return src.controllerTx !== null && dst.controllerRx !== null;
   }
 
+  /**
+   * Whether a wire the Interconnect's fan-out would carry, from UART
+   * `fromUnit` of `fromBoardId` on `fromPin` to UART `toUnit` of `toBoardId`
+   * on `toPin`, misses a controller that is known to be elsewhere: its engine
+   * reports the line on another pad, or on none. The silicon carries nothing
+   * then. The fan-out picks its wires from the boards' static tables, where a
+   * pad that CAN carry a UART line counts (an ESP32's GPIO16 is U2RXD), so
+   * without this a Serial2.begin() that put RX2 on GPIO4 heard a wire on
+   * GPIO16 too (velxio/velxio-prod#300). False when neither end can say.
+   */
+  uartWireOffRoute(
+    fromBoardId: string,
+    fromUnit: number,
+    fromPin: number,
+    toBoardId: string,
+    toUnit: number,
+    toPin: number,
+  ): boolean {
+    const tx = this.fabrics.get(fromBoardId)?.liveUartPad(fromUnit, 'tx');
+    const rx = this.fabrics.get(toBoardId)?.liveUartPad(toUnit, 'rx');
+    return (tx !== undefined && tx !== fromPin) || (rx !== undefined && rx !== toPin);
+  }
+
   // ── The bus map a remote worker needs ─────────────────────────────────────
 
   /**

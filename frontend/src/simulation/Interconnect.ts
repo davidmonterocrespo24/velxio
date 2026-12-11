@@ -935,6 +935,10 @@ function installSerialFanout(
     // a port's routing follows the sketch (Serial1.begin) and an engine is
     // bound at Run, both after this route was built.
     if (busRegistry.servesUartWire(fromBoardId, fromPin, toBoardId, toPin)) return;
+    // The wire was picked from the static tables, which count a pad that CAN
+    // carry the line: when an end's engine has the controller on another pad,
+    // the chip carries nothing over this wire (velxio/velxio-prod#300).
+    if (busRegistry.uartWireOffRoute(fromBoardId, fromUart, fromPin, toBoardId, toUart, toPin)) return;
     pushSerialByte(toBoardId, ch, toUart);
   };
   set.add(cb);

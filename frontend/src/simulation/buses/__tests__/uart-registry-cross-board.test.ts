@@ -453,3 +453,56 @@ describe('UART between boards: one wire, a controller on each end', () => {
     expect(r.diags).toEqual([]);
   });
 });
+
+/**
+ * velxio/velxio-prod#300: an ESP32's Serial2.begin(9600) with no pins puts
+ * RX2 on GPIO4 (arduino-esp32 3.3.10), yet a wire to GPIO16, the U2RXD pad
+ * the DevKit's silkscreen calls RX2, reached it too. The board's static
+ * table classifies GPIO16 as UART2 RX (the pad CAN carry it), so the
+ * Interconnect installed its byte fan-out on that wire; per byte it asked
+ * the fabric whether it serves the wire, the fabric said no (its controller
+ * listens on GPIO4), and the fan-out pushed the byte into UART2 anyway. The
+ * Interconnect now also asks whether either end's controller is known to
+ * be on another pad: a port that reports the engine's live routing, not
+ * the board table's guess and not a backend worker's stand-in.
+ */
+describe('a wire to a pad the controller is not routed to carries nothing (velxio/velxio-prod#300)', () => {
+  it('a live controller routed elsewhere is off the wire, on either end', () => {
+    const r = rig({ liveB: true });
+    crossed(r);
+    expect(r.reg.uartWireOffRoute('a', 1, 18, 'b', 1, 9), 'b listens on 9').toBe(false);
+    // The sketch moved b's UART1 RX to 5 (a begin() with no pins on a core
+    // whose default is not the pad the wire is on).
+    r.b1.route = { tx: 8, rx: 5 };
+    r.b1.routingChanged?.();
+    expect(r.reg.servesUartWire('a', 18, 'b', 9)).toBe(false);
+    expect(r.reg.uartWireOffRoute('a', 1, 18, 'b', 1, 9)).toBe(true);
+    // A controller that has its RX on no pad (never begun) hears nothing.
+    r.b1.route = { tx: 8 };
+    expect(r.reg.uartWireOffRoute('a', 1, 18, 'b', 1, 9)).toBe(true);
+    // The transmitting end: b's UART1 TX moved to 4, so the wire on 8 is silent.
+    r.b1.route = { tx: 4, rx: 9 };
+    expect(r.reg.uartWireOffRoute('b', 1, 8, 'a', 1, 19)).toBe(true);
+    expect(r.reg.uartWireOffRoute('a', 1, 18, 'b', 1, 9)).toBe(false);
+  });
+
+  it('pins from the board table, or a guest in a backend worker, are a guess: the fan-out keeps the wire', () => {
+    const r = rig();
+    crossed(r);
+    // 'static' ports: the table's defaults, which a sketch may have moved
+    // (UART1's default RX is 9; a wire on 1 may be where the sketch put it).
+    expect(r.reg.uartWireOffRoute('a', 1, 18, 'b', 1, 1)).toBe(false);
+    const live = rig({ liveB: true });
+    crossed(live);
+    live.b1.route = { tx: 8, rx: 5 };
+    (live.b1 as { remote?: boolean }).remote = true;
+    expect(live.reg.uartWireOffRoute('a', 1, 18, 'b', 1, 9)).toBe(false);
+  });
+
+  it('a board the fabric has no port for, or no engine on, decides nothing', () => {
+    const r = rig({ liveB: true });
+    crossed(r);
+    expect(r.reg.uartWireOffRoute('a', 1, 18, 'nobody', 2, 16)).toBe(false);
+    expect(r.reg.uartWireOffRoute('a', 1, 18, 'b', 2, 16), 'b has no UART2').toBe(false);
+  });
+});
