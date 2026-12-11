@@ -152,7 +152,8 @@ def _artifact_load(key: str) -> dict | None:
 
 
 _SIZE_LINE = re.compile(
-    r"^\s*(Sketch uses .*|Global variables use .*|\[velxio\] SSID .*)$", re.MULTILINE
+    r"^\s*(Sketch uses .*|Global variables use .*|\[velxio\] The WiFi networks? in the code .*)$",
+    re.MULTILINE,
 )
 
 
@@ -160,8 +161,8 @@ def _size_summary(stdout: str) -> list[str]:
     """The lines that belong to the build rather than the run, as the build
     printed them: arduino-cli's two size lines ("Sketch uses ..." / "Global
     variables use ...", which an ESP-IDF build prints too, velxio/velxio-prod#288)
-    and the note naming an SSID the build swapped for the emulated network
-    (velxio/velxio-prod#295)."""
+    and the note that the build swapped the code's network for the emulated
+    one, which does not name it (velxio/velxio-prod#295)."""
     return [m.group(1).rstrip() for m in _SIZE_LINE.finditer(stdout)]
 
 

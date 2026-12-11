@@ -1750,6 +1750,24 @@ def _wifi_rewrite_notes(replaced: list[str]) -> list[str]:
     ]
 
 
+def _wifi_rewrite_summary(replaced: list[str]) -> Optional[str]:
+    """The build's own record of an SSID rewrite, for its output and the build
+    cache: that the code's network was swapped for the emulated one, WITHOUT
+    the network's name. The result is stored in the cache, which is shared
+    between users and kept on disk, and no result names the user's network
+    (TestNothingNewTellsTheCredentials). The live log, which only the user
+    who built it reads, names it (_wifi_rewrite_notes). None when nothing was
+    replaced (velxio/velxio-prod#295)."""
+    names = list(dict.fromkeys(replaced))
+    if not names:
+        return None
+    what = 'The WiFi networks in the code are' if len(names) > 1 else 'The WiFi network in the code is'
+    return (
+        f'[velxio] {what} not part of the emulated network; this build connects to '
+        f'"{_QEMU_WIFI_SSID}" instead (open, no password)'
+    )
+
+
 def _app_size_line(app_bytes: int, partition_csv: str) -> Optional[str]:
     """The flash line arduino-cli prints, for an ESP-IDF build: the app image
     against the smallest app partition, the limit check_sizes.py applies.
@@ -1776,10 +1794,13 @@ def _success_stdout(
 ) -> str:
     """A successful build's output: the build log, then the notes that belong
     to the build rather than to the run, which the build cache keeps
-    (compile.py, _artifact_store_sync): the SSIDs it swapped for the emulated
-    network, which went only to the live log before and so never reached a
-    cached build (velxio/velxio-prod#295), and the flash line."""
-    tail = [note.rstrip('\n') for note in _wifi_rewrite_notes(wifi_replaced)]
+    (compile.py, _artifact_store_sync): that the code's network was swapped
+    for the emulated one, which went only to the live log before and so never
+    reached a cached build (velxio/velxio-prod#295), and the flash line."""
+    tail = []
+    rewrite = _wifi_rewrite_summary(wifi_replaced)
+    if rewrite:
+        tail.append(rewrite)
     size = _app_size_line(app_bytes, partition_csv)
     if size:
         tail.append(size)

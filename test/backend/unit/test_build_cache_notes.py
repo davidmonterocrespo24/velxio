@@ -9,8 +9,10 @@ A build served from the cache says what a fresh build said.
   from the app image and the smallest app partition, and the cache keeps it.
 - velxio/velxio-prod#295: the note that names an SSID the build swapped for
   the emulated network went only to the live log, so a cached build (the
-  cache is shared between users) never showed it. It is part of the build's
-  output now and rides along with the cache note.
+  cache is shared between users) never showed it. The build's output now
+  says the network was swapped, without naming it: a result is stored in the
+  shared cache on disk, and no result names the user's network
+  (test_esp32_hardware_wifi.py, TestNothingNewTellsTheCredentials).
 """
 import json
 
@@ -27,8 +29,8 @@ CSV = (
     "spiffs, data, spiffs, 0x290000, 0x160000,\n"
 )
 NOTE = (
-    f'[velxio] SSID "MyHomeNetwork" is not part of the emulated network; this build '
-    f'connects to "{ec._QEMU_WIFI_SSID}" instead (open, no password)'
+    f'[velxio] The WiFi network in the code is not part of the emulated network; '
+    f'this build connects to "{ec._QEMU_WIFI_SSID}" instead (open, no password)'
 )
 
 
@@ -65,3 +67,14 @@ def test_the_cache_keeps_the_esp32_size_and_the_wifi_note(tmp_path, monkeypatch)
         NOTE,
         "Sketch uses 206752 bytes (15%) of program storage space. Maximum is 1310720 bytes.",
     ]
+
+
+def test_the_output_never_names_the_network():
+    out = ec._success_stdout("ninja: done\n", 1000, CSV, ["MyHomeNetwork", "Office"])
+    assert "MyHomeNetwork" not in out and "Office" not in out
+    assert "[velxio] The WiFi networks in the code are not part of the emulated network" in out
+
+
+def test_nothing_replaced_adds_no_note():
+    out = ec._success_stdout("ninja: done\n", 1000, CSV, [])
+    assert "[velxio]" not in out
