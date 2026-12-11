@@ -168,12 +168,19 @@ PartSimulationRegistry.register('dip-switch-8', {
     // A lever flipped by hand (a click, or the keys 1 to 8): the element
     // writes its own array and fires this event, and no other. Nothing
     // listened for it, so a flip moved the drawing and nothing else, with a
-    // board on the canvas or without one.
-    element.addEventListener('switch-change', onChange);
+    // board on the canvas or without one. It reaches the canvas now, where
+    // the netlist and the digital engine read the levers with no board.
+    // It does NOT drive a board pin: this part puts HIGH on a closed lever
+    // whatever its other side is wired to, and in most saved projects that
+    // side is on GND with INPUT_PULLUP, where a closed lever reads LOW.
+    // Driving it would invert every reading such a sketch takes. The level a
+    // lever gives a pin, traced from its wiring, is an open item.
+    const onHandFlip = () => tellCanvas(positions());
+    element.addEventListener('switch-change', onHandFlip);
     return () => {
       element.removeEventListener('change', onChange);
       element.removeEventListener('input', onChange);
-      element.removeEventListener('switch-change', onChange);
+      element.removeEventListener('switch-change', onHandFlip);
     };
   },
 });

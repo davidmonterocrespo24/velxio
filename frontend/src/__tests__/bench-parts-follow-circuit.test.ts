@@ -553,13 +553,16 @@ describe('DIP switch', () => {
     expect(String(said[0]?.value)).not.toBe(String(stored));
   });
 
-  it('with a board the flip drives the pin its switch is on, and the canvas keeps the lever', () => {
+  it('with a board the canvas keeps the lever, and the board pin is left as it was', () => {
+    // A closed lever reads LOW on a pin whose switch goes to GND with
+    // INPUT_PULLUP (most saved projects) and HIGH on one that goes to a
+    // supply: the part does not know which, so a hand flip drives no pin.
     setBoards([BOARD]);
     const sim = { setPinState: vi.fn() };
     const el = mount([...OPEN], sim, (name) => (name === '3A' || name === '3a' ? 7 : null));
     sim.setPinState.mockClear();
     flip(el, 2);
-    expect(sim.setPinState).toHaveBeenCalledWith(7, true);
+    expect(sim.setPinState).not.toHaveBeenCalled();
     expect(said).toEqual([{ componentId: 'dip', propName: 'values', value: [0, 0, 1, 0, 0, 0, 0, 0] }]);
   });
 
