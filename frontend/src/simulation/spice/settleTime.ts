@@ -62,6 +62,7 @@
  * op-amps differs. What a wrong one costs is bounded by MAX_SETTLE_STEPS.
  */
 import { parseValueWithUnits } from './valueParser';
+import { isGateLoadCard } from './gateLoad';
 
 /** Time constants the start-up runs: e^-7 is 0.09 %, so a meter's mean is
  *  within 0.1 % of the steady state (5 τ would leave 0.7 %). */
@@ -253,6 +254,8 @@ export function largestTimeConstant(cards: readonly string[]): number {
   for (const c of parsed) {
     if (!(c.value > 0)) continue;
     if (c.kind === 'C') {
+      // A gate's input load settles in under a nanosecond (gateLoad.ts).
+      if (isGateLoadCard(c.line.trim().split(/\s+/)[0]!)) continue;
       if (forC.same(c.a, c.b) || (forC.held(c.a) && forC.held(c.b))) continue;
       // An end with no path (a peak detector with no load, an op-amp's
       // output) leaves it to whatever drives that end.

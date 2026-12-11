@@ -30,6 +30,7 @@
 import { buildInputFromStore } from './storeAdapter';
 import { beginEdgeSolve } from './edgeSolveHold';
 import { buildNetlist, sanitizeSpiceId } from './NetlistBuilder';
+import { isGateLoadCard } from './gateLoad';
 import type { NodeMemoryCell, SwitchMemoryCell, TimeWaveforms } from './types';
 import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
 import { PadTimeline, stateKey, type WindowResult, type WindowState } from './PadTimeline';
@@ -345,6 +346,12 @@ interface ReactiveDevice {
   /** A capacitor's two nodes ('0' is ground). */
   a?: string;
   b?: string;
+  /**
+   * A gate's input load on a feedback loop (gateLoad.ts): settled in under a
+   * nanosecond. A step starts it where it was (the latch keeps its state
+   * through the step's initial conditions) but never runs for it alone.
+   */
+  fast?: boolean;
 }
 
 /** The top-level C and L cards of a netlist. */
@@ -361,7 +368,11 @@ export function reactiveDevicesOf(netlist: string): ReactiveDevice[] {
     if (kind !== 'C' && kind !== 'L') continue;
     const t = line.split(/\s+/);
     if (t.length < 4) continue;
-    out.push(kind === 'C' ? { name: t[0]!, kind, a: t[1]!, b: t[2]! } : { name: t[0]!, kind });
+    if (kind === 'C') {
+      out.push({ name: t[0]!, kind, a: t[1]!, b: t[2]!, ...(isGateLoadCard(t[0]!) ? { fast: true } : {}) });
+    } else {
+      out.push({ name: t[0]!, kind });
+    }
   }
   return out;
 }
@@ -560,6 +571,8 @@ function stepNeedsS(
   const half = reactiveStateOf(result, devices, stopS / 2);
   let need = 0;
   for (const d of devices) {
+    // A gate's input load is wherever its loop put it (ReactiveDevice.fast).
+    if (d.fast) continue;
     const target = goal.get(d.name);
     const x = end.get(d.name);
     if (target === undefined || x === undefined) continue;
@@ -1312,7 +1325,7 @@ export class CircuitSimulationService {
       const start = from.get(d.name) ?? target;
       if (start === undefined) continue;
       ic.push({ device: d.name, value: start });
-      if (target === undefined || !sameReactiveState(d.kind, start, target)) moves = true;
+      if (!d.fast && (target === undefined || !sameReactiveState(d.kind, start, target))) moves = true;
     }
     return moves ? ic : null;
   }
@@ -1360,8 +1373,11 @@ export class CircuitSimulationService {
     }
     const mix = mixedReactiveState(subs.map((s) => ({ result: s.vec.result, weight: s.weight })), ctx.reactive);
     // The devices with a state on both sides, and whether any has to move.
+    // A gate's input load (ReactiveDevice.fast) settles within each level:
+    // it starts at the driven state's value and decides nothing below.
     const devices = ctx.reactive.filter((d) => mix.has(d.name) && subs.every((s) => s.goal.has(d.name)));
-    if (!devices.some((d) => {
+    const slow = devices.filter((d) => !d.fast);
+    if (!slow.some((d) => {
       const start = from.get(d.name);
       return start !== undefined && !sameReactiveState(d.kind, start, mix.get(d.name)!);
     })) {
@@ -1373,7 +1389,7 @@ export class CircuitSimulationService {
     let best = -1;
     for (const s of subs) {
       let score = 0;
-      for (const d of devices) {
+      for (const d of slow) {
         const peak = Math.max(...subs.map((o) => Math.abs(o.goal.get(d.name)!)));
         if (peak > 0) score += Math.abs(s.goal.get(d.name)!) / peak;
       }
@@ -1385,7 +1401,7 @@ export class CircuitSimulationService {
     // How far each start of a side falls outside what the circuit can be in.
     const outside = (sign: number): number => {
       let sum = 0;
-      for (const d of devices) {
+      for (const d of slow) {
         const at = driven.goal.get(d.name)!;
         const start = at + sign * ((from.get(d.name) ?? mix.get(d.name)!) - mix.get(d.name)!);
         const known = [...subs.map((s) => s.goal.get(d.name)!), from.get(d.name) ?? at];
@@ -1401,7 +1417,9 @@ export class CircuitSimulationService {
     const sign = outside(1) <= outside(-1) ? 1 : -1;
     const ic = devices.map((d) => ({
       device: d.name,
-      value: driven.goal.get(d.name)! + sign * ((from.get(d.name) ?? mix.get(d.name)!) - mix.get(d.name)!),
+      value: d.fast
+        ? driven.goal.get(d.name)!
+        : driven.goal.get(d.name)! + sign * ((from.get(d.name) ?? mix.get(d.name)!) - mix.get(d.name)!),
     }));
     const run = await this.runStep(driven.levels, driven.key, ic, onset, driven.vec, settleS);
     if (!run) return null;
