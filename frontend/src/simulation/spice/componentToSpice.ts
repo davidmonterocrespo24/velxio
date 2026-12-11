@@ -1788,8 +1788,14 @@ const MAPPERS: Record<string, Mapper> = {
     const no = netLookup('NO');
     const nc = netLookup('NC');
     // Coil pins must be present — without them the relay can't be energised.
-    // COM is required too; without it, neither NO nor NC contact is useful.
-    if (!cp || !cn || !com) return null;
+    // The coil alone is a load all the same: a relay with nothing on its
+    // contacts yet draws its coil current (71 mA at the defaults), which is
+    // what the transistor or the supply that drives it has to carry. It used
+    // to leave the deck whole until COM was wired, and a coil on a supply
+    // drew nothing. Without COM only the contacts are left out.
+    if (!cp || !cn) return null;
+    const hasNo = !!com && !!no;
+    const hasNc = !!com && !!nc;
     const coilR = parseValueWithUnits(comp.properties.coil_resistance, 70);
     const coilV = parseValueWithUnits(comp.properties.coil_voltage, 5);
     // The contacts follow the coil current, read as the voltage across the
@@ -1848,14 +1854,14 @@ const MAPPERS: Record<string, Mapper> = {
       ? `V(${cp}) - V(${coilMidNet})`
       : `abs(V(${cp}) - V(${coilMidNet}))`;
     const ctrl = `${comp.id}_coilv 0`;
-    if (no || nc) cards.push(`B_${comp.id}_coilv ${comp.id}_coilv 0 V = ${coilDrive}`);
+    if (hasNo || hasNc) cards.push(`B_${comp.id}_coilv ${comp.id}_coilv 0 V = ${coilDrive}`);
     const sw = relaySwitchModels('RELAY', coilV);
     const mem = relayMemory(`${comp.id}_coilv`, coilV, ctx.operated);
-    if (no) {
+    if (hasNo) {
       // NO: closes when the coil drive exceeds Vt + Vh (normal SW behaviour)
       cards.push(`S_${comp.id}_no ${com} ${no} ${ctrl} ${sw.no}${mem.flag}`);
     }
-    if (nc) {
+    if (hasNc) {
       // NC: the same switch, conducting while it is off.
       cards.push(`S_${comp.id}_nc ${com} ${nc} ${ctrl} ${sw.nc}${mem.flag}`);
     }
@@ -1865,13 +1871,16 @@ const MAPPERS: Record<string, Mapper> = {
     return {
       cards,
       modelsUsed: new Set([
-        ...(no ? [sw.noCard] : []),
-        ...(nc ? [sw.ncCard] : []),
+        ...(hasNo ? [sw.noCard] : []),
+        ...(hasNc ? [sw.ncCard] : []),
         // Must match the canonical D1N4148 in `diode-1n4148` exactly, or
         // the netlist dedupe Set will emit two `.model D1N4148` lines.
         '.model D1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Bv=100 Ibv=0.1u)',
       ]),
-      ...(no || nc ? { memory: mem.memory } : {}),
+      ...(hasNo || hasNc ? { memory: mem.memory } : {}),
+      // A throw wired with nothing on COM is in no card: it stays as it was
+      // while the relay left the deck whole, no node of the relay's.
+      ...(!com && (no || nc) ? { partial: true } : {}),
     };
   },
 
