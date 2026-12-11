@@ -2853,8 +2853,12 @@ export const SimulatorCanvas = ({
       include(box.left, box.top, box.left + box.w, box.top + box.h);
     }
     for (const component of componentsRef.current) {
+      const escapedId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(component.id)
+          : component.id.replace(/["\\]/g, '\\$&');
       const part = canvas.querySelector<HTMLElement>(
-        `[data-component-id="${CSS.escape(component.id)}"]`,
+        `[data-component-id="${escapedId}"]`,
       )?.getBoundingClientRect();
       if (!part) continue;
       include(
