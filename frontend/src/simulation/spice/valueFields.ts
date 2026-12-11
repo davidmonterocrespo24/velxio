@@ -20,6 +20,7 @@
  */
 import { PASSIVE_PRESETS } from './componentToSpice';
 import { parseValue, parseRatio, formatQuantity, formatRatio, type ValueParse } from './valueParser';
+import { dipSwitchValues } from '../benchParts';
 
 /**
  * A field's unit. 'ratio' is a dimensionless share (a converter's
@@ -186,10 +187,18 @@ export function readValueField(comp: PartLike, prop: string): number {
  * the drawing shows (`drawn`) gets the number the simulation uses, written
  * out plainly: "4700" for "4k7", and the field's fallback for a text that is
  * not a value, which is what the inspector says the simulation runs. So the
- * colour bands and the netlist agree. Every other property passes as it is,
- * and the project keeps the text the user typed.
+ * colour bands and the netlist agree. A DIP switch's positions go as an
+ * array of the element's own. Every other property passes as it is, and the
+ * project keeps the text the user typed.
  */
 export function elementValueOf(metadataId: string, prop: string, raw: unknown): unknown {
+  // A DIP switch's element flips a lever by writing into the array it holds,
+  // and tells of it with an event of its own. Handed the project's array it
+  // changed the project behind the store's back, so the canvas took the flip
+  // for no change at all; handed the text a project can save the positions
+  // as, it drew the characters. It gets an array of its own, read the way the
+  // netlist reads the property (benchParts.dipSwitchValues).
+  if (metadataId === 'dip-switch-8' && prop === 'values') return dipSwitchValues(raw).map((on) => (on ? 1 : 0));
   const f = valueFieldOf(metadataId, prop);
   if (!f?.drawn) return raw;
   const parsed = parseFieldValue(f.unit, raw);

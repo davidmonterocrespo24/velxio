@@ -135,6 +135,19 @@ export function reportLedBurnout(componentId: string, current: number, what = 'L
   );
 }
 
+
+/**
+ * The solved current of one branch, as an eye or an ear takes it: the mean of
+ * its capture where the circuit was solved in time (a generator on the
+ * canvas), else the operating point. Undefined before a solve, and where the
+ * solver found no stable value.
+ */
+export function solvedBranchAmps(iKey: string): number | undefined {
+  const { branchCurrents, timeWaveforms } = useElectricalStore.getState();
+  const i = captureCurrent(timeWaveforms, iKey) ?? branchCurrents[iKey];
+  return i === undefined || !Number.isFinite(i) ? undefined : Math.abs(i);
+}
+
 /**
  * What the latest solve says about one LED die, read from its 0 V sense source.
  *

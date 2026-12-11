@@ -10,6 +10,17 @@
 import { PartSimulationRegistry } from './PartSimulationRegistry';
 import { registerChipBackedPart } from './CustomChipPart';
 import { CHIP_MODEL_WASM_B64 } from './chipModels/chipModelBytes.generated';
+import { useElectricalStore } from '../../store/useElectricalStore';
+import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { LED_RATED_MAX_A, reportLedBurnout, solvedLedBranch } from './ledBranch';
+import { branchKey } from '../spice/branchKey';
+import {
+  SEGMENT_LIT_A,
+  sevenSegmentColonSource,
+  sevenSegmentSenseKey,
+  sevenSegmentWiredDigits,
+} from '../benchParts';
+import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
 
 /**
  * Per-element multiplexing state for 7-segment displays.
@@ -51,6 +62,17 @@ interface SevenSegState {
   digitEnabled: boolean[];     // length = digits
   lastFlushMs: number;         // wall-clock of the last element.values write
   flushTimer: ReturnType<typeof setTimeout> | null; // trailing write when throttled
+  /**
+   * Who decides what the display shows. 'pins': the levels of its pins, the
+   * handlers below (a board's pins, a chip's outputs). With no board on the
+   * canvas it can be the circuit's solve, which holds the display as LED
+   * dies ('circuit'), or the digital gate engine, which paints the element
+   * itself ('engine'); the pin handlers then keep their record of the levels
+   * and write nothing, so the element has one writer at a time.
+   */
+  owner: 'pins' | 'circuit' | 'engine';
+  /** What the CLN pin says of the colon; null while no pin has said. */
+  colon: boolean | null;
 }
 
 const sevenSegState = new WeakMap<HTMLElement, SevenSegState>();
@@ -85,6 +107,8 @@ function get7SegState(element: HTMLElement): SevenSegState {
       digitEnabled: Array(digits).fill(false),
       lastFlushMs: 0,
       flushTimer: null,
+      owner: 'pins',
+      colon: null,
     };
     sevenSegState.set(element, s);
   }
@@ -151,6 +175,7 @@ export function segmentLit(element: HTMLElement, level: boolean | string): boole
 function handle7SegSegment(element: HTMLElement, segIdx: number, state: boolean) {
   const s = get7SegState(element);
   s.segments[segIdx] = state ? 1 : 0;
+  if (s.owner !== 'pins') return;
   // Mirror into every currently-enabled digit's latched slot, so multiplex
   // sequences that change segments WHILE a digit is enabled keep working.
   let any = false;
@@ -168,6 +193,7 @@ function handle7SegDigit(element: HTMLElement, digitIdx: number, state: boolean)
   if (digitIdx < 0 || digitIdx >= s.digits) return;
   const wasEnabled = s.digitEnabled[digitIdx];
   s.digitEnabled[digitIdx] = state;
+  if (s.owner !== 'pins') return;
   // On LOW->HIGH transition, latch the live segments into this digit's slot
   // so the very first frame this digit is enabled reflects the current
   // Arduino-driven pattern. Without this, multiplex code that sets segments
@@ -211,15 +237,137 @@ registerChipBackedPart('74hc595', {
   },
 });
 
+// ─── 7-segment display on a canvas with no board: lit by the circuit ────────
+
+/**
+ * With no board on the canvas the display is LED dies in the netlist, one per
+ * segment of each digit (simulation/benchParts, and BENCH_MAPPERS in
+ * componentToSpice), and a segment is lit while the solve puts a visible
+ * current through its die: behind a row of switches, a gate or a counter,
+ * whichever way its common is turned. With a board the solve has no such
+ * branches and this writes nothing.
+ *
+ * Nor does it write for a display the netlist leaves out: one with no common
+ * wired, and one with a chip's output on a pin (a decoder, a shift register),
+ * which follows its pins through the handlers below, as with a board. Two
+ * writers on one element would take turns: the pins light it at every edge
+ * of the chip and this darkens it at every solve.
+ */
+function attachSevenSegmentToCircuit(element: HTMLElement, componentId: string): () => void {
+  const colonKey = branchKey(sevenSegmentColonSource(componentId));
+  // A die is an LED: one with nothing limiting its current (a segment wired
+  // straight across the supply) burns, and takes the display with it, as a
+  // single LED does. Said once; the canvas then shows the part burnt and the
+  // solver opens it until the next Run.
+  let burnt = false;
+  /** Take the display from the pins, or give it back: what they say now. */
+  const own = (s: SevenSegState, owner: SevenSegState['owner']) => {
+    if (s.owner === owner) return;
+    const was = s.owner;
+    s.owner = owner;
+    if (owner !== 'pins') {
+      // A write the pins left waiting must not land over the new owner's.
+      if (s.flushTimer !== null) clearTimeout(s.flushTimer);
+      s.flushTimer = null;
+      return;
+    }
+    // Back to the pins from the circuit: every enabled digit shows the
+    // segment levels they hold, the others nothing. From the engine the
+    // element is left as it painted it, until a pin moves.
+    if (was !== 'circuit') return;
+    for (let d = 0; d < s.digits; d++) {
+      s.digitValues[d] = s.digitEnabled[d] ? [...s.segments] : [0, 0, 0, 0, 0, 0, 0, 0];
+    }
+    flush7SegValues(element);
+    if (s.colon !== null) (element as unknown as { colonValue: boolean }).colonValue = s.colon;
+  };
+  const update = () => {
+    const sim = useSimulatorStore.getState();
+    const s = get7SegState(element);
+    if (sim.boards.length > 0) return own(s, 'pins');
+    // A canvas the digital engine evaluates (a counter of flip-flops and its
+    // display) has no solve to read: the engine paints the display itself.
+    if (digitalGatesEnabled() && isAllDigital(sim.components as never[], true)) return own(s, 'engine');
+    // A display drawn with more digits than it has commons (five to eight)
+    // shows on every digit what its one set of dies does.
+    const wired = sevenSegmentWiredDigits(s.digits);
+    const readings = Array.from({ length: wired }, (_, d) =>
+      SEGMENT_NAMES.map((name) => solvedLedBranch(sevenSegmentSenseKey(componentId, d, name))),
+    );
+    const colon = solvedLedBranch(colonKey);
+    // The netlist leaves the display out where its common is open and where
+    // a chip's output is on one of its pins: there its pins decide.
+    if (colon.kind === 'none' && readings.every((digit) => digit.every((r) => r.kind === 'none'))) {
+      return own(s, 'pins');
+    }
+    own(s, 'circuit');
+    // Compared with what the element shows, not only with what was written
+    // last: the canvas re-applies the saved `values` (all dark) to the
+    // element whenever one of the display's properties is edited.
+    const shown = (element as unknown as { values?: unknown }).values;
+    let changed = !Array.isArray(shown) || shown.length !== s.digits * SEGMENT_NAMES.length;
+    for (let d = 0; d < s.digits; d++) {
+      for (let i = 0; i < SEGMENT_NAMES.length; i++) {
+        const r = readings[wired === 1 ? 0 : d]![i]!;
+        // No stable current, or a destructive one: nothing limits it.
+        if ((r.kind === 'unstable' || r.kind === 'over') && !burnt) {
+          burnt = true;
+          reportLedBurnout(
+            componentId,
+            r.kind === 'over' ? r.current : Infinity,
+            `7-segment display's segment ${SEGMENT_NAMES[i]}`,
+          );
+        }
+        const now = r.kind === 'lit' && r.brightness * LED_RATED_MAX_A >= SEGMENT_LIT_A ? 1 : 0;
+        if (s.digitValues[d][i] !== now) {
+          s.digitValues[d][i] = now;
+          changed = true;
+        } else if (!changed && ((shown as unknown[])[d * SEGMENT_NAMES.length + i] ? 1 : 0) !== now) {
+          changed = true;
+        }
+      }
+    }
+    if (changed) flush7SegValues(element);
+    if (colon.kind !== 'none') {
+      const el = element as unknown as { colon: boolean; colonValue: boolean };
+      el.colon = true;
+      el.colonValue = colon.kind === 'lit' && colon.brightness * LED_RATED_MAX_A >= SEGMENT_LIT_A;
+    }
+  };
+  const unsubscribe = useElectricalStore.subscribe((state, prev) => {
+    if (
+      state.branchCurrents !== prev.branchCurrents ||
+      state.timeWaveforms !== prev.timeWaveforms ||
+      state.window !== prev.window
+    ) {
+      update();
+    }
+  });
+  // The canvas changes hands with no solve published: a flip-flop put on it
+  // gives it to the engine, a board takes it from both.
+  const unsubscribeCanvas = useSimulatorStore.subscribe((state, prev) => {
+    if (state.components !== prev.components || state.boards !== prev.boards) update();
+  });
+  update();
+  return () => {
+    unsubscribe();
+    unsubscribeCanvas();
+  };
+}
+
 // ─── 7-segment display (direct-drive, when connected directly to Arduino) ────
 
 PartSimulationRegistry.register('7segment', {
-  attachEvents: (element, simulator, getArduinoPinHelper, _componentId, getPinResolver) => {
+  attachEvents: (element, simulator, getArduinoPinHelper, componentId, getPinResolver) => {
     const pinManager = (simulator as any).pinManager;
-    if (!pinManager) return () => {};
+    if (!pinManager) return attachSevenSegmentToCircuit(element, componentId);
 
     const unsubscribers: (() => void)[] = [];
     const s = get7SegState(element);
+    // First, so that who owns the display is known before the pins are
+    // seeded below: where the solve or the engine shows it, their levels are
+    // recorded and not written.
+    unsubscribers.push(attachSevenSegmentToCircuit(element, componentId));
 
     // Phase 5 migration of the mixed-mode simulator project: prefer the
     // PinResolver path so digit-select pins driven through a BJT (the
@@ -325,6 +473,9 @@ PartSimulationRegistry.register('7segment', {
     // display's common, so they light on the same level as a segment.
     {
       const setColon = (state: boolean) => {
+        s.colon = state;
+        // The circuit and the engine light the colon themselves.
+        if (s.owner !== 'pins') return;
         const el = element as unknown as { colon: boolean; colonValue: boolean };
         el.colon = true;
         el.colonValue = state;

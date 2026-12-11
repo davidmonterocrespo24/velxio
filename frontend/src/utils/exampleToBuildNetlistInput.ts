@@ -49,6 +49,18 @@ export function isBoardComponentType(componentType: string): boolean {
 }
 
 /**
+ * Whether an example opens with no board on the canvas: the analog-only and
+ * digital-only circuits (`boardFilter`), which name no board of their own.
+ * Every other example opens with its `boardType` (an Arduino Uno when it
+ * names none) or its `boards`. The loader and the netlist helper below both
+ * ask here.
+ */
+export function exampleIsBoardless(example: Pick<ExampleProject, 'boards' | 'boardFilter'>): boolean {
+  if (example.boards && example.boards.length > 0) return false;
+  return example.boardFilter === 'analog' || example.boardFilter === 'digital';
+}
+
+/**
  * Convert an `ExampleProject` into a `BuildNetlistInput` ready for
  * `NetlistBuilder.buildNetlist`.
  *
@@ -59,7 +71,10 @@ export function isBoardComponentType(componentType: string): boolean {
  * trigger by opening the example in the editor.
  *
  * Boards default to empty — for analog-only examples that's fine.
- * Caller can override (e.g. testing a multi-board mixed example).
+ * Caller can override (e.g. testing a multi-board mixed example). Left out,
+ * the input still says whether the example has a board (`boardless`), so the
+ * parts that are in the circuit only on a bench are not put in the netlist of
+ * an example whose board is merely absent from this input.
  */
 export function exampleToBuildNetlistInput(
   example: ExampleProject,
@@ -95,6 +110,7 @@ export function exampleToBuildNetlistInput(
     wires,
     boards: opts.boards ?? [],
   });
+  if (!opts.boards || opts.boards.length === 0) input.boardless = exampleIsBoardless(example);
   // Caller may override the auto-picked analysis (e.g. force `.op`).
   if (opts.analysis) input.analysis = opts.analysis;
   return input;

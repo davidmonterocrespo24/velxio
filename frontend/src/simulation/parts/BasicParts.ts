@@ -1,6 +1,8 @@
 import { PartSimulationRegistry } from './PartSimulationRegistry';
 import { useElectricalStore } from '../../store/useElectricalStore';
+import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { emitPropertyChange, firstBoardPin } from './partUtils';
+import { dipSwitchValues } from '../benchParts';
 import { releaseLineGap, requestLine } from '../line/requestLine';
 import { LED_VISIBLE_BRIGHTNESS, reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
 import { senseBranchKey } from '../spice/branchKey';
@@ -124,34 +126,54 @@ PartSimulationRegistry.register('slide-switch', {
  * Pin layout: 1A-8A on one side, 1B-8B on the other
  */
 PartSimulationRegistry.register('dip-switch-8', {
-  attachEvents: (element, avrSimulator, getArduinoPinHelper) => {
+  attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
     // Each switch i has pins (i+1)A and (i+1)B; we use the A side as output
     const pins: (number | null)[] = [];
     for (let i = 1; i <= 8; i++) {
       pins.push(getArduinoPinHelper(`${i}A`) ?? getArduinoPinHelper(`${i}a`));
     }
 
+    // Where the eight levers stand, read the way the netlist reads them.
+    const positions = (): boolean[] => dipSwitchValues((element as any).values);
+    const drive = (closed: boolean[]) => {
+      pins.forEach((pin, i) => {
+        if (pin !== null) avrSimulator.setPinState(pin, closed[i]);
+      });
+    };
+
     // Sync initial states
-    const values: number[] = (element as any).values || new Array(8).fill(0);
-    pins.forEach((pin, i) => {
-      if (pin !== null) avrSimulator.setPinState(pin, values[i] === 1);
-    });
+    drive(positions());
+
+    // The canvas holds where the levers stand, in the `values` property: a
+    // saved project keeps them, and with no board on the canvas the switch
+    // is eight contacts in the netlist, which reads them from there
+    // (simulation/benchParts). Told only what it does not hold already: the
+    // canvas hands its own positions back to the element after every edit,
+    // and a text being typed into the property is not to be rewritten.
+    const tellCanvas = (closed: boolean[]) => {
+      const held = useSimulatorStore.getState().components.find((c) => c.id === componentId)?.properties?.values;
+      const known = dipSwitchValues(held);
+      if (closed.every((on, i) => on === known[i])) return;
+      emitPropertyChange(componentId, 'values', closed.map((on) => (on ? 1 : 0)));
+    };
 
     const onChange = () => {
-      const newValues: number[] = (element as any).values || new Array(8).fill(0);
-      pins.forEach((pin, i) => {
-        if (pin !== null) {
-          const state = newValues[i] === 1;
-          avrSimulator.setPinState(pin, state);
-        }
-      });
+      const closed = positions();
+      drive(closed);
+      tellCanvas(closed);
     };
 
     element.addEventListener('change', onChange);
     element.addEventListener('input', onChange);
+    // A lever flipped by hand (a click, or the keys 1 to 8): the element
+    // writes its own array and fires this event, and no other. Nothing
+    // listened for it, so a flip moved the drawing and nothing else, with a
+    // board on the canvas or without one.
+    element.addEventListener('switch-change', onChange);
     return () => {
       element.removeEventListener('change', onChange);
       element.removeEventListener('input', onChange);
+      element.removeEventListener('switch-change', onChange);
     };
   },
 });

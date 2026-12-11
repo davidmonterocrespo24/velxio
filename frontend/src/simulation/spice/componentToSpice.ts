@@ -31,6 +31,21 @@ import {
   ldrResistance,
 } from './ldrModel';
 import { flagProperty, flagPropertyOr } from '../../utils/flagProperty';
+import {
+  BUZZER_PINS,
+  BUZZER_RATED_A,
+  BUZZER_RATED_V,
+  DIP_SWITCH_POSITIONS,
+  SEVEN_SEGMENT_PINS,
+  buzzerSenseSource,
+  dipSwitchValues,
+  sevenSegmentAllPins,
+  sevenSegmentColonSource,
+  sevenSegmentCommons,
+  sevenSegmentDigits,
+  sevenSegmentSenseSource,
+  sevenSegmentWiredDigits,
+} from '../benchParts';
 import { RGB_LED_CHANNELS, rgbLedCommon, rgbLedSenseSource, type RgbLedChannel } from '../rgbLed';
 
 export interface SpiceEmission {
@@ -87,12 +102,20 @@ export type NetLookup = (pinName: string) => string | null;
 export interface MapperContext {
   /** Supply voltage in effect (V). Boards set this; ground is 0. */
   vcc: number;
+  /** The canvas holds no board: the circuit is all there is, and the parts
+   *  that follow a board's pins when there is one are circuit (BENCH_MAPPERS). */
+  boardless?: boolean;
   /** A part with memory (SpiceEmission.memory): whether its last solve left
    *  it operated. Absent: released, as at power-up. */
   operated?: boolean;
   /** Nets driven by a logic gate on a feedback loop (an SR latch), which the
    *  deck seeds with .nodeset (velxio/velxio-prod#147). */
   latchNets?: ReadonlySet<string>;
+  /** True for a net that holds a pad a chip model drives (any pin of a custom
+   *  chip, an output of a chip-backed part, a pad registered as chip-like):
+   *  what hangs there can follow that pad from its own part logic, as it
+   *  follows a board pin. Absent: no net does. */
+  padDriven?: (net: string) => boolean;
 }
 
 export type Mapper = (
@@ -2160,9 +2183,110 @@ export function componentToSpice(
   ctx: MapperContext,
 ): SpiceEmission | null {
   const mapper =
-    MAPPERS[comp.metadataId] ?? proMappers[comp.metadataId] ?? chipBackedMapper(comp.metadataId);
+    MAPPERS[comp.metadataId] ??
+    proMappers[comp.metadataId] ??
+    (ctx.boardless ? BENCH_MAPPERS[comp.metadataId] : undefined) ??
+    chipBackedMapper(comp.metadataId);
   if (!mapper) return null;
   return mapper(comp, netLookup, ctx);
+}
+
+// ── Parts that are circuit on a canvas with no board ───────────────────────
+//
+// With a board these follow its pins from their own part logic and are not in
+// the netlist, as before: none of them is in MAPPERS, so isSpiceMapped, the
+// pin ownership and the Circuit check of a canvas with a board do not know
+// them. With no board the circuit is all there is (see simulation/benchParts).
+const BENCH_MAPPERS: Record<string, Mapper> = {
+  // A buzzer that sounds on DC: at its rated 5 V it draws its rated 30 mA,
+  // either way round (see simulation/benchParts for why it has no polarity).
+  // The 0 V source is what the part reads.
+  buzzer: (comp, netLookup) => {
+    const a = netLookup(BUZZER_PINS[1]);
+    const b = netLookup(BUZZER_PINS[0]);
+    if (!a || !b || a === b) return null;
+    // Written out in full: rounded to a tenth of an ohm it drew a few
+    // microamperes under its rated current, and everything meant to sit on
+    // a round figure sat just below it.
+    const ohms = BUZZER_RATED_V / BUZZER_RATED_A;
+    return {
+      cards: [
+        `${buzzerSenseSource(comp.id)} ${a} ${comp.id}_bz_mid DC 0`,
+        `R_${comp.id}_bz ${comp.id}_bz_mid ${b} ${ohms}`,
+      ],
+      modelsUsed: new Set(),
+    };
+  },
+
+  // One LED die per segment of each digit, between the segment pin and that
+  // digit's common. A single display has its one common on two pins, joined
+  // inside. A segment or a common that is not wired gets no card.
+  //
+  // A display with a chip's output on one of its pins (a decoder, a shift
+  // register, a custom chip) is left out whole: it follows its pins there, as
+  // it does with a board and as it did before it had dies. A chip's output is
+  // an ideal source in the deck (chipDriveEmission), with no output stage to
+  // limit what a bare die draws from it, so the dies of a display wired
+  // straight to a decoder, which a real decoder lights, would burn.
+  '7segment': (comp, netLookup, ctx) => {
+    const drawn = sevenSegmentDigits(comp.properties.digits);
+    if (ctx.padDriven) {
+      for (const pin of sevenSegmentAllPins(drawn)) {
+        const net = netLookup(pin);
+        if (net && ctx.padDriven(net)) return null;
+      }
+    }
+    const digits = sevenSegmentWiredDigits(drawn);
+    const anode = String(comp.properties.common ?? 'cathode').trim().toLowerCase() === 'anode';
+    const color = String(comp.properties.color ?? 'red').toLowerCase();
+    const model = LED_MODELS[color] ?? LED_MODELS.red;
+    const cards: string[] = [];
+    const die = (source: string, tag: string, pinNet: string, comNet: string) => {
+      const mid = `${comp.id}_${tag}_mid`;
+      const [from, to] = anode ? [comNet, pinNet] : [pinNet, comNet];
+      cards.push(`${source} ${from} ${mid} DC 0`, `D_${comp.id}_${tag} ${mid} ${to} ${model.name}`);
+    };
+    for (let d = 0; d < digits; d++) {
+      const commons = sevenSegmentCommons(digits, d)
+        .map((pin) => netLookup(pin))
+        .filter((net): net is string => !!net);
+      const com = commons[0];
+      if (!com) continue;
+      for (const other of commons.slice(1)) {
+        if (other !== com) cards.push(`R_${comp.id}_com${d + 1} ${com} ${other} 0.01`);
+      }
+      for (const pin of SEVEN_SEGMENT_PINS) {
+        const net = netLookup(pin);
+        if (!net || net === com) continue;
+        die(sevenSegmentSenseSource(comp.id, d, pin), `d${d + 1}_${pin.toLowerCase()}`, net, com);
+      }
+    }
+    // The colon of a clock display: its own die between CLN and COM.
+    const cln = netLookup('CLN');
+    const clnCom = netLookup('COM');
+    if (digits > 1 && cln && clnCom && cln !== clnCom) die(sevenSegmentColonSource(comp.id), 'cln', cln, clnCom);
+    if (cards.length === 0) return null;
+    return { cards, modelsUsed: new Set([`.model ${model.name} D(Is=${model.Is} N=${model.n})`]) };
+  },
+
+  // Eight contacts: switch n between its pins na and nb (the element's
+  // names; older saves carry them in capitals).
+  'dip-switch-8': (comp, netLookup) => {
+    const closed = dipSwitchValues(comp.properties.values);
+    const cards: string[] = [];
+    for (let n = 1; n <= DIP_SWITCH_POSITIONS; n++) {
+      const a = netLookup(`${n}a`) ?? netLookup(`${n}A`);
+      const b = netLookup(`${n}b`) ?? netLookup(`${n}B`);
+      if (!a || !b || a === b) continue;
+      cards.push(`R_${comp.id}_sw${n} ${a} ${b} ${closed[n - 1] ? 0.01 : OPEN_CONTACT_OHMS}`);
+    }
+    return cards.length ? { cards, modelsUsed: new Set() } : null;
+  },
+};
+
+/** True for a part the netlist holds on a canvas with no board only. */
+export function isBenchMapped(metadataId: string): boolean {
+  return metadataId in BENCH_MAPPERS;
 }
 
 // Variants that are electrically the SAME device as an entry above: one model,

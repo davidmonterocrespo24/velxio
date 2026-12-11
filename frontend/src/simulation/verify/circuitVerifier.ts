@@ -40,6 +40,7 @@ import { hasChipLikePads } from '../customChips/chipLikePads';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
 import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
 import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
+import { SEVEN_SEGMENT_PINS, sevenSegmentDigits, sevenSegmentSenseKey, sevenSegmentWiredDigits } from '../benchParts';
 import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
 import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
 import { flagProperty } from '../../utils/flagProperty';
@@ -1352,6 +1353,52 @@ export async function verifyCircuit(
           metric: i,
         });
       }
+    }
+  }
+  // A 7-segment display on a canvas with no board is one die per segment of
+  // each digit, a sense source each (simulation/benchParts): the same limit,
+  // said once per display for the segment that carries the most. A display
+  // the netlist leaves out (with a board; with a chip's output on a pin) has
+  // no such source and is skipped. A segment held off carries leakage, as
+  // most segments of a display do at any moment: no finding for that.
+  for (const display of input.components.filter((c) => c.metadataId === '7segment')) {
+    const drawn = sevenSegmentDigits(display.properties.digits);
+    let worst: { what: string; amps: number } | null = null;
+    let unstable: string | null = null;
+    for (let d = 0; d < sevenSegmentWiredDigits(drawn); d++) {
+      for (const pin of SEVEN_SEGMENT_PINS) {
+        const key = sevenSegmentSenseKey(display.id, d, pin);
+        const what = drawn > 1 ? `segment ${pin} of digit ${d + 1}` : `segment ${pin}`;
+        if (nonFiniteBranches.has(key)) {
+          unstable ??= what;
+          continue;
+        }
+        const raw = branchCurrents[key];
+        if (raw === undefined) continue;
+        const amps = Math.abs(raw);
+        if (amps > config.ledMaxAmps && (!worst || amps > worst.amps)) worst = { what, amps };
+      }
+    }
+    if (unstable) {
+      errors.push({
+        severity: 'error',
+        code: 'unstable-solve',
+        componentId: display.id,
+        message:
+          `7-segment display ${display.id} could not be solved: the current through its ${unstable} has no stable value. ` +
+          'This almost always means the segment is wired with no series resistor. Add a series resistor to each segment pin.',
+      });
+    } else if (worst) {
+      errors.push({
+        severity: 'error',
+        code: 'led-overcurrent',
+        componentId: display.id,
+        message:
+          worst.amps > LED_UNLIMITED_AMPS
+            ? `7-segment display ${display.id} has nothing limiting the current through its ${worst.what} (no series resistor): a real display would burn out at once. Add a series resistor to each segment pin.`
+            : `7-segment display ${display.id} is carrying ${formatAmps(worst.amps)} through its ${worst.what}, above the 20 mA absolute maximum of a segment. Add or increase the series resistor of each segment pin.`,
+        metric: worst.amps,
+      });
     }
   }
 
