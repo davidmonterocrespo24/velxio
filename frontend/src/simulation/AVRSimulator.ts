@@ -2391,6 +2391,31 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     }
   }
 
+  /** Holds on the guest (holdGuest): while any is on, no cycle runs. */
+  private holds = 0;
+
+  /**
+   * Stop the guest where it is until the returned release is called: the
+   * frame loop runs no cycle, so the guest's clock stands still, and a frame
+   * that is under way ends after the instruction that asked. An ADC hook
+   * holds its guest at a conversion whose input is still being solved
+   * (edgeSolveHold.ts, velxio/velxio-prod#299).
+   */
+  holdGuest(): () => void {
+    this.holds++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.holds--;
+    };
+  }
+
+  /** True while a hold is on (holdGuest). */
+  get guestHeld(): boolean {
+    return this.holds > 0;
+  }
+
   /**
    * Start simulation loop
    */
@@ -2437,6 +2462,14 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       const deltaMs = Math.min(rawDelta, MAX_DELTA_MS);
       lastTimestamp = timestamp;
 
+      // Held (holdGuest): the guest's clock stands still, and the wall time
+      // that passes meanwhile is not made up afterwards.
+      if (this.holds > 0) {
+        cycleCarry = 0;
+        this.animationFrame = requestAnimationFrame(execute);
+        return;
+      }
+
       // The frame emulates the wall time that passed: that many CPU CYCLES.
       // An AVR instruction takes one to four of them (ATmega328P datasheet,
       // Instruction Set Summary) and avr8js charges each its cost on
@@ -2454,7 +2487,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
         let i = 0;
         // A CPU rebuilt under the loop (a firmware load) starts its own count:
         // the frame ends there rather than run the new one to the old target.
-        while (cpu.cycles < targetCycles && this.cpu === cpu) {
+        while (cpu.cycles < targetCycles && this.cpu === cpu && this.holds === 0) {
           avrInstruction(cpu); // Execute the AVR instruction
           cpu.tick(); // Update peripheral timers and cycles
           if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
@@ -2467,7 +2500,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           i++;
         }
         cycleCarry =
-          this.cpu === cpu
+          this.cpu === cpu && this.holds === 0
             ? Math.max(-16, Math.min(1, budget - (cpu.cycles - startCycles)))
             : 0;
 

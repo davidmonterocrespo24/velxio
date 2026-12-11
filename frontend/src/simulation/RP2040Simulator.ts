@@ -1696,6 +1696,31 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
 
   // ── Public API ───────────────────────────────────────────────────────────
 
+  /** Holds on the guest (holdGuest): while any is on, no cycle runs. */
+  private holds = 0;
+
+  /**
+   * Stop the guest where it is until the returned release is called: a frame
+   * runs no cycle, so the guest's clock stands still, and a frame that is
+   * under way ends after the instruction that asked. An ADC hook holds its
+   * guest at a conversion whose input is still being solved
+   * (edgeSolveHold.ts, velxio/velxio-prod#299).
+   */
+  holdGuest(): () => void {
+    this.holds++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.holds--;
+    };
+  }
+
+  /** True while a hold is on (holdGuest). */
+  get guestHeld(): boolean {
+    return this.holds > 0;
+  }
+
   start(): void {
     if (this.running || !this.rp2040) {
       console.warn('[RP2040] Already running or not initialized');
@@ -1740,7 +1765,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    * real-time scheduler can be driven deterministically in tests without rAF.
    */
   runFrameForTime(deltaMs: number): { cyclesAdvanced: number; instructionsExecuted: number } {
-    if (!this.rp2040) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
+    if (!this.rp2040 || this.holds > 0) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
     // Guard against NaN/negative deltas and clamp the upper bound so a single
     // frame never simulates more than MAX_DELTA_MS of CPU time (a paused or
     // backgrounded tab must not trigger a multi-second catch-up burst).
@@ -1757,7 +1782,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
 
     let cyclesDone = 0;
     let instructionsExecuted = 0;
-    while (cyclesDone < cyclesTarget) {
+    while (cyclesDone < cyclesTarget && this.holds === 0) {
       if (core.waiting) {
         // CPU asleep (WFI/WFE): jump to the next timer alarm, but never past
         // this frame's wall-clock budget, so a long sleep advances at real

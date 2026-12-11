@@ -28,6 +28,7 @@
  *   - No SPICE-engine knowledge — that's in the adapters.
  */
 import { buildInputFromStore } from './storeAdapter';
+import { beginEdgeSolve } from './edgeSolveHold';
 import { buildNetlist, sanitizeSpiceId } from './NetlistBuilder';
 import type { NodeMemoryCell, SwitchMemoryCell, TimeWaveforms } from './types';
 import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
@@ -1131,7 +1132,7 @@ export class CircuitSimulationService {
       if (!this.loadedContext) {
         // The rebuild this asks for starts the new state at this edge.
         this.healEdge ??= this.lastEdge;
-        void this.tick();
+        this.tickForEdge(boardId);
         return;
       }
       const asked = this.healRequests.get(key);
@@ -1139,7 +1140,7 @@ export class CircuitSimulationService {
       this.healRequests.set(key, at);
       this.healEdge ??= this.lastEdge;
       this.note({ heal: key, tickQueued: this.tickQueued, busy: this.busy });
-      void this.tick();
+      this.tickForEdge(boardId);
       return;
     }
     this.edgeCount++;
@@ -1153,8 +1154,25 @@ export class CircuitSimulationService {
     this.timeline.record({ index, volts, wallMs: at, guestMs, board: boardId });
     if (opens) {
       this.windowTimer = setTimeout(() => this.closeWindow(), CircuitSimulationService.PUBLISH_WINDOW_MS);
-      if (!this.streaming) await this.run(() => this.publishInstant());
+      if (!this.streaming) {
+        // The board's ADC waits for this answer (edgeSolveHold.ts).
+        const done = beginEdgeSolve(boardId);
+        try {
+          await this.run(() => this.publishInstant());
+        } finally {
+          done();
+        }
+      }
     }
+  }
+
+  /** A rebuild that answers an edge of `boardId`: its ADC waits for it
+   *  (edgeSolveHold.ts), until the work on the chain then is done (a tick
+   *  asked for while one is queued folds into that one). */
+  private tickForEdge(boardId: string): void {
+    const done = beginEdgeSolve(boardId);
+    void this.tick();
+    void this.chain.then(done, done);
   }
 
   /**

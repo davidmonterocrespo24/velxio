@@ -50,6 +50,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { setAdcVoltage } from '../parts/partUtils';
 import { isPartOwnedPin } from '../partPinOwnership';
 import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
+import { EDGE_SOLVE_HOLD_MAX_MS, edgeSolvePending, whenEdgeSolvesSettle } from './edgeSolveHold';
 import type { BoardKind } from '../../types/board';
 import { interpolateAt } from './waveformStats';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
@@ -278,6 +279,30 @@ function gpioForBoardPin(kind: BoardKind, pinName: string, channel: number): num
   }
   const legacy = ADC_PIN_TO_GPIO[kind];
   return legacy ? legacy(pinName, channel) : -1;
+}
+
+/**
+ * Run a conversion now, or, while the solve answering an edge of `boardId`
+ * is under way, hold the guest at it and run it once that solve is
+ * published: the guest's clock has not moved, so it reads the step the edge
+ * started at the time the conversion began, not the circuit as it was
+ * before the edge (edgeSolveHold.ts, velxio/velxio-prod#299). An engine
+ * that cannot be held converts at once, as before.
+ */
+function convertWhenSolved(boardId: string, sim: unknown, convert: () => void): void {
+  const holder = sim as { holdGuest?: () => () => void };
+  if (!edgeSolvePending(boardId) || typeof holder.holdGuest !== 'function') {
+    convert();
+    return;
+  }
+  const release = holder.holdGuest();
+  whenEdgeSolvesSettle(boardId, EDGE_SOLVE_HOLD_MAX_MS, () => {
+    try {
+      convert();
+    } finally {
+      release();
+    }
+  });
 }
 
 export function connectAnalogInputsToMcu(): () => void {
@@ -538,14 +563,16 @@ export function connectAnalogInputsToMcu(): () => void {
         };
         const originalOnADCRead = self.onADCRead.bind(self);
         self.onADCRead = function (channel: number) {
-          if (channelToNet.size === 0) refreshChannelMap();
-          const net = channelToNet.get(channel);
-          const v = net ? sampleWaveformAtNow(net, boardId, sim) : undefined;
-          if (v != null) {
-            const clamped = Math.max(0, Math.min(3.3, v));
-            self.channelValues[channel] = Math.round((clamped / 3.3) * 4095);
-          }
-          originalOnADCRead(channel);
+          convertWhenSolved(boardId, sim, () => {
+            if (channelToNet.size === 0) refreshChannelMap();
+            const net = channelToNet.get(channel);
+            const v = net ? sampleWaveformAtNow(net, boardId, sim) : undefined;
+            if (v != null) {
+              const clamped = Math.max(0, Math.min(3.3, v));
+              self.channelValues[channel] = Math.round((clamped / 3.3) * 4095);
+            }
+            originalOnADCRead(channel);
+          });
         };
         patchedAdcs.add(adc);
         continue;
@@ -570,6 +597,9 @@ export function connectAnalogInputsToMcu(): () => void {
         }) => void;
       };
       self.onADCRead = function (input) {
+        convertWhenSolved(boardId, sim, () => convertAvr(input));
+      };
+      const convertAvr = (input: Parameters<typeof self.onADCRead>[0]): void => {
         if (channelToNet.size === 0) refreshChannelMap();
         let voltage = 0;
         switch (input.type) {
