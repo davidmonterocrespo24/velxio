@@ -19,7 +19,7 @@ import { PinManager } from '../simulation/PinManager';
 import { useElectricalStore } from '../store/useElectricalStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { mountDigitalGateEngine } from '../simulation/digital/digitalGateController';
-import { digitalEnginePaintsLeds } from '../simulation/digital/enginePaints';
+import { digitalEnginePaints } from '../simulation/digital/enginePaints';
 
 type Led = HTMLDivElement & { value?: boolean; brightness?: number };
 
@@ -128,7 +128,7 @@ describe('an LED on a canvas the digital gate engine evaluates', () => {
 
   it('lit at power-up, it stays lit when its own logic attaches and when a solve is published', () => {
     load(bench());
-    expect(digitalEnginePaintsLeds()).toBe(true);
+    expect(digitalEnginePaints()).toBe(true);
     expect(led.value, 'Qbar is HIGH at power-up').toBe(true);
     // The part attaches once the element is on the page, after the engine
     // has painted.
@@ -195,7 +195,7 @@ describe('where the LED is still its own', () => {
       components: canvas.components,
       wires: canvas.wires,
     } as never);
-    expect(digitalEnginePaintsLeds()).toBe(false);
+    expect(digitalEnginePaints()).toBe(false);
     attachLed();
     publishLedCurrent(0.01);
     expect(led.value).toBe(true);
@@ -210,7 +210,7 @@ describe('where the LED is still its own', () => {
       components: [...canvas.components, part('pot', 'potentiometer')],
       wires: canvas.wires,
     } as never);
-    expect(digitalEnginePaintsLeds()).toBe(false);
+    expect(digitalEnginePaints()).toBe(false);
     attachLed();
     publishLedCurrent(0.01);
     expect(led.value).toBe(true);
@@ -220,9 +220,9 @@ describe('where the LED is still its own', () => {
     // Adding a board writes the boards alone: the parts are the same array.
     const canvas = bench();
     useSimulatorStore.setState({ boards: [], components: canvas.components, wires: canvas.wires } as never);
-    expect(digitalEnginePaintsLeds()).toBe(true);
+    expect(digitalEnginePaints()).toBe(true);
     useSimulatorStore.setState({ boards: [{ id: 'arduino-uno', boardKind: 'arduino-uno' }] } as never);
-    expect(digitalEnginePaintsLeds()).toBe(false);
+    expect(digitalEnginePaints()).toBe(false);
     attachLed();
     publishLedCurrent(0.01);
     expect(led.value).toBe(true);
@@ -233,7 +233,7 @@ describe('where the LED is still its own', () => {
     try {
       const canvas = bench();
       useSimulatorStore.setState({ boards: [], components: canvas.components, wires: canvas.wires } as never);
-      expect(digitalEnginePaintsLeds()).toBe(false);
+      expect(digitalEnginePaints()).toBe(false);
       attachLed();
       publishLedCurrent(0.01);
       expect(led.value).toBe(true);
@@ -245,12 +245,12 @@ describe('where the LED is still its own', () => {
   it('a canvas that stops being the engine\'s hands its LEDs back at the next publish', () => {
     const canvas = bench();
     useSimulatorStore.setState({ boards: [], components: canvas.components, wires: canvas.wires } as never);
-    expect(digitalEnginePaintsLeds()).toBe(true);
+    expect(digitalEnginePaints()).toBe(true);
     attachLed();
     publishLedCurrent(0.01);
     expect(!!led.value, 'the engine\'s canvas: not this logic\'s to write').toBe(false);
     useSimulatorStore.setState({ components: [...canvas.components, part('pot', 'potentiometer')] } as never);
-    expect(digitalEnginePaintsLeds()).toBe(false);
+    expect(digitalEnginePaints()).toBe(false);
     publishLedCurrent(0.012);
     expect(led.value).toBe(true);
   });

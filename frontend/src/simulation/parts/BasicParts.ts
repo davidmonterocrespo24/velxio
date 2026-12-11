@@ -6,7 +6,7 @@ import { dipSwitchValues } from '../benchParts';
 import { releaseLineGap, requestLine } from '../line/requestLine';
 import { LED_VISIBLE_BRIGHTNESS, reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
 import { senseBranchKey } from '../spice/branchKey';
-import { digitalEnginePaintsLeds } from '../digital/enginePaints';
+import { digitalEnginePaints } from '../digital/enginePaints';
 
 /**
  * Boards whose digital inputs are driven from the SPICE solve
@@ -222,7 +222,7 @@ PartSimulationRegistry.register('led', {
       // On a canvas the digital gate engine evaluates, its controller paints
       // this LED and nothing is solved for this logic to read: it leaves the
       // element alone (enginePaints.ts).
-      if (digitalEnginePaintsLeds()) return;
+      if (digitalEnginePaints()) return;
       // A burnt-out LED stays dark for the rest of the run, no matter what
       // the solver reports next.
       if (burnt) {

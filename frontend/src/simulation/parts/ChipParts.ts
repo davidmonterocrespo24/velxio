@@ -20,7 +20,7 @@ import {
   sevenSegmentSenseKey,
   sevenSegmentWiredDigits,
 } from '../benchParts';
-import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
+import { digitalEnginePaints } from '../digital/enginePaints';
 
 /**
  * Per-element multiplexing state for 7-segment displays.
@@ -286,8 +286,9 @@ function attachSevenSegmentToCircuit(element: HTMLElement, componentId: string):
     const s = get7SegState(element);
     if (sim.boards.length > 0) return own(s, 'pins');
     // A canvas the digital engine evaluates (a counter of flip-flops and its
-    // display) has no solve to read: the engine paints the display itself.
-    if (digitalGatesEnabled() && isAllDigital(sim.components as never[], true)) return own(s, 'engine');
+    // display) has no solve to read: the engine paints the display itself,
+    // by the rule its LEDs follow (enginePaints).
+    if (digitalEnginePaints()) return own(s, 'engine');
     // A display drawn with more digits than it has commons (five to eight)
     // shows on every digit what its one set of dies does.
     const wired = sevenSegmentWiredDigits(s.digits);
