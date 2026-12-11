@@ -85,4 +85,94 @@ describe('the circuit service and a canvas that holds a flip-flop and bench part
     const s = await tick([], {});
     expect(s.pinNetMap.size).toBe(0);
   });
+
+  it('a solve asked for while the board was still there is not run once it is gone', { timeout: 60_000 }, async () => {
+    // A project loads in several writes: its boards come off, its parts and
+    // its wires come in. A solve asked for between two of them waits behind
+    // the one that is running; when its turn comes the canvas is the
+    // digital engine's, and solving it would publish a deck whose
+    // flip-flops have no model, over what the engine painted.
+    __setSchedulerSolverFactoryForTests(() => new NgSpiceNodeAdapter());
+    let boards: Array<{ id: string; boardKind: string; running: boolean }> = [
+      { id: 'uno', boardKind: 'arduino-uno', running: true },
+    ];
+    let second: Promise<void> | null = null;
+    const svc: CircuitSimulationService = new CircuitSimulationService(
+      {
+        getState: () => ({ ...canvas, boards }),
+        subscribe: () => () => {},
+      } as SimulatorStorePort,
+      createElectricalStorePort(),
+      getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
+      {
+        collectBoardPinStates: () => {
+          if (!second) {
+            // The first solve is under way: another is asked for, and then
+            // the board is gone.
+            second = svc.tick();
+            boards = [];
+          }
+          return { '13': { type: 'digital', v: 5 } };
+        },
+      },
+    );
+    services.push(svc);
+    await svc.tick();
+    expect(second).not.toBeNull();
+    await second;
+    expect(svc.rebuildCount, 'only the solve of the canvas with its board ran').toBe(1);
+    // What is published is that solve: the LED on pin 13 with its current.
+    const s = useElectricalStore.getState();
+    expect(Math.abs(s.branchCurrents['v_led_sense'] ?? 0)).toBeGreaterThan(0.001);
+  });
+
+  it('with the board still there, a solve asked for is run whatever the canvas has become', { timeout: 60_000 }, async () => {
+    // The second ask is for canvases with no board. A board canvas whose
+    // parts became gates and plain resistors while a solve waited keeps
+    // that solve, as before: the pages that mount this service before the
+    // project arrives (an embed, a restored draft) have always solved such
+    // a canvas once, and this change is not about them.
+    __setSchedulerSolverFactoryForTests(() => new NgSpiceNodeAdapter());
+    const gates = {
+      components: [
+        { id: 'r', metadataId: 'resistor', properties: { value: '220' } },
+        { id: 'led', metadataId: 'led', properties: { color: 'red' } },
+        { id: 'g', metadataId: 'logic-gate-and', properties: {} },
+      ],
+      wires: [
+        W('w1', ['uno', '13'], ['r', '1']),
+        W('w2', ['r', '2'], ['led', 'A']),
+        W('w3', ['led', 'C'], ['uno', 'GND.1']),
+        W('w4', ['uno', '12'], ['g', 'A']),
+        W('w5', ['uno', '11'], ['g', 'B']),
+      ],
+    };
+    const boards = [{ id: 'uno', boardKind: 'arduino-uno', running: true }];
+    let now: typeof canvas | typeof gates = canvas;
+    let second: Promise<void> | null = null;
+    const svc: CircuitSimulationService = new CircuitSimulationService(
+      {
+        getState: () => ({ ...now, boards }),
+        subscribe: () => () => {},
+      } as SimulatorStorePort,
+      createElectricalStorePort(),
+      getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
+      {
+        collectBoardPinStates: () => {
+          if (!second) {
+            second = svc.tick();
+            now = gates;
+          }
+          return { '13': { type: 'digital', v: 5 } };
+        },
+      },
+    );
+    services.push(svc);
+    await svc.tick();
+    expect(second).not.toBeNull();
+    await second;
+    expect(svc.rebuildCount, 'both solves ran').toBe(2);
+    const s = useElectricalStore.getState();
+    expect(Math.abs(s.branchCurrents['v_led_sense'] ?? 0)).toBeGreaterThan(0.001);
+  });
 });

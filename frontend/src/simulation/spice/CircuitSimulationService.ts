@@ -1076,19 +1076,38 @@ export class CircuitSimulationService {
     return this.chain;
   }
 
+  /** Whose canvas it is now: the digital gate engine's to evaluate
+   *  (isAllDigital), where nothing is solved here, and whether it holds no
+   *  board. */
+  private canvasOwner(): { engine: boolean; boardless: boolean } {
+    const canvas = this.simStore.getState() as { components: unknown[]; boards?: unknown[] };
+    const boardless = (canvas.boards?.length ?? 0) === 0;
+    return {
+      engine: digitalGatesEnabled() && isAllDigital(canvas.components as never[], boardless),
+      boardless,
+    };
+  }
+
   /** Full rebuild + solve of the deck, coalesced: ticks asked for while one
    *  runs fold into a single one after it. */
   async tick(): Promise<void> {
     if (this.stopped) return;
-    if (digitalGatesEnabled()) {
-      const canvas = this.simStore.getState() as { components: unknown[]; boards?: unknown[] };
-      if (isAllDigital(canvas.components as never[], (canvas.boards?.length ?? 0) === 0)) return;
-    }
+    if (this.canvasOwner().engine) return;
     if (this.tickQueued) return;
     this.tickQueued = true;
     await this.run(async () => {
       this.tickQueued = false;
       if (this.stopped) return;
+      // Asked again when its turn comes: a project loads in several writes
+      // (its boards, its parts, its wires), and a solve asked for between
+      // two of them waits behind the one before, which on a cold page is
+      // the seconds the engine takes to boot. By then a canvas with no
+      // board may be the digital engine's, and solving it here would
+      // publish a circuit whose flip-flops have no model. A canvas with a
+      // board keeps the solve it was asked for, as it always has: what a
+      // board canvas of gates should get is another question.
+      const owner = this.canvasOwner();
+      if (owner.engine && owner.boardless) return;
       try {
         await this.runSolve();
       } catch (err) {
