@@ -41,6 +41,12 @@ export function isChipLikePad(metadataId: string | undefined, pinName: string): 
   return chipLikePads.get(metadataId)?.has(pinName) ?? false;
 }
 
+/** True if this part has any chip-like pad: it drives loads off its own pads. */
+export function hasChipLikePads(metadataId: string | undefined): boolean {
+  if (metadataId === undefined) return false;
+  return (chipLikePads.get(metadataId)?.size ?? 0) > 0;
+}
+
 /** Drop every registration. Tests only — the registry is a module singleton. */
 export function resetChipLikePadsForTest(): void {
   chipLikePads.clear();

@@ -24,7 +24,7 @@
  */
 import { lineGaps } from '../line/requestLine';
 import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
-import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
+import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, isSpiceMapped, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
@@ -36,6 +36,7 @@ import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
 import { COMPONENT_RATINGS } from './componentRatings';
 import { chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
+import { hasChipLikePads } from '../customChips/chipLikePads';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
 import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
 import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
@@ -690,6 +691,20 @@ export async function verifyCircuit(
       }
     }
 
+    // A part that only joins pads to each other: a breadboard, a terminal
+    // block, a bus bar. Its connectivity is folded into the nets already and
+    // it conducts nowhere else. A part can declare internal nets and be a
+    // part like any other beside them: a motor driver module shorts a header
+    // to its screws or joins its two grounds, and its supply reaches its
+    // outputs all the same. Such a part drives loads off pads of its own
+    // (hasChipLikePads) or is in the netlist. Left out of the regions as a
+    // breadboard is, it cut what hangs on its outputs off every source: a
+    // motor on the screws of such a driver was reported as "No power source
+    // reaches" and its battery as having "no path back", in a circuit that
+    // runs.
+    const joinsPadsOnly = (metadataId: string): boolean =>
+      hasInternalNets(metadataId) && !hasChipLikePads(metadataId) && !isSpiceMapped(metadataId);
+
     // Which pins of a part conduct to each other internally. Most parts join
     // all their wired pins (over-approximating conduction keeps false
     // positives down); transistors only conduct through their channel (a
@@ -716,9 +731,9 @@ export async function verifyCircuit(
         if (entityId === opts.excludeId) continue;
         if (opts.power && dcSourceIds.has(entityId)) continue;
         const comp = compById.get(entityId);
-        // A part that shorts its own pins (breadboard, carrier board) has
-        // that connectivity already folded into the nets.
-        if (comp && hasInternalNets(comp.metadataId)) continue;
+        // A part that only shorts its own pins (breadboard, carrier board)
+        // has that connectivity already folded into the nets.
+        if (comp && joinsPadsOnly(comp.metadataId)) continue;
         // Channel-only conduction applies to POWER reachability (a MOSFET
         // gate cannot power the drain rail). For RETURN reachability every
         // pin joins: voltage-driven inputs (BJT base, MOSFET gate) are
@@ -796,7 +811,7 @@ export async function verifyCircuit(
       dcSourceIds.has(c.id) ||
       boardVccByKind.has(c.metadataId) ||
       isActiveChip(c.metadataId) ||
-      hasInternalNets(c.metadataId) ||
+      joinsPadsOnly(c.metadataId) ||
       c.metadataId.startsWith('instr-');
 
     const powerRegions = buildRegions({ power: true });
