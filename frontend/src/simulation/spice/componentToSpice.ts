@@ -281,6 +281,17 @@ function gateOutput(id: string, y: string, ctx: MapperContext): { node: string; 
   return { node, cards: [`R_${id}_ro ${node} ${y} ${LATCH_GATE_OHMS}`] };
 }
 
+/**
+ * A gate input left unwired reads LOW, as the digital engine reads it: the
+ * gate's B source reads it from `ground` (node 0, or a logic IC's own GND
+ * pin). The gate used to be left out of the deck, so its output read 0 V
+ * whatever the gate (velxio/velxio-prod#287). A B source draws no current
+ * from what it reads, so nothing is added to the circuit.
+ */
+function gateInput(net: string | null | undefined, ground: string): string {
+  return net || ground;
+}
+
 /** Which pins of a logic part drive which: per gate, its inputs and its output. */
 export interface GateLink {
   inputs: string[];
@@ -1396,10 +1407,10 @@ const MAPPERS: Record<string, Mapper> = {
   // doesn't see it as floating (otherwise .op returns matrix singular).
   ...(() => {
     const twoInput = (expr: (a: string, b: string, T: number, vcc: number) => string): Mapper => (comp, netLookup, ctx) => {
-      const a = netLookup('A'),
-        b = netLookup('B'),
+      const a = gateInput(netLookup('A'), '0'),
+        b = gateInput(netLookup('B'), '0'),
         y = netLookup('Y');
-      if (!a || !b || !y) return null;
+      if (!y) return null;
       const out = gateOutput(comp.id, y, ctx);
       return {
         cards: [
@@ -1428,9 +1439,9 @@ const MAPPERS: Record<string, Mapper> = {
     };
   })(),
   'logic-gate-not': (comp, netLookup, ctx) => {
-    const a = netLookup('A'),
+    const a = gateInput(netLookup('A'), '0'),
       y = netLookup('Y');
-    if (!a || !y) return null;
+    if (!y) return null;
     const T = ctx.vcc / 2;
     const out = gateOutput(comp.id, y, ctx);
     return {
@@ -1456,9 +1467,9 @@ const MAPPERS: Record<string, Mapper> = {
       build: (inputs: string[], T: number, vcc: number) => string,
     ): MultiMapper {
       return (comp, netLookup, ctx) => {
-        const inputs = inputNames.map((n) => netLookup(n));
+        const inputs = inputNames.map((n) => gateInput(netLookup(n), '0'));
         const y = netLookup('Y');
-        if (inputs.some((n) => !n) || !y) return null;
+        if (!y) return null;
         const T = ctx.vcc / 2;
         const out = gateOutput(comp.id, y, ctx);
         return {
@@ -1590,11 +1601,12 @@ const MAPPERS: Record<string, Mapper> = {
       return (comp, netLookup, ctx) => {
         const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
+        const ground = netLookup('GND') || '0';
         for (let i = 1; i <= 4; i++) {
-          const a = netLookup(`${i}A`);
-          const b = netLookup(`${i}B`);
+          const a = gateInput(netLookup(`${i}A`), ground);
+          const b = gateInput(netLookup(`${i}B`), ground);
           const y = netLookup(`${i}Y`);
-          if (!a || !b || !y) continue; // skip unwired gates silently
+          if (!y) continue; // a gate whose output is not wired drives nothing
           const out = gateOutput(`${comp.id}_${i}`, y, ctx);
           cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, b, y, T, span)}`);
           cards.push(...out.cards);
@@ -1611,10 +1623,11 @@ const MAPPERS: Record<string, Mapper> = {
       return (comp, netLookup, ctx) => {
         const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
+        const ground = netLookup('GND') || '0';
         for (let i = 1; i <= 6; i++) {
-          const a = netLookup(`${i}A`);
+          const a = gateInput(netLookup(`${i}A`), ground);
           const y = netLookup(`${i}Y`);
-          if (!a || !y) continue;
+          if (!y) continue;
           const out = gateOutput(`${comp.id}_${i}`, y, ctx);
           cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, y, T, span, floor)}`);
           cards.push(...out.cards);
