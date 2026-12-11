@@ -67,26 +67,16 @@ export const CompilationConsole: React.FC<CompilationConsoleProps> = React.memo(
     }
   }, [logs, autoscroll]);
 
-  // Auto-switch to "Errors" filter when a new batch of logs arrives with
-  // errors — but reset to "all" the moment a fresh compile clears/shrinks
-  // the log. Without that reset the 'errors' filter was sticky: after one
-  // failing compile, every later SUCCESSFUL compile (info/success lines
-  // only) was filtered out and the console looked empty while the sim
-  // started. (Reported: "output doesn't refresh after the first compile,
-  // unless there's an error".)
+  // The filter stays where the reader put it: errors are red and counted in
+  // the header, so a new error no longer flips it to Errors, which hid the
+  // warnings beside it (practice 23.2: the pin 10 warning next to the pin 9
+  // error; velxio/velxio-prod#281). A fresh compile, which clears or shrinks
+  // the log, still drops a filter picked by hand, so its lines are visible
+  // ("output doesn't refresh after the first compile, unless there's an
+  // error").
   useEffect(() => {
-    if (logs.length < prevLogsLenRef.current) {
-      // A clear() or reset shrank the list — treat it as a brand-new
-      // compile and drop any sticky filter so the next batch is visible.
-      prevLogsLenRef.current = logs.length;
-      setFilter('all');
-      return;
-    }
-    if (logs.length === prevLogsLenRef.current) return;
-    const newLogs = logs.slice(prevLogsLenRef.current);
+    if (logs.length < prevLogsLenRef.current) setFilter('all');
     prevLogsLenRef.current = logs.length;
-    const hasNewErrors = newLogs.some((l) => l.type === 'error');
-    if (hasNewErrors) setFilter('errors');
   }, [logs]);
 
   const filteredLogs = logs.filter((log) => {

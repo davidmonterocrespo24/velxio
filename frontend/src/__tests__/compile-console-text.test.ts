@@ -8,6 +8,9 @@
  *   wore a BOARD tag, on a canvas with no board too.
  * - #282: "Compilation successful" was #66bb6a in both themes, 2.4:1 on the
  *   light theme's white (4.5:1 is the floor for text).
+ * - #281: the filter jumped to Errors the moment an error came in, and hid
+ *   the warnings next to it (practice 23.2: the pin 10 warning beside the
+ *   pin 9 error) until the reader picked All.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, createElement } from 'react';
@@ -97,5 +100,17 @@ describe('the Output console text (#282, #294)', () => {
     // The dark theme does not change; the light one clears 4.5:1 on its white.
     expect(dark).toBe('#66bb6a');
     expect(contrast(light, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps showing the warnings when an error comes in (#281)', async () => {
+    await render([]);
+    await render([
+      line('error', 'Pin 9 drives 74 mA through R1', logger.CIRCUIT_CHECK_TARGET),
+      line('warning', 'Pin 10 drives 31 mA, over its 20 mA recommendation', logger.CIRCUIT_CHECK_TARGET),
+    ]);
+    expect(lineOf('Pin 9 drives'), 'the error').toBeDefined();
+    expect(lineOf('Pin 10 drives'), 'the warning beside it').toBeDefined();
+    const select = host.querySelector('select');
+    if (select) expect(select.value).toBe('all');
   });
 });
