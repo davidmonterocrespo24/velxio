@@ -86,6 +86,19 @@ describe('rule C uses the relay\'s real pull-in (velxio/velxio-prod#108)', () =>
     expect(finding!.message).toContain('at or under 75% of its rating');
   });
 
+  it('prints 3.75 V as 3.75 V, not as a 3.8 V that reads above the limit (velxio/velxio-prod#279)', { timeout: 60_000 }, async () => {
+    // One decimal made the supply read 3.8 V next to the 3.75 V limit the same
+    // sentence quotes, as if it were above it.
+    const finding = mismatch(await verifyCircuit(relayOn(3.75)));
+    expect(finding).toBeDefined();
+    expect(finding!.message).toContain('fed from a 3.75 V supply');
+    expect(finding!.message).toContain('Use a relay with a 3.75 V coil');
+    expect(finding!.message).not.toContain('3.8 V');
+    // Away from the limit one decimal stays: 3.3 V, not 3.30 V.
+    const low = mismatch(await verifyCircuit(relayOn(3.3)));
+    expect(low!.message).toContain('fed from a 3.3 V supply');
+  });
+
   it('quotes the 75% figure when it already warned (2.9 V)', { timeout: 60_000 }, async () => {
     const finding = mismatch(await verifyCircuit(relayOn(2.9)));
     expect(finding).toBeDefined();

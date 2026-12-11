@@ -989,12 +989,13 @@ export async function verifyCircuit(
       // The contacts close only ABOVE the pull-in voltage (SW: v > Vt + Vh).
       if (supplyV <= coilV * RELAY_PULL_IN_FRACTION) {
         const pct = Math.round(RELAY_PULL_IN_FRACTION * 100);
+        const supplyText = formatVoltsAgainst(supplyV, coilV * RELAY_PULL_IN_FRACTION);
         warnings.push({
           severity: 'warning',
           code: 'voltage-mismatch',
           componentId: comp.id,
           metric: supplyV,
-          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${formatVolts(supplyV)} supply — at or under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${formatVolts(supplyV)} coil, or feed the coil ${formatVolts(coilV)}.`,
+          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${supplyText} supply — at or under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${supplyText} coil, or feed the coil ${formatVolts(coilV)}.`,
         });
       } else if (supplyV > coilV * 1.5) {
         warnings.push({
@@ -1764,6 +1765,17 @@ function formatVolts(v: number): string {
   if (v >= 1) return `${v.toFixed(1)} V`;
   if (v >= 1e-3) return `${(v * 1e3).toFixed(0)} mV`;
   return `${v.toExponential(2)} V`;
+}
+
+/** A voltage next to the limit it is compared with: two decimals when one
+ *  would land on or across that limit, so 3.75 V against a 3.75 V limit does
+ *  not read "3.8 V", as if it were above it (velxio/velxio-prod#279, like the
+ *  GPIO check's #261). */
+function formatVoltsAgainst(v: number, limit: number): string {
+  if (v < 1) return formatVolts(v);
+  const shown = Number(v.toFixed(1));
+  const crosses = (v <= limit) !== (shown <= limit) || shown === Number(limit.toFixed(1));
+  return crosses && v.toFixed(2) !== v.toFixed(1) + '0' ? `${v.toFixed(2)} V` : formatVolts(v);
 }
 
 function formatPower(w: number): string {
