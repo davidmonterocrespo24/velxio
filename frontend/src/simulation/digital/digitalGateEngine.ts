@@ -20,10 +20,12 @@
  *   - a resistor with one end on GND  = PULL 0 on the other net (pull-down).
  *   - a resistor with one end on rail = PULL 1 on the other net (pull-up).
  *   - a resistor between two signal nets = pass-through (the nets merge).
- *   - a slide-switch joins its common (pin 2) with the selected throw, both
- *     ways, like the wire it is (attachSwitch); its other throw is open.
+ *   - a slide-switch joins its common (pin 2) with the selected throw, like
+ *     the wire it is: the nets it joins are one node (see "Pass-throughs" in
+ *     buildDigitalNetwork); its other throw is open.
  *   - a gate computes its boolean and drives Y STRONG.
- *   - an LED is a pure sink: it reads its anode net (lit iff the net is 1).
+ *   - an LED is a pure sink: lit while its anode side is held HIGH and its
+ *     cathode side is held LOW (see "LEDs" in buildDigitalNetwork).
  *
  * A circuit with a flip-flop and no board may hold more than these (see
  * isBenchPart): a flip-flop exists on this engine alone, so such a circuit
@@ -35,12 +37,23 @@
  * wires those in.
  */
 import { PinManager } from '../PinManager';
-import { resolveBusNetWithout, setBusDrive } from '../customChips/busNets';
-import { HIGHZ_DRIVE, Strength, type Drive } from '../customChips/busLogic';
+import { busNetDrives, resolveBusNetWithout, setBusDrive } from '../customChips/busNets';
+import { settleTogether } from '../customChips/busKernel';
+import { HIGHZ_DRIVE, resolveNet, Strength, type Drive, type V4 } from '../customChips/busLogic';
 import { isJunction } from '../../utils/junction';
 import { breadboardGroupKey, isBreadboard } from '../../utils/breadboardNets';
 import { logicGateLinks, PASSIVE_PRESETS } from '../spice/componentToSpice';
+import { GROUND_PIN_RE } from '../spice/NetlistBuilder';
 import { parseValueWithUnits } from '../spice/valueParser';
+import { flagProperty } from '../../utils/flagProperty';
+import {
+  DIP_SWITCH_POSITIONS,
+  SEVEN_SEGMENT_PINS,
+  dipSwitchValues,
+  sevenSegmentCommons,
+  sevenSegmentDigits,
+  sevenSegmentWiredDigits,
+} from '../benchParts';
 
 const STRONG = (v: 0 | 1): Drive => ({ value: v, strength: Strength.STRONG });
 const PULL = (v: 0 | 1): Drive => ({ value: v, strength: Strength.PULL });
@@ -127,6 +140,13 @@ const isPower = (t: string) => t === 'signal-generator';
 //     VCC pin that is unwired or on a net nothing holds is on the logic rail,
 //     and one held LOW leaves every output LOW;
 //   - a breadboard is the wires its strips are.
+//   - a pushbutton is one contact between its two terminals, and a DIP
+//     switch eight, each closed or open as the part stands. A closed contact
+//     is a wire, as the selected leg of a slide switch is: the nets it joins
+//     are one node;
+//   - a 7-segment display is a sink, as an LED is: a segment is lit while its
+//     pin and its digit's common are held at the levels that put current
+//     through its die (readSevenSegment).
 // A circuit with no flip-flop that holds one of these stays on ngspice, where
 // its gates are modelled and it works as it did. So does any canvas with a
 // board: there these parts are the board's circuit, ngspice is where the
@@ -164,10 +184,51 @@ export function dcSupplyLevel(properties: Record<string, unknown> | undefined): 
   return parseValueWithUnits(properties?.voltage, 5) >= LOGIC_THRESHOLD_V ? 1 : 0;
 }
 
+const isPushbutton = (t: string) => t === 'pushbutton' || t === 'pushbutton-6mm';
+const isDipSwitch = (t: string) => t === 'dip-switch-8';
+const isSevenSegment = (t: string) => t === '7segment';
+
 /** A part a circuit with a flip-flop may hold beside the primitives (see above). */
 function isBenchPart(c: DigitalComponent): boolean {
   const t = kindOf(c);
-  return isPresetResistor(t) || isGateIc(t) || isDcSupply(c) || isBreadboard(t);
+  return (
+    isPresetResistor(t) || isGateIc(t) || isDcSupply(c) || isBreadboard(t) ||
+    isPushbutton(t) || isDipSwitch(t) || isSevenSegment(t)
+  );
+}
+
+/**
+ * The pads a part joins inside itself, under one name: the two legs of each
+ * terminal of a pushbutton, the two common pins of a single 7-segment
+ * display. A DIP switch's pins are read in the element's lower case (older
+ * saves carry capitals). Any other pin keeps its name.
+ */
+function ownPad(c: DigitalComponent, pin: string): string {
+  const t = kindOf(c);
+  if (isPushbutton(t)) {
+    const leg = /^([12])\.[lr]$/.exec(pin);
+    if (leg) return `t${leg[1]}`;
+    return pin === 'A' ? 't1' : pin === 'B' ? 't2' : pin;
+  }
+  if (isDipSwitch(t)) return /^[1-8][ab]$/i.test(pin) ? pin.toLowerCase() : pin;
+  // A display drawn with five to eight digits has the pins of a single one.
+  if (
+    isSevenSegment(t) &&
+    (pin === 'COM.1' || pin === 'COM.2') &&
+    sevenSegmentWiredDigits(sevenSegmentDigits(c.properties?.digits)) === 1
+  ) {
+    return 'COM';
+  }
+  return pin;
+}
+
+/** Where the contacts of a hand-worked part stand as the canvas holds it: a
+ *  pushbutton's one (its `pressed`), a DIP switch's eight (its `values`). */
+export function contactsOf(c: DigitalComponent): boolean[] | null {
+  const t = kindOf(c);
+  if (isPushbutton(t)) return [flagProperty(c.properties?.pressed)];
+  if (isDipSwitch(t)) return dipSwitchValues(c.properties?.values);
+  return null;
 }
 
 // ── Signal generators ───────────────────────────────────────────────────────
@@ -300,6 +361,10 @@ export function isAllDigital(components: DigitalComponent[], boardless = false):
 const epKey = (compId: string, pin: string) => `${compId}::${pin}`;
 
 /**
+ * A slide switch in the mixed network (buildMixedNetwork); the all-digital
+ * network joins the nets instead (see "Pass-throughs" in buildDigitalNetwork),
+ * which a chain of switches needs.
+ *
  * A slide switch as the wire it is: pin 2, the common, joined to pin 1 at
  * value 0 or to pin 3 at value 1, both ways. Each side of the closed contact
  * is driven with what the other side resolves to without the switch, at that
@@ -379,12 +444,27 @@ export interface DigitalNetwork {
   netOf(componentId: string, pin: string): number | undefined;
   /** Read a net's resolved logic level. */
   readNet(net: number): 0 | 1;
-  /** Read an LED's lit state (its anode net level). */
+  /** Read an LED's lit state: its anode side held HIGH and its cathode side
+   *  held LOW (see "LEDs" in buildDigitalNetwork). */
   readLed(ledId: string): 0 | 1;
   /** Set a slide-switch open/closed and re-settle. */
   setSwitch(switchId: string, value: 0 | 1): void;
+  /** Set where the contacts of a pushbutton (one) or a DIP switch (eight)
+   *  stand, and re-settle. A position left out keeps where it stood. */
+  setContacts(partId: string, closed: readonly boolean[]): void;
   /** All LED ids in the network. */
   ledIds: string[];
+  /** All 7-segment display ids in the network. */
+  sevenSegmentIds: string[];
+  /** A display's segments, digit after digit, eight each (A to G, DP): 1
+   *  where the segment is lit. */
+  readSevenSegment(displayId: string): number[];
+  /** The share of the last `advance` each of those segments was lit, in the
+   *  same order: a scanned display has every digit lit for its share. */
+  segmentDuty(displayId: string): number[];
+  /** The colon of a clock display, lit or not; null for a display whose
+   *  colon is not wired (CLN and COM, on a display of two to four digits). */
+  readColon(displayId: string): boolean | null;
   /** True when a generator's level changes in time (a square or a sine that
    *  crosses the threshold): the network then needs `advance` to run. */
   hasClocks: boolean;
@@ -397,10 +477,24 @@ export interface DigitalNetwork {
    * than asked, and no edge is skipped). Returns the time reached.
    */
   advance(toSec: number, maxEdges?: number): number;
-  /** The share of the last `advance` an LED's anode spent HIGH (its
-   *  brightness under a clock); its level when no time has passed. */
+  /** The share of the last `advance` an LED was lit (its brightness under a
+   *  clock); whether it is lit when no time has passed. */
   ledDuty(ledId: string): number;
 }
+
+export interface DigitalNetworkOptions {
+  /**
+   * Light an LED by its anode net alone, as the engine did before it read
+   * both ends. For a canvas with a board: the network knows none of the
+   * board's pads, so an LED that returns to the board's GND pad has nothing
+   * holding its cathode here and would be dark by the rule of both ends.
+   */
+  ledsByAnodeAlone?: boolean;
+}
+
+/** A segment of a display under a clock is drawn lit from this share of the
+ *  frame: one digit of an eight-digit scan is lit an eighth of the time. */
+export const SEGMENT_VISIBLE_SHARE = 0.05;
 
 /** Edges `advance` applies per call unless told otherwise. */
 export const MAX_EDGES_PER_ADVANCE = 1000;
@@ -416,11 +510,14 @@ export function buildDigitalNetwork(
   components: DigitalComponent[],
   wires: DigitalWire[],
   pinManager?: PinManager,
+  options?: DigitalNetworkOptions,
 ): DigitalNetwork {
   const pm = pinManager ?? new PinManager();
   const noop: DigitalNetwork = {
     ok: false, pinManager: pm,
     netOf: () => undefined, readNet: () => 0, readLed: () => 0, setSwitch: () => {}, ledIds: [],
+    setContacts: () => {}, sevenSegmentIds: [], readSevenSegment: () => [],
+    segmentDuty: () => [], readColon: () => null,
     hasClocks: false, now: () => 0, advance: () => 0, ledDuty: () => 0,
   };
   if (components.some((c) => !isDigitalPrimitive(kindOf(c)) && !isBenchPart(c))) return noop;
@@ -431,7 +528,8 @@ export function buildDigitalNetwork(
     const c = byId.get(compId);
     const t = c ? kindOf(c) : '';
     const strip = t && isBreadboard(t) ? breadboardGroupKey(t, pin) : null;
-    return strip !== null ? epKey(compId, `strip:${strip}`) : epKey(compId, pin);
+    if (strip !== null) return epKey(compId, `strip:${strip}`);
+    return epKey(compId, c ? ownPad(c, pin) : pin);
   };
   const uf = new UnionFind();
   const wiredPins = new Set<string>();
@@ -462,6 +560,19 @@ export function buildDigitalNetwork(
     }
   }
 
+  // A part's pin named for ground is on ground, as the netlist has it (its
+  // hint, GROUND_PIN_RE): LEDs that return to the GND pin of a 74HC package
+  // wired to nothing else are on ground there, and so they are here. A
+  // source's own pins are not asked: its negative terminal is ground above.
+  const namedGrounds = new Map<string, { id: string; pin: string }>();
+  for (const w of wires) {
+    for (const end of [w.start, w.end]) {
+      const c = byId.get(end.componentId);
+      if (!c || waves.has(c.id) || kindOf(c).startsWith('instr-')) continue;
+      if (GROUND_PIN_RE.test(end.pinName)) namedGrounds.set(epKey(c.id, end.pinName), { id: c.id, pin: end.pinName });
+    }
+  }
+
   // Identify the GND and rail roots from the sources.
   const findRailGnd = (gnd: Set<string>, rail: Set<string>) => {
     gnd.clear(); rail.clear();
@@ -470,6 +581,7 @@ export function buildDigitalNetwork(
       gnd.add(pinNet(id, at.neg));
       if (wave.kind === 'constant') (wave.level === 1 ? rail : gnd).add(pinNet(id, at.pos));
     }
+    for (const g of namedGrounds.values()) gnd.add(pinNet(g.id, g.pin));
   };
   const gndRoots = new Set<string>();
   const railRoots = new Set<string>();
@@ -500,37 +612,202 @@ export function buildDigitalNetwork(
     return netKey(compId, pin);
   };
 
+  // ── Pass-throughs: the selected leg of a slide switch, a closed contact ────
+  // What a closed switch joins is one node: the nets on its two sides and,
+  // through them, the nets any other closed switch joins to those. Each group
+  // of joined nets is resolved once, from the drivers of all its nets, and
+  // every net of it shows the result: on each net the group's one `pass`
+  // driver stands for what the drivers of the other nets resolve to.
+  //
+  // Until 2026-12 a closed element copied to each of its sides what the
+  // other resolved to, and copied again when one of its nets changed LEVEL.
+  // A net that goes from floating to held LOW, or is let go again, changes
+  // no level, so of two elements in series the one further on kept the copy
+  // it had made: an LED returning to ground through two contacts followed
+  // the nearer one alone, a third contact could leave a stale LOW that beat
+  // a pull-up at a flip-flop's input, and a ring of closed contacts held a
+  // level after what drove it had let go.
+  const PASS = '::pass';
+  const links: Array<{ a: number; b: number; closed: () => boolean }> = [];
+  /** Every net a pass-through ends on. */
+  const linkNets = new Set<number>();
+  /** The nets each net is joined to now, itself included. A net no closed
+   *  pass-through touches is not here. */
+  const joined = new Map<number, number[]>();
+  /** Nets of a group whose drivers fight (a rail on ground through a closed
+   *  contact): they hold no level. */
+  const fighting = new Set<number>();
+  /** Nets a driver of which changed since the sinks were last read (see
+   *  "Time"). */
+  const touched = new Set<number>();
+  /** Run after the nets are grouped again: for a reader of something no
+   *  level change tells (a net let go, or taken, at the level it showed). */
+  const afterRegroup: Array<() => void> = [];
+  const ownDrives = (net: number): Drive[] => busNetDrives(net, (id) => id === PASS);
+  const passFor = (net: number, members: readonly number[]): Drive => {
+    const drives: Drive[] = [];
+    for (const m of members) if (m !== net) drives.push(...ownDrives(m));
+    const r = resolveNet(drives);
+    return r.v === 'Z' ? HIGHZ_DRIVE : { value: r.v === '1' ? 1 : 0, strength: r.strength };
+  };
+  const judgeFight = (members: readonly number[]): void => {
+    const drives: Drive[] = [];
+    for (const m of members) drives.push(...ownDrives(m));
+    const fight = resolveNet(drives).v === 'X';
+    for (const m of members) {
+      if (fight) fighting.add(m);
+      else fighting.delete(m);
+    }
+  };
+  /**
+   * Set one driver of a net. Where the net is joined to others, what they
+   * see of it moves in the same delta: no reader finds two nets of one node
+   * at different levels.
+   */
+  const drive = (net: number, id: string, d: Drive): void => {
+    const members = joined.get(net);
+    if (!members) {
+      touched.add(net);
+      setBusDrive(pm, net, id, d);
+      return;
+    }
+    settleTogether(() => {
+      setBusDrive(pm, net, id, d);
+      for (const m of members) {
+        touched.add(m);
+        if (m !== net) setBusDrive(pm, m, PASS, passFor(m, members));
+      }
+      judgeFight(members);
+    });
+  };
+  /** Work out again which nets are joined: a switch moved, a contact opened
+   *  or closed. */
+  const regroup = (): void => {
+    const parent = new Map<number, number>();
+    const find = (n: number): number => {
+      let r = parent.get(n);
+      if (r === undefined) {
+        parent.set(n, n);
+        return n;
+      }
+      while (r !== parent.get(r)) r = parent.get(r)!;
+      parent.set(n, r);
+      return r;
+    };
+    for (const l of links) {
+      if (l.a !== l.b && l.closed()) parent.set(find(l.a), find(l.b));
+    }
+    const groups = new Map<number, number[]>();
+    for (const n of [...parent.keys()]) {
+      const root = find(n);
+      const members = groups.get(root);
+      if (members) members.push(n);
+      else groups.set(root, [n]);
+    }
+    const next = new Map<number, number[]>();
+    for (const members of groups.values()) {
+      if (members.length > 1) for (const n of members) next.set(n, members);
+    }
+    // What opened goes first, and settles, before what closed: a net whose
+    // group only lost nets is let go before the nets that gained one move.
+    // It is the order a switch has (it breaks before it makes) and the order
+    // this engine always applied a slide switch in: its old throw let go,
+    // then the new one and the common, which goes straight from one level
+    // to the other.
+    const letGo: number[] = [];
+    const made: number[] = [];
+    for (const n of linkNets) {
+      const was = joined.get(n);
+      const now = next.get(n);
+      const onlyLost = !now || (!!was && now.every((m) => was.includes(m)));
+      (onlyLost ? letGo : made).push(n);
+    }
+    joined.clear();
+    for (const [n, members] of next) joined.set(n, members);
+    const write = (list: readonly number[]): void => {
+      if (list.length === 0) return;
+      settleTogether(() => {
+        for (const n of list) {
+          touched.add(n);
+          const members = joined.get(n);
+          if (!members) fighting.delete(n);
+          setBusDrive(pm, n, PASS, members ? passFor(n, members) : HIGHZ_DRIVE);
+        }
+      });
+    };
+    write(letGo);
+    write(made);
+    for (const members of new Set(joined.values())) judgeFight(members);
+    for (const run of afterRegroup) run();
+  };
+
   // ── Static drivers: rail, gnd, pull resistors ──────────────────────────────
   // A generator's SIG starts at its level at t = 0; a clock's later edges come
   // from `advance`.
+  /** Nets a supply holds: a source's positive pin, a net a resistor pulls
+   *  up to the rail (see the 74HC packages). */
+  const supplyNets = new Set<number>();
   for (const [id, wave] of waves) {
     const at = terminals.get(id)!;
-    setBusDrive(pm, netKey(id, at.pos), `${id}::SIG`, STRONG(wave.kind === 'constant' ? wave.level : wave.initial));
-    setBusDrive(pm, netKey(id, at.neg), `${id}::GND`, STRONG(0)); // node 0
+    drive(netKey(id, at.pos), `${id}::SIG`, STRONG(wave.kind === 'constant' ? wave.level : wave.initial));
+    drive(netKey(id, at.neg), `${id}::GND`, STRONG(0)); // node 0
+    supplyNets.add(netKey(id, at.pos));
   }
+  for (const g of namedGrounds.values()) drive(netKey(g.id, g.pin), `${g.id}::${g.pin}`, STRONG(0));
   for (const c of components) {
     if (!isAnyResistor(kindOf(c))) continue;
     const r1 = pinNet(c.id, '1'), r2 = pinNet(c.id, '2');
-    if (isGnd(r1) && !isGnd(r2)) setBusDrive(pm, netKey(c.id, '2'), `${c.id}::pd`, PULL(0));
-    else if (isGnd(r2) && !isGnd(r1)) setBusDrive(pm, netKey(c.id, '1'), `${c.id}::pd`, PULL(0));
-    else if (isRail(r1) && !isRail(r2)) setBusDrive(pm, netKey(c.id, '2'), `${c.id}::pu`, PULL(1));
-    else if (isRail(r2) && !isRail(r1)) setBusDrive(pm, netKey(c.id, '1'), `${c.id}::pu`, PULL(1));
+    if (isGnd(r1) && !isGnd(r2)) drive(netKey(c.id, '2'), `${c.id}::pd`, PULL(0));
+    else if (isGnd(r2) && !isGnd(r1)) drive(netKey(c.id, '1'), `${c.id}::pd`, PULL(0));
+    else if (isRail(r1) && !isRail(r2)) {
+      drive(netKey(c.id, '2'), `${c.id}::pu`, PULL(1));
+      supplyNets.add(netKey(c.id, '2'));
+    } else if (isRail(r2) && !isRail(r1)) {
+      drive(netKey(c.id, '1'), `${c.id}::pu`, PULL(1));
+      supplyNets.add(netKey(c.id, '1'));
+    }
     // else: pass-through (already merged) — contributes no driver.
   }
 
-  // ── Switches: SPDT. Pin 2 is the common; it is joined both ways to pin 1 at
-  // value=0 or pin 3 at value=1 (attachSwitch). A throw that isn't wired
-  // leaves the common floating (any pull resistor then decides), mirroring
-  // the SPICE model which omits an unwired leg.
+  // ── Switches: SPDT. Pin 2 is the common, joined to pin 1 at value=0 or to
+  // pin 3 at value=1. A throw that isn't wired joins nothing (any pull
+  // resistor on the common then decides), mirroring the SPICE model which
+  // omits an unwired leg; the throw not selected is open. Wired as the
+  // textbook SR-latch debouncer (common to ground, the throws on the
+  // pulled-up S-bar and R-bar inputs) the selected input is on ground and
+  // the other at its pull-up (velxio/velxio-prod#147).
   const switchState = new Map<string, 0 | 1>();
-  const switches = new Map<string, () => void>();
   for (const c of components) {
     if (!isSwitch(kindOf(c))) continue;
     const valueOf = () => switchState.get(c.id) ?? (Number(c.properties?.value) === 1 ? 1 : 0);
-    switches.set(c.id, attachSwitch(pm, c, netKey, wiredPins, valueOf));
+    const common = netKey(c.id, '2');
+    const throws = { '1': netKey(c.id, '1'), '3': netKey(c.id, '3') } as const;
+    for (const [pin, at] of [['1', 0], ['3', 1]] as const) {
+      if (!wiredPins.has(epKey(c.id, pin))) continue;
+      links.push({ a: common, b: throws[pin], closed: () => valueOf() === at });
+    }
   }
-  const driveSwitch = (c: DigitalComponent) => switches.get(c.id)?.();
-  for (const c of components) if (isSwitch(kindOf(c))) driveSwitch(c);
+
+  // ── Contacts: a pushbutton's one, a DIP switch's eight ─────────────────────
+  const contactState = new Map<string, boolean[]>();
+  for (const c of components) {
+    const t = kindOf(c);
+    const initial = contactsOf(c);
+    if (!initial) continue;
+    contactState.set(c.id, initial);
+    const pads: Array<[string, string]> = isPushbutton(t)
+      ? [['1.l', '2.l']]
+      : Array.from({ length: DIP_SWITCH_POSITIONS }, (_, i): [string, string] => [`${i + 1}a`, `${i + 1}b`]);
+    pads.forEach(([pa, pb], i) => {
+      links.push({ a: netKey(c.id, pa), b: netKey(c.id, pb), closed: () => contactState.get(c.id)?.[i] ?? false });
+    });
+  }
+  for (const l of links) {
+    if (l.a === l.b) continue;
+    linkNets.add(l.a);
+    linkNets.add(l.b);
+  }
+  regroup();
 
   // ── Gates: subscribe inputs, compute, drive Y (event-driven) ───────────────
   for (const c of components) {
@@ -540,9 +817,32 @@ export function buildDigitalNetwork(
     const inNets = spec.inputs.map((p) => netKey(c.id, p));
     const outNet = netKey(c.id, 'Y');
     const st = inNets.map((n) => pm.getPinState(n));
-    const update = () => setBusDrive(pm, outNet, `${c.id}::Y`, STRONG(spec.fn(st) ? 1 : 0));
+    const update = () => drive(outNet, `${c.id}::Y`, STRONG(spec.fn(st) ? 1 : 0));
     inNets.forEach((n, i) => pm.onPinChange(n, (_p, s) => { st[i] = s; update(); }));
     update();
+  }
+
+  // ── Reading a net ────────────────────────────────────────────────
+  /** What a net resolves to; a net of a group whose drivers fight, X. */
+  const levelOf = (net: number): V4 => (fighting.has(net) ? 'X' : resolveBusNetWithout(net, '').v);
+  /** The level a net is held at, by a driver or a pull; null for a net
+   *  nothing holds and for one whose drivers fight. */
+  const held = (net: number): '0' | '1' | null => {
+    const v = levelOf(net);
+    return v === '0' || v === '1' ? v : null;
+  };
+
+  // Nets a switch or a contact can join to a supply, whichever way they
+  // stand. The netlist's reach walk goes through an open contact as through
+  // any series part (an open leg is a resistor of OPEN_CONTACT_OHMS), so a
+  // VCC pin on such a net takes no hint there: with the path open the
+  // package is cut off from its supply.
+  const supplyReach = new Set<number>();
+  {
+    const reach = new UnionFind();
+    for (const l of links) reach.union(`n${l.a}`, `n${l.b}`);
+    const fed = new Set([...supplyNets].map((n) => reach.find(`n${n}`)));
+    for (const n of linkNets) if (fed.has(reach.find(`n${n}`))) supplyReach.add(n);
   }
 
   // ── 74HC packages: each gate of the package, as the single gates above ─────
@@ -551,11 +851,18 @@ export function buildDigitalNetwork(
     const fn = OPS[IC_OPS[t] ?? ''];
     if (!fn) continue;
     // The package's supply, as the netlist takes it: a VCC pin left unwired,
-    // or on a net nothing holds, is on the logic rail (NetlistBuilder's VCC
-    // hint), so the package is powered. Held LOW (on ground, on a 0 V source)
-    // it is off, and none of its outputs is HIGH.
+    // or on a net nothing could supply, is on the logic rail (NetlistBuilder's
+    // VCC hint), so the package is powered. Held LOW (on ground, on a 0 V
+    // source) it is off, and none of its outputs is HIGH. Held by nothing on
+    // a net a switch or a contact can join to a supply, it is cut off from
+    // that supply by the open path: off too (supplyReach).
     const vccNet = wiredPins.has(epKey(c.id, 'VCC')) ? netKey(c.id, 'VCC') : null;
-    const powered = () => vccNet === null || resolveBusNetWithout(vccNet, '').v !== '0';
+    const cutOff = vccNet !== null && supplyReach.has(vccNet);
+    const powered = () => {
+      if (vccNet === null) return true;
+      const v = resolveBusNetWithout(vccNet, '').v;
+      return v === 'Z' ? !cutOff : v !== '0';
+    };
     const updates: Array<() => void> = [];
     for (const link of logicGateLinks(t) ?? []) {
       // A gate none of whose pins is wired is left out, as the netlist leaves
@@ -564,13 +871,17 @@ export function buildDigitalNetwork(
       const inNets = link.inputs.map((p) => netKey(c.id, p));
       const outNet = netKey(c.id, link.output);
       const st = inNets.map((n) => pm.getPinState(n));
-      const update = () => setBusDrive(pm, outNet, `${c.id}::${link.output}`, STRONG(powered() && fn(st) ? 1 : 0));
+      const update = () => drive(outNet, `${c.id}::${link.output}`, STRONG(powered() && fn(st) ? 1 : 0));
       inNets.forEach((n, i) => pm.onPinChange(n, (_p, s) => { st[i] = s; update(); }));
       updates.push(update);
       update();
     }
     if (vccNet !== null) {
       pm.onPinChange(vccNet, () => { for (const update of updates) update(); });
+      // Its supply behind a switch or a contact: one that opens takes the
+      // pin from held LOW to held by nothing, which is no change of level,
+      // and the package may be powered again (see `powered`).
+      if (linkNets.has(vccNet)) afterRegroup.push(() => { for (const update of updates) update(); });
     }
   }
 
@@ -588,8 +899,8 @@ export function buildDigitalNetwork(
     let q = false;
     const dataSt = dataNets.map((n) => pm.getPinState(n));
     const emit = () => {
-      setBusDrive(pm, qNet, `${c.id}::Q`, STRONG(q ? 1 : 0));
-      setBusDrive(pm, qbarNet, `${c.id}::Qbar`, STRONG(q ? 0 : 1));
+      drive(qNet, `${c.id}::Q`, STRONG(q ? 1 : 0));
+      drive(qbarNet, `${c.id}::Qbar`, STRONG(q ? 0 : 1));
     };
     dataNets.forEach((n, i) => pm.onPinChange(n, (_p, s) => { dataSt[i] = s; }));
     pm.onPinChange(clkNet, (_p, s) => {
@@ -599,13 +910,116 @@ export function buildDigitalNetwork(
     emit(); // drive initial Q / Qbar
   }
 
-  // Re-drive switches now that rail levels have settled (a switch built before
-  // its rail driver landed would have passed a stale 0).
-  for (const c of components) if (isSwitch(kindOf(c))) driveSwitch(c);
+  // ── 7-segment displays: a sink per segment of each digit ───────────────────
+  // A die conducts from its anode side to its cathode side: on a common
+  // cathode the segment pin held HIGH and the digit's common held LOW, on a
+  // common anode the other way round. A side nothing holds (unwired, or on a
+  // net no part drives) lights nothing.
+  const sevenSegmentIds = components.filter((c) => isSevenSegment(kindOf(c))).map((c) => c.id);
+  const commonAnode = (c: DigitalComponent): boolean =>
+    String(c.properties?.common ?? 'cathode').trim().toLowerCase() === 'anode';
+  const readSevenSegment = (displayId: string): number[] => {
+    const c = byId.get(displayId);
+    if (!c || !isSevenSegment(kindOf(c))) return [];
+    const digits = sevenSegmentDigits(c.properties?.digits);
+    const anode = commonAnode(c);
+    const out: number[] = [];
+    for (let d = 0; d < digits; d++) {
+      const comPin = sevenSegmentCommons(digits, d).find((pin) => wiredPins.has(epKey(c.id, pin)));
+      const com = comPin ? held(netKey(c.id, comPin)) : null;
+      for (const pin of SEVEN_SEGMENT_PINS) {
+        const seg = wiredPins.has(epKey(c.id, pin)) ? held(netKey(c.id, pin)) : null;
+        out.push(com !== null && seg !== null && (anode ? com === '1' && seg === '0' : com === '0' && seg === '1') ? 1 : 0);
+      }
+    }
+    return out;
+  };
+  // The colon of a clock display: its own die between CLN and COM, on a
+  // display of two to four digits (the netlist gives it the same die).
+  const readColon = (displayId: string): boolean | null => {
+    const c = byId.get(displayId);
+    if (!c || !isSevenSegment(kindOf(c))) return null;
+    if (sevenSegmentWiredDigits(sevenSegmentDigits(c.properties?.digits)) === 1) return null;
+    if (!wiredPins.has(epKey(c.id, 'CLN')) || !wiredPins.has(epKey(c.id, 'COM'))) return null;
+    const clnNet = netKey(c.id, 'CLN');
+    const comNet = netKey(c.id, 'COM');
+    if (clnNet === comNet) return null;
+    const cln = held(clnNet);
+    const com = held(comNet);
+    if (cln === null || com === null) return false;
+    return commonAnode(c) ? com === '1' && cln === '0' : com === '0' && cln === '1';
+  };
 
+  // ── LEDs: lit with both ends held ──────────────────────────────────────────
+  // An LED conducts from its anode to its cathode: it is lit while its anode
+  // side is held HIGH and its cathode side is held LOW, by a driver or by a
+  // pull (a resistor to ground on the cathode holds it LOW). A side nothing
+  // holds lights nothing, unless it ends on another LED: LEDs in series light
+  // together while the top of the string is held HIGH and its bottom LOW.
+  // (The engine has no voltages: a string too long for a 5 V rail to light
+  // is lit here.)
+  //
+  // An LED used to read its anode net alone, which is right while its
+  // cathode is on ground and wrong for the rest: an LED from the rail to a
+  // gate's output, lit while the output is LOW, was lit for good, and so was
+  // one that returns through a pushbutton nobody presses.
   const ledIds = components.filter((c) => isLed(kindOf(c))).map((c) => c.id);
+  const anodeAlone = options?.ledsByAnodeAlone === true;
+  const ledNets = new Map<string, { a: number; c: number }>();
+  const ledsWithAnodeOn = new Map<number, string[]>();
+  const ledsWithCathodeOn = new Map<number, string[]>();
+  const listUnder = <K,>(map: Map<K, string[]>, key: K, id: string): void => {
+    const list = map.get(key);
+    if (list) list.push(id);
+    else map.set(key, [id]);
+  };
+  for (const id of ledIds) {
+    const a = netKey(id, 'A');
+    const c = netKey(id, 'C');
+    ledNets.set(id, { a, c });
+    listUnder(ledsWithAnodeOn, a, id);
+    listUnder(ledsWithCathodeOn, c, id);
+  }
+  /** `net` is held HIGH, or nothing holds it and an LED whose cathode is on
+   *  it has its own anode side held HIGH (each LED asked once). A net that a
+   *  closed switch or contact joins to others is one node with them: an LED
+   *  on any of them is on it (LED, closed contact, LED is a string). */
+  const node = (net: number): readonly number[] => joined.get(net) ?? [net];
+  const heldHigh = (net: number, asked: Set<string>): boolean => {
+    const v = levelOf(net);
+    if (v !== 'Z') return v === '1';
+    for (const m of node(net)) {
+      for (const id of ledsWithCathodeOn.get(m) ?? []) {
+        if (asked.has(id)) continue;
+        asked.add(id);
+        if (heldHigh(ledNets.get(id)!.a, asked)) return true;
+      }
+    }
+    return false;
+  };
+  const heldLow = (net: number, asked: Set<string>): boolean => {
+    const v = levelOf(net);
+    if (v !== 'Z') return v === '0';
+    for (const m of node(net)) {
+      for (const id of ledsWithAnodeOn.get(m) ?? []) {
+        if (asked.has(id)) continue;
+        asked.add(id);
+        if (heldLow(ledNets.get(id)!.c, asked)) return true;
+      }
+    }
+    return false;
+  };
+  const ledLit = (id: string): boolean => {
+    const nets = ledNets.get(id);
+    if (!nets) return false;
+    if (anodeAlone) return pm.getPinState(nets.a);
+    // Both ends on one node (the same net, or two a closed contact joins):
+    // nothing across it.
+    if (nets.a === nets.c || node(nets.a).includes(nets.c)) return false;
+    return heldHigh(nets.a, new Set([id])) && heldLow(nets.c, new Set([id]));
+  };
 
-  // ── Time: the clocks and what the LEDs saw of them ─────────────────────────
+  // ── Time: the clocks and what the sinks saw of them ────────────────────────
   // Edge k of a clock with n edges per period is at floor(k / n) periods plus
   // the k % n-th edge time: integer indices, so no edge drifts or repeats
   // however long the network runs.
@@ -618,27 +1032,107 @@ export function buildDigitalNetwork(
     const n = ck.wave.edges.length;
     return Math.floor(ck.next / n) * ck.wave.period + ck.wave.edges[ck.next % n]!.t;
   };
-  // Per LED: its anode level, since when, and the HIGH time of the window
-  // the current `advance` is filling.
-  const leds = new Map<string, { level: boolean; since: number; high: number; duty: number }>();
-  let windowStart = 0;
-  for (const id of ledIds) {
-    const net = netKey(id, 'A');
-    const st = { level: pm.getPinState(net), since: 0, high: 0, duty: pm.getPinState(net) ? 1 : 0 };
-    leds.set(id, st);
-    pm.onPinChange(net, (_p, level) => {
-      if (level === st.level) return;
-      if (st.level) st.high += now - st.since;
-      st.level = level;
-      st.since = now;
-    });
+  // Per sink (an LED, a segment of a digit): whether it is lit, since when,
+  // and how long it has been lit in the window the current `advance` is
+  // filling. A sink is read again when a driver of one of its nets changed
+  // (`touched`), not on a level change of a net: a cathode let go by a gate
+  // or a contact changes no level, and the LED on it goes dark.
+  interface Seen { lit: boolean; since: number; high: number; duty: number }
+  const fresh = (lit: boolean): Seen => ({ lit, since: 0, high: 0, duty: lit ? 1 : 0 });
+  const ledSeen = new Map<string, Seen>();
+  for (const id of ledIds) ledSeen.set(id, fresh(ledLit(id)));
+  const segmentSeen = new Map<string, Seen[]>();
+  for (const id of sevenSegmentIds) segmentSeen.set(id, readSevenSegment(id).map((v) => fresh(v === 1)));
+  // Which sinks to read again for a net. LEDs that share a net are read
+  // together: in a string each one's light depends on the whole string. So
+  // are LEDs on nets a switch or a contact can join, closed or not: the
+  // string goes through it while it is closed.
+  const ledsOn = new Map<number, Set<string>>();
+  {
+    const reach = new UnionFind();
+    const at = (net: number): string => reach.find(`n${net}`);
+    for (const l of links) reach.union(`n${l.a}`, `n${l.b}`);
+    const together = new UnionFind();
+    const first = new Map<string, string>();
+    for (const [id, nets] of ledNets) {
+      for (const net of [nets.a, nets.c]) {
+        const other = first.get(at(net));
+        if (other === undefined) first.set(at(net), id);
+        else together.union(other, id);
+      }
+    }
+    const strings = new Map<string, string[]>();
+    for (const id of ledIds) listUnder(strings, together.find(id), id);
+    const byReach = new Map<string, Set<string>>();
+    for (const [id, nets] of ledNets) {
+      for (const net of [nets.a, nets.c]) {
+        let set = byReach.get(at(net));
+        if (!set) byReach.set(at(net), (set = new Set()));
+        for (const other of strings.get(together.find(id)) ?? [id]) set.add(other);
+      }
+    }
+    // Every net one of those LEDs can be reached from: its own two, and
+    // the other side of each switch or contact on them.
+    const nets = new Set<number>();
+    for (const { a, c } of ledNets.values()) nets.add(a).add(c);
+    for (const l of links) nets.add(l.a).add(l.b);
+    for (const net of nets) {
+      const set = byReach.get(at(net));
+      if (set) ledsOn.set(net, set);
+    }
   }
+  const displaysOn = new Map<number, Set<string>>();
+  for (const id of sevenSegmentIds) {
+    const c = byId.get(id)!;
+    const digits = sevenSegmentDigits(c.properties?.digits);
+    const pins = new Set<string>(SEVEN_SEGMENT_PINS);
+    for (let d = 0; d < digits; d++) for (const pin of sevenSegmentCommons(digits, d)) pins.add(pin);
+    for (const pin of pins) {
+      if (!wiredPins.has(epKey(id, pin))) continue;
+      const net = netKey(id, pin);
+      let set = displaysOn.get(net);
+      if (!set) displaysOn.set(net, (set = new Set()));
+      set.add(id);
+    }
+  }
+  const observe = (seen: Seen, lit: boolean): void => {
+    if (lit === seen.lit) return;
+    if (seen.lit) seen.high += now - seen.since;
+    seen.lit = lit;
+    seen.since = now;
+  };
+  const observeLed = (id: string): void => observe(ledSeen.get(id)!, ledLit(id));
+  const observeDisplay = (id: string): void => {
+    const values = readSevenSegment(id);
+    segmentSeen.get(id)!.forEach((seen, i) => observe(seen, values[i] === 1));
+  };
+  const observeTouched = (): void => {
+    if (touched.size === 0) return;
+    const leds = new Set<string>();
+    const displays = new Set<string>();
+    for (const net of touched) {
+      for (const id of ledsOn.get(net) ?? []) leds.add(id);
+      for (const id of displaysOn.get(net) ?? []) displays.add(id);
+    }
+    touched.clear();
+    leds.forEach(observeLed);
+    displays.forEach(observeDisplay);
+  };
+  const everySeen = function* (): Generator<Seen> {
+    yield* ledSeen.values();
+    for (const list of segmentSeen.values()) yield* list;
+  };
+  let windowStart = 0;
 
   const advance = (toSec: number, maxEdges = MAX_EDGES_PER_ADVANCE): number => {
     windowStart = now;
-    for (const st of leds.values()) {
-      st.high = 0;
-      st.since = now;
+    // What a switch or a contact changed since the last window.
+    touched.clear();
+    ledIds.forEach(observeLed);
+    sevenSegmentIds.forEach(observeDisplay);
+    for (const seen of everySeen()) {
+      seen.high = 0;
+      seen.since = now;
     }
     let applied = 0;
     let target = toSec;
@@ -660,15 +1154,16 @@ export function buildDigitalNetwork(
       now = t;
       const edge = first.wave.edges[first.next % first.wave.edges.length]!;
       first.next++;
-      setBusDrive(pm, first.net, `${first.id}::SIG`, STRONG(edge.level));
+      drive(first.net, `${first.id}::SIG`, STRONG(edge.level));
       applied++;
+      observeTouched();
     }
     if (target > now) now = target;
     const span = now - windowStart;
-    for (const st of leds.values()) {
-      if (st.level) st.high += now - st.since;
-      st.since = now;
-      st.duty = span > 0 ? st.high / span : st.level ? 1 : 0;
+    for (const seen of everySeen()) {
+      if (seen.lit) seen.high += now - seen.since;
+      seen.since = now;
+      seen.duty = span > 0 ? seen.high / span : seen.lit ? 1 : 0;
     }
     return now;
   };
@@ -678,17 +1173,33 @@ export function buildDigitalNetwork(
     pinManager: pm,
     netOf,
     readNet: (net) => (pm.getPinState(net) ? 1 : 0),
-    readLed: (ledId) => (pm.getPinState(netKey(ledId, 'A')) ? 1 : 0),
+    readLed: (ledId) => (ledLit(ledId) ? 1 : 0),
     setSwitch: (switchId, value) => {
+      if (!byId.has(switchId)) return;
       switchState.set(switchId, value);
-      const c = byId.get(switchId);
-      if (c) driveSwitch(c);
+      regroup();
+    },
+    setContacts: (partId, closed) => {
+      const state = contactState.get(partId);
+      if (!state) return;
+      let moved = false;
+      closed.forEach((v, i) => {
+        if (i < state.length && state[i] !== !!v) {
+          state[i] = !!v;
+          moved = true;
+        }
+      });
+      if (moved) regroup();
     },
     ledIds,
+    sevenSegmentIds,
+    readSevenSegment,
+    segmentDuty: (displayId) => segmentSeen.get(displayId)?.map((seen) => seen.duty) ?? [],
+    readColon,
     hasClocks: clocks.length > 0,
     now: () => now,
     advance,
-    ledDuty: (ledId) => leds.get(ledId)?.duty ?? 0,
+    ledDuty: (ledId) => ledSeen.get(ledId)?.duty ?? 0,
   };
 }
 

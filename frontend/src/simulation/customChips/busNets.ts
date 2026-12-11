@@ -137,6 +137,21 @@ export function resolveBusNetWithout(netKey: number, driverId: string): Resolved
   return resolveNet(others);
 }
 
+/**
+ * The contributions on a net, other than those of the drivers `skip` names.
+ * For a caller to whom several nets are one node (the nets a closed switch
+ * joins): it folds the drivers of all of them into one resolution, which
+ * resolving net by net cannot give (two strong drivers that disagree on two
+ * joined nets are a contention on both).
+ */
+export function busNetDrives(netKey: number, skip?: (driverId: string) => boolean): Drive[] {
+  const m = nets.get(netKey);
+  if (!m) return [];
+  const out: Drive[] = [];
+  for (const [id, d] of m) if (!skip?.(id)) out.push(d);
+  return out;
+}
+
 // ── Board pins ──────────────────────────────────────────────────────────────
 
 /** Where a resolved level goes besides the PinManager: the guest's input
