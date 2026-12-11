@@ -514,6 +514,10 @@ export const EditorPage: React.FC = () => {
      tree scrolls ABOVE it instead of disappearing underneath a floating
      box; when the explorer is collapsed it falls back to the small fixed
      corner box (avatar only there — no room for a name). */
+  /** The corner box's height plus its 8 px from the bottom: the console
+   *  keeps that strip clear so Sign in / Sign up do not cover the start of
+   *  its last lines (velxio/velxio-prod#298). */
+  const CORNER_BOX_INSET = 48;
   const accountBlock = !isMobile ? (
     // Just the account button. Language lives in the menubar's Language
     // menu (for everyone) and inside the account menu (for signed-in
@@ -810,6 +814,7 @@ export const EditorPage: React.FC = () => {
                     onClose={() => setConsoleOpen(false)}
                     logs={compileLogs}
                     onClear={() => setCompileLogs([])}
+                    bottomInset={!explorerOpen && accountBlock ? CORNER_BOX_INSET : 0}
                   />
                 </div>
               </>

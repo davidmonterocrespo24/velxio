@@ -8,6 +8,9 @@
  *   wore a BOARD tag, on a canvas with no board too.
  * - #282: "Compilation successful" was #66bb6a in both themes, 2.4:1 on the
  *   light theme's white (4.5:1 is the floor for text).
+ * - #298: with the file explorer hidden, the account box (Sign in / Sign
+ *   up) sits fixed in the bottom-left corner, over the start of the last
+ *   lines. The console keeps that strip clear.
  * - #281: the filter jumped to Errors the moment an error came in, and hid
  *   the warnings next to it (practice 23.2: the pin 10 warning beside the
  *   pin 9 error) until the reader picked All.
@@ -112,5 +115,27 @@ describe('the Output console text (#282, #294)', () => {
     expect(lineOf('Pin 10 drives'), 'the warning beside it').toBeDefined();
     const select = host.querySelector('select');
     if (select) expect(select.value).toBe('all');
+  });
+
+  it('keeps its last lines clear of the account box in the corner (#298)', async () => {
+    await act(async () =>
+      root.render(
+        createElement(CompilationConsole, {
+          isOpen: true,
+          onClose: () => {},
+          logs: [line('warning', 'R1 dissipates 0.11 W', BOARD)],
+          onClear: () => {},
+          bottomInset: 48,
+        } as Parameters<typeof CompilationConsole>[0]),
+      ),
+    );
+    const out = lineOf('dissipates')!.closest<HTMLElement>('[data-console-output]');
+    expect(out, 'the scrolling output').not.toBeNull();
+    expect(out!.style.paddingBottom).toBe('52px');
+
+    // The editor asks for it only while the explorer is hidden (the corner
+    // box exists only then).
+    const editor = readFileSync(resolve(__dirname, '../pages/EditorPage.tsx'), 'utf8');
+    expect(editor).toMatch(/bottomInset=\{!explorerOpen && accountBlock \? CORNER_BOX_INSET : 0\}/);
   });
 });

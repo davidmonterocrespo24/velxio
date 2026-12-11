@@ -44,6 +44,10 @@ interface CompilationConsoleProps {
   onClose: () => void;
   logs: CompilationLog[];
   onClear: () => void;
+  /** Room to leave under the last line for something fixed over the
+   *  console's bottom edge: the editor's account box when the file explorer
+   *  is hidden (velxio/velxio-prod#298). */
+  bottomInset?: number;
 }
 
 // Memoized: the console lives inside EditorPage, which re-renders on every
@@ -54,6 +58,7 @@ export const CompilationConsole: React.FC<CompilationConsoleProps> = React.memo(
   onClose,
   logs,
   onClear,
+  bottomInset = 0,
 }) => {
   const { t } = useTranslation();
   const outputRef = useRef<HTMLDivElement>(null);
@@ -185,7 +190,11 @@ export const CompilationConsole: React.FC<CompilationConsoleProps> = React.memo(
       </div>
 
       {/* Output content — grouped into a section per board/chip target. */}
-      <div ref={outputRef} style={styles.output}>
+      <div
+        ref={outputRef}
+        data-console-output=""
+        style={bottomInset > 0 ? { ...styles.output, paddingBottom: 4 + bottomInset } : styles.output}
+      >
         {filteredLogs.length === 0 ? (
           <div style={styles.emptyState}>{t('editor.console.empty')}</div>
         ) : (
