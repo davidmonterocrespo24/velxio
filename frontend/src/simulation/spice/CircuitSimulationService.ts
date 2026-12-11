@@ -1080,11 +1080,9 @@ export class CircuitSimulationService {
    *  runs fold into a single one after it. */
   async tick(): Promise<void> {
     if (this.stopped) return;
-    if (
-      digitalGatesEnabled() &&
-      isAllDigital((this.simStore.getState() as { components: unknown[] }).components as never[])
-    ) {
-      return;
+    if (digitalGatesEnabled()) {
+      const canvas = this.simStore.getState() as { components: unknown[]; boards?: unknown[] };
+      if (isAllDigital(canvas.components as never[], (canvas.boards?.length ?? 0) === 0)) return;
     }
     if (this.tickQueued) return;
     this.tickQueued = true;

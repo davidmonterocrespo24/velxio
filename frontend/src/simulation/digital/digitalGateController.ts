@@ -28,6 +28,7 @@ import { PinManager } from '../PinManager';
 import { resetBusNets } from '../customChips/busNets';
 import {
   buildDigitalNetwork,
+  dcSupplyLevel,
   digitalGatesEnabled,
   isAllDigital,
   type DigitalNetwork,
@@ -48,11 +49,23 @@ const kind = (c: DigitalComponent) => String(c.metadataId ?? c.type ?? '').repla
  *  background does not replay its absence in one go. */
 const MAX_FRAME_S = 0.1;
 
-/** The settings a generator's waveform is built from (generatorWave). */
+/** The settings a source's level is built from: a generator's waveform
+ *  (generatorWave); the bench supply's mode and the level its voltage is,
+ *  not the voltage, so typing 5, 9, 12 into it does not rebuild the network
+ *  (and reset its flip-flops) for a rail that stays HIGH. */
 const generatorSettings = (c: DigitalComponent): string => {
   const p = c.properties ?? {};
+  if (kind(c) === 'power-supply') return `${String(p.mode ?? 'dc').toLowerCase()}/${dcSupplyLevel(p)}`;
   return [p.waveform, p.frequency, p.amplitude, p.offset].map((v) => String(v ?? '')).join('/');
 };
+const isSource = (c: DigitalComponent): boolean => kind(c) === 'signal-generator' || kind(c) === 'power-supply';
+
+type End = { componentId: string; pinName: string };
+/** Where every wire goes, by its two ends. A part moved to other holes of a
+ *  breadboard keeps its wires' count and changes their ends: counted only,
+ *  the network kept evaluating the strip the part had left. */
+const wiring = (wires: ReadonlyArray<{ start: End; end: End }>): string =>
+  wires.map((w) => `${w.start.componentId}:${w.start.pinName}>${w.end.componentId}:${w.end.pinName}`).join(',');
 
 export function mountDigitalGateEngine(): () => void {
   if (typeof window === 'undefined' || !digitalGatesEnabled()) return () => {};
@@ -65,9 +78,10 @@ export function mountDigitalGateEngine(): () => void {
   let lastFrameMs: number | null = null;
 
   const sigOf = (st = useSimulatorStore.getState()) =>
-    st.components.map((c) => c.id).join(',') + '|' + st.wires.length + '|' +
+    st.components.map((c) => c.id).join(',') + '|' + wiring(st.wires) + '|' +
+    (st.boards.length === 0 ? 'bench' : 'board') + '|' +
     (st.components as DigitalComponent[])
-      .filter((c) => kind(c) === 'signal-generator')
+      .filter(isSource)
       .map((c) => `${c.id}=${generatorSettings(c)}`)
       .join(',');
 
@@ -133,7 +147,7 @@ export function mountDigitalGateEngine(): () => void {
   const rebuild = () => {
     const st = useSimulatorStore.getState();
     structuralSig = sigOf(st);
-    if (!isAllDigital(st.components as never[])) { net = null; startClocks(); return; }
+    if (!isAllDigital(st.components as never[], st.boards.length === 0)) { net = null; startClocks(); return; }
     resetBusNets();
     const built = buildDigitalNetwork(st.components as never[], st.wires as never[], new PinManager());
     net = built.ok ? built : null;
@@ -158,7 +172,9 @@ export function mountDigitalGateEngine(): () => void {
   // generator gets a new setting — NOT on every property change, which would
   // wipe sequential state.
   const unsub = useSimulatorStore.subscribe((n, p) => {
-    if (n.components !== p.components || n.wires !== p.wires) {
+    // A board put on a canvas, or the last one taken off it, changes whose
+    // circuit it is (isAllDigital) with no part or wire touched.
+    if (n.components !== p.components || n.wires !== p.wires || (n.boards.length === 0) !== (p.boards.length === 0)) {
       if (sigOf(n) !== structuralSig) rebuild();
     }
   });

@@ -25,6 +25,11 @@
  *   - a gate computes its boolean and drives Y STRONG.
  *   - an LED is a pure sink: it reads its anode net (lit iff the net is 1).
  *
+ * A circuit with a flip-flop and no board may hold more than these (see
+ * isBenchPart): a flip-flop exists on this engine alone, so such a circuit
+ * must not leave it for a part that is the same scaffolding under another
+ * catalogue id.
+ *
  * `buildDigitalNetwork` returns a controller: drive switches, read LED/net
  * levels. It does not touch the DOM or the store — the app layer (Phase 2)
  * wires those in.
@@ -33,6 +38,8 @@ import { PinManager } from '../PinManager';
 import { resolveBusNetWithout, setBusDrive } from '../customChips/busNets';
 import { HIGHZ_DRIVE, Strength, type Drive } from '../customChips/busLogic';
 import { isJunction } from '../../utils/junction';
+import { breadboardGroupKey, isBreadboard } from '../../utils/breadboardNets';
+import { logicGateLinks, PASSIVE_PRESETS } from '../spice/componentToSpice';
 import { parseValueWithUnits } from '../spice/valueParser';
 
 const STRONG = (v: 0 | 1): Drive => ({ value: v, strength: Strength.STRONG });
@@ -103,6 +110,65 @@ const isSwitch = (t: string) => t === 'slide-switch';
 const isLed = (t: string) => t === 'led';
 const isResistor = (t: string) => t === 'resistor';
 const isPower = (t: string) => t === 'signal-generator';
+
+// ── What a board-less circuit with a flip-flop may hold beside the primitives ─
+//
+// ngspice has no flip-flop (no edge at an operating point, no mapper), so a
+// circuit that leaves this engine leaves its flip-flops dead: Q never moves.
+// And small things made a circuit leave it: the bench supply as the rail in
+// place of a DC generator, a "220 ohm" resistor of the catalogue in place of
+// the plain one, a 74HC package in place of single gates, a breadboard under
+// the parts. Each is the scaffolding of the header under another catalogue
+// id, so a circuit with a flip-flop and no board keeps them here:
+//   - a fixed-value resistor is the resistor;
+//   - the bench supply set to DC is a rail (HIGH from the gates' threshold
+//     up) and its return is ground, as a DC generator is;
+//   - a 74HC gate package is its gates, powered as the netlist powers it: a
+//     VCC pin that is unwired or on a net nothing holds is on the logic rail,
+//     and one held LOW leaves every output LOW;
+//   - a breadboard is the wires its strips are.
+// A circuit with no flip-flop that holds one of these stays on ngspice, where
+// its gates are modelled and it works as it did. So does any canvas with a
+// board: there these parts are the board's circuit, ngspice is where the
+// board's pins meet them, and this engine's network knows no board pin (a
+// 74HC package beside an Arduino has no other model than its netlist one).
+
+/** A fixed-value resistor of the catalogue: the plain resistor with its value set. */
+const isPresetResistor = (t: string) => PASSIVE_PRESETS[t] === 'resistor' || t === 'resistor-us';
+const isAnyResistor = (t: string) => isResistor(t) || isPresetResistor(t);
+
+/** The 74HC gate packages, by the boolean their gates compute (OPS). */
+const IC_OPS: Record<string, string> = {
+  'ic-74hc00': 'nand',
+  'ic-74hc02': 'nor',
+  'ic-74hc04': 'not',
+  'ic-74hc08': 'and',
+  'ic-74hc14': 'not',
+  'ic-74hc32': 'or',
+  'ic-74hc86': 'xor',
+};
+const isGateIc = (t: string) => t in IC_OPS;
+
+/** The pins the bench supply's element may carry, as its SPICE mapper reads them. */
+const SUPPLY_POS = ['+', 'SIG', 'VCC'] as const;
+const SUPPLY_NEG = ['\u2212', '-', 'GND'] as const;
+
+/** The bench supply set to DC: a rail. Set to AC it is a waveform ngspice solves. */
+function isDcSupply(c: DigitalComponent): boolean {
+  return kindOf(c) === 'power-supply' && String(c.properties?.mode ?? 'dc').toLowerCase() !== 'ac';
+}
+
+/** The level the bench supply set to DC holds its positive pin at: HIGH from
+ *  the gates' threshold up. */
+export function dcSupplyLevel(properties: Record<string, unknown> | undefined): 0 | 1 {
+  return parseValueWithUnits(properties?.voltage, 5) >= LOGIC_THRESHOLD_V ? 1 : 0;
+}
+
+/** A part a circuit with a flip-flop may hold beside the primitives (see above). */
+function isBenchPart(c: DigitalComponent): boolean {
+  const t = kindOf(c);
+  return isPresetResistor(t) || isGateIc(t) || isDcSupply(c) || isBreadboard(t);
+}
 
 // ── Signal generators ───────────────────────────────────────────────────────
 
@@ -216,10 +282,16 @@ export function digitalGatesEnabled(): boolean {
  * gate. The gate requirement keeps the engine from claiming degenerate analog
  * circuits that happen to use only {source, resistor, LED} with no logic — those
  * stay on ngspice.
+ *
+ * `boardless` says the canvas holds no board. A canvas with no board and a
+ * flip-flop may also hold the bench parts (isBenchPart): there the circuit
+ * is this engine's or its flip-flops are dead. Left out (false), the answer
+ * is the one for the primitives alone.
  */
-export function isAllDigital(components: DigitalComponent[]): boolean {
+export function isAllDigital(components: DigitalComponent[], boardless = false): boolean {
   if (components.length === 0) return false;
-  if (!components.every((c) => isDigitalPrimitive(kindOf(c)))) return false;
+  const bench = boardless && components.some((c) => isFlipFlop(kindOf(c)));
+  if (!components.every((c) => isDigitalPrimitive(kindOf(c)) || (bench && isBenchPart(c)))) return false;
   return components.some((c) => isGate(kindOf(c)) || isFlipFlop(kindOf(c)));
 }
 
@@ -299,7 +371,8 @@ class UnionFind {
 }
 
 export interface DigitalNetwork {
-  /** True if every component was a digital primitive (else nothing was built). */
+  /** True if every component was a digital primitive or a bench part
+   *  (isBenchPart); else nothing was built. */
   ok: boolean;
   pinManager: PinManager;
   /** Resolve a component pin to its bus-net key (or undefined). */
@@ -334,7 +407,10 @@ export const MAX_EDGES_PER_ADVANCE = 1000;
 
 /**
  * Build the digital network. Returns `{ ok:false }` (and drives nothing) if any
- * component is not a digital primitive — that circuit belongs to ngspice.
+ * component is neither a digital primitive nor a bench part (isBenchPart):
+ * that circuit belongs to ngspice. Whether a canvas is this engine's at all is
+ * isAllDigital's question, which also looks at the boards; this builds what
+ * it is given.
  */
 export function buildDigitalNetwork(
   components: DigitalComponent[],
@@ -347,26 +423,52 @@ export function buildDigitalNetwork(
     netOf: () => undefined, readNet: () => 0, readLed: () => 0, setSwitch: () => {}, ledIds: [],
     hasClocks: false, now: () => 0, advance: () => 0, ledDuty: () => 0,
   };
-  if (components.some((c) => !isDigitalPrimitive(kindOf(c)))) return noop;
+  if (components.some((c) => !isDigitalPrimitive(kindOf(c)) && !isBenchPart(c))) return noop;
 
   const byId = new Map(components.map((c) => [c.id, c]));
+  // A hole of a breadboard is its strip: every hole of one strip is one node.
+  const padKey = (compId: string, pin: string): string => {
+    const c = byId.get(compId);
+    const t = c ? kindOf(c) : '';
+    const strip = t && isBreadboard(t) ? breadboardGroupKey(t, pin) : null;
+    return strip !== null ? epKey(compId, `strip:${strip}`) : epKey(compId, pin);
+  };
   const uf = new UnionFind();
-  for (const w of wires) uf.union(epKey(w.start.componentId, w.start.pinName), epKey(w.end.componentId, w.end.pinName));
+  const wiredPins = new Set<string>();
+  for (const w of wires) {
+    uf.union(padKey(w.start.componentId, w.start.pinName), padKey(w.end.componentId, w.end.pinName));
+    wiredPins.add(epKey(w.start.componentId, w.start.pinName));
+    wiredPins.add(epKey(w.end.componentId, w.end.pinName));
+  }
 
-  const pinNet = (compId: string, pin: string) => uf.find(epKey(compId, pin));
+  const pinNet = (compId: string, pin: string) => uf.find(padKey(compId, pin));
 
-  // Each generator's waveform (generatorWave). A constant one is a rail: its
-  // SIG is the 5 V rail at 1 and ground at 0; one whose level moves is a
-  // signal net like any gate output.
+  // Each source's level in time and the two pins it sits on. A generator's
+  // waveform (generatorWave) on SIG and GND; the bench supply set to DC, a
+  // constant on the pins its element carries. A constant one is a rail: its
+  // positive pin is the 5 V rail at 1 and ground at 0; one whose level moves
+  // is a signal net like any gate output.
   const waves = new Map<string, GeneratorWave>();
-  for (const c of components) if (isPower(kindOf(c))) waves.set(c.id, generatorWave(c.properties));
+  const terminals = new Map<string, { pos: string; neg: string }>();
+  const wiredName = (id: string, names: readonly string[]): string =>
+    names.find((n) => wiredPins.has(epKey(id, n))) ?? names[0]!;
+  for (const c of components) {
+    if (isPower(kindOf(c))) {
+      waves.set(c.id, generatorWave(c.properties));
+      terminals.set(c.id, { pos: 'SIG', neg: 'GND' });
+    } else if (isDcSupply(c)) {
+      waves.set(c.id, { kind: 'constant', level: dcSupplyLevel(c.properties) });
+      terminals.set(c.id, { pos: wiredName(c.id, SUPPLY_POS), neg: wiredName(c.id, SUPPLY_NEG) });
+    }
+  }
 
-  // Identify the GND and rail roots from the signal-generator(s).
+  // Identify the GND and rail roots from the sources.
   const findRailGnd = (gnd: Set<string>, rail: Set<string>) => {
     gnd.clear(); rail.clear();
     for (const [id, wave] of waves) {
-      gnd.add(pinNet(id, 'GND'));
-      if (wave.kind === 'constant') (wave.level === 1 ? rail : gnd).add(pinNet(id, 'SIG'));
+      const at = terminals.get(id)!;
+      gnd.add(pinNet(id, at.neg));
+      if (wave.kind === 'constant') (wave.level === 1 ? rail : gnd).add(pinNet(id, at.pos));
     }
   };
   const gndRoots = new Set<string>();
@@ -377,7 +479,7 @@ export function buildDigitalNetwork(
 
   // Pass-through resistor merge (neither end on rail/gnd), then recompute roots.
   for (const c of components) {
-    if (!isResistor(kindOf(c))) continue;
+    if (!isAnyResistor(kindOf(c))) continue;
     const r1 = pinNet(c.id, '1'), r2 = pinNet(c.id, '2');
     const special = (r: string) => isGnd(r) || isRail(r);
     if (!special(r1) && !special(r2)) uf.union(epKey(c.id, '1'), epKey(c.id, '2'));
@@ -402,11 +504,12 @@ export function buildDigitalNetwork(
   // A generator's SIG starts at its level at t = 0; a clock's later edges come
   // from `advance`.
   for (const [id, wave] of waves) {
-    setBusDrive(pm, netKey(id, 'SIG'), `${id}::SIG`, STRONG(wave.kind === 'constant' ? wave.level : wave.initial));
-    setBusDrive(pm, netKey(id, 'GND'), `${id}::GND`, STRONG(0)); // node 0
+    const at = terminals.get(id)!;
+    setBusDrive(pm, netKey(id, at.pos), `${id}::SIG`, STRONG(wave.kind === 'constant' ? wave.level : wave.initial));
+    setBusDrive(pm, netKey(id, at.neg), `${id}::GND`, STRONG(0)); // node 0
   }
   for (const c of components) {
-    if (!isResistor(kindOf(c))) continue;
+    if (!isAnyResistor(kindOf(c))) continue;
     const r1 = pinNet(c.id, '1'), r2 = pinNet(c.id, '2');
     if (isGnd(r1) && !isGnd(r2)) setBusDrive(pm, netKey(c.id, '2'), `${c.id}::pd`, PULL(0));
     else if (isGnd(r2) && !isGnd(r1)) setBusDrive(pm, netKey(c.id, '1'), `${c.id}::pd`, PULL(0));
@@ -419,11 +522,6 @@ export function buildDigitalNetwork(
   // value=0 or pin 3 at value=1 (attachSwitch). A throw that isn't wired
   // leaves the common floating (any pull resistor then decides), mirroring
   // the SPICE model which omits an unwired leg.
-  const wiredPins = new Set<string>();
-  for (const w of wires) {
-    wiredPins.add(epKey(w.start.componentId, w.start.pinName));
-    wiredPins.add(epKey(w.end.componentId, w.end.pinName));
-  }
   const switchState = new Map<string, 0 | 1>();
   const switches = new Map<string, () => void>();
   for (const c of components) {
@@ -445,6 +543,35 @@ export function buildDigitalNetwork(
     const update = () => setBusDrive(pm, outNet, `${c.id}::Y`, STRONG(spec.fn(st) ? 1 : 0));
     inNets.forEach((n, i) => pm.onPinChange(n, (_p, s) => { st[i] = s; update(); }));
     update();
+  }
+
+  // ── 74HC packages: each gate of the package, as the single gates above ─────
+  for (const c of components) {
+    const t = kindOf(c);
+    const fn = OPS[IC_OPS[t] ?? ''];
+    if (!fn) continue;
+    // The package's supply, as the netlist takes it: a VCC pin left unwired,
+    // or on a net nothing holds, is on the logic rail (NetlistBuilder's VCC
+    // hint), so the package is powered. Held LOW (on ground, on a 0 V source)
+    // it is off, and none of its outputs is HIGH.
+    const vccNet = wiredPins.has(epKey(c.id, 'VCC')) ? netKey(c.id, 'VCC') : null;
+    const powered = () => vccNet === null || resolveBusNetWithout(vccNet, '').v !== '0';
+    const updates: Array<() => void> = [];
+    for (const link of logicGateLinks(t) ?? []) {
+      // A gate none of whose pins is wired is left out, as the netlist leaves
+      // out a gate whose output goes nowhere.
+      if (![...link.inputs, link.output].some((p) => wiredPins.has(epKey(c.id, p)))) continue;
+      const inNets = link.inputs.map((p) => netKey(c.id, p));
+      const outNet = netKey(c.id, link.output);
+      const st = inNets.map((n) => pm.getPinState(n));
+      const update = () => setBusDrive(pm, outNet, `${c.id}::${link.output}`, STRONG(powered() && fn(st) ? 1 : 0));
+      inNets.forEach((n, i) => pm.onPinChange(n, (_p, s) => { st[i] = s; update(); }));
+      updates.push(update);
+      update();
+    }
+    if (vccNet !== null) {
+      pm.onPinChange(vccNet, () => { for (const update of updates) update(); });
+    }
   }
 
   // ── Flip-flops: sample data on the rising CLK edge, drive Q + Qbar ─────────
@@ -485,7 +612,7 @@ export function buildDigitalNetwork(
   let now = 0;
   const clocks: Array<{ id: string; net: number; wave: Extract<GeneratorWave, { kind: 'periodic' }>; next: number }> = [];
   for (const [id, wave] of waves) {
-    if (wave.kind === 'periodic') clocks.push({ id, net: netKey(id, 'SIG'), wave, next: 0 });
+    if (wave.kind === 'periodic') clocks.push({ id, net: netKey(id, terminals.get(id)!.pos), wave, next: 0 });
   }
   const edgeTime = (ck: (typeof clocks)[number]): number => {
     const n = ck.wave.edges.length;
