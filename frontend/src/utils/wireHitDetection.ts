@@ -92,40 +92,53 @@ export function distToSegment(
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-/** Find the topmost wire within `threshold` world-units of (wx, wy). */
+/**
+ * The wire nearest (wx, wy) within `threshold` world-units; between two at
+ * the same distance, the one drawn on top. It used to be the topmost wire
+ * within the threshold, so a click on a wire 4 px from another one drawn
+ * after it picked the other one: a right-click on G1's wire added GND to
+ * the scope (velxio/velxio-prod#293).
+ */
 export function findWireNearPoint(
   wires: Wire[],
   wx: number,
   wy: number,
   threshold: number,
 ): Wire | null {
+  let best: Wire | null = null;
+  let bestDist = Infinity;
   for (let i = wires.length - 1; i >= 0; i--) {
     const wire = wires[i];
     if (wire.bb) continue; // breadboard seating wires are not interactive
-    const segments = getRenderedSegments(wire);
-    for (const seg of segments) {
-      if (distToSegment(wx, wy, seg.x1, seg.y1, seg.x2, seg.y2) <= threshold) {
-        return wire;
+    for (const seg of getRenderedSegments(wire)) {
+      const d = distToSegment(wx, wy, seg.x1, seg.y1, seg.x2, seg.y2);
+      if (d <= threshold && d < bestDist) {
+        best = wire;
+        bestDist = d;
       }
     }
   }
-  return null;
+  return best;
 }
 
-/** Find the segment of a wire closest to (wx, wy) within threshold. */
+/** The segment of a wire nearest (wx, wy) within threshold: near a corner,
+ *  the leg the pointer is on, not the first one within reach. */
 export function findSegmentNearPoint(
   wire: Wire,
   wx: number,
   wy: number,
   threshold: number,
 ): RenderedSegment | null {
-  const segments = getRenderedSegments(wire);
-  for (const seg of segments) {
-    if (distToSegment(wx, wy, seg.x1, seg.y1, seg.x2, seg.y2) <= threshold) {
-      return seg;
+  let best: RenderedSegment | null = null;
+  let bestDist = Infinity;
+  for (const seg of getRenderedSegments(wire)) {
+    const d = distToSegment(wx, wy, seg.x1, seg.y1, seg.x2, seg.y2);
+    if (d <= threshold && d < bestDist) {
+      best = seg;
+      bestDist = d;
     }
   }
-  return null;
+  return best;
 }
 
 /**

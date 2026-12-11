@@ -66,9 +66,8 @@ export function computeWireSplit(
   if (wire.bb) return null;
 
   const pts = getRenderedPoints(wire);
-  // Nearest rendered segment by index — findSegmentNearPoint returns the
-  // FIRST within threshold, but the split needs the closest one so a click
-  // near a corner lands on the leg the user actually aimed at.
+  // Nearest rendered segment by index, so a click near a corner lands on the
+  // leg the user actually aimed at.
   let bestIdx = -1;
   let bestDist = Infinity;
   for (let i = 0; i < pts.length - 1; i++) {
