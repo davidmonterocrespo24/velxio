@@ -5601,6 +5601,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       set((state) => ({
         // Ensure every wire has waypoints (backwards-compatible with saved projects)
         wires: wires.map((w) => ({ waypoints: [], ...w })),
+        // The next project's w3 is another wire under the same id: a wire
+        // selected on the canvas going away is not selected in the new one
+        // (velxio/velxio-prod#280).
+        selectedWireId: null,
         // Bulk replacement clears history for the same reason as setComponents.
         history: [],
         historyIndex: -1,

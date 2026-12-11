@@ -522,6 +522,14 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     setSelectedComponentId(null);
     useSimulatorStore.getState().setSelectedWire(null);
   };
+  // A project load replaces the canvas: its R1 is another part under the
+  // same id, so nothing stays selected (velxio/velxio-prod#280; the store
+  // drops the selected wire the same way).
+  const hydrationSeq = useSimulatorStore((s) => s.hydrationSeq);
+  useEffect(() => {
+    setSelectedComponentId(null);
+    setSelectedBoardId(null);
+  }, [hydrationSeq]);
   // A component or wire selection takes over from a selected board.
   useEffect(() => {
     if (selectedComponentId || selectedWireId) setSelectedBoardId(null);
