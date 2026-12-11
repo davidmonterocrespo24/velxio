@@ -66,7 +66,9 @@ import {
   collectComponentObstacles,
   collectComponentRects,
   collectWireSegments,
+  endpointKeepOut,
 } from '../utils/wireAutoRoute';
+import { readPinInfo } from '../utils/readPinInfo';
 import { isBreadboard } from '../utils/breadboardNets';
 import { isBoardSeated } from '../utils/socketSnap';
 import { computeSeating, SEAT_TOLERANCE } from '../utils/breadboardSnap';
@@ -5935,6 +5937,27 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           if (basis === ADOPT_ENDS && pinned.has(w.id)) routedFrom.set(w.id, endsKey(w));
           if (basis === ADOPT_ENDS || basis === endsKey(w)) kept.add(w.id);
         }
+        // Every pin of a part, where the canvas draws it: the router keeps
+        // off the pins of the parts at a wire's ends but the one it leaves
+        // from (velxio/velxio-prod#292). Read once per part per pass.
+        const pinsById = new Map<string, Array<{ x: number; y: number }>>();
+        const pinsOf = (id: string | undefined): Array<{ x: number; y: number }> => {
+          if (!id || typeof document === 'undefined') return [];
+          const held = pinsById.get(id);
+          if (held) return held;
+          const pins: Array<{ x: number; y: number }> = [];
+          const comp = state.components.find((c) => c.id === id);
+          const info = comp ? readPinInfo(document.getElementById(id)) : undefined;
+          if (comp && info) {
+            const rotation = Number(comp.properties?.rotation) || 0;
+            for (const pin of info) {
+              const pos = calculatePinPosition(id, pin.name, comp.x + 6, comp.y + 6, rotation);
+              if (pos) pins.push(pos);
+            }
+          }
+          pinsById.set(id, pins);
+          return pins;
+        };
         for (let i = 0; i < updatedWires.length; i++) {
           const wire = updatedWires[i];
           if (!wire.autoRouted || wire.bb || !pinned.has(wire.id) || kept.has(wire.id)) continue;
@@ -5943,9 +5966,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // of the body blocked. Left out, routes ran along a resistor over
           // its bands and across a meter's face (velxio/velxio-prod#268).
           const rects = rectsById.map((r) => r.rect);
+          const start = { x: wire.start.x, y: wire.start.y };
+          const end = { x: wire.end.x, y: wire.end.y };
           const routed = routeAroundObstacles(
-            { x: wire.start.x, y: wire.start.y },
-            { x: wire.end.x, y: wire.end.y },
+            start,
+            end,
             rects,
             collectWireSegments(
               updatedWires.filter(
@@ -5953,6 +5978,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
               ),
               wire.id,
             ),
+            {
+              keepOut: endpointKeepOut(
+                [...pinsOf(wire.start.componentId), ...pinsOf(wire.end.componentId)],
+                start,
+                end,
+              ),
+              endParts: rectsById
+                .filter((r) => r.id === wire.start.componentId || r.id === wire.end.componentId)
+                .map((r) => r.rect),
+            },
           );
           // routed === null means the PREVIEW elbow (longer-axis-first) is
           // clear — so that exact elbow must be materialised. Storing []
