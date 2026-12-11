@@ -207,7 +207,6 @@ What's shipped, what's underway, what's planned.
 
 - **Multiplayer** — share and co-edit simulations in real time
 - **Embedded tutorial system** — step-by-step guided projects inside the editor
-- **Mobile / tablet** — responsive layout with touch wiring
 - **Hardware-in-the-loop** — bridge a real serial device to a simulated canvas
 - **AI Co-pilot** — Pro Max — already in beta on velxio.dev
 
@@ -221,6 +220,7 @@ What's shipped, what's underway, what's planned.
 - 2026-04 — ESP32 IoT gateway (real browser <-> simulated WebServer)
 - 2026-04 — Multi-board UART bridge (Arduino <-> ESP32 <-> Pi 3 on the same canvas)
 - 2026-03 — ngspice analog co-simulation behind the electrical-sim toggle
+- 2026-03 — Phone and tablet layout (Code/Circuit tabs under 768 px) and touch on the canvas: one finger pans, drags a part or wires from a pin, two fingers pinch to zoom
 - 2026-03 — Custom-chip backend runtime for QEMU ESP32
 
 ---

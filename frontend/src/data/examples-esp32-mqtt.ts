@@ -2,14 +2,17 @@
  * ESP32 WiFi + MQTT gallery example.
  *
  * Proves the networking path end to end: the ESP32 joins the emulator's
- * virtual AP (SSID "Velxio-GUEST"), reaches the internet via QEMU slirp NAT,
- * and round-trips MQTT messages through a public broker (broker.hivemq.com).
+ * virtual AP (SSID "Velxio-GUEST"), reaches the internet, and round-trips
+ * MQTT messages through a public broker (broker.hivemq.com). On velxio.dev
+ * the WiFi runs in the in-browser engine, which leases the board an address
+ * on the virtual AP and carries its traffic to the backend over a WebSocket;
+ * the self-hosted image runs the board in QEMU, whose slirp NAT does it.
  *
  * Self-contained: the sketch publishes to a topic of its own AND subscribes to
  * the same topic, so each message comes back through the broker (toggling the
  * DevKit's own LED on GPIO2). No external client or local broker needed — just
- * open the Serial Monitor at 115200 and watch TX/RX. Verified in QEMU: WiFi
- * connects, DNS resolves, TCP to :1883 succeeds.
+ * open the Serial Monitor at 115200 and watch TX/RX: WiFi connects, DNS
+ * resolves, TCP to :1883 succeeds.
  *
  * The topic and the client id must differ between the people running it at
  * the same time: the broker is shared, and it drops a client when another

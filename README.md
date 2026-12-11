@@ -72,6 +72,19 @@ docker run -d \
 Then open <http://localhost:3080>. Tail logs any time with
 `docker logs -f velxio`.
 
+**Browsers.** Velxio runs in the page, with no plugin: the simulators are
+WebAssembly and JavaScript, so it needs a current browser with WebAssembly
+and Web Workers (Chrome, Edge, Firefox, Safari). The automated browser tests
+run in Chromium, so Chrome and Edge are the tested ones; please report
+anything that breaks in Firefox or Safari. Flashing a real board from the
+browser uses Web Serial, which only desktop Chrome, Edge and Opera have; in
+other browsers that option is not offered.
+
+**Tablets and phones.** Under 768 px wide the editor switches to Code and
+Circuit tabs, and the canvas takes touch: one finger pans, drags a part or
+draws a wire from a pin, two fingers pinch to zoom. A keyboard still helps
+for writing code.
+
 > The self-hosted image runs the Arduino, Raspberry Pi Pico and ESP32
 > families. STM32, Raspberry Pi Linux, the ESP32-C6 and the partner boards
 > are only available online at velxio.dev.
