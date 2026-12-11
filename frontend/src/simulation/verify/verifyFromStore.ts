@@ -17,6 +17,7 @@ import type { PinSourceState } from '../spice/types';
 import type { StoreSnapshot } from '../spice/storeAdapter';
 import type { Wire } from '../../types/wire';
 import { buildNetlist } from '../spice/NetlistBuilder';
+import { prewarmRunNetlist } from '../spice/runNetlist';
 import {
   verifyCircuit,
   isSupplySourceId,
@@ -166,6 +167,35 @@ export function buildPreflightSnapshot(state: PreflightState): PreflightSnapshot
  */
 export function preflightHasSubject(state: Pick<PreflightState, 'components' | 'boards'>): boolean {
   return state.boards.length > 0 || state.components.some((c) => isSupplySourceId(c.metadataId));
+}
+
+/**
+ * Start the check's solver once the canvas holds something it would analyse
+ * (preflightHasSubject), `delayMs` after that, while the user is still
+ * editing: the first check of a page otherwise starts it, and sat on
+ * "Checking circuit..." for 3.7 to 6.5 s on velxio.dev against 0.1 to
+ * 0.3 s for the next ones (velxio/velxio-prod#283). Once per call; returns
+ * the stop, which also cancels a start not yet made.
+ */
+export function prewarmCircuitCheckWhenNeeded(delayMs = 1500): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let started = false;
+  const look = () => {
+    if (started || timer !== null || !preflightHasSubject(useSimulatorStore.getState())) return;
+    timer = setTimeout(() => {
+      timer = null;
+      started = true;
+      unsubscribe();
+      void prewarmRunNetlist();
+    }, delayMs);
+  };
+  const unsubscribe = useSimulatorStore.subscribe(look);
+  look();
+  return () => {
+    unsubscribe();
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
 }
 
 export async function verifyCircuitFromStore(): Promise<VerificationResult | null> {

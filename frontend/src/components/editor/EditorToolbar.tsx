@@ -12,7 +12,7 @@ import { onWebFlashImplChange } from '../../lib/proWebFlash';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { type VerificationResult } from '../../simulation/verify/circuitVerifier';
-import { verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
+import { prewarmCircuitCheckWhenNeeded, verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
 import { CircuitVerificationModal } from '../simulator/CircuitVerificationModal';
 import type { BoardKind, LanguageMode } from '../../types/board';
 import { BOARD_KIND_FQBN, BOARD_SUPPORTS_ESPIDF, BOARD_SUPPORTS_MICROPYTHON, fqbnForLanguage, isKnownBoardKind, isPiBoardKind, boardDisplayName } from '../../types/board';
@@ -261,6 +261,10 @@ export const EditorToolbar = ({
   // Drives the Run-button spinner so the user gets feedback during the
   // (sometimes multi-second, cold-worker) solve instead of a dead button.
   const [verifying, setVerifying] = useState(false);
+  // The first Run check starts the solver it runs on, seconds of WASM to
+  // fetch and compile: start it while the user is still editing
+  // (velxio/velxio-prod#283).
+  useEffect(() => prewarmCircuitCheckWhenNeeded(), []);
   // Synchronous re-entrancy guard: a click while a run/verify is already in
   // flight is ignored, so rapid clicks can't stack multiple verifications.
   const runInFlightRef = useRef(false);
