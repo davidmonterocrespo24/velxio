@@ -1214,6 +1214,32 @@ describe('Buzzer — attachEvents', () => {
     expect(unsubMock).toHaveBeenCalledTimes(2);
   });
 
+  // The usual wiring: the red lead (2) on the pin, the black one (1) on GND.
+  // The part asked lead 1 alone, got GND (-1) and followed it: silent.
+  it('follows the pin on lead 2 when lead 1 is on GND', () => {
+    const logic = PartSimulationRegistry.get('buzzer')!;
+    const el = makeElement({ playing: false });
+    const sim = makeSimulator();
+    logic.attachEvents!(el, sim as any, (name: string) => (name === '1' ? -1 : name === '2' ? 8 : null));
+    expect(sim.pinManager.onPwmChange.mock.calls.map((c: unknown[]) => c[0])).toEqual([8]);
+    expect(sim.pinManager.onPinChange.mock.calls.map((c: unknown[]) => c[0])).toEqual([8]);
+  });
+
+  it('is silent with lead 1 in the air: the circuit is open', () => {
+    const logic = PartSimulationRegistry.get('buzzer')!;
+    const sim = makeSimulator();
+    logic.attachEvents!(makeElement({ playing: false }), sim as any, pinMap({ '2': 8 }));
+    expect(sim.pinManager.onPinChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps following lead 1 when both leads reach a pin', () => {
+    const logic = PartSimulationRegistry.get('buzzer')!;
+    const el = makeElement({ playing: false });
+    const sim = makeSimulator();
+    logic.attachEvents!(el, sim as any, pinMap({ '1': 3, '2': 8 }));
+    expect(sim.pinManager.onPinChange.mock.calls.map((c: unknown[]) => c[0])).toEqual([3]);
+  });
+
   it('returns no-op cleanup when no pin is connected', () => {
     const logic = PartSimulationRegistry.get('buzzer')!;
     const el = makeElement({ playing: false });

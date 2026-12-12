@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+/**
+ * A buzzer beside a board, on a pin that drives it with plain levels: tone()
+ * on a pin with no hardware PWM, an alarm's digitalWrite(), a loop that
+ * toggles the pin by hand.
+ *
+ * The note started at the first HIGH and nothing ended it: noTone() and
+ * digitalWrite(LOW) left it playing, and a tone() at another pitch was not
+ * heard meanwhile (review of 2026-12-12). On an Uno a pin held HIGH without
+ * tone() played the idle Timer2, 20 kHz, which nobody hears.
+ *
+ * The real part on a real PinManager; only the audio context is a recorder.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PinManager } from '../simulation/PinManager';
+import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+import '../simulation/parts/ComplexParts';
+import { useSimulatorStore } from '../store/useSimulatorStore';
+import { useElectricalStore } from '../store/useElectricalStore';
+
+let started: number[] = [];
+let stopped = 0;
+/** Simulated time, ms. The wall clock (fake timers) moves with it unless a test says otherwise. */
+let sim = 0;
+
+class RecorderContext {
+  state = 'running';
+  destination = {};
+  resume = vi.fn();
+  close = vi.fn();
+  get currentTime() {
+    return sim / 1000;
+  }
+  createOscillator() {
+    const osc = {
+      type: '',
+      frequency: { value: 0 },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      onended: null,
+      start: () => started.push(Math.round(osc.frequency.value)),
+      stop: () => stopped++,
+    };
+    return osc;
+  }
+  createGain() {
+    return { gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() }, connect: vi.fn(), disconnect: vi.fn() };
+  }
+}
+
+const OCR2A = 0xb3;
+const TCCR2B = 0xb1;
+const el = { playing: false };
+let detach: (() => void) | undefined;
+
+/** An Uno with the buzzer's red lead on D8 and the black one on `other`, as the part attaches. */
+function mount(other: 'gnd' | '5v' = 'gnd') {
+  const pm = new PinManager();
+  const data = new Uint8Array(0x100);
+  data[TCCR2B] = 0x04; // Arduino's init(): Timer2 runs, at a 64 prescaler
+  useElectricalStore.setState({ pinNetMap: new Map([['bz:1', other === 'gnd' ? '0' : 'vcc_rail'], ['bz:2', 'n0']]) } as never);
+  detach = PartSimulationRegistry.get('buzzer')!.attachEvents!(
+    el as never,
+    { pinManager: pm, cpu: { data }, getCurrentCycles: () => sim * 16000, getClockHz: () => 16_000_000 } as never,
+    ((name: string) => (name === '1' ? -1 : name === '2' ? 8 : null)) as never,
+    'bz',
+  ) as () => void;
+  return {
+    set: (level: boolean) => pm.triggerPinChange(8, level, 'mcu'),
+    /** tone(8, hz): Timer2 in CTC, the pin toggled twice a period. */
+    tone(hz: number, ms: number) {
+      data[OCR2A] = Math.round(16e6 / (2 * 64 * hz)) - 1;
+      const exact = 16e6 / (2 * 64 * (data[OCR2A]! + 1));
+      const half = 500 / exact;
+      const end = sim + ms;
+      while (sim + 2 * half <= end) {
+        pm.triggerPinChange(8, true, 'mcu');
+        pass(half);
+        pm.triggerPinChange(8, false, 'mcu');
+        pass(half);
+      }
+      return Math.round(exact);
+    },
+  };
+}
+const pass = (ms: number) => {
+  sim += ms;
+  vi.advanceTimersByTime(ms);
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('AudioContext', RecorderContext);
+  started = [];
+  stopped = 0;
+  sim = 1000;
+  el.playing = false;
+  useSimulatorStore.setState({ boards: [{ id: 'uno', boardKind: 'arduino-uno', running: true }] } as never);
+});
+afterEach(() => {
+  detach?.();
+  useElectricalStore.getState().reset();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('a buzzer on a pin driven with plain levels', () => {
+  it('tone() plays its pitch as one note, and noTone() ends it', () => {
+    const uno = mount();
+    const hz = uno.tone(880, 400);
+    expect(started).toEqual([hz]);
+    expect(el.playing).toBe(true);
+    pass(60);
+    expect(el.playing).toBe(false);
+    expect(stopped).toBe(1);
+  });
+
+  it('a second tone() at another pitch is heard, with no pause between the two', () => {
+    const uno = mount();
+    const low = uno.tone(440, 300);
+    const high = uno.tone(660, 300);
+    expect(started).toHaveLength(2);
+    expect(started[0]).toBe(low);
+    expect(Math.abs(started[1]! - high)).toBeLessThan(5);
+  });
+
+  it('the lowest pitches are one note, not a train of them', () => {
+    const uno = mount();
+    // 62 Hz: under it tone() takes another prescaler, which this harness has not.
+    uno.tone(62, 400);
+    expect(started).toHaveLength(1);
+    expect(el.playing).toBe(true);
+  });
+
+  it("an alarm's digitalWrite(HIGH) is heard, and digitalWrite(LOW) ends it", () => {
+    const uno = mount();
+    uno.set(true);
+    pass(500);
+    expect(started).toEqual([440]);
+    expect(el.playing).toBe(true);
+    uno.set(false);
+    pass(60);
+    expect(el.playing).toBe(false);
+    uno.set(true);
+    pass(10);
+    expect(started).toEqual([440, 440]);
+  });
+
+  it('with the other lead on 5 V the pin sinks: LOW sounds it and HIGH does not', () => {
+    const uno = mount('5v');
+    uno.set(true);
+    pass(100);
+    expect(started).toEqual([]);
+    uno.set(false);
+    expect(el.playing).toBe(true);
+    uno.set(true);
+    pass(60);
+    expect(el.playing).toBe(false);
+  });
+
+  it('a simulation slower than real time does not cut its notes', () => {
+    const uno = mount();
+    uno.set(true);
+    sim += 5;
+    uno.set(false);
+    // 5 ms of the board's time took 200 ms of the wall's: still the same half period.
+    sim += 5;
+    vi.advanceTimersByTime(200);
+    expect(el.playing).toBe(true);
+    sim += 40;
+    vi.advanceTimersByTime(40);
+    expect(el.playing).toBe(false);
+  });
+});
