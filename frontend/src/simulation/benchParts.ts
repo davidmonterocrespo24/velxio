@@ -3,11 +3,14 @@
  * SPICE mappers (spice/componentToSpice, BENCH_MAPPERS) and by the parts that
  * read the solve back (simulation/parts).
  *
- * With a board on the canvas a buzzer, a 7-segment display and a DIP switch
- * follow the board's pins, as they always have, and are not in the netlist.
- * With none nothing drove them: a buzzer across a battery stayed silent, a
- * display behind a decoder stayed dark, a DIP switch closed nothing. There
- * the circuit is all there is, so there they are circuit:
+ * With a board on the canvas a buzzer and a 7-segment display follow the
+ * board's pins, as they always have, and are not in the netlist. With none
+ * nothing drove them: a buzzer across a battery stayed silent, a display
+ * behind a decoder stayed dark, a DIP switch closed nothing. There the
+ * circuit is all there is, so there they are circuit. The DIP switch is
+ * circuit with a board too (since 2026-12-12), as the slide switch is: the
+ * board reads each lever's pin from the solve.
+ *
  *
  *   - buzzer: a buzzer that sounds on DC, 5 V and 30 mA, from about a third
  *     of its rated current. It has no polarity: the part never had one with a board
@@ -19,7 +22,8 @@
  *     on one of its pins is left to its pins, as with a board (see the
  *     mapper);
  *   - dip-switch-8: eight contacts, switch n between its pins `na` and `nb`,
- *     closed where the `values` property holds a 1.
+ *     closed where the `values` property holds a 1 (its mapper is in MAPPERS,
+ *     not BENCH_MAPPERS: with a board or without one).
  */
 import { branchKey } from './spice/branchKey';
 

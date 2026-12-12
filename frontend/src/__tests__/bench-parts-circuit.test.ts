@@ -349,8 +349,8 @@ describe('what a bench part conducts counts for the supply hint', () => {
   });
 });
 
-describe('with a board on the canvas they are not in the netlist', () => {
-  it('none of the three has a card, and none counts as mapped', () => {
+describe('with a board on the canvas the buzzer and the display are not in the netlist', () => {
+  it('neither has a card, and neither counts as mapped; the DIP switch has its contacts', () => {
     const { netlist } = buildNetlist(
       deck(
         [
@@ -369,11 +369,14 @@ describe('with a board on the canvas they are not in the netlist', () => {
         UNO,
       ),
     );
-    expect(netlist).not.toMatch(/_bz|_sw1|_d1_a/i);
-    for (const id of ['buzzer', 'dip-switch-8', '7segment']) {
+    expect(netlist).not.toMatch(/_bz|_d1_a/i);
+    expect(netlist).toMatch(/R_dip_sw1 \S+ \S+ 0\.01/);
+    for (const id of ['buzzer', '7segment']) {
       expect(isSpiceMapped(id)).toBe(false);
       expect(isBenchMapped(id)).toBe(true);
     }
+    expect(isSpiceMapped('dip-switch-8')).toBe(true);
+    expect(isBenchMapped('dip-switch-8')).toBe(false);
   });
 
   it('the same parts with no board are', () => {
@@ -437,5 +440,52 @@ describe('with a board on the canvas they are not in the netlist', () => {
     );
     expect(buildNetlist({ ...input, boardless: false }).netlist).not.toMatch(/_bz/);
     expect(buildNetlist({ ...input, boardless: true }).netlist).toMatch(/V_bz_sense/);
+  });
+});
+
+// The DIP switch is a contact per lever with a board too (since 2026-12-12),
+// as the slide switch is, and the board reads each lever's pin from the
+// solve (connectDigitalInputsToMcu). The part used to put HIGH on a closed
+// lever whatever its other side was wired to; most saved levers on a pin go
+// to GND with INPUT_PULLUP, where a closed lever reads LOW.
+describe('the DIP switch with a board: the wiring gives the pin its level', () => {
+  const pinV = async (closed: boolean, wiring: 'to-gnd-pullup' | 'to-5v-pulldown') => {
+    const lever = closed ? 1 : 0;
+    const input =
+      wiring === 'to-gnd-pullup'
+        ? deck(
+            [{ id: 'dip', metadataId: 'dip-switch-8', properties: { values: [lever, 0, 0, 0, 0, 0, 0, 0] } }],
+            [
+              [['uno', '2'], ['dip', '1a']],
+              [['dip', '1b'], ['uno', 'GND']],
+            ],
+            [{ ...UNO[0]!, pins: { '2': { type: 'input', pull: 1 } } }],
+          )
+        : deck(
+            [
+              { id: 'dip', metadataId: 'dip-switch-8', properties: { values: [lever, 0, 0, 0, 0, 0, 0, 0] } },
+              { id: 'rpd', metadataId: 'resistor', properties: { value: '10k' } },
+            ],
+            [
+              [['uno', '5V'], ['dip', '1a']],
+              [['dip', '1b'], ['uno', '2']],
+              [['uno', '2'], ['rpd', '1']],
+              [['rpd', '2'], ['uno', 'GND']],
+            ],
+            [{ ...UNO[0]!, pins: { '2': { type: 'input', pull: 0 } } }],
+          );
+    const { netlist, pinNetMap } = buildNetlist(input);
+    const cooked = await runNetlist(netlist);
+    return cooked.dcValue(`v(${pinNetMap.get('uno:2')!})`);
+  };
+
+  it('a lever from a pulled-up pin to GND reads LOW closed and HIGH open', { timeout: 30_000 }, async () => {
+    expect(await pinV(true, 'to-gnd-pullup')).toBeLessThan(0.1);
+    expect(await pinV(false, 'to-gnd-pullup')).toBeGreaterThan(4.9);
+  });
+
+  it('a lever from 5 V to a pin with a pull-down reads HIGH closed and LOW open', { timeout: 30_000 }, async () => {
+    expect(await pinV(true, 'to-5v-pulldown')).toBeGreaterThan(4.9);
+    expect(await pinV(false, 'to-5v-pulldown')).toBeLessThan(0.1);
   });
 });

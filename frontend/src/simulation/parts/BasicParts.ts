@@ -135,7 +135,14 @@ PartSimulationRegistry.register('dip-switch-8', {
 
     // Where the eight levers stand, read the way the netlist reads them.
     const positions = (): boolean[] => dipSwitchValues((element as any).values);
+    // The switch is eight contacts in the netlist, with a board on the canvas
+    // or without one (spice/componentToSpice). A board that takes its inputs
+    // from the solve (spiceDrivenInputs: all but the Raspberry Pi's Linux
+    // guest) reads each lever's pin from the wiring, its pull-up included, as
+    // it reads a slide switch's. Only a board that does not keeps the old
+    // fixed level: HIGH on a closed lever.
     const drive = (closed: boolean[]) => {
+      if (spiceDriven(avrSimulator)) return;
       pins.forEach((pin, i) => {
         if (pin !== null) avrSimulator.setPinState(pin, closed[i]);
       });
@@ -145,9 +152,8 @@ PartSimulationRegistry.register('dip-switch-8', {
     drive(positions());
 
     // The canvas holds where the levers stand, in the `values` property: a
-    // saved project keeps them, and with no board on the canvas the switch
-    // is eight contacts in the netlist, which reads them from there
-    // (simulation/benchParts). Told only what it does not hold already: the
+    // saved project keeps them, and the netlist reads them from there. Told
+    // only what it does not hold already: the
     // canvas hands its own positions back to the element after every edit,
     // and a text being typed into the property is not to be rewritten.
     const tellCanvas = (closed: boolean[]) => {
@@ -166,15 +172,13 @@ PartSimulationRegistry.register('dip-switch-8', {
     element.addEventListener('change', onChange);
     element.addEventListener('input', onChange);
     // A lever flipped by hand (a click, or the keys 1 to 8): the element
-    // writes its own array and fires this event, and no other. Nothing
-    // listened for it, so a flip moved the drawing and nothing else, with a
-    // board on the canvas or without one. It reaches the canvas now, where
-    // the netlist and the digital engine read the levers with no board.
-    // It does NOT drive a board pin: this part puts HIGH on a closed lever
-    // whatever its other side is wired to, and in most saved projects that
-    // side is on GND with INPUT_PULLUP, where a closed lever reads LOW.
-    // Driving it would invert every reading such a sketch takes. The level a
-    // lever gives a pin, traced from its wiring, is an open item.
+    // writes its own array and fires this event, and no other. It reaches
+    // the canvas, where the netlist (and the digital engine, with no board)
+    // reads the levers, and the solve gives the board pin its level. It does
+    // NOT drive the pin on a board that does not take its inputs from the
+    // solve: the fixed level would put HIGH on a closed lever whatever its
+    // other side is wired to, and in most saved projects that side is on GND
+    // with INPUT_PULLUP, where a closed lever reads LOW.
     const onHandFlip = () => tellCanvas(positions());
     element.addEventListener('switch-change', onHandFlip);
     return () => {

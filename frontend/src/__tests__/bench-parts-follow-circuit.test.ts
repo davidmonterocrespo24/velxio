@@ -553,7 +553,20 @@ describe('DIP switch', () => {
     expect(String(said[0]?.value)).not.toBe(String(stored));
   });
 
-  it('with a board the canvas keeps the lever, and the board pin is left as it was', () => {
+  it('on a board that takes its inputs from the solve the part drives no pin, at attach or on a flip', () => {
+    // The lever is a contact in the netlist with a board too, and the solve
+    // gives its pin the level its wiring gives (a lever to GND with
+    // INPUT_PULLUP reads LOW closed). Seeding the pin from the part would put
+    // HIGH on a closed lever whatever its other side is wired to.
+    setBoards([BOARD]);
+    const sim = { setPinState: vi.fn(), spiceDrivenInputs: true };
+    const el = mount([1, 0, 1, 0, 0, 0, 0, 0], sim, (name) => (name === '1A' || name === '1a' ? 4 : name === '3A' || name === '3a' ? 7 : null));
+    flip(el, 2);
+    expect(sim.setPinState).not.toHaveBeenCalled();
+    expect(said).toEqual([{ componentId: 'dip', propName: 'values', value: [1, 0, 0, 0, 0, 0, 0, 0] }]);
+  });
+
+  it('on a board that does not take its inputs from the solve, the canvas keeps the lever and the pin is left as it was', () => {
     // A closed lever reads LOW on a pin whose switch goes to GND with
     // INPUT_PULLUP (most saved projects) and HIGH on one that goes to a
     // supply: the part does not know which, so a hand flip drives no pin.

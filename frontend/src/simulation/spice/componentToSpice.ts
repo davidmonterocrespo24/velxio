@@ -1318,6 +1318,25 @@ const MAPPERS: Record<string, Mapper> = {
     return cards.length ? { cards, modelsUsed: new Set() } : null;
   },
 
+  // DIP switch: eight contacts, switch n between its pins na and nb (the
+  // element's names; older saves carry them in capitals), closed where the
+  // `values` property holds a 1. In the circuit with a board too, as the
+  // slide switch is: a lever wired from a pin to GND with INPUT_PULLUP reads
+  // LOW closed and HIGH open, from the wiring, where the part's own logic put
+  // HIGH on a closed lever whatever its other side was wired to (most saved
+  // levers on a pin go to GND, so every reading was inverted).
+  'dip-switch-8': (comp, netLookup) => {
+    const closed = dipSwitchValues(comp.properties.values);
+    const cards: string[] = [];
+    for (let n = 1; n <= DIP_SWITCH_POSITIONS; n++) {
+      const a = netLookup(`${n}a`) ?? netLookup(`${n}A`);
+      const b = netLookup(`${n}b`) ?? netLookup(`${n}B`);
+      if (!a || !b || a === b) continue;
+      cards.push(`R_${comp.id}_sw${n} ${a} ${b} ${closed[n - 1] ? 0.01 : OPEN_CONTACT_OHMS}`);
+    }
+    return cards.length ? { cards, modelsUsed: new Set() } : null;
+  },
+
   // Rotary potentiometer — 3-terminal divider. `value` lives in [min..max]
   // (defaults match the wokwi-potentiometer element: 0..1023). Total track
   // resistance defaults to 10 kΩ; callers can override via `properties.total`.
@@ -2222,6 +2241,7 @@ export function componentToSpice(
 // the netlist, as before: none of them is in MAPPERS, so isSpiceMapped, the
 // pin ownership and the Circuit check of a canvas with a board do not know
 // them. With no board the circuit is all there is (see simulation/benchParts).
+// The DIP switch was here too until 2026-12-12; it is in MAPPERS now.
 const BENCH_MAPPERS: Record<string, Mapper> = {
   // A buzzer that sounds on DC: at its rated 5 V it draws its rated 30 mA,
   // either way round (see simulation/benchParts for why it has no polarity).
@@ -2294,19 +2314,6 @@ const BENCH_MAPPERS: Record<string, Mapper> = {
     return { cards, modelsUsed: new Set([`.model ${model.name} D(Is=${model.Is} N=${model.n})`]) };
   },
 
-  // Eight contacts: switch n between its pins na and nb (the element's
-  // names; older saves carry them in capitals).
-  'dip-switch-8': (comp, netLookup) => {
-    const closed = dipSwitchValues(comp.properties.values);
-    const cards: string[] = [];
-    for (let n = 1; n <= DIP_SWITCH_POSITIONS; n++) {
-      const a = netLookup(`${n}a`) ?? netLookup(`${n}A`);
-      const b = netLookup(`${n}b`) ?? netLookup(`${n}B`);
-      if (!a || !b || a === b) continue;
-      cards.push(`R_${comp.id}_sw${n} ${a} ${b} ${closed[n - 1] ? 0.01 : OPEN_CONTACT_OHMS}`);
-    }
-    return cards.length ? { cards, modelsUsed: new Set() } : null;
-  },
 };
 
 /** True for a part the netlist holds on a canvas with no board only. */
@@ -2333,7 +2340,7 @@ for (const [variant, base] of Object.entries(MAPPER_ALIASES)) {
  * timer started by a button lights its LED seconds after the press, with a
  * board on the canvas or without one.
  */
-const HAND_SWITCHES: ReadonlySet<string> = new Set(['pushbutton', 'pushbutton-6mm', 'slide-switch']);
+const HAND_SWITCHES: ReadonlySet<string> = new Set(['pushbutton', 'pushbutton-6mm', 'slide-switch', 'dip-switch-8']);
 
 // Overlay seam: a private build registers a part it ships outside the OSS tree
 // whose contacts a person works on the canvas (a latching button, a rotary
