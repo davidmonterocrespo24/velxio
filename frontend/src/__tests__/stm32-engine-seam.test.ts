@@ -1,0 +1,178 @@
+// @vitest-environment jsdom
+/**
+ * Stm32EngineFactory: what the store does with an STM32 board when an overlay
+ * runs it in the tab, and that without one the board keeps its QEMU bridge.
+ * The engine here is a stand-in with the in-tab bridges' surface.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BoardKind } from '../types/board';
+import type { Esp32Bridge } from '../simulation/Esp32Bridge';
+import { Stm32Bridge } from '../simulation/Stm32Bridge';
+import { createStm32Engine, installStm32EngineFactory } from '../simulation/Stm32EngineFactory';
+import { collectPinStates } from '../simulation/spice/collectPinStates';
+import {
+  Esp32BridgeShim,
+  getBoardSimulator,
+  getStm32Bridge,
+  useSimulatorStore,
+} from '../store/useSimulatorStore';
+
+const KIND = 'stm32-bluepill' as BoardKind;
+const PC13 = 45;
+const PA8 = 8;
+
+class FakeEngine {
+  connected = false;
+  /** This board's Serial is on USART2. */
+  readonly console = 1;
+  onSerialData: ((ch: string, uart?: number) => void) | null = null;
+  onPinChange: ((pin: number, level: boolean) => void) | null = null;
+  onPinPwm: ((p: { gpio: number; duty_pct: number; freq_hz?: number }) => void) | null = null;
+  onError: ((message: string, code?: string) => void) | null = null;
+  onCrash: ((data: Record<string, unknown>) => void) | null = null;
+  readonly typed: Array<[number[], number | undefined]> = [];
+  readonly resets: number[] = [];
+  firmware: string | null = null;
+  sensors: unknown[] | null = null;
+  constructor(
+    readonly boardId: string,
+    readonly boardKind: BoardKind,
+  ) {}
+  isConsoleUart = (uart: number) => uart === this.console;
+  hostsCustomChips = () => false;
+  ownsSensorPin = () => false;
+  lineSupport = () => ({ hosts: () => false });
+  connect(): void {
+    this.connected = true;
+  }
+  disconnect(): void {
+    this.connected = false;
+  }
+  hasFirmware = () => this.firmware !== null;
+  loadFirmware(b64: string): void {
+    this.firmware = b64;
+  }
+  setSensors(list: unknown[]): void {
+    this.sensors = list;
+  }
+  sendPinEvent(): void {}
+  releasePinEvent(): void {}
+  sendSerialBytes(bytes: number[], uart?: number): void {
+    this.typed.push([bytes, uart]);
+  }
+  resetBoard(): void {
+    this.resets.push(this.resets.length);
+  }
+}
+
+const added: string[] = [];
+function place(): { id: string; engine: FakeEngine } {
+  let engine!: FakeEngine;
+  installStm32EngineFactory((id, kind) => {
+    engine = new FakeEngine(id, kind);
+    return engine as unknown as Esp32Bridge;
+  });
+  const id = useSimulatorStore.getState().addBoard(KIND, 0, 0);
+  added.push(id);
+  useSimulatorStore.getState().setActiveBoardId(id);
+  return { id, engine };
+}
+/** The monitor's text, once the batch of this frame has landed. */
+const monitor = (id: string, text: string) =>
+  vi.waitFor(() => expect(boardOf(id).serialOutput).toContain(text));
+const boardOf = (id: string) => useSimulatorStore.getState().boards.find((b) => b.id === id)!;
+
+afterEach(() => {
+  installStm32EngineFactory(null);
+  for (const id of added.splice(0)) useSimulatorStore.getState().removeBoard(id);
+  document.body.innerHTML = '';
+  vi.restoreAllMocks();
+});
+
+describe('an STM32 board without an overlay engine', () => {
+  it('keeps the stock bridge, also when the factory declines or throws', () => {
+    expect(createStm32Engine('b', KIND)).toBeNull();
+    installStm32EngineFactory(() => null);
+    expect(createStm32Engine('b', KIND)).toBeNull();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    installStm32EngineFactory(() => {
+      throw new Error('no');
+    });
+    expect(createStm32Engine('b', KIND)).toBeNull();
+    const id = useSimulatorStore.getState().addBoard(KIND, 0, 0);
+    added.push(id);
+    expect(getStm32Bridge(id)).toBeInstanceOf(Stm32Bridge);
+  });
+});
+
+describe('an STM32 board on an engine in the tab', () => {
+  it('is held where every STM32 bridge is, behind the in-tab shim', () => {
+    const { id, engine } = place();
+    expect(getStm32Bridge(id)).toBe(engine);
+    expect(getBoardSimulator(id)).toBeInstanceOf(Esp32BridgeShim);
+  });
+
+  it('shows the console UART in the monitor, and what is typed names no UART', async () => {
+    const { id, engine } = place();
+    for (const ch of 'hi') engine.onSerialData!(ch, 1);
+    engine.onSerialData!('x', 2);
+    await monitor(id, 'hi');
+    expect(boardOf(id).serialOutput).toBe('hi');
+    useSimulatorStore.getState().serialWriteToBoard(id, 'ok');
+    expect(engine.typed).toEqual([[[0x6f, 0x6b], undefined]]);
+  });
+
+  it('paints the board LED and gives the circuit its levels and PWM', () => {
+    const { id, engine } = place();
+    const el = document.createElement('div') as HTMLElement & { led?: boolean };
+    el.id = id;
+    el.led = false;
+    document.body.append(el);
+    engine.onPinChange!(PC13, false); // the Blue Pill's LED lights on a LOW
+    expect(el.led).toBe(true);
+    engine.onPinChange!(PC13, true);
+    expect(el.led).toBe(false);
+    engine.onPinPwm!({ gpio: PA8, duty_pct: 25, freq_hz: 1000 });
+    const wires = ['PC13', 'PA8'].map((pinName, i) => ({
+      id: `w${i}`,
+      start: { componentId: id, pinName, x: 0, y: 0 },
+      end: { componentId: 'led', pinName: 'A', x: 0, y: 0 },
+    }));
+    const pins = collectPinStates(id, KIND, wires);
+    expect(pins.PC13).toEqual({ type: 'digital', v: 3.3 });
+    expect(pins.PA8).toEqual({ type: 'pwm', duty: 0.25 });
+  });
+
+  it('runs, resets through its bridge, and stops with the reason when refused', async () => {
+    const { id, engine } = place();
+    const store = useSimulatorStore.getState();
+    store.compileBoardProgram(id, 'AAAA');
+    expect(engine.firmware).toBe('AAAA');
+    store.startBoard(id);
+    expect(engine.connected).toBe(true);
+    expect(engine.sensors).toEqual([]);
+    store.resetBoard(id);
+    expect(engine.resets).toHaveLength(1);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    engine.onError!('No sessions left.');
+    expect(boardOf(id).running).toBe(false);
+    expect(engine.connected).toBe(false);
+    await monitor(id, '[Velxio] No sessions left.');
+  });
+
+  it('says a crash in the monitor without the notice of an ESP32', async () => {
+    const { id, engine } = place();
+    engine.onCrash!({ message: 'HardFault: undefined instruction (PC 0x08000100).' });
+    await monitor(id, '[Velxio] HardFault');
+    expect(useSimulatorStore.getState().esp32CrashBoardId ?? null).not.toBe(id);
+  });
+
+  it('replaces the bridge of a board placed before the engine came', () => {
+    const id = useSimulatorStore.getState().addBoard(KIND, 0, 0);
+    added.push(id);
+    expect(getStm32Bridge(id)).toBeInstanceOf(Stm32Bridge);
+    installStm32EngineFactory((b, k) => new FakeEngine(b, k) as unknown as Esp32Bridge);
+    expect(useSimulatorStore.getState().rebuildEsp32Bridge(id)).toBe(true);
+    expect(getStm32Bridge(id)).toBeInstanceOf(FakeEngine);
+  });
+});
