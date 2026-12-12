@@ -83,7 +83,8 @@ describe('a latch whose inputs change together (#251)', () => {
     expect(netlist).toMatch(new RegExp(`^Cin_N2 ${qb} 0 3p$`, 'm'));
     // The gates in front of the latch feed no loop: no load, as before.
     expect(netlist).not.toMatch(/^Cin_U\d /m);
-    // No start-up to skip: a 3 pF load behind 25 Ohm settles in a nanosecond.
+    // No start-up to skip: a 3 pF load behind the gate's output stage
+    // (45 Ohm, outputStage.ts) settles in a nanosecond.
     expect(netlist).toMatch(/^\.tran 5\.000e-4 8\.000e-2$/m);
   });
 

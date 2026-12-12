@@ -12,9 +12,10 @@
  * gate it feeds (TI SN74HC00: Ci 3 pF typical). componentToSpice puts that
  * load on every net of a loop (gateOutput).
  *
- * Behind a 25 ohm output it settles in under a nanosecond, so it is no time
- * constant to wait for: a step carries it as an initial condition (the latch
- * starts where it was) but never runs one for it, and the start-up of a
+ * Behind the gate's output stage (45 ohm at 5 V, outputStage.ts) it settles
+ * in under a nanosecond (5 tau is 0.7 ns), so it is no time constant to wait
+ * for: a step carries it as an initial condition (the latch starts where it
+ * was) but never runs one for it, and the start-up of a
  * periodic deck does not count it (settleTime). This is how those passes
  * know the card: `Cin_<gate>`, the one capacitor card not named
  * `C_<part>`, so no part's capacitor is taken for it (a common-emitter

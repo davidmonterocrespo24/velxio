@@ -15,6 +15,7 @@
 import type { ComponentForSpice } from './types';
 import { parseValueWithUnits } from './valueParser';
 import { gateLoadCard } from './gateLoad';
+import { HC_STANDARD_OUTPUT, outputStageCards, type LogicOutputDrive } from './outputStage';
 import { isAuxRailNet } from './boardPinGroups';
 import { LM358_SUBCKT } from './models/lm358Subckt';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
@@ -299,26 +300,28 @@ function logicStep(net: string, threshold: number | string): string {
 }
 
 /**
- * Output resistance of a logic gate on a feedback loop, about a 74HC output
- * (TI SN74HC00: VOH 4.31 V min at -4 mA from 4.5 V). It is what lets the
- * deck's .nodeset place the loop in a state (see the gates note).
+ * The node a gate's B source drives, `<id>_yi`, and the cards from it to the
+ * output pin `y`: the gate's output stage (outputStage.ts), a 74HC standard
+ * output run from `supply` (the package's supply: a number, or an expression
+ * of its VCC and GND pins). The B source is the gate's logic level; what the
+ * pin gets of it is what the stage gives the load.
+ *
+ * On a feedback loop (MapperContext.latchNets) the stage's resistance is what
+ * lets the deck's .nodeset place the loop in a state (see the gates note),
+ * and the pin also drives the input of the gate it feeds (gateLoad.ts). Such
+ * an output leaves a PWM pad static (`pwmStatic`): its load settles within
+ * each level.
  */
-const LATCH_GATE_OHMS = 25;
-
-/** The node a gate's B source drives: its output pin, or, on a feedback loop
- *  (MapperContext.latchNets), an internal node behind LATCH_GATE_OHMS, with
- *  the input of the gate it feeds on the pin (gateLoad.ts). Such an output
- *  leaves a PWM pad static (`pwmStatic`): its load settles within each level. */
 function gateOutput(
-  id: string, y: string, ctx: MapperContext,
+  id: string,
+  y: string,
+  ctx: MapperContext,
+  supply: number | string = ctx.vcc,
 ): { node: string; cards: string[]; pwmStatic?: true } {
-  if (!ctx.latchNets?.has(y)) return { node: y, cards: [] };
   const node = `${id}_yi`;
-  return {
-    node,
-    cards: [`R_${id}_ro ${node} ${y} ${LATCH_GATE_OHMS}`, gateLoadCard(id, y)],
-    pwmStatic: true,
-  };
+  const cards = outputStageCards(id, node, y, supply, ctx.vcc);
+  if (!ctx.latchNets?.has(y)) return { node, cards };
+  return { node, cards: [...cards, gateLoadCard(id, y)], pwmStatic: true };
 }
 
 /**
@@ -647,35 +650,56 @@ function mosfetEmission(
 }
 
 /**
- * A chip's driven outputs as SPICE sources: a DC voltage source for every pin
- * the chip's WASM is currently driving as an output (recorded in
- * customChips/chipPinDrives, by chip pin name). This makes the chip a
- * first-class SPICE source on its nets, so LEDs, resistors and analog parts
- * wired straight to a chip output pin are driven by the engine — exactly like
- * a board GPIO. Chip pins wired to a real board pin resolve to that board's
- * source instead and aren't recorded here. `padOf` names the component pad a
- * chip pin is: the same name on a custom chip, the part's own name on a
- * chip-backed part (customChips/chipBackedParts).
+ * A chip's driven outputs in the solve: for every pin the chip's WASM is
+ * currently driving as an output (recorded in customChips/chipPinDrives, by
+ * chip pin name), a DC source at its level on the pad's net. LEDs, resistors
+ * and analog parts wired straight to a chip output pin are driven by the
+ * engine, as by a board GPIO. Chip pins wired to a real board pin resolve to
+ * that board's source instead and aren't recorded here. `padOf` names the
+ * component pad a chip pin is: the same name on a custom chip, the part's own
+ * name on a chip-backed part (customChips/chipBackedParts).
+ *
+ * `driveOf` is the pad's output, when it is a known one (a chip-backed part:
+ * a 74HC standard output unless the part says). Then a logic level stands
+ * behind that output's stage (outputStage.ts), run from the chip's own
+ * supply, and the load draws what a real one gives: the source keeps its
+ * name, `V_<chip>_<pin>`, so its branch current is the pad's current, and
+ * sits on a node of its own, `<chip>_<pin>_o`. A custom chip stands for
+ * whatever its author wrote, a regulator or a relay driver as well as a gate,
+ * so its pads hold their level as they always have: as a 74HC pin, one
+ * written as a 3.3 V regulator gave 1.2 V into 33 ohm and one driving a 5 V
+ * relay no longer pulled it in (review of 2026-12-12). So does an analog
+ * level (a DAC write), which names no supply.
  */
 export function chipDriveEmission(
   comp: ComponentForSpice,
   netLookup: NetLookup,
   padOf: (pin: string) => string,
+  driveOf?: (pad: string) => LogicOutputDrive,
 ): SpiceEmission | null {
   const driven = getChipDrivenPins(comp.id);
   if (driven.length === 0) return null;
   const cid = String(comp.id).replace(/[^A-Za-z0-9_]/g, '_');
   const cards: string[] = [];
-  for (const { pin, voltage } of driven) {
-    const net = netLookup(padOf(pin));
+  const drives: string[] = [];
+  for (const { pin, voltage, supply } of driven) {
+    const pad = padOf(pin);
+    const net = netLookup(pad);
     // Never stamp a chip source onto a rail — it would fight the rail's own
     // ideal source (aux rails included).
     if (!net || net === '0' || net === 'vcc_rail' || isAuxRailNet(net)) continue;
     const pid = String(pin).replace(/[^A-Za-z0-9_]/g, '_');
-    cards.push(`V_${cid}_${pid} ${net} 0 DC ${voltage}`);
+    if (!driveOf || supply === undefined) {
+      cards.push(`V_${cid}_${pid} ${net} 0 DC ${voltage}`);
+      continue;
+    }
+    const level = `${cid}_${pid}_o`;
+    cards.push(`V_${cid}_${pid} ${level} 0 DC ${voltage}`);
+    cards.push(...outputStageCards(`${cid}_${pid}`, level, net, supply, supply, driveOf(pad)));
+    drives.push(net);
   }
   if (cards.length === 0) return null;
-  return { cards, modelsUsed: new Set() };
+  return { cards, modelsUsed: new Set(), ...(drives.length > 0 && { drives }) };
 }
 
 /**
@@ -686,7 +710,13 @@ export function chipDriveEmission(
 function chipBackedMapper(metadataId: string): Mapper | undefined {
   const spec = chipBackedPart(metadataId);
   if (!spec) return undefined;
-  return (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => chipPinPad(spec, pin));
+  return (comp, netLookup) =>
+    chipDriveEmission(
+      comp,
+      netLookup,
+      (pin) => chipPinPad(spec, pin),
+      (pad) => spec.outputDrive?.(pad) ?? HC_STANDARD_OUTPUT,
+    );
 }
 
 const MAPPERS: Record<string, Mapper> = {
@@ -1451,19 +1481,22 @@ const MAPPERS: Record<string, Mapper> = {
   // same numbers to two decimals) and gives the loop a solution. A real
   // latch powers up in one of its two states and keeps it; the symmetric
   // midpoint the loop also has is an unstable equilibrium a real one leaves
-  // in nanoseconds, but an operating point with no history lands on it. So a
-  // gate on a feedback loop (MapperContext.latchNets) drives its pin through
-  // LATCH_GATE_OHMS, and the deck seeds the loop's nets with .nodeset
-  // (NetlistBuilder): with the state they had at the last solve, or a
-  // definite power-up state. ngspice's .nodeset cannot move an ideal source's
-  // node, hence the resistance (velxio/velxio-prod#147). The Schmitt inverter
-  // (hysteresis by design) and the L293D enable logic keep the ideal step:
-  // neither is cross-coupled. Written as one helper so the edge width is a
-  // single number.
+  // in nanoseconds, but an operating point with no history lands on it. So
+  // the deck seeds a feedback loop's nets (MapperContext.latchNets) with
+  // .nodeset (NetlistBuilder): with the state they had at the last solve, or
+  // a definite power-up state. ngspice's .nodeset cannot move an ideal
+  // source's node; every gate drives its pin through its output stage
+  // (gateOutput, outputStage.ts), whose resistance lets it
+  // (velxio/velxio-prod#147). The Schmitt inverter (hysteresis by design)
+  // and the L293D enable logic keep the ideal step: neither is
+  // cross-coupled. Written as one helper so the edge width is a single
+  // number.
 
   // Convention: inputs at 2-input gates are 'A','B'; output is 'Y'. Threshold
   // is ctx.vcc/2. A 1 MΩ load keeps the output node DC-connected so ngspice
-  // doesn't see it as floating (otherwise .op returns matrix singular).
+  // doesn't see it as floating (otherwise .op returns matrix singular). The
+  // output pin is no V or B card's node, so the gate says it drives it
+  // (SpiceEmission.drives).
   ...(() => {
     const twoInput = (expr: (a: string, b: string, T: number, vcc: number) => string): Mapper => (comp, netLookup, ctx) => {
       const a = gateInput(netLookup('A'), '0'),
@@ -1478,6 +1511,7 @@ const MAPPERS: Record<string, Mapper> = {
           `R_${comp.id}_load ${y} 0 1Meg`,
         ],
         modelsUsed: new Set(),
+        drives: [y],
         ...(out.pwmStatic ? { pwmStatic: true } : {}),
       };
     };
@@ -1511,6 +1545,7 @@ const MAPPERS: Record<string, Mapper> = {
         `R_${comp.id}_load ${y} 0 1Meg`,
       ],
       modelsUsed: new Set(),
+      drives: [y],
       ...(out.pwmStatic ? { pwmStatic: true } : {}),
     };
   },
@@ -1540,6 +1575,7 @@ const MAPPERS: Record<string, Mapper> = {
             `R_${comp.id}_load ${y} 0 1Meg`,
           ],
           modelsUsed: new Set(),
+          drives: [y],
           ...(out.pwmStatic ? { pwmStatic: true } : {}),
         };
       };
@@ -1663,6 +1699,7 @@ const MAPPERS: Record<string, Mapper> = {
       return (comp, netLookup, ctx) => {
         const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
+        const drives: string[] = [];
         let pwmStatic = false;
         const ground = netLookup('GND') || '0';
         for (let i = 1; i <= 4; i++) {
@@ -1670,14 +1707,15 @@ const MAPPERS: Record<string, Mapper> = {
           const b = gateInput(netLookup(`${i}B`), ground);
           const y = netLookup(`${i}Y`);
           if (!y) continue; // a gate whose output is not wired drives nothing
-          const out = gateOutput(`${comp.id}_${i}`, y, ctx);
-          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, b, y, T, span)}`);
+          const out = gateOutput(`${comp.id}_${i}`, y, ctx, span);
+          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, b, out.node, T, span)}`);
           cards.push(...out.cards);
           cards.push(`R_${comp.id}_${i}_load ${y} 0 1Meg`);
+          drives.push(y);
           if (out.pwmStatic) pwmStatic = true;
         }
         if (cards.length === 0) return null;
-        return { cards, modelsUsed: new Set(), ...(pwmStatic ? { pwmStatic } : {}) };
+        return { cards, modelsUsed: new Set(), drives, ...(pwmStatic ? { pwmStatic } : {}) };
       };
     }
 
@@ -1687,20 +1725,24 @@ const MAPPERS: Record<string, Mapper> = {
       return (comp, netLookup, ctx) => {
         const { span, T, floor } = icSupply(netLookup, ctx);
         const cards: string[] = [];
+        const drives: string[] = [];
         let pwmStatic = false;
         const ground = netLookup('GND') || '0';
         for (let i = 1; i <= 6; i++) {
           const a = gateInput(netLookup(`${i}A`), ground);
           const y = netLookup(`${i}Y`);
           if (!y) continue;
-          const out = gateOutput(`${comp.id}_${i}`, y, ctx);
-          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, y, T, span, floor)}`);
+          const out = gateOutput(`${comp.id}_${i}`, y, ctx, span);
+          // The gate's own level is `out.node`: the 74HC14's hysteresis
+          // follows it, not what a load pulls the pin to.
+          cards.push(`B_${comp.id}_${i} ${out.node} 0 V = ${floor}${build(a, out.node, T, span, floor)}`);
           cards.push(...out.cards);
           cards.push(`R_${comp.id}_${i}_load ${y} 0 1Meg`);
+          drives.push(y);
           if (out.pwmStatic) pwmStatic = true;
         }
         if (cards.length === 0) return null;
-        return { cards, modelsUsed: new Set(), ...(pwmStatic ? { pwmStatic } : {}) };
+        return { cards, modelsUsed: new Set(), drives, ...(pwmStatic ? { pwmStatic } : {}) };
       };
     }
 
@@ -2269,10 +2311,13 @@ const BENCH_MAPPERS: Record<string, Mapper> = {
   //
   // A display with a chip's output on one of its pins (a decoder, a shift
   // register, a custom chip) is left out whole: it follows its pins there, as
-  // it does with a board and as it did before it had dies. A chip's output is
-  // an ideal source in the deck (chipDriveEmission), with no output stage to
-  // limit what a bare die draws from it, so the dies of a display wired
-  // straight to a decoder, which a real decoder lights, would burn.
+  // it does with a board and as it did before it had dies. This rule was set
+  // while a chip's output was an ideal source in the deck, with nothing to
+  // limit what a bare die drew from it. A chip-backed part's pad now has a
+  // 74HC output stage (chipDriveEmission), which is not every chip's own (a
+  // CD4511 sources through bipolar followers, a 74LS47 only sinks), and a
+  // custom chip's is still that source; the rule stands until the displays on
+  // chips in saved projects are replayed with the dies in.
   '7segment': (comp, netLookup, ctx) => {
     const drawn = sevenSegmentDigits(comp.properties.digits);
     if (ctx.padDriven) {

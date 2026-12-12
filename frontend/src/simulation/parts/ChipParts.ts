@@ -14,6 +14,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { LED_RATED_MAX_A, reportLedBurnout, solvedLedBranch } from './ledBranch';
 import { branchKey } from '../spice/branchKey';
+import { HC_BUS_OUTPUT } from '../spice/outputStage';
 import {
   SEGMENT_LIT_A,
   sevenSegmentColonSource,
@@ -226,6 +227,9 @@ registerChipBackedPart('74hc595', {
   pins: ['SER', 'SRCLK', 'RCLK', 'SRCLR', 'OE', 'QH', ...SN74HC595_OUTPUTS, 'GND', 'VCC'],
   pinRename: { SER: 'DS', SRCLK: 'SHCP', RCLK: 'STCP', SRCLR: 'MR', QH: 'Q7S' },
   outputs: [...SN74HC595_OUTPUTS, 'Q7S'],
+  // QA-QH are bus drivers (TI SN74HC595: VOH 4.3 V at -6 mA from 4.5 V,
+  // 35 mA continuous); QH' is a standard output, the default.
+  outputDrive: (pad) => (SN74HC595_OUTPUTS.includes(pad) ? HC_BUS_OUTPUT : undefined),
   // The element's state dots (IC74HC595.ts `values`, Q0..Q7).
   onOutput: (element, pad, high) => {
     const i = SN74HC595_OUTPUTS.indexOf(pad);

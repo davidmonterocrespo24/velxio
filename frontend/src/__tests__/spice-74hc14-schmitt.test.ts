@@ -91,7 +91,9 @@ describe('74HC14 Schmitt trigger (#144)', () => {
       lookup,
       { vcc: 5 },
     )!.cards[0];
-    expect(card).toBe('B_u1_1 y 0 V = 5 * (1 - u(V(a) - (1.75 + u(V(y)-2.5) * 1)))');
+    // The gate's own level, behind its output stage (outputStage.ts): the
+    // hysteresis follows it, not what a load pulls the pin to.
+    expect(card).toBe('B_u1_1 u1_1_yi 0 V = 5 * (1 - u(V(a) - (1.75 + u(V(u1_1_yi)-2.5) * 1)))');
   });
 
   it(

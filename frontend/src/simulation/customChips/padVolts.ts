@@ -46,6 +46,50 @@ export function logicRailVolts(): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/** The supply of a chip nothing says it of: no supply pad wired and no rail solved yet. */
+const CHIP_VCC = 5;
+
+/** The pads a chip is powered from; a CMOS output swings to this level. */
+const SUPPLY_PADS = ['VCC', 'VDD'];
+
+/**
+ * The supply chip `componentId` runs from: its supply pad's solved voltage
+ * when it is wired, else the board's logic rail, else 5 V.
+ *
+ * Rounded to 10 mV: a solved supply comes back as 3.3000000000000003 one
+ * solve and 3.2999835 the next, and setChipPinDrive compares exactly, so an
+ * unrounded level would count as a change after every solve and ask for
+ * solves without end.
+ */
+export function chipSupplyVolts(componentId: string | undefined): number {
+  const q = (v: number) => Math.round(v * 100) / 100;
+  if (componentId) {
+    for (const pad of SUPPLY_PADS) {
+      const v = padVolts(componentId, pad);
+      if (v !== null && v > 0.5) return q(v);
+    }
+  }
+  const rail = logicRailVolts();
+  return rail !== null && rail > 0.5 ? q(rail) : CHIP_VCC;
+}
+
+/**
+ * The level a chip's input reads at `volts`, or `prev` inside the band
+ * between the two thresholds, which keeps a node near the midpoint from
+ * chattering at every solve: HIGH from 3 V and LOW to 2 V on 5 V, as a CMOS
+ * input's 60 % and 40 %, and in proportion under a lower supply. Fixed at 3 V
+ * they read a good HIGH of a 3.3 V board as nothing: a 74HC04 there that also
+ * lights an LED behind 220 ohm puts out 2.9 V (review of 2026-12-12). Over
+ * 5 V they stay where they are: a chip on 9 or 12 V that a 5 V board drives
+ * has always read it.
+ */
+export function chipInputLevel(volts: number, prev: boolean | undefined, supply: number): boolean | undefined {
+  const k = Math.min(1, supply / 5);
+  if (volts >= 3 * k) return true;
+  if (volts <= 2 * k) return false;
+  return prev;
+}
+
 /** Calls `cb` after every solve that published new node voltages. */
 export function onSolve(cb: () => void): () => void {
   return useElectricalStore.subscribe((s, prev) => {

@@ -23,13 +23,8 @@ import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { syntheticChipPin } from '../customChips/syntheticPins';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
+import { chipInputLevel, chipSupplyVolts } from '../customChips/padVolts';
 import { CUSTOM_CHIP_ID, chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
-
-// 5V-logic thresholds with a hysteresis band so a node hovering near the
-// midpoint doesn't chatter HIGH/LOW every solve. Digital inputs (a button to
-// VCC with a pull-down) swing fully, so the band is rarely entered.
-const V_HIGH = 3.0;
-const V_LOW = 2.0;
 
 /** Pin names declared by a chip.json (entries may be strings or {name,...}). */
 function chipPinNames(chipJsonStr: string): string[] {
@@ -82,6 +77,7 @@ export function connectChipInputsToSolve(): () => void {
       // Pins the chip is currently driving as outputs — never overwrite those.
       // The registry keys them by chip pin name.
       const driven = new Set(getChipDrivenPins(comp.id).map((d) => d.pin));
+      const supply = chipSupplyVolts(comp.id);
 
       for (const [chipPin, pinName] of pads) {
         if (driven.has(chipPin)) continue;
@@ -100,15 +96,12 @@ export function connectChipInputsToSolve(): () => void {
 
         const synth = syntheticChipPin(comp.id, pinName);
         const prev = lastState.get(synth);
-        let next: boolean;
-        if (v >= V_HIGH) next = true;
-        else if (v <= V_LOW) next = false;
         // Inside the band: hold. The MCU path also declines to invent a level
         // when there is no history, but a custom chip's pins are not the same
         // case — nothing reported a problem with the old default here, and a
         // chip that expects its inputs to start low at power-on would notice
         // the difference. The proven defect is the non-finite one above.
-        else next = prev ?? false;
+        const next = chipInputLevel(v, prev, supply) ?? false;
         if (prev === next) continue;
         lastState.set(synth, next);
         pinManager.triggerPinChange(synth, next);

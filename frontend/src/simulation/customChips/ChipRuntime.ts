@@ -17,7 +17,7 @@ import { requestElectricalResolve } from '../spice/electricalResolveHook';
 import { chipBusEnabled } from './chipNets';
 import { setBusDrive, setBoardPinDrive, setBoardPinPull, clearBusDriversForChip } from './busNets';
 import { modeToDrive, Strength, HIGHZ_DRIVE } from './busLogic';
-import { logicRailVolts, onSolve, padNet, padVolts } from './padVolts';
+import { chipSupplyVolts, onSolve, padNet, padVolts } from './padVolts';
 
 function readCString(memory: WebAssembly.Memory, ptr: number): string {
   const u8 = new Uint8Array(memory.buffer);
@@ -275,13 +275,6 @@ export interface ChipInstanceOptions {
    *  the analog engine drives the nets wired to the chip's output pins. */
   componentId?: string;
 }
-
-/** Logic-high a chip output asserts when nothing says what its supply is:
- *  no supply pad wired and no rail solved yet. */
-const CHIP_OUTPUT_VCC = 5;
-
-/** The pads a chip is powered from; a CMOS output swings to this level. */
-const SUPPLY_PADS = ['VCC', 'VDD'];
 
 export class ChipInstance {
   static MODE_INPUT = 0;
@@ -920,12 +913,9 @@ export class ChipInstance {
     if (p.arduinoPin == null || !isSyntheticChipPin(p.arduinoPin)) return;
     const isOutput =
       p.mode === ChipInstance.MODE_OUTPUT_LOW || p.mode === ChipInstance.MODE_OUTPUT_HIGH;
+    const supply = isOutput ? this._supplyVolts() : 0;
     const changed = isOutput
-      ? setChipPinDrive(
-          this.componentId,
-          p.name,
-          this.pinManager.getPinState(p.arduinoPin) ? this._supplyVolts() : 0,
-        )
+      ? setChipPinDrive(this.componentId, p.name, this.pinManager.getPinState(p.arduinoPin) ? supply : 0, supply)
       : setChipPinDrive(this.componentId, p.name, null);
     if (isOutput) this._watchSupply();
     if (changed) requestElectricalResolve();
@@ -938,19 +928,7 @@ export class ChipInstance {
    * voltage when it is wired, else the board's logic rail, else 5 V.
    */
   private _supplyVolts(): number {
-    // Rounded to 10 mV: a solved supply comes back as 3.3000000000000003 one
-    // solve and 3.2999835 the next, and setChipPinDrive compares exactly, so
-    // an unrounded level would count as a change after every solve and the
-    // re-publish below would ask for solves without end.
-    const q = (v: number) => Math.round(v * 100) / 100;
-    if (this.componentId) {
-      for (const pad of SUPPLY_PADS) {
-        const v = padVolts(this.componentId, pad);
-        if (v !== null && v > 0.5) return q(v);
-      }
-    }
-    const rail = logicRailVolts();
-    return rail !== null && rail > 0.5 ? q(rail) : CHIP_OUTPUT_VCC;
+    return chipSupplyVolts(this.componentId);
   }
 
   /**

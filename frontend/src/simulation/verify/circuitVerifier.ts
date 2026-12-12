@@ -28,6 +28,7 @@ import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, isSpiceMapped, relayCoilOf 
 import { runNetlist as runSpice } from '../spice/runNetlist';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
+import { outputStageNodes } from '../spice/outputStage';
 import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
 import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
 import type { BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
@@ -1915,6 +1916,14 @@ interface SourceCard {
  * the light-sensor module's DO sink) holds no voltage, as NetlistBuilder
  * reads it too: another source on its nodes is no conflict, and a board pin
  * there is not taken.
+ *
+ * A logic output (a gate's, a chip's driven pad) is its level's source behind
+ * an output stage (spice/outputStage): it is read as that source on its pin,
+ * as it was before it had the stage. So the pre-flight still takes a board
+ * pin a gate drives for an input (occupiedSourcePairs), and a gate output
+ * wired to ground, to a rail or to another output is still a conflict.
+ * Behind the stage's resistance the deck solves there; the wiring is the
+ * fault it was.
  */
 function parseSourceCards(netlist: string): SourceCard[] {
   const raw: SourceCard[] = [];
@@ -1927,6 +1936,13 @@ function parseSourceCards(netlist: string): SourceCard[] {
   for (const text of netlist.split('\n')) {
     const line = text.trim();
     if (!line || line.startsWith('*') || line.startsWith('.')) continue;
+    const stage = outputStageNodes(line);
+    if (stage) {
+      const x = find(stage[0]);
+      const y = find(stage[1]);
+      if (x !== y) parent.set(x === '0' ? y : x, x === '0' ? x : y);
+      continue;
+    }
     const m = /^([VB]\S*)\s+(\S+)\s+(\S+)/.exec(line);
     if (!m) continue;
     if (/^B\S*\s+\S+\s+\S+\s+I\s*=/i.test(line)) continue;
