@@ -44,6 +44,7 @@
 import type { BoardKind } from '../types/board';
 import type { SerialLink } from '../store/serialWire';
 import { MicroPythonSession, type MpyProgram } from './micropythonSession';
+import type { Esp32MicroPythonTarget } from './Esp32MicroPythonLoader';
 import { getProBoard } from '../lib/proBoardRegistry';
 import { sensorRecordOwnsPin as recordOwnsPin } from './sensorModels';
 import { withHostClock } from './parts/hostClock';
@@ -350,9 +351,16 @@ export class Esp32Bridge {
   private _mpySession: MicroPythonSession | null = null;
   micropythonMode = false;
 
-  constructor(boardId: string, boardKind: BoardKind) {
+  readonly microPythonFirmwareTarget: Esp32MicroPythonTarget;
+
+  constructor(
+    boardId: string,
+    boardKind: BoardKind,
+    microPythonFirmwareTarget: Esp32MicroPythonTarget = 'standard',
+  ) {
     this.boardId = boardId;
     this.boardKind = boardKind;
+    this.microPythonFirmwareTarget = microPythonFirmwareTarget;
   }
 
   get connected(): boolean {
