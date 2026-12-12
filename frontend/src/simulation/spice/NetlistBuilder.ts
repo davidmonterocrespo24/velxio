@@ -380,7 +380,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       boardless,
       padDriven,
       operated,
-      ...(latch.nets.size > 0 ? { latchNets: latch.nets } : {}),
+      ...(latch.nets.size > 0 ? { latchNets: latch.nets, latchLoadNets: latch.holding } : {}),
     });
     if (!emission) continue;
     cards.push(...emission.cards);
@@ -840,13 +840,19 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
  * own inputs through other gates (an SR latch is two). Returns the nets those
  * outputs drive and, in component order, each output pin with the net and
  * its power-up state: alternately low and high around each loop, so a
- * two-gate latch powers up with its first gate's output low.
+ * two-gate latch powers up with its first gate's output low. `holding` are
+ * the nets of the loops that can hold a state: every way round such a loop
+ * inverts an even number of times (two NANDs, two NORs). A loop with an odd
+ * way round (a ring of three inverters), or with a gate that inverts or not
+ * by its other input (an XOR), can oscillate instead.
  */
 function findLatches(
   components: ReadonlyArray<ComponentForSpice>,
   netOf: (componentId: string, pinName: string) => string | null,
-): { nets: Set<string>; outputs: Array<{ key: string; net: string; powerUpHigh: boolean }> } {
+): { nets: Set<string>; holding: Set<string>; outputs: Array<{ key: string; net: string; powerUpHigh: boolean }> } {
   const edges = new Map<string, Set<string>>();
+  /** `${input net} ${output net}` -> the ways a gate takes one to the other: inverting, not, or either (null). */
+  const parity = new Map<string, Set<boolean | null>>();
   const drivers: Array<{ key: string; net: string }> = [];
   for (const comp of components) {
     for (const gate of logicGateLinks(comp.metadataId) ?? []) {
@@ -858,10 +864,13 @@ function findLatches(
         if (!inp || isRailNet(inp)) continue;
         if (!edges.has(inp)) edges.set(inp, new Set());
         edges.get(inp)!.add(out);
+        const way = `${inp} ${out}`;
+        if (!parity.has(way)) parity.set(way, new Set());
+        parity.get(way)!.add(gate.inverts ?? null);
       }
     }
   }
-  if (drivers.length === 0) return { nets: new Set(), outputs: [] };
+  if (drivers.length === 0) return { nets: new Set(), holding: new Set(), outputs: [] };
   // Strongly connected components (Tarjan): a net is on a loop when its
   // component has more than one net, or it feeds itself.
   const index = new Map<string, number>();
@@ -903,7 +912,35 @@ function findLatches(
     if (c === undefined) return false;
     return (size.get(c) ?? 0) > 1 || (edges.get(net)?.has(net) ?? false);
   };
+  // A loop holds a state when its nets can be given a polarity that every
+  // gate between two of them agrees with.
+  const oscillating = new Set<number>();
+  const polarity = new Map<string, boolean>();
+  for (const start of edges.keys()) {
+    if (!onLoop(start) || polarity.has(start)) continue;
+    const c = sccOf.get(start)!;
+    polarity.set(start, false);
+    const queue = [start];
+    while (queue.length > 0) {
+      const v = queue.pop()!;
+      for (const w of edges.get(v) ?? []) {
+        if (sccOf.get(w) !== c) continue;
+        for (const inverts of parity.get(`${v} ${w}`) ?? []) {
+          if (inverts === null) {
+            oscillating.add(c);
+            continue;
+          }
+          const want = polarity.get(v)! !== inverts;
+          if (!polarity.has(w)) {
+            polarity.set(w, want);
+            queue.push(w);
+          } else if (polarity.get(w) !== want) oscillating.add(c);
+        }
+      }
+    }
+  }
   const nets = new Set<string>();
+  const holding = new Set<string>();
   const outputs: Array<{ key: string; net: string; powerUpHigh: boolean }> = [];
   const seen = new Map<number, number>();
   const seenNets = new Set<string>();
@@ -912,11 +949,12 @@ function findLatches(
     seenNets.add(d.net);
     nets.add(d.net);
     const c = sccOf.get(d.net)!;
+    if (!oscillating.has(c)) holding.add(d.net);
     const k = seen.get(c) ?? 0;
     seen.set(c, k + 1);
     outputs.push({ key: d.key, net: d.net, powerUpHigh: k % 2 === 1 });
   }
-  return { nets, outputs };
+  return { nets, holding, outputs };
 }
 
 /** An op-amp whose output stops at its rails (saturatingOpampGain). */

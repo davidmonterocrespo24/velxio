@@ -114,3 +114,84 @@ describe('a latch whose inputs change together (#251)', () => {
     }
   });
 });
+
+// The input load is for the loops that hold a state. One that inverts an odd
+// number of times oscillates with it at about a gigahertz, and a transient of
+// a fraction of a second across it ran for minutes until the solver was out
+// of memory, where it used to answer at once (review of 2026-12-12).
+describe('a loop of gates that can oscillate', () => {
+  const build = (parts: Part[], links: Array<[string, string, string, string]>) =>
+    buildNetlist(
+      buildInputFromStore({
+        components: parts,
+        wires: links.map(([a, pa, b, pb], i) => ({
+          id: `w${i + 1}`,
+          start: { componentId: a, pinName: pa, x: 0, y: 0 },
+          end: { componentId: b, pinName: pb, x: 0, y: 0 },
+        })),
+        boards: [],
+      } as never),
+    ).netlist;
+  /** Solve it and say how long that took: an answer or a refusal, either at once. */
+  const seconds = async (netlist: string): Promise<number> => {
+    const t0 = Date.now();
+    await runNetlist(netlist).catch(() => null);
+    return (Date.now() - t0) / 1000;
+  };
+
+  it('a ring a clock gates (a NAND and two inverters) has no input load, and is answered at once', { timeout: 300_000 }, async () => {
+    const netlist = build(
+      [square('G1', 10), gate('N', 'nand'), gate('I1', 'not'), gate('I2', 'not'), { id: 'VM1', metadataId: 'instr-voltmeter', properties: {} }],
+      [
+        ['G1', 'SIG', 'N', 'A'],
+        ['N', 'Y', 'I1', 'A'],
+        ['I1', 'Y', 'I2', 'A'],
+        ['I2', 'Y', 'N', 'B'],
+        ['I2', 'Y', 'VM1', 'V+'],
+        ['G1', 'GND', 'VM1', 'V-'],
+      ],
+    );
+    expect(netlist).toMatch(/^\.tran /m);
+    expect(netlist).not.toMatch(/^Cin_/m);
+    // Its outputs still stand behind their resistance, and are seeded.
+    expect(netlist).toMatch(/^R_N_ro /m);
+    expect(await seconds(netlist)).toBeLessThan(20);
+  });
+
+  it('a Schmitt inverter fed back on itself, beside a generator', { timeout: 300_000 }, async () => {
+    const netlist = build(
+      [
+        square('G1', 10),
+        { id: 'VS', metadataId: 'power-supply', properties: { mode: 'dc', voltage: 5, currentLimit: 1 } },
+        { id: 'U', metadataId: 'ic-74hc14', properties: {} },
+        { id: 'R', metadataId: 'resistor', properties: { value: '220' } },
+        { id: 'L', metadataId: 'led', properties: { color: 'red' } },
+      ],
+      [
+        ['VS', 'SIG', 'U', 'VCC'],
+        ['U', 'GND', 'VS', 'GND'],
+        ['G1', 'GND', 'VS', 'GND'],
+        ['G1', 'SIG', 'U', '2A'],
+        ['U', '1Y', 'U', '1A'],
+        ['U', '1Y', 'R', '1'],
+        ['R', '2', 'L', 'A'],
+        ['L', 'C', 'VS', 'GND'],
+      ],
+    );
+    expect(netlist).not.toMatch(/^Cin_/m);
+    expect(await seconds(netlist)).toBeLessThan(20);
+  });
+
+  it('an XOR on a loop inverts or not by its other input: no input load either', () => {
+    const netlist = build(
+      [square('G1', 10), gate('X', 'xor'), gate('B', 'and')],
+      [
+        ['G1', 'SIG', 'X', 'A'],
+        ['X', 'Y', 'B', 'A'],
+        ['G1', 'SIG', 'B', 'B'],
+        ['B', 'Y', 'X', 'B'],
+      ],
+    );
+    expect(netlist).not.toMatch(/^Cin_/m);
+  });
+});

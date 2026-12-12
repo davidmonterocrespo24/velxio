@@ -113,6 +113,10 @@ export interface MapperContext {
   /** Nets driven by a logic gate on a feedback loop (an SR latch), which the
    *  deck seeds with .nodeset (velxio/velxio-prod#147). */
   latchNets?: ReadonlySet<string>;
+  /** Those of latchNets whose loop can hold a state (every way round it
+   *  inverts an even number of times): only there does a gate drive the input
+   *  load of the gate it feeds (gateLoad.ts). */
+  latchLoadNets?: ReadonlySet<string>;
   /** True for a net that holds a pad a chip model drives (any pin of a custom
    *  chip, an output of a chip-backed part, a pad registered as chip-like):
    *  what hangs there can follow that pad from its own part logic, as it
@@ -321,6 +325,15 @@ function gateOutput(
   const node = `${id}_yi`;
   const cards = outputStageCards(id, node, y, supply, ctx.vcc);
   if (!ctx.latchNets?.has(y)) return { node, cards };
+  // The input load is for a loop that holds a state. A loop that inverts an
+  // odd number of times (a ring of inverters, a Schmitt inverter fed back on
+  // itself, a NAND ring a clock gates) oscillates with it at the stage's
+  // 45 ohm against 3 pF, about a gigahertz, and a transient of a fraction of a
+  // second across it ran for minutes until the solver was out of memory.
+  // Without it such a loop is what it was before it had one: an operating
+  // point at its threshold, or no solution, found at once (review of
+  // 2026-12-12).
+  if (!ctx.latchLoadNets?.has(y)) return { node, cards, pwmStatic: true };
   return { node, cards: [...cards, gateLoadCard(id, y)], pwmStatic: true };
 }
 
@@ -337,23 +350,28 @@ function gateInput(net: string | null | undefined, ground: string): string {
 
 /** Which pins of a logic part drive which: per gate, its inputs and its output. */
 export interface GateLink {
+  /** Whether the output is the inverse of its inputs (NOT, NAND, NOR), follows
+   *  them (AND, OR), or either, by its other input (XOR, XNOR): undefined. */
+  inverts?: boolean;
   inputs: string[];
   output: string;
 }
 
 const GATE_LINKS: Record<string, GateLink[]> = (() => {
   const t: Record<string, GateLink[]> = {};
-  for (const g of ['and', 'or', 'nand', 'nor', 'xor', 'xnor']) t[`logic-gate-${g}`] = [{ inputs: ['A', 'B'], output: 'Y' }];
-  t['logic-gate-not'] = [{ inputs: ['A'], output: 'Y' }];
+  const INVERTS: Record<string, boolean | undefined> = { and: false, or: false, nand: true, nor: true, xor: undefined, xnor: undefined };
+  for (const g of ['and', 'or', 'nand', 'nor', 'xor', 'xnor']) t[`logic-gate-${g}`] = [{ inverts: INVERTS[g], inputs: ['A', 'B'], output: 'Y' }];
+  t['logic-gate-not'] = [{ inverts: true, inputs: ['A'], output: 'Y' }];
   for (const g of ['and', 'or', 'nand', 'nor']) {
-    t[`logic-gate-${g}-3`] = [{ inputs: ['A', 'B', 'C'], output: 'Y' }];
-    t[`logic-gate-${g}-4`] = [{ inputs: ['A', 'B', 'C', 'D'], output: 'Y' }];
+    t[`logic-gate-${g}-3`] = [{ inverts: INVERTS[g], inputs: ['A', 'B', 'C'], output: 'Y' }];
+    t[`logic-gate-${g}-4`] = [{ inverts: INVERTS[g], inputs: ['A', 'B', 'C', 'D'], output: 'Y' }];
   }
+  const IC_INVERTS: Record<string, boolean | undefined> = { 'ic-74hc00': true, 'ic-74hc08': false, 'ic-74hc32': false, 'ic-74hc02': true, 'ic-74hc86': undefined };
   for (const ic of ['ic-74hc00', 'ic-74hc08', 'ic-74hc32', 'ic-74hc02', 'ic-74hc86']) {
-    t[ic] = [1, 2, 3, 4].map((i) => ({ inputs: [`${i}A`, `${i}B`], output: `${i}Y` }));
+    t[ic] = [1, 2, 3, 4].map((i) => ({ inverts: IC_INVERTS[ic], inputs: [`${i}A`, `${i}B`], output: `${i}Y` }));
   }
   for (const ic of ['ic-74hc04', 'ic-74hc14']) {
-    t[ic] = [1, 2, 3, 4, 5, 6].map((i) => ({ inputs: [`${i}A`], output: `${i}Y` }));
+    t[ic] = [1, 2, 3, 4, 5, 6].map((i) => ({ inverts: true, inputs: [`${i}A`], output: `${i}Y` }));
   }
   return t;
 })();
