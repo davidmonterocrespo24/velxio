@@ -5,7 +5,7 @@
 
 import React from 'react';
 import type { WireInProgress } from '../../types/wire';
-import { generatePreviewPath, generateOrthogonalPath } from '../../utils/wireUtils';
+import { generatePreviewPath } from '../../utils/wireUtils';
 import { cssVar } from '../../lib/theme';
 
 interface Props {
@@ -15,22 +15,7 @@ interface Props {
 export const WireInProgressRenderer: React.FC<Props> = ({ wireInProgress }) => {
   const { startEndpoint, waypoints, color, currentX, currentY, routedPreview } = wireInProgress;
 
-  // Prefer the live auto-route (dodges components and existing wires) when
-  // the store computed one; hand-guided previews (user waypoints) and the
-  // "direct elbow is already clean" case fall through to the classic path.
-  const path =
-    routedPreview && waypoints.length === 0
-      ? generateOrthogonalPath(
-          { x: startEndpoint.x, y: startEndpoint.y },
-          routedPreview,
-          { x: currentX, y: currentY },
-        )
-      : generatePreviewPath(
-          { x: startEndpoint.x, y: startEndpoint.y },
-          waypoints,
-          currentX,
-          currentY,
-        );
+  const path = generatePreviewPath(startEndpoint, waypoints, currentX, currentY, routedPreview);
 
   if (!path) return null;
 

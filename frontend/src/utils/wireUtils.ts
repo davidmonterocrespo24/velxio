@@ -129,11 +129,10 @@ export function expandOrthogonalPoints(points: Point[]): Point[] {
  * collapsing collinear/U-turn triples.
  *
  * Three consecutive points sharing the same x (or same y) make the middle
- * one redundant — whether the path goes straight through (collinear) or
- * doubles back over itself (U-turn). Dropping the middle point handles
- * both, which is what eliminates wires rendered on top of themselves.
+ * one redundant on a straight run. A reversal is also removed by default.
+ * Hand-routed paths keep reversals so an earlier click stays on the wire.
  */
-export function simplifyOrthogonalPath(pts: Point[]): Point[] {
+export function simplifyOrthogonalPath(pts: Point[], keepReversals = false): Point[] {
   if (pts.length <= 2) return pts.map((p) => ({ ...p }));
 
   // Drop consecutive duplicates first
@@ -152,7 +151,9 @@ export function simplifyOrthogonalPath(pts: Point[]): Point[] {
       const prev = result[i - 1];
       const curr = result[i];
       const next = result[i + 1];
-      if ((prev.x === curr.x && curr.x === next.x) || (prev.y === curr.y && curr.y === next.y)) {
+      const collinear =
+        (prev.x === curr.x && curr.x === next.x) || (prev.y === curr.y && curr.y === next.y);
+      if (collinear && !(keepReversals && doublesBack(prev, curr, next))) {
         result = [...result.slice(0, i), ...result.slice(i + 1)];
         changed = true;
         break;
@@ -263,7 +264,7 @@ export function roundedPathFromPoints(pts: Point[], radius: number = WIRE_BEND_R
     const inLen = Math.hypot(corner.x - prev.x, corner.y - prev.y);
     const outLen = Math.hypot(next.x - corner.x, next.y - corner.y);
     const r = Math.min(radius, inLen / 2, outLen / 2);
-    if (r < 0.75 || inLen === 0 || outLen === 0) {
+    if (r < 0.75 || doublesBack(prev, corner, next)) {
       d += ` L ${corner.x} ${corner.y}`;
       continue;
     }
@@ -289,12 +290,21 @@ export function generateOrthogonalPath(
   start: Point,
   waypoints: Point[] | undefined,
   end: Point,
+  keepBends = false,
 ): string {
-  const points: Point[] = [start, ...(waypoints ?? []), end];
-  if (points.length < 2) return '';
-  return roundedPathFromPoints(
-    simplifyOrthogonalPath(fuseMicroJogs(expandOrthogonalPoints(points))),
-  );
+  const points = expandOrthogonalPoints([start, ...(waypoints ?? []), end]);
+  return roundedPathFromPoints(cleanWirePoints(points, keepBends));
+}
+
+function doublesBack(a: Point, b: Point, c: Point): boolean {
+  return (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y) < 0;
+}
+
+function cleanWirePoints(points: Point[], keepBends: boolean): Point[] {
+  // A hand-routed wire can deliberately double back or pass close to an earlier run.
+  return keepBends
+    ? simplifyOrthogonalPath(points, true)
+    : simplifyOrthogonalPath(fuseMicroJogs(points));
 }
 
 /**
@@ -309,6 +319,25 @@ export function previewElbow(from: Point, x: number, y: number): Point | null {
   return dx >= dy ? { x, y: from.y } : { x: from.x, y };
 }
 
+/** Interior corners of the live leg, from the last click to the cursor. */
+export function previewLegWaypoints(
+  start: Point,
+  fixed: Point[],
+  end: Point,
+  routedPreview?: Point[] | null,
+): Point[] {
+  if (!fixed.length && routedPreview?.length) return routedPreview;
+  const last = fixed[fixed.length - 1] ?? start;
+  const elbow = previewElbow(last, end.x, end.y);
+  if (!elbow) return [];
+  const previous = fixed[fixed.length - 2] ?? start;
+  if (doublesBack(previous, last, elbow)) {
+    // Turn at the click when the preferred elbow would retrace the incoming segment.
+    return [elbow.x === last.x ? { x: end.x, y: last.y } : { x: last.x, y: end.y }];
+  }
+  return [elbow];
+}
+
 /**
  * Live preview while drawing: fixed waypoints render like a committed wire;
  * the last leg (to the mouse cursor) adapts its elbow orientation based on
@@ -319,16 +348,11 @@ export function generatePreviewPath(
   waypoints: Point[],
   mouseX: number,
   mouseY: number,
+  routedPreview?: Point[] | null,
 ): string {
-  const fixed = expandOrthogonalPoints([start, ...waypoints]);
-  const last = fixed[fixed.length - 1];
-  const elbow = previewElbow(last, mouseX, mouseY);
-  const pts = simplifyOrthogonalPath([
-    ...fixed,
-    ...(elbow ? [elbow] : []),
-    { x: mouseX, y: mouseY },
-  ]);
-  return roundedPathFromPoints(pts);
+  const end = { x: mouseX, y: mouseY };
+  const leg = previewLegWaypoints(start, waypoints, end, routedPreview);
+  return generateOrthogonalPath(start, [...waypoints, ...leg], end, waypoints.length > 0);
 }
 
 /**
@@ -337,9 +361,16 @@ export function generatePreviewPath(
  * is rendered. Call with the final endpoint positions (creation and drag
  * commits) — not with stale/unresolved pins.
  */
-export function normalizeWireWaypoints(start: Point, waypoints: Point[], end: Point): Point[] {
-  const simplified = simplifyOrthogonalPath(
-    fuseMicroJogs(expandOrthogonalPoints([start, ...waypoints, end])),
-  );
-  return simplified.slice(1, -1).map((p) => ({ x: p.x, y: p.y }));
+export function normalizeWireWaypoints(
+  start: Point,
+  waypoints: Point[],
+  end: Point,
+  keepBends = false,
+): Point[] {
+  return renderedToWaypoints(expandOrthogonalPoints([start, ...waypoints, end]), keepBends);
+}
+
+/** Interior corners of an already expanded polyline, suitable for storage. */
+export function renderedToWaypoints(points: Point[], keepBends = false): Point[] {
+  return cleanWirePoints(points, keepBends).slice(1, -1).map(({ x, y }) => ({ x, y }));
 }

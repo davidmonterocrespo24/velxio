@@ -58,6 +58,7 @@ import {
   DEFAULT_WIRE_COLOR,
   normalizeWireWaypoints,
   previewElbow,
+  previewLegWaypoints,
 } from '../utils/wireUtils';
 import { computeWireSplit } from '../utils/wireSplit';
 import { generateUUID } from '../utils/uuid';
@@ -2123,6 +2124,30 @@ export function keepWireShapes(wires: readonly Wire[]): void {
   for (const w of wires) {
     if (!w.autoRouted || (w.waypoints?.length ?? 0) > 0) routedFrom.set(w.id, ADOPT_ENDS);
   }
+}
+
+function routeToCursor(state: SimulatorState, wip: WireInProgress, end: { x: number; y: number }) {
+  return routeAroundObstacles(
+    wip.startEndpoint,
+    end,
+    collectComponentObstacles(state.components, [wip.startEndpoint.componentId]),
+    collectWireSegments(state.wires),
+  );
+}
+
+/** A click takes the leg currently on screen. A tap/pin picker can arrive without a mouse move. */
+function legForPlacement(state: SimulatorState, wip: WireInProgress, end: { x: number; y: number }) {
+  let route = wip.routedPreview;
+  const atCursor = end.x === wip.currentX && end.y === wip.currentY;
+  if (!wip.waypoints.length && (route === undefined || !atCursor)) {
+    route = routeToCursor(state, wip, end);
+  }
+  const leg = previewLegWaypoints(wip.startEndpoint, wip.waypoints, end, route);
+  // Between routing ticks the renderer adds an elbow from the cached route
+  // to the current cursor. Freeze that elbow too when accepting the preview.
+  return !wip.waypoints.length && route?.length
+    ? normalizeWireWaypoints(wip.startEndpoint, leg, end)
+    : leg;
 }
 
 // ── Helper: create a simulator for a given board kind ─────────────────────
@@ -5549,19 +5574,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const wip = opts?.finishWireInProgress ? state.wireInProgress : null;
       let closing: Wire | null = null;
       if (wip) {
-        const last = wip.waypoints.length
-          ? wip.waypoints[wip.waypoints.length - 1]
-          : { x: wip.startEndpoint.x, y: wip.startEndpoint.y };
-        const elbow = previewElbow(last, split.endpoint.x, split.endpoint.y);
+        const click = { x, y };
+        const corners = [...wip.waypoints, ...legForPlacement(state, wip, click)];
+        // A near miss lands on the wire. Extend only the tip to that projection.
+        if (x !== split.endpoint.x || y !== split.endpoint.y) corners.push(click);
         closing = {
           id: `wire-${generateUUID()}`,
           start: wip.startEndpoint,
           end: split.endpoint,
-          waypoints: normalizeWireWaypoints(
-            { x: wip.startEndpoint.x, y: wip.startEndpoint.y },
-            elbow ? [...wip.waypoints, elbow] : wip.waypoints,
-            { x: split.endpoint.x, y: split.endpoint.y },
-          ),
+          waypoints: normalizeWireWaypoints(wip.startEndpoint, corners, split.endpoint, true),
           color: wip.color,
           autoRouted: false,
         };
@@ -5659,14 +5680,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         let lastRouteAt = wip.lastRouteAt ?? 0;
         if (wip.waypoints.length === 0) {
           const now = Date.now();
-          if (now - lastRouteAt >= 40) {
+          if (wip.lastRouteAt === undefined || now - lastRouteAt >= 40) {
             lastRouteAt = now;
-            routedPreview = routeAroundObstacles(
-              { x: wip.startEndpoint.x, y: wip.startEndpoint.y },
-              { x, y },
-              collectComponentObstacles(state.components, [wip.startEndpoint.componentId]),
-              collectWireSegments(state.wires),
-            );
+            routedPreview = routeToCursor(state, wip, { x, y });
           }
         } else {
           routedPreview = null; // user is hand-guiding — show their path
@@ -5679,11 +5695,18 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     addWireWaypoint: (x, y) =>
       set((state) => {
-        if (!state.wireInProgress) return state;
+        const wip = state.wireInProgress;
+        if (!wip) return state;
+        const last = wip.waypoints[wip.waypoints.length - 1] ?? wip.startEndpoint;
+        if (last.x === x && last.y === y) return state;
+        const click = { x, y };
         return {
           wireInProgress: {
-            ...state.wireInProgress,
-            waypoints: [...state.wireInProgress.waypoints, { x, y }],
+            ...wip,
+            waypoints: [...wip.waypoints, ...legForPlacement(state, wip, click), click],
+            currentX: x,
+            currentY: y,
+            routedPreview: null,
           },
         };
       }),
@@ -5696,47 +5719,22 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     finishWireCreation: (endpoint) => {
       const state = get();
-      if (!state.wireInProgress) return;
-      const { startEndpoint, waypoints, color } = state.wireInProgress;
+      const wip = state.wireInProgress;
+      if (!wip) return;
+      const { startEndpoint, waypoints, color } = wip;
 
       // Finish wire: auto-detect color from pin name
       const finalColor = color === DEFAULT_WIRE_COLOR ? autoWireColor(endpoint.pinName) : color;
-
-      // First-time auto-routing: a direct pin-to-pin wire (no user-placed
-      // waypoints) gets routed around other components AND clear of the
-      // wires already on the canvas. The wire is marked `autoRouted`, so
-      // the post-move pass keeps it clean when parts move; the moment the
-      // user drags a segment the flag is cleared and the shape is theirs.
-      let routed: { x: number; y: number }[] | null = null;
-      if (waypoints.length === 0) {
-        routed = routeAroundObstacles(
-          { x: startEndpoint.x, y: startEndpoint.y },
-          { x: endpoint.x, y: endpoint.y },
-          collectComponentObstacles(state.components, [
-            startEndpoint.componentId,
-            endpoint.componentId,
-          ]),
-          collectWireSegments(state.wires),
-        );
-      }
-
-      // Materialise the elbow of the final leg exactly as the live preview
-      // drew it (longer axis first). Without this the committed wire falls
-      // back to the implicit horizontal-first corner and visibly changes
-      // shape the instant the user clicks the destination pin.
-      const last = waypoints.length
-        ? waypoints[waypoints.length - 1]
-        : { x: startEndpoint.x, y: startEndpoint.y };
-      const elbow = previewElbow(last, endpoint.x, endpoint.y);
 
       const newWire: Wire = {
         id: `wire-${Date.now()}`,
         start: startEndpoint,
         end: endpoint,
         waypoints: normalizeWireWaypoints(
-          { x: startEndpoint.x, y: startEndpoint.y },
-          routed ?? (elbow ? [...waypoints, elbow] : waypoints),
-          { x: endpoint.x, y: endpoint.y },
+          startEndpoint,
+          [...waypoints, ...legForPlacement(state, wip, endpoint)],
+          endpoint,
+          waypoints.length > 0,
         ),
         color: finalColor,
         // System-owned shape only when the user placed no waypoints —
