@@ -12,7 +12,8 @@ import { PartSimulationRegistry } from './PartSimulationRegistry';
 import { attachSpiDevice } from '../buses';
 import type { AnySimulator, PartSimulationLogic } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
-import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts } from './partUtils';
+import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts, guestMillis } from './partUtils';
+import { traceDetailed } from '../PinTrace';
 import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
 import { LOG_SLIDER_STEPS, logSliderToValue } from '../sensorControlConfig';
@@ -781,6 +782,9 @@ const BUZZER_STEADY_HZ = 440;
 const BUZZER_LONGEST_PERIOD_MS = 50;
 /** How long a pin rests before the note it was playing is over: more than half that period. */
 const BUZZER_REST_MS = 30;
+/** The same where the pin's edges are not timed one by one (see edgesAreTimed):
+ *  a dozen publish windows of the solve, each of which may land on a rest. */
+const BUZZER_COARSE_REST_MS = 400;
 
 PartSimulationRegistry.register('buzzer', {
   attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId, getPinResolver) => {
@@ -1024,13 +1028,28 @@ PartSimulationRegistry.register('buzzer', {
     // note, and one that rests ends it. The note used to start at the first
     // HIGH and nothing ended it, noTone() and digitalWrite(LOW) included, and
     // a second tone() at another pitch was not heard while it played.
-    const board = avrSimulator as { getCurrentCycles?: () => number; getClockHz?: () => number };
-    /** Simulated time, ms: pitches are measured on the board's own clock. */
-    const simMs = (): number => {
-      const cycles = board.getCurrentCycles?.() ?? -1;
-      const hz = board.getClockHz?.() ?? 0;
-      return cycles >= 0 && hz > 0 ? (cycles / hz) * 1000 : performance.now();
+    /** The board's own time, ms, or the wall's where it has none to read. */
+    const simMs = (): number => guestMillis(avrSimulator) ?? performance.now();
+    // Whether the pin's edges reach here one by one, on the board's clock.
+    // They do not on a board whose clock is in another process (a backend
+    // QEMU, an STM32: edges come in bursts over a socket, timed by the wall),
+    // nor through a transistor, where the lead's level is read off the solve
+    // once per publish window, wherever the pin happens to be. There a pitch
+    // cannot be measured, and half a period cannot be told from a rest by
+    // 30 ms: the note keeps the steady pitch it always had, and ends only
+    // after the pin has rested for BUZZER_COARSE_REST_MS (review of
+    // 2026-12-12: through a 2N2222 a tone() was cut into four notes, and on an
+    // STM32 it stuttered).
+    const edgesAreTimed = (): boolean => {
+      if (guestMillis(avrSimulator) === null) return false;
+      try {
+        return !traceDetailed(useSimulatorStore.getState(), componentId, onLead2 ? '2' : '1', 0).crossedActiveDevice;
+      } catch {
+        return false;
+      }
     };
+    const timed = edgesAreTimed();
+    const restMs = timed ? BUZZER_REST_MS : BUZZER_COARSE_REST_MS;
     /** True when the other lead is on a supply: then it is a LOW pin that puts
      *  the voltage across the buzzer. */
     const sinksToPin = (): boolean => {
@@ -1063,8 +1082,9 @@ PartSimulationRegistry.register('buzzer', {
     // slower than real time may still be in the middle of its half period.
     const rest = () => {
       restTimer = null;
-      if (restSince === null || !isSounding) return;
-      if (simMs() - restSince < BUZZER_REST_MS) restTimer = setTimeout(rest, BUZZER_REST_MS / 2);
+      // A note the PWM path took over is its own to end.
+      if (restSince === null || !isSounding || pwmActive) return;
+      if (simMs() - restSince < restMs) restTimer = setTimeout(rest, restMs / 2);
       else stopTone();
     };
     const onLevel = (high: boolean) => {
@@ -1077,14 +1097,15 @@ PartSimulationRegistry.register('buzzer', {
         riseMs = now;
         // A pitch is three periods in a row that agree: one that wanders (a
         // loop that also prints) keeps the note it has.
-        agreeing = t > 0 && t <= BUZZER_LONGEST_PERIOD_MS && Math.abs(t - period) <= 0.02 * t ? agreeing + 1 : 0;
+        agreeing =
+          timed && t > 0 && t <= BUZZER_LONGEST_PERIOD_MS && Math.abs(t - period) <= 0.02 * t ? agreeing + 1 : 0;
         period = t;
         if (!isSounding) note(timerHz());
         else if (agreeing >= 2 && Math.abs(1000 / t / noteHz - 1) > 0.03) note(1000 / t);
         return;
       }
       restSince = now;
-      if (isSounding && restTimer === null) restTimer = setTimeout(rest, BUZZER_REST_MS);
+      if (isSounding && restTimer === null) restTimer = setTimeout(rest, restMs);
     };
     unsubscribers.push(cancelRest);
 
@@ -1093,6 +1114,7 @@ PartSimulationRegistry.register('buzzer', {
         pinManager.onPwmChange(pinSIG, (_: number, dc: number, timeMs?: number) => {
           if (onBench()) return;
           pwmActive = true;
+          cancelRest();
           const cpu = (avrSimulator as any).cpu;
           if (dc > 0) {
             const freq = cpu ? getFrequency(cpu) : 440;

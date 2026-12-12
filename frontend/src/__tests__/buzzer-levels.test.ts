@@ -53,19 +53,23 @@ const TCCR2B = 0xb1;
 const el = { playing: false };
 let detach: (() => void) | undefined;
 
-/** An Uno with the buzzer's red lead on D8 and the black one on `other`, as the part attaches. */
-function mount(other: 'gnd' | '5v' = 'gnd') {
+/** An Uno with the buzzer's red lead on D8 and the black one on `other`, as the part attaches.
+ *  `clock: false` is a board whose clock the tab cannot read (an STM32, a backend QEMU). */
+function mount(other: 'gnd' | '5v' = 'gnd', clock = true) {
   const pm = new PinManager();
   const data = new Uint8Array(0x100);
   data[TCCR2B] = 0x04; // Arduino's init(): Timer2 runs, at a 64 prescaler
   useElectricalStore.setState({ pinNetMap: new Map([['bz:1', other === 'gnd' ? '0' : 'vcc_rail'], ['bz:2', 'n0']]) } as never);
   detach = PartSimulationRegistry.get('buzzer')!.attachEvents!(
     el as never,
-    { pinManager: pm, cpu: { data }, getCurrentCycles: () => sim * 16000, getClockHz: () => 16_000_000 } as never,
+    (clock
+      ? { pinManager: pm, cpu: { data }, getCurrentCycles: () => sim * 16000, getClockHz: () => 16_000_000 }
+      : { pinManager: pm }) as never,
     ((name: string) => (name === '1' ? -1 : name === '2' ? 8 : null)) as never,
     'bz',
   ) as () => void;
   return {
+    pwm: (duty: number) => pm.updatePwm(8, duty),
     set: (level: boolean) => pm.triggerPinChange(8, level, 'mcu'),
     /** tone(8, hz): Timer2 in CTC, the pin toggled twice a period. */
     tone(hz: number, ms: number) {
@@ -169,6 +173,35 @@ describe('a buzzer on a pin driven with plain levels', () => {
     expect(el.playing).toBe(true);
     sim += 40;
     vi.advanceTimersByTime(40);
+    expect(el.playing).toBe(false);
+  });
+
+  it('a pin the PWM takes over within the rest keeps its note', () => {
+    const uno = mount();
+    uno.set(true);
+    pass(5);
+    uno.set(false);
+    pass(10);
+    uno.pwm(0.5);
+    pass(200);
+    expect(el.playing).toBe(true);
+  });
+});
+
+describe('a buzzer whose pin edges are not timed one by one', () => {
+  it('on a board with no clock to read, edges in bursts play one steady note, which ends after the pin rests', () => {
+    const stm = mount('gnd', false);
+    // 880 Hz for a second, delivered as bursts 60 ms apart on the wall clock.
+    for (let burst = 0; burst < 16; burst++) {
+      for (let i = 0; i < 50; i++) {
+        stm.set(true);
+        stm.set(false);
+      }
+      pass(60);
+    }
+    expect(started).toEqual([440]);
+    expect(el.playing).toBe(true);
+    pass(500);
     expect(el.playing).toBe(false);
   });
 });
