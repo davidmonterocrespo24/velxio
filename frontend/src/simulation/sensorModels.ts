@@ -63,6 +63,14 @@ export const SINGLE_WIRE_SENSOR_MODELS: Readonly<Record<string, SensorModelSpec>
     propertyKeys: ['distance'],
     extraPins: { echo_pin: 'ECHO' },
   },
+  // The converter behind a load cell: the guest clocks SCK, the model answers on DT.
+  hx711: {
+    sensorType: 'hx711',
+    dataPinName: 'DT',
+    propertyKeys: ['load', 'type'],
+    textPropertyKeys: ['type'],
+    extraPins: { sck_pin: 'SCK' },
+  },
   // The demodulator can behind an IR receiver's lens. Not a sensor of anything
   // physical: it listens to `simulation/ir/irAir` and puts the envelope of
   // whatever crossed the room on its pin. It is here for the same two reasons

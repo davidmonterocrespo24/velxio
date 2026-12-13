@@ -2329,70 +2329,40 @@ PartSimulationRegistry.register('dht22', {
 // ─── HX711 Load Cell Amplifier ────────────────────────────────────────────────
 
 /**
- * HX711 — 24-bit ADC for load cells.
+ * HX711 — a load cell's converter, hosted by the board under the line
+ * contract: the protocol is the MODEL in simulation/line/models/hx711.ts. This
+ * part binds the canvas element to it and forwards the load (kg) and the cell.
  *
- * Protocol:
- *  - DOUT LOW  = conversion ready
- *  - MCU reads 24 rising CLK edges → DOUT sends 24 bits MSB-first
- *  - 1 extra CLK pulse → gain 128 (channel A, default)
- *  - After 25th pulse falling edge: new conversion starts (DOUT → LOW after ~delay)
- *
- * Default weight: 100 g. Change via element.weight (grams).
- * Raw ADC = weight × 1000 (signed 24-bit two's complement).
- *
- * Taring: Arduino sketches typically call tare() first, which reads the
- * zero offset. This simulation always returns weight × 1000 as the raw value;
- * after taring with 0 g the sketch will correctly read any non-zero value.
+ * It asked for a pin named `DOUT` and the element calls it `DT`, so it did
+ * nothing on any board and the sketch waited in its first read for ever.
  */
 PartSimulationRegistry.register('hx711', {
-  attachEvents: (element, simulator, getPin) => {
+  attachEvents: (element, simulator, getPin, componentId) => {
     const pinSCK = getPin('SCK');
-    const pinDOUT = getPin('DOUT');
-    if (pinSCK === null || pinDOUT === null) return () => {};
+    const pinDT = getPin('DT');
+    if (pinSCK === null || pinDT === null) return () => {};
 
-    let rawValue = rawFromWeight(element);
-    let bitCount = 0;
-    let finishing = false;
-
-    function rawFromWeight(el: HTMLElement): number {
-      const w = (el as any).weight ?? 100; // grams
-      const raw = Math.round(w * 1000); // 24-bit fixed-point
-      return Math.max(-8_388_608, Math.min(8_388_607, raw)) & 0xff_ffff;
-    }
-
-    // DOUT LOW = next conversion ready
-    simulator.setPinState(pinDOUT, false);
-
-    const unsub = (simulator as any).pinManager.onPinChange(
-      pinSCK,
-      (_: number, rising: boolean) => {
-        if (rising) {
-          // Rising edge: output the current bit (MSB first), then advance
-          if (bitCount < 24) {
-            const bit = (rawValue >> (23 - bitCount)) & 1;
-            simulator.setPinState(pinDOUT, bit === 1);
-            bitCount++;
-          } else {
-            // 25th pulse → gain select. DOUT driven HIGH (end of word)
-            simulator.setPinState(pinDOUT, true);
-            finishing = true;
-          }
-        } else {
-          // Falling edge after the 25th pulse → conversion complete
-          if (finishing) {
-            finishing = false;
-            bitCount = 0;
-            rawValue = rawFromWeight(element);
-            // DOUT LOW = new conversion ready (simulate ~10 ms conversion time)
-            setTimeout(() => simulator.setPinState(pinDOUT, false), 10);
-          }
-        }
+    const el = element as unknown as Record<string, unknown>;
+    const answer = requestLine(
+      simulator,
+      {
+        sensor_type: 'hx711',
+        pin: pinDT,
+        sck_pin: pinSCK,
+        load: numProp(el, ['load'], 0),
+        type: textProp(el, 'type') || '50kg',
       },
+      { componentId },
     );
 
+    registerSensorUpdate(componentId, (values) => {
+      if ('load' in values && answer.mode !== 'none') answer.update({ load: values.load as number });
+    });
+
     return () => {
-      unsub();
-      simulator.setPinState(pinDOUT, true); // DOUT HIGH = device idle / power down
+      if (answer.mode !== 'none') answer.release();
+      else releaseLineGap(componentId);
+      unregisterSensorUpdate(componentId);
     };
   },
 });

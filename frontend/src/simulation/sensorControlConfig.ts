@@ -384,6 +384,24 @@ export const SENSOR_CONTROLS: Record<string, SensorControlDef> = {
     defaultValues: { distance: 10 },
   },
 
+  // ── HX711 load cell amplifier ─────────────────────────────────────────────
+  hx711: {
+    title: 'Load Cell (HX711)',
+    controls: [
+      {
+        type: 'slider',
+        key: 'load',
+        label: 'Load',
+        min: 0,
+        max: 50,
+        step: 0.01,
+        unit: 'kg',
+        defaultValue: 0,
+      },
+    ],
+    defaultValues: { load: 0 },
+  },
+
   // ── Photoresistor (LDR) ───────────────────────────────────────────────────
   'photoresistor-sensor': {
     title: 'Photoresistor (LDR)',
