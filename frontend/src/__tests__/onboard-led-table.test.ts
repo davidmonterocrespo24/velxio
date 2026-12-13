@@ -106,14 +106,15 @@ describe('BOARD_ONBOARD_LEDS: the STM32 boards, from their schematics', () => {
     (kind) => expect(BOARD_ONBOARD_LEDS[kind]).toEqual([gpio(45, true)]),
   );
 
-  it('the Discovery has four, on PD12 to PD15, lit HIGH', () => {
+  it('the Discovery has four, on PD12 to PD15, lit HIGH, and the two of its USB connector', () => {
     const leds = BOARD_ONBOARD_LEDS['stm32-f4-discovery'];
-    expect(leds.map((l) => l.id)).toEqual(['ld4', 'ld3', 'ld5', 'ld6']);
-    expect(leds.map((l) => l.kind === 'gpio' && [l.pin, l.activeLow])).toEqual([
-      [60, false],
-      [61, false],
-      [62, false],
-      [63, false],
+    expect(leds.map((l) => l.kind === 'gpio' && [l.id, l.pin, l.activeLow])).toEqual([
+      ['ld4', 60, false],
+      ['ld3', 61, false],
+      ['ld5', 62, false],
+      ['ld6', 63, false],
+      ['ld7', 9, false],
+      ['ld8', 53, true],
     ]);
   });
 

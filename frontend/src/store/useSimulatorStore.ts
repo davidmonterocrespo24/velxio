@@ -1154,7 +1154,14 @@ function makePinPullHandler(boardId: string) {
     // guest read 0 forever. On wired+sourced nets the connector overrides
     // with the solved level right after, so the "mis-wired button still
     // works" bug does NOT come back: the solve remains authoritative.
-    if (pull !== 0 && !pm?.getOutputPins().has(gpio)) {
+    // An engine that says it reads its own pulls (`readsOwnPulls`) needs none
+    // of it, and loses by it: a pull that comes and goes inside one pinMode
+    // would leave its level behind, and so would the one a 10 kohm resistor
+    // of the board beats.
+    const bridge = (stm32BridgeMap.get(boardId) ?? esp32BridgeMap.get(boardId)) as
+      | { readsOwnPulls?: boolean }
+      | undefined;
+    if (pull !== 0 && !bridge?.readsOwnPulls && !pm?.getOutputPins().has(gpio)) {
       const sim = simulatorMap.get(boardId) as
         | { setPinState?: (pin: number, state: boolean) => void }
         | undefined;

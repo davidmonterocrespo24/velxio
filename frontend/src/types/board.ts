@@ -472,6 +472,10 @@ export const BOARD_ONBOARD_LEDS: Record<BoardKind, readonly OnboardLed[]> = {
     { id: 'ld3', kind: 'gpio', pin: 61, activeLow: false },
     { id: 'ld5', kind: 'gpio', pin: 62, activeLow: false },
     { id: 'ld6', kind: 'gpio', pin: 63, activeLow: false },
+    // Beside the user USB connector (UM1472 figure 15): LD7 follows VBUS,
+    // which is PA9, and LD8 the over-current line of its switch, PD5.
+    { id: 'ld7', kind: 'gpio', pin: 9, activeLow: false },
+    { id: 'ld8', kind: 'gpio', pin: 53, activeLow: true },
   ],
   // STAT hangs from 3V3 through R4 to PC12 (Olimex schematic): LOW lights it.
   'stm32-olimex-h405': [{ id: 'led', kind: 'gpio', pin: 44, activeLow: true }],

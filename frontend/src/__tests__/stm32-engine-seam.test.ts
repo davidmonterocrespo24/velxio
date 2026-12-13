@@ -32,6 +32,9 @@ class FakeEngine {
   onPinPwm: ((p: { gpio: number; duty_pct: number; freq_hz?: number }) => void) | null = null;
   onError: ((message: string, code?: string) => void) | null = null;
   onCrash: ((data: Record<string, unknown>) => void) | null = null;
+  onPinPull: ((pin: number, pull: 0 | 1 | 2) => void) | null = null;
+  readsOwnPulls = false;
+  readonly driven: Array<[number, boolean]> = [];
   readonly typed: Array<[number[], number | undefined]> = [];
   readonly resets: number[] = [];
   firmware: string | null = null;
@@ -57,7 +60,9 @@ class FakeEngine {
   setSensors(list: unknown[]): void {
     this.sensors = list;
   }
-  sendPinEvent(): void {}
+  sendPinEvent(pin: number, level: boolean): void {
+    this.driven.push([pin, level]);
+  }
   releasePinEvent(): void {}
   sendSerialBytes(bytes: number[], uart?: number): void {
     this.typed.push([bytes, uart]);
@@ -153,6 +158,17 @@ describe('an STM32 board on an engine in the tab', () => {
     const pins = collectPinStates(id, KIND, wires);
     expect(pins.PC13).toEqual({ type: 'digital', v: 3.3 });
     expect(pins.PA8).toEqual({ type: 'pwm', duty: 0.25 });
+  });
+
+  it('leaves the level of a pull to an engine that reads its own', () => {
+    const { id, engine } = place();
+    engine.onPinPull!(PA8, 2);
+    engine.onPinPull!(PA8, 0);
+    expect(engine.driven).toEqual([[PA8, false]]); // and nothing ever takes it back
+    engine.readsOwnPulls = true;
+    engine.onPinPull!(PA8, 1);
+    expect(engine.driven).toHaveLength(1);
+    expect(getBoardPinManager(id)!.getPinPull(PA8)).toBe(1); // the circuit has the resistor all the same
   });
 
   it('runs, resets through its bridge, and stops with the reason when refused', async () => {

@@ -390,6 +390,8 @@ const CONFIGS: Record<string, BoardConfig> = {
       ld5: { x: CX + 11, y: 229, color: LED_RED },
       ld6: { x: CX, y: 240, color: LED_BLUE },
       power: { x: CX, y: 24, color: LED_RED },
+      ld7: { x: CX - 13, y: 326, color: LED_GREEN, label: 'LD7' },
+      ld8: { x: CX + 13, y: 326, color: LED_RED, label: 'LD8' },
     },
     buttons: [
       { x: CX - 9, y: 276, label: 'B1', title: 'B1 USER (PA0)', gpio: 0, color: '#1f6feb' },
