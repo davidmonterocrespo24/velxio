@@ -1,37 +1,47 @@
 /**
- * A conversion on a pad its part owns reads the part, not the solved net.
+ * A conversion on a pad that is its part's to set reads the part, not the
+ * solved net.
  *
- * A part that models its own analog output owns that pad
- * (simulation/partPinOwnership) and writes it with setAdcVoltage. Nothing in
- * the netlist describes what it puts there, so the pad's net solves at
- * whatever the components around it say. The paths of
- * connectAnalogInputsToMcu that push a solved voltage into an ADC (the
- * scalar injection, the one-shot feed, the waveform push) leave such a pad
- * to its part. The conversion hooks did not: on AVR and on the RP2040 every
- * conversion asks the electrical store for a capture first, and from the
- * first one on it converted the solved volts of the pad's net. A step is
- * captured when a pad edge moves a capacitor or an inductor, and a deck with
- * a source that moves by itself is captured over its period: the part read
- * right on a canvas with neither, and beside a pin the sketch drives into an
- * RC the sketch read the pad's net as solved, not the part.
+ * Two kinds of pad are. A part that models its own analog output owns its
+ * pad (simulation/partPinOwnership): nothing in the netlist describes what
+ * it puts there, so the pad's net solves at whatever the components around
+ * it say. A part that only writes the channel (a joystick, for each axis)
+ * does not claim the pad, and where it is alone on the net nothing drives
+ * that net (sourcedNets): it solves at the 0 V of its pull-down. Both write
+ * with setAdcVoltage. The scalar injection and the one-shot feed of
+ * connectAnalogInputsToMcu leave either pad to its part. The conversion
+ * hooks did not: on AVR and on the RP2040 every conversion asks the
+ * electrical store for a capture first, and from the first one on it
+ * converted the solved volts of the pad's net. The waveform push to the
+ * ESP32 family left the owned pad alone and went over the other.
  *
- * At the hooks, the parts keep writing their pads while the store holds
- * each kind of capture in turn: a step under way, a step past its end (the
- * operating point), a periodic capture. An owned pad has to convert what its
- * part wrote in all three: single-ended and on either input of a
- * differential pair on AVR, and on the RP2040. The controls keep the rule to
- * that: with the same writes, a pad nobody owns converts the circuit, and so
- * does a pad whose owner let go. A conversion the hooks put off until the
- * solve of an edge is published (edgeSolveHold) follows the same rule when
- * it runs. These run the real stores and ADC bridge on the engines' own ADC
- * peripherals (avr8js, rp2040js), converted through their registers. No mux
- * table of this build selects a differential pair (AVRSimulator: they read
- * 0 V), so that conversion is asked for with the input avr8js passes for
- * one.
+ * A step is captured when a pad edge moves a capacitor or an inductor. A
+ * deck solved as a transient stores the window it ran, which repeats: one
+ * with a source that moves by itself, and one with a capacitor or an
+ * inductor as soon as a pin drives. The part read right on a canvas with
+ * none of these, and beside a pin the sketch drives into an RC the sketch
+ * read the pad's net as solved, not the part.
+ *
+ * At the hooks, the parts write their pads while the store holds each kind
+ * of capture in turn: a step under way, a step past its end (the operating
+ * point), a periodic capture. An owned pad, and one on a net nothing
+ * drives, has to convert what its part wrote in all three: single-ended and
+ * on either input of a differential pair on AVR, and on the RP2040. The
+ * controls keep the rule to those: with the same writes, a pad nobody owns
+ * on a net of the circuit converts the circuit, and so does a pad whose
+ * owner let go. A conversion the hooks put off until the solve of an edge is
+ * published (edgeSolveHold) follows the same rule when it runs. These run
+ * the real stores and ADC bridge on the engines' own ADC peripherals
+ * (avr8js, rp2040js), converted through their registers. No mux table of
+ * this build selects a differential pair (AVRSimulator: they read 0 V), so
+ * that conversion is asked for with the input avr8js passes for one. The
+ * ESP32 engines convert by themselves: what counts there is what the bridge
+ * sends each pad.
  *
  * Then the same on the circuit service and ngspice, to show such a capture
  * is what the app publishes: pin 8 of an Uno charges a capacitor while a
- * part owns A0.
+ * part owns A0, and a joystick stands on A0 beside a capacitor across the
+ * supply.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { ADCMuxInputType } from 'avr8js/dist/esm/peripherals/adc';
@@ -39,10 +49,20 @@ import { useSimulatorStore, getBoardSimulator } from '../store/useSimulatorStore
 import { useElectricalStore } from '../store/useElectricalStore';
 import { connectAnalogInputsToMcu } from '../simulation/spice/connectAnalogInputsToMcu';
 import { setAdcVoltage } from '../simulation/parts/partUtils';
-import { claimPartPin, releasePartPins, clearPartPinOwnership } from '../simulation/partPinOwnership';
+import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+// Registers the joystick.
+import '../simulation/parts/ComplexParts';
+import {
+  claimPartPin,
+  releasePartPins,
+  clearPartPinOwnership,
+  isPartOwnedPin,
+  withPartPinOwnership,
+} from '../simulation/partPinOwnership';
 import {
   CircuitSimulationService,
   type MixedModeSchedulerPort,
+  type SimulatorStorePort,
 } from '../simulation/spice/CircuitSimulationService';
 import {
   getMixedModeScheduler,
@@ -68,6 +88,8 @@ const INPUTS = [
   // The negative input of a pair.
   { part: 1.1, step: [0.8, 0.6, 0.5], settled: 0.3, wave: [0.4, 0.6, 0.4] },
 ];
+/** What the circuit holds on a net nothing drives: the 0 V of its pull-down. */
+const PULLED_DOWN = { step: [0, 0, 0], settled: 0, wave: [0, 0, 0] };
 const STEP_S = [0, 1, 2];
 const WAVE_S = [0, 0.5, 1];
 /** The board's own clock at the edge a step began at, in ms. */
@@ -78,7 +100,7 @@ const LANDED_MS = 60_000;
 const CAPTURES = ['a step under way', 'a step past its end', 'a periodic capture'] as const;
 type Capture = (typeof CAPTURES)[number];
 
-/** The circuit's volts on input `i` when the conversion runs (`land` sets the clocks). */
+/** The circuit's volts on input `i` when the conversion runs (`solveLands` sets the clocks). */
 function circuitVolts(capture: Capture, i: number): number {
   const { step, settled, wave } = INPUTS[i];
   if (capture === 'a step under way') return (step[0] + step[1]) / 2; // half a second in
@@ -268,12 +290,18 @@ function partsWrite(path: Path, board: Board): void {
 }
 
 /**
- * A solve lands in the store, with `capture` when there is one, between two
- * writes of the parts (a part that models its own output keeps writing it),
- * and the clocks move to where the conversion is read.
+ * A solve lands in the store, with `capture` when there is one, and the
+ * clocks move to where the conversion is read. Nothing drives the nets of the
+ * inputs in `undriven`: the part alone is on each.
  */
-function land(path: Path, board: Board, capture: Capture | null): void {
+function solveLands(
+  path: Pick<Path, 'pads'>,
+  board: Pick<Board, 'id' | 'setGuestMs'>,
+  capture: Capture | null,
+  undriven: readonly number[] = [],
+): void {
   const nets = path.pads.map((_, i) => `n_in${i}`);
+  const circuit = (i: number) => (undriven.includes(i) ? PULLED_DOWN : INPUTS[i]);
   const nodes = (samples: (i: number) => number[]) => new Map(nets.map((net, i) => [net, samples(i)]));
   const periodic = capture === 'a periodic capture';
   // A repeating capture is replayed on the wall clock, from when the first
@@ -281,37 +309,42 @@ function land(path: Path, board: Board, capture: Capture | null): void {
   const wall = periodic ? vi.spyOn(performance, 'now').mockReturnValue(LANDED_MS) : null;
   const step: TimeWaveforms = {
     time: STEP_S,
-    nodes: nodes((i) => INPUTS[i].step),
+    nodes: nodes((i) => circuit(i).step),
     branches: new Map(),
     // It began at an edge of this board: it is read on the board's own clock.
     oneShot: { wallMs: performance.now(), guestMs: { [board.id]: EDGE_MS } },
   };
   const wave: TimeWaveforms = {
     time: WAVE_S,
-    nodes: nodes((i) => INPUTS[i].wave),
+    nodes: nodes((i) => circuit(i).wave),
     branches: new Map(),
     period: 1,
   };
 
-  partsWrite(path, board);
   useElectricalStore.getState().setSolveResult({
     ...useElectricalStore.getState(),
     pinNetMap: new Map(path.pads.map((pad, i) => [`${board.id}:${pad.name}`, nets[i]])),
-    // The wires each part needs are drawn: its net is backed by components
-    // and solves at what they say.
-    sourcedNets: new Set(nets),
+    // The rails always, and each net with a component on it: there the wires
+    // its part needs are drawn, and it solves at what the components say.
+    sourcedNets: new Set(['0', 'vcc_rail', ...nets.filter((_, i) => !undriven.includes(i))]),
     // The scalars: the operating point, which is where a step ends, or the
     // last sample of a repeating capture.
-    nodeVoltages: Object.fromEntries(nets.map((net, i) => [net, periodic ? INPUTS[i].wave[2] : INPUTS[i].settled])),
+    nodeVoltages: Object.fromEntries(nets.map((net, i) => [net, periodic ? circuit(i).wave[2] : circuit(i).settled])),
     analysisMode: periodic ? 'tran' : 'op',
     timeWaveforms: periodic ? wave : undefined,
     stepWaveforms: capture !== null && !periodic ? step : undefined,
   });
-  partsWrite(path, board);
 
   if (capture === 'a step under way') board.setGuestMs(EDGE_MS + 500);
   if (capture === 'a step past its end') board.setGuestMs(EDGE_MS + 5000);
   wall?.mockReturnValue(LANDED_MS + 250);
+}
+
+/** The same between two writes of the parts: one that plays its output keeps writing it. */
+function land(path: Path, board: Board, capture: Capture | null): void {
+  partsWrite(path, board);
+  solveLands(path, board, capture);
+  partsWrite(path, board);
 }
 
 /** Two steps of the coarser ADC (10 bits over 5 V); the cases are 0.3 V apart or more. */
@@ -340,6 +373,22 @@ for (const path of [AVR_SINGLE_ENDED, AVR_DIFFERENTIAL, RP2040]) {
             land(path, board, capture);
             const volts = path.pads.map((_, i) => (i === owned ? INPUTS[i].part : circuitVolts(capture, i)));
             expectConverted(board.convert(), path.reads(volts));
+          });
+        }
+
+        for (const [alone, pad] of path.pads.entries()) {
+          it(`${pad.label}, owned by nobody on a net nothing drives, converts what its part wrote`, () => {
+            const board = start(path);
+            const reads = (circuit: (i: number) => number) =>
+              path.reads(path.pads.map((_, i) => (i === alone ? INPUTS[i].part : circuit(i))));
+            // One write and no more: a joystick nobody moves.
+            partsWrite(path, board);
+            solveLands(path, board, capture, [alone]);
+            expectConverted(board.convert(), reads((i) => circuitVolts(capture, i)));
+            // The conversion left the channel to the part as well: its volts
+            // are still there when the store holds no capture any more.
+            solveLands(path, board, null, [alone]);
+            expectConverted(board.convert(), reads((i) => INPUTS[i].settled));
           });
         }
 
@@ -392,34 +441,138 @@ for (const path of [AVR_SINGLE_ENDED, AVR_DIFFERENTIAL, RP2040]) {
   });
 }
 
+// The ESP32 family: its engines convert by themselves, from what the bridge sends each pad.
+
+describe('ESP32: what the bridge sends the pads during a capture', () => {
+  // In INPUTS order: the pad of the part, and one the circuit keeps.
+  const PADS = {
+    pads: [
+      { name: '34', pin: 34, label: 'GPIO34' },
+      { name: '32', pin: 32, label: 'GPIO32' },
+    ],
+  };
+
+  /** An ESP32 with the bridge connected, its engine a record of what each pad was sent. */
+  function startEsp32() {
+    const id = 'esp32-owned-pad';
+    useSimulatorStore.getState().addBoard('esp32', 0, 0, id);
+    cleanups.push(() => useSimulatorStore.getState().removeBoard(id));
+    let guestMs = 0;
+    const volts = new Map<number, number>();
+    const waveforms = new Map<number, number[]>();
+    const sim = Object.assign(getBoardSimulator(id) as object, {
+      getGuestMicros: () => guestMs * 1000,
+      setAdcVoltage: (pin: number, v: number) => {
+        volts.set(pin, v);
+        return true;
+      },
+      // No samples clear the waveform: the pad is at its volts again.
+      setAdcWaveform: (pin: number, samples: Uint16Array) => {
+        if (samples.length > 0) waveforms.set(pin, Array.from(samples));
+        else waveforms.delete(pin);
+        return true;
+      },
+    });
+    cleanups.push(connectAnalogInputsToMcu());
+    return {
+      id,
+      setGuestMs: (ms: number) => {
+        guestMs = ms;
+      },
+      partWrites: () => setAdcVoltage(sim as never, 34, INPUTS[0].part),
+      volts,
+      waveforms,
+    };
+  }
+
+  for (const owned of [true, false]) {
+    const whose = owned ? 'a pad a part owns' : 'a pad on a net nothing drives';
+    const undriven = owned ? [] : [0];
+
+    it(`a step: ${whose} keeps the volts of its part, the circuit's is fed the curve`, () => {
+      const board = startEsp32();
+      if (owned) claimPartPin(board.id, 34, owner(0));
+      board.partWrites();
+      solveLands(PADS, board, 'a step under way', undriven);
+      expect(board.volts.get(34)).toBe(INPUTS[0].part);
+      expect(board.volts.get(32), 'the curve as the step lands').toBe(INPUTS[1].step[0]);
+      expect([...board.waveforms.keys()]).toEqual([]);
+    });
+
+    it(`a periodic capture: ${whose} keeps the volts of its part, the circuit's is sent the waveform`, () => {
+      const board = startEsp32();
+      if (owned) claimPartPin(board.id, 34, owner(0));
+      board.partWrites();
+      solveLands(PADS, board, 'a periodic capture', undriven);
+      expect(board.volts.get(34)).toBe(INPUTS[0].part);
+      expect([...board.waveforms.keys()]).toEqual([32]);
+    });
+  }
+
+  it('a waveform is cleared when nothing drives the net any more', () => {
+    const board = startEsp32();
+    solveLands(PADS, board, 'a periodic capture');
+    expect([...board.waveforms.keys()].sort()).toEqual([32, 34]);
+    solveLands(PADS, board, 'a periodic capture', [0]);
+    expect([...board.waveforms.keys()]).toEqual([32]);
+  });
+});
+
 // The same on the circuit service.
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Wait until the service has nothing under way: no solve running or asked for, no window open. */
 async function idle(service: CircuitSimulationService): Promise<void> {
-  for (let quiet = 0, i = 0; quiet < 3 && i < 1500; i++) {
+  let quiet = 0;
+  for (let i = 0; quiet < 3 && i < 1500; i++) {
     await sleep(20);
     const d = service.debugState() as { busy: boolean; tickQueued: boolean; windowOpen: boolean };
     quiet = d.busy || d.tickQueued || d.windowOpen ? 0 : quiet + 1;
   }
+  expect(quiet, 'the service went idle').toBe(3);
+}
+
+type Canvas = ReturnType<SimulatorStorePort['getState']>;
+const wire = (wid: string, a: [string, string], b: [string, string]): Canvas['wires'][number] => ({
+  id: wid,
+  start: { componentId: a[0], pinName: a[1] },
+  end: { componentId: b[0], pinName: b[1] },
+});
+
+/** The real circuit service and ngspice on a canvas of the Uno `id` and these parts and wires. */
+function serve(
+  id: string,
+  components: Canvas['components'],
+  wires: Canvas['wires'],
+  pins: () => Record<string, PinSourceState>,
+): CircuitSimulationService {
+  __setSchedulerSolverFactoryForTests(() => new NgSpiceNodeAdapter());
+  const service = new CircuitSimulationService(
+    {
+      getState: () => ({ components, wires, boards: [{ id, boardKind: 'arduino-uno', running: true }] }),
+      subscribe: () => () => {},
+    },
+    createElectricalStorePort(),
+    getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
+    { collectBoardPinStates: pins },
+  );
+  cleanups.push(() => {
+    service.stop();
+    __resetMixedModeScheduler();
+  });
+  return service;
 }
 
 /**
- * An Uno on the real circuit service and ngspice. Pin 8 charges 100 uF
- * through 10 kOhm (tau 1 s). A0 is where a part with no circuit model puts
- * its output, across the 10 kOhm to GND that output needs: all the netlist
- * knows of that net is the resistor, so it solves at 0 V.
+ * An Uno whose pin 8 charges 100 uF through 10 kOhm (tau 1 s). A0 is where a
+ * part with no circuit model puts its output, across the 10 kOhm to GND that
+ * output needs: all the netlist knows of that net is the resistor, so it
+ * solves at 0 V.
  */
 async function unoBesideAnRc() {
-  __setSchedulerSolverFactoryForTests(() => new NgSpiceNodeAdapter());
   const board = start(AVR_SINGLE_ENDED);
   const { id } = board;
-  const wire = (wid: string, a: [string, string], b: [string, string]) => ({
-    id: wid,
-    start: { componentId: a[0], pinName: a[1] },
-    end: { componentId: b[0], pinName: b[1] },
-  });
   const components = [
     { id: 'r1', metadataId: 'resistor', properties: { value: '10000' } },
     { id: 'c1', metadataId: 'capacitor', properties: { value: '100u' } },
@@ -433,19 +586,7 @@ async function unoBesideAnRc() {
     wire('w5', ['r2', '2'], [id, 'GND.2']),
   ];
   let pins: Record<string, PinSourceState> = {};
-  const service = new CircuitSimulationService(
-    {
-      getState: () => ({ components, wires, boards: [{ id, boardKind: 'arduino-uno', running: true }] }),
-      subscribe: () => () => {},
-    },
-    createElectricalStorePort(),
-    getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
-    { collectBoardPinStates: () => pins },
-  );
-  cleanups.push(() => {
-    service.stop();
-    __resetMixedModeScheduler();
-  });
+  const service = serve(id, components, wires, () => pins);
   await service.tick(); // pin 8 not driven yet: the capacitor at 0 V
 
   /** digitalWrite(8, HIGH) at `atS` seconds of the board's clock: the capacitor starts charging. */
@@ -488,5 +629,55 @@ describe('on the circuit service: a part owns A0 while pin 8 charges a capacitor
     const endS = await driveHigh(0.1);
     expectConverted(partWritesThenRead(2.2, 0.1 + 0.5), 0);
     expectConverted(partWritesThenRead(2.4, 0.1 + endS + 3600), 0);
+  });
+});
+
+describe('on the circuit service: a joystick on A0, 100 uF across the supply and an LED on pin 8', () => {
+  it('analogRead(A0) is the joystick at rest once pin 8 is an output', { timeout: 120_000 }, async () => {
+    const board = start(AVR_SINGLE_ENDED);
+    const { id } = board;
+    // The part of this repository, attached as the canvas attaches it. It
+    // writes half the supply on its axis, once, and does not claim the pad.
+    const element = { addEventListener: () => {}, removeEventListener: () => {} } as unknown as HTMLElement;
+    const detach = PartSimulationRegistry.get('analog-joystick')!.attachEvents!(
+      element,
+      withPartPinOwnership(getBoardSimulator(id) as unknown as AVRSimulator, id, 'joy', 'analog-joystick'),
+      (pin) => (pin === 'VERT' ? 14 : null),
+      'joy',
+    );
+    cleanups.push(detach);
+    expect(isPartOwnedPin(id, 14), 'the joystick does not own the pad').toBe(false);
+
+    const service = serve(
+      id,
+      [
+        { id: 'joy', metadataId: 'analog-joystick', properties: {} },
+        { id: 'c1', metadataId: 'capacitor', properties: { value: '100u' } },
+        { id: 'r1', metadataId: 'resistor', properties: { value: '220' } },
+        { id: 'd1', metadataId: 'led', properties: { color: 'red' } },
+      ],
+      [
+        wire('w1', ['joy', 'VCC'], [id, '5V']),
+        wire('w2', ['joy', 'GND'], [id, 'GND.2']),
+        wire('w3', ['joy', 'VERT'], [id, 'A0']),
+        wire('w4', ['c1', '1'], [id, '5V']),
+        wire('w5', ['c1', '2'], [id, 'GND.1']),
+        wire('w6', [id, '8'], ['r1', '1']),
+        wire('w7', ['r1', '2'], ['d1', 'A']),
+        wire('w8', ['d1', 'C'], [id, 'GND.1']),
+      ],
+      () => ({ '8': { type: 'digital', v: 0 } }), // pinMode(8, OUTPUT)
+    );
+    await service.tick();
+
+    // No edge has moved the circuit and no source moves by itself: what the
+    // store holds is the window the deck was rebuilt with, which repeats.
+    const published = useElectricalStore.getState();
+    const net = published.pinNetMap.get(`${id}:A0`)!;
+    expect(published.stepWaveforms, 'no step is under way').toBeUndefined();
+    expect(published.timeWaveforms?.nodes.has(net), "the capture holds A0's net").toBe(true);
+    expect(published.timeWaveforms?.oneShot, 'and repeats').toBeUndefined();
+    expect(published.sourcedNets.has(net), "nothing drives A0's net").toBe(false);
+    expectConverted(board.convert(), 2.5);
   });
 });

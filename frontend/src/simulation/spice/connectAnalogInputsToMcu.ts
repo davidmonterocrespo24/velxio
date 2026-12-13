@@ -32,20 +32,28 @@
  * every ADC reads from then on; held at the last sample, a step that ended
  * before the circuit settled stayed there for good (velxio/velxio-prod#153).
  *
- * A part that models its OWN analog output (a pulse sensor's PPG waveform, a
- * sensor module with no SPICE model that writes its channel directly) owns
- * that pin, exactly as on the digital side: see `partPinOwnership`. All four
- * paths leave an owned pin to its part. The three that push a voltage skip
- * it: the scalar injection, the waveform push and the one-shot feed. The
- * AVR/RP2040 hooks do not sample the circuit for it: a conversion reads the
- * channel as the part wrote it, on either input of a differential pair.
- * While they did sample it, a sketch read the part until the store held a
- * capture (a step after a pad edge, the period of a source that moves by
- * itself) and the solved volts of the part's net from then on. The older
- * `sourcedNets` gate cannot stand in for any of this: the moment the user
- * draws the wires the part needs, the net is component-backed and solves at
- * whatever the passives say, which for an unmodelled sensor output is a
- * phantom 0 V that stomps the part on every solve.
+ * Some pads are a part's to set and not the circuit's, and all four paths
+ * leave those to the part:
+ *   • an owned pad (`partPinOwnership`): the part models its OWN output and
+ *     drives the pin too, exactly as on the digital side (a pulse sensor's
+ *     PPG waveform);
+ *   • a pad on a net nothing drives (`sourcedNets`): a part with no SPICE
+ *     model that only writes the channel (a joystick's axis, the AOUT of a
+ *     gas sensor) does not claim the pad and puts no element on its net,
+ *     which solves at the 0 V of its pull-down.
+ * The three paths that push a voltage skip such a pad: the scalar injection,
+ * the waveform push and the one-shot feed. The AVR/RP2040 hooks do not sample
+ * the circuit for it: a conversion reads the channel as it stands, which is
+ * what the part wrote if it writes one, on either input of a differential
+ * pair. While they did sample it, a sketch read the part until the store held
+ * a capture and the solved volts of the part's net from then on: after a pad
+ * edge (a step), and with any deck solved as a transient, whose window
+ * repeats (a source that moves by itself, a canvas that stores energy once a
+ * pin drives it, a net the scope watches).
+ * `sourcedNets` cannot stand in for ownership: the moment the user draws the
+ * wires the part needs, the net is component-backed and solves at whatever
+ * the passives say, which for an unmodelled sensor output is a phantom 0 V
+ * that stomps the part on every solve.
  *
  * Extracted from the legacy `subscribeToStore.ts::wireElectricalSolver`
  * during Phase 1c step C of the mixed-mode migration.
@@ -322,8 +330,23 @@ export function connectAnalogInputsToMcu(): () => void {
   let replayStartMs = 0;
   let replayEpochLatched = false;
 
+  /**
+   * Does a real SPICE element drive `net`? A part with no SPICE model
+   * (analog-joystick, sensor modules that inject directly) leaves its net an
+   * auto pull-down, which solves to 0 V. The scalar injection used to stomp
+   * the part's own setAdcVoltage() with that phantom 0 on every solve, and
+   * the hooks and the waveform push during a capture: the part read dead no
+   * matter what it wrote. A net that only an internal pull holds is not in
+   * the set either (NetlistBuilder, step 5). An empty set (a store written
+   * by hand) says nothing about its nets.
+   */
+  function isSourced(net: string): boolean {
+    const { sourcedNets } = useElectricalStore.getState();
+    return sourcedNets.size === 0 || sourcedNets.has(net);
+  }
+
   function injectVoltagesIntoADC() {
-    const { nodeVoltages, pinNetMap, sourcedNets } = useElectricalStore.getState();
+    const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
     const { boards } = useSimulatorStore.getState();
     for (const board of boards) {
       const adcPins = adcPinsFor(board.boardKind);
@@ -336,13 +359,7 @@ export function connectAnalogInputsToMcu(): () => void {
       const fed = new Set<number>();
       for (const { pinName, channel } of adcPins) {
         const netName = pinNetMap.get(`${board.id}:${pinName}`);
-        if (!netName) continue;
-        // Only push nets a real SPICE element drives. A part with no SPICE
-        // model (analog-joystick, sensor modules that inject directly) gets
-        // an auto pull-down, solves to 0 V, and this loop used to stomp the
-        // part's own setAdcVoltage() with that phantom 0 on every solve —
-        // the part read dead no matter what it wrote.
-        if (sourcedNets.size > 0 && !sourcedNets.has(netName)) continue;
+        if (!netName || !isSourced(netName)) continue;
         const v = nodeVoltages[netName];
         if (v == null) continue;
         // A number the solver could not produce is not a voltage. ngspice
@@ -379,9 +396,8 @@ export function connectAnalogInputsToMcu(): () => void {
   /** The operating point's volts on `net`, the circuit past a step's end;
    *  undefined where the scalar injection leaves the pad alone. */
   function settledVolts(net: string): number | undefined {
-    const { nodeVoltages, sourcedNets } = useElectricalStore.getState();
-    if (sourcedNets.size > 0 && !sourcedNets.has(net)) return undefined;
-    const v = nodeVoltages[net];
+    if (!isSourced(net)) return undefined;
+    const v = useElectricalStore.getState().nodeVoltages[net];
     return v !== undefined && Number.isFinite(v) ? v : undefined;
   }
 
@@ -418,7 +434,7 @@ export function connectAnalogInputsToMcu(): () => void {
    *  bridge engine may sit behind a WebSocket). Keyed `${boardId}:${gpio}`. */
   const oneShotFed = new Map<string, number>();
   function feedOneShot(): void {
-    const { pinNetMap, sourcedNets } = useElectricalStore.getState();
+    const { pinNetMap } = useElectricalStore.getState();
     const step = stepCapture();
     const shot = step?.oneShot;
     let pending = false;
@@ -440,8 +456,7 @@ export function connectAnalogInputsToMcu(): () => void {
         const vMax = board.boardKind.startsWith('esp32') ? 3.3 : 5.0;
         for (const { pinName, channel } of adcPins) {
           const net = pinNetMap.get(`${board.id}:${pinName}`);
-          if (!net) continue;
-          if (sourcedNets.size > 0 && !sourcedNets.has(net)) continue;
+          if (!net || !isSourced(net)) continue;
           const samples = step.nodes.get(net);
           if (!samples || samples.length === 0) continue;
           // Past its end the circuit is at the operating point.
@@ -491,7 +506,7 @@ export function connectAnalogInputsToMcu(): () => void {
           const periodNs = Math.round(period * 1e9);
           for (const { pinName, channel } of adcPins) {
             const net = pinNetMap.get(`${boardId}:${pinName}`);
-            const samples = net ? timeWaveforms.nodes.get(net) : undefined;
+            const samples = net && isSourced(net) ? timeWaveforms.nodes.get(net) : undefined;
             if (!samples || samples.length === 0) continue;
             const u12 = new Uint16Array(samples.length);
             // Phase 1d #10 — count clip events to surface ESP32 ADC
@@ -553,7 +568,12 @@ export function connectAnalogInputsToMcu(): () => void {
       const boardId = board.id;
 
       const channelToNet = new Map<number, string>();
-      /** The pin a part knows each of those pads by: the number it claims the pad with. */
+      /**
+       * The pin a part knows each of those pads by: the number it claims the
+       * pad with. Not on the ATtiny85, whose table says 14-17 where a part
+       * claims PB5 as pin 5: none of its pads is found owned. No part sets
+       * one either, since setAdcVoltage refuses those pins.
+       */
       const channelToPin = new Map<number, number>();
       const refreshChannelMap = () => {
         channelToNet.clear();
@@ -568,13 +588,14 @@ export function connectAnalogInputsToMcu(): () => void {
       };
       /**
        * The circuit's volts on `channel` at this conversion, or undefined
-       * where the conversion reads the channel as it stands: a pad with no
-       * net, a store with no capture, and a pad a part owns (see the header),
-       * whose channel holds what the part wrote.
+       * where the conversion reads the channel as it stands: a store with no
+       * capture, a pad with no net, and a pad that is a part's to set (see
+       * the header), on a net nothing drives or owned by the part.
        */
       const circuitVolts = (channel: number): number | undefined => {
         const net = channelToNet.get(channel);
-        if (!net || isPartOwnedPin(boardId, channelToPin.get(channel) ?? -1)) return undefined;
+        if (!net || !isSourced(net)) return undefined;
+        if (isPartOwnedPin(boardId, channelToPin.get(channel) ?? -1)) return undefined;
         return sampleWaveformAtNow(net, boardId, sim);
       };
 
