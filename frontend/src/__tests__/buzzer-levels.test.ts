@@ -48,28 +48,38 @@ class RecorderContext {
   }
 }
 
+const running = () => useSimulatorStore.getState().boards.some((b) => b.running);
+const run = (on: boolean) =>
+  useSimulatorStore.setState({ boards: [{ id: 'uno', boardKind: 'arduino-uno', running: on }] } as never);
+
 const OCR2A = 0xb3;
 const TCCR2B = 0xb1;
 const el = { playing: false };
 let detach: (() => void) | undefined;
 
 /** An Uno with the buzzer's red lead on D8 and the black one on `other`, as the part attaches.
- *  `clock: false` is a board whose clock the tab cannot read (an STM32, a backend QEMU). */
-function mount(other: 'gnd' | '5v' = 'gnd', clock = true) {
+ *  `clock: false` is a board whose clock the tab cannot read (a backend QEMU);
+ *  'run', one whose engine starts with Run and answers -1 before (an ESP32, an STM32). */
+function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true) {
   const pm = new PinManager();
   const data = new Uint8Array(0x100);
   data[TCCR2B] = 0x04; // Arduino's init(): Timer2 runs, at a 64 prescaler
   useElectricalStore.setState({ pinNetMap: new Map([['bz:1', other === 'gnd' ? '0' : 'vcc_rail'], ['bz:2', 'n0']]) } as never);
   detach = PartSimulationRegistry.get('buzzer')!.attachEvents!(
     el as never,
-    (clock
+    (clock === true
       ? { pinManager: pm, cpu: { data }, getCurrentCycles: () => sim * 16000, getClockHz: () => 16_000_000 }
-      : { pinManager: pm }) as never,
+      : clock === 'run'
+        ? { pinManager: pm, getGuestMicros: () => (running() ? sim * 1000 : -1) }
+        : { pinManager: pm }) as never,
     ((name: string) => (name === '1' ? -1 : name === '2' ? 8 : null)) as never,
     'bz',
   ) as () => void;
   return {
-    pwm: (duty: number) => pm.updatePwm(8, duty),
+    pwm(duty: number, hz?: number) {
+      if (hz) pm.setPwmFreq(8, hz);
+      pm.updatePwm(8, duty);
+    },
     set: (level: boolean) => pm.triggerPinChange(8, level, 'mcu'),
     /** tone(8, hz): Timer2 in CTC, the pin toggled twice a period. */
     tone(hz: number, ms: number) {
@@ -99,7 +109,7 @@ beforeEach(() => {
   stopped = 0;
   sim = 1000;
   el.playing = false;
-  useSimulatorStore.setState({ boards: [{ id: 'uno', boardKind: 'arduino-uno', running: true }] } as never);
+  run(true);
 });
 afterEach(() => {
   detach?.();
@@ -189,6 +199,41 @@ describe('a buzzer on a pin driven with plain levels', () => {
 });
 
 describe('a buzzer whose pin edges are not timed one by one', () => {
+  it('on a board whose clock starts with Run, tone() plays its pitch too', () => {
+    run(false);
+    const stm32 = mount('gnd', 'run'); // on the canvas before anything runs
+    run(true);
+    const hz = stm32.tone(880, 400);
+    // no timer to read: the steady note until three periods agree
+    expect(started).toHaveLength(2);
+    expect(Math.abs(started[1]! - hz)).toBeLessThan(3);
+    pass(60);
+    expect(el.playing).toBe(false);
+  });
+
+  it('a PWM plays at the frequency the engine gives with its duty', () => {
+    const esp32 = mount('gnd', 'run');
+    esp32.pwm(0.5, 1000);
+    esp32.pwm(0.5, 2000);
+    expect(started).toEqual([1000, 2000]);
+    esp32.pwm(0);
+    expect(el.playing).toBe(false);
+  });
+
+  it('levels are heard again once the PWM let the pin go, and in the next run', () => {
+    const stm32 = mount('gnd', 'run');
+    stm32.pwm(0.5, 1000);
+    stm32.pwm(0);
+    const hz = stm32.tone(880, 200);
+    expect(Math.abs(started.at(-1)! - hz)).toBeLessThan(3);
+    stm32.pwm(0.5, 1000);
+    run(false); // stopped in the middle of the note
+    run(true);
+    started = [];
+    stm32.set(true);
+    expect(started).toHaveLength(1);
+  });
+
   it('on a board with no clock to read, edges in bursts play one steady note, which ends after the pin rests', () => {
     const stm = mount('gnd', false);
     // 880 Hz for a second, delivered as bursts 60 ms apart on the wall clock.
