@@ -630,9 +630,13 @@ PartSimulationRegistry.register('servo', {
       });
     }
 
-    // ── ESP32 path: subscribe to LEDC PWM duty updates via PinManager ──
-    // Esp32BridgeShim has pinManager but getCurrentCycles() returns -1
-    // (no local CPU cycle counter — QEMU runs on the backend).
+    // ── A board behind a bridge (ESP32, STM32): its PWM, or its edges ──
+    // Esp32BridgeShim has pinManager but getCurrentCycles() returns -1. The
+    // PWM a peripheral makes is told as a duty and moves no edge (LEDC); a
+    // pulse the sketch makes itself, from a timer's interrupt (the STM32's
+    // Servo library) or a loop, is edges only, timed on the guest's clock
+    // where the engine runs in the browser. A pad whose PWM is on is read
+    // from it alone: an engine may play its edges as well.
     if (pinSIG !== null && !(avrSimulator instanceof RP2040Simulator)) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const pinManager = (avrSimulator as any).pinManager as
@@ -650,16 +654,24 @@ PartSimulationRegistry.register('servo', {
         // alongside the duty when it knows it (ESP32Servo runs servos at 50, 200
         // and 330 Hz); without one, assume the 50 Hz every Servo library defaults to.
         const DEFAULT_SERVO_HZ = 50;
-        const unsubscribe = pinManager.onPwmChange(pinSIG, (pin, dutyCycle) => {
-          const freqHz = pinManager.getPwmFreq(pin) || DEFAULT_SERVO_HZ;
-          const pulseUs = (dutyCycle * 1e6) / freqHz;
+        const turn = (pulseUs: number) => {
           // Outside what any RC servo accepts: a disabled output or plain PWM.
-          if (pulseUs < 200 || pulseUs > 4000) return;
+          if (!(pulseUs >= 200 && pulseUs <= 4000)) return;
           const angle = Math.round(((pulseUs - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
           el.angle = Math.max(0, Math.min(180, angle));
+        };
+        const offPwm = pinManager.onPwmChange(pinSIG, (pin, dutyCycle) => {
+          turn((dutyCycle * 1e6) / (pinManager.getPwmFreq(pin) || DEFAULT_SERVO_HZ));
+        });
+        let riseMs: number | null = null;
+        const offEdges = pinManager.onPinChange(pinSIG, (pin, high) => {
+          const now = pinManager.getPwmValue(pin) > 0 ? null : guestMillis(avrSimulator);
+          if (!high && riseMs !== null && now !== null) turn((now - riseMs) * 1000);
+          riseMs = high ? now : null;
         });
         return () => {
-          unsubscribe();
+          offPwm();
+          offEdges();
         };
       }
     }

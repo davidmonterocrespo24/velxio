@@ -454,7 +454,8 @@ PartSimulationRegistry.register('led-bar-graph', {
  *
  * The edges of a click are placed on the GUEST's clock when the board's
  * simulator can place them there (schedulePinChange with the cycle counter
- * and clock it runs on: the AVR, RP2040 and overlay ARM simulators), and
+ * and clock it runs on: the AVR, RP2040 and overlay ARM simulators; the
+ * in-browser ESP32 and STM32 engines offer theirs apart, as linkClock()), and
  * KY040_STEP_MS of guest time apart. They used to be a setTimeout(1) chain:
  * an Uno runs only inside its animation frames, so when both timers fired in
  * the idle gap between two frames (a light frame, a fast machine) the guest
@@ -471,7 +472,9 @@ interface GuestEdgeClock {
 }
 
 function guestEdgeClockOf(simulator: unknown): GuestEdgeClock | null {
-  const s = simulator as Partial<GuestEdgeClock> | null;
+  const link = (simulator as { linkClock?: () => Partial<GuestEdgeClock> | null } | null)?.linkClock;
+  const s =
+    typeof link === 'function' ? link.call(simulator) : (simulator as Partial<GuestEdgeClock> | null);
   if (
     !s ||
     typeof s.schedulePinChange !== 'function' ||
