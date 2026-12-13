@@ -11,13 +11,15 @@
  * CircuitScheduler with the CircuitSimulationService doesn't touch
  * this file.
  *
- * Three paths:
+ * Four paths:
  *   • DC (.op): scalar `setAdcVoltage(sim, gpioPin, v)` per channel.
  *   • AC (.tran), AVR/RP2040: patch `onADCRead` so every analogRead
  *     samples the per-net waveform at the *exact wall-clock time*
  *     of the read.  Eliminates aliasing.
  *   • AC (.tran), ESP32: push the entire waveform to the QEMU MMIO
- *     via `setAdcWaveform` — QEMU does its own interpolation.
+ *     via `setAdcWaveform`: QEMU does its own interpolation.
+ *   • A step, ESP32: a scalar that follows the curve until it ends (the
+ *     one-shot feed). AVR/RP2040 read a step through their hooks.
  *
  * A step (`stepWaveforms`, a one-shot capture: what the circuit does once
  * from a pad edge on, from the state it was in then) is read at the time
@@ -32,12 +34,18 @@
  *
  * A part that models its OWN analog output (a pulse sensor's PPG waveform, a
  * sensor module with no SPICE model that writes its channel directly) owns
- * that pin, exactly as on the digital side — see `partPinOwnership`. All three
- * paths below skip an owned pin. The older `sourcedNets` gate cannot stand in
- * for that: the moment the user draws the wires the part needs, the net is
- * component-backed and solves at whatever the passives say, which for an
- * unmodelled sensor output is a phantom 0 V that stomps the part on every
- * solve.
+ * that pin, exactly as on the digital side: see `partPinOwnership`. All four
+ * paths leave an owned pin to its part. The three that push a voltage skip
+ * it: the scalar injection, the waveform push and the one-shot feed. The
+ * AVR/RP2040 hooks do not sample the circuit for it: a conversion reads the
+ * channel as the part wrote it, on either input of a differential pair.
+ * While they did sample it, a sketch read the part until the store held a
+ * capture (a step after a pad edge, the period of a source that moves by
+ * itself) and the solved volts of the part's net from then on. The older
+ * `sourcedNets` gate cannot stand in for any of this: the moment the user
+ * draws the wires the part needs, the net is component-backed and solves at
+ * whatever the passives say, which for an unmodelled sensor output is a
+ * phantom 0 V that stomps the part on every solve.
  *
  * Extracted from the legacy `subscribeToStore.ts::wireElectricalSolver`
  * during Phase 1c step C of the mixed-mode migration.
@@ -545,13 +553,29 @@ export function connectAnalogInputsToMcu(): () => void {
       const boardId = board.id;
 
       const channelToNet = new Map<number, string>();
+      /** The pin a part knows each of those pads by: the number it claims the pad with. */
+      const channelToPin = new Map<number, number>();
       const refreshChannelMap = () => {
         channelToNet.clear();
+        channelToPin.clear();
         const { pinNetMap } = useElectricalStore.getState();
         for (const { pinName, channel } of adcPins) {
           const net = pinNetMap.get(`${boardId}:${pinName}`);
-          if (net) channelToNet.set(channel, net);
+          if (!net) continue;
+          channelToNet.set(channel, net);
+          channelToPin.set(channel, gpioForBoardPin(board.boardKind, pinName, channel));
         }
+      };
+      /**
+       * The circuit's volts on `channel` at this conversion, or undefined
+       * where the conversion reads the channel as it stands: a pad with no
+       * net, a store with no capture, and a pad a part owns (see the header),
+       * whose channel holds what the part wrote.
+       */
+      const circuitVolts = (channel: number): number | undefined => {
+        const net = channelToNet.get(channel);
+        if (!net || isPartOwnedPin(boardId, channelToPin.get(channel) ?? -1)) return undefined;
+        return sampleWaveformAtNow(net, boardId, sim);
       };
 
       const isRp2040 = 'resolution' in (adc as object);
@@ -565,8 +589,7 @@ export function connectAnalogInputsToMcu(): () => void {
         self.onADCRead = function (channel: number) {
           convertWhenSolved(boardId, sim, () => {
             if (channelToNet.size === 0) refreshChannelMap();
-            const net = channelToNet.get(channel);
-            const v = net ? sampleWaveformAtNow(net, boardId, sim) : undefined;
+            const v = circuitVolts(channel);
             if (v != null) {
               const clamped = Math.max(0, Math.min(3.3, v));
               self.channelValues[channel] = Math.round((clamped / 3.3) * 4095);
@@ -609,9 +632,7 @@ export function connectAnalogInputsToMcu(): () => void {
           case 0: {
             // SingleEnded
             const ch = input.channel ?? 0;
-            const net = channelToNet.get(ch);
-            const waveV = net ? sampleWaveformAtNow(net, boardId, sim) : undefined;
-            voltage = waveV ?? self.channelValues[ch] ?? 0;
+            voltage = circuitVolts(ch) ?? self.channelValues[ch] ?? 0;
             break;
           }
           case 1: {
@@ -619,10 +640,9 @@ export function connectAnalogInputsToMcu(): () => void {
             const pos = input.positiveChannel ?? 0;
             const neg = input.negativeChannel ?? 0;
             const gain = input.gain ?? 1;
-            const vPos =
-              sampleWaveformAtNow(channelToNet.get(pos) ?? '', boardId, sim) ?? self.channelValues[pos] ?? 0;
-            const vNeg =
-              sampleWaveformAtNow(channelToNet.get(neg) ?? '', boardId, sim) ?? self.channelValues[neg] ?? 0;
+            // Each input by itself: one may be a part's while the other is the circuit's.
+            const vPos = circuitVolts(pos) ?? self.channelValues[pos] ?? 0;
+            const vNeg = circuitVolts(neg) ?? self.channelValues[neg] ?? 0;
             voltage = gain * (vPos - vNeg);
             break;
           }
