@@ -949,12 +949,12 @@ describe('WS2812 parts — hardware-decoded frames (ESP32 RMT)', () => {
 
     logic.attachEvents!(el, sim as any, pinMap({ DIN: 6 }));
     sim.emitFrame(6, [
-      { r: 1, g: 2, b: 3 },
-      { r: 4, g: 5, b: 6 },
+      { r: 255, g: 0, b: 0 },
+      { r: 0, g: 255, b: 0 },
     ]);
 
-    expect(el.setPixel).toHaveBeenNthCalledWith(1, 0, { r: 1, g: 2, b: 3 });
-    expect(el.setPixel).toHaveBeenNthCalledWith(2, 1, { r: 4, g: 5, b: 6 });
+    expect(el.setPixel).toHaveBeenNthCalledWith(1, 0, { r: 1, g: 0, b: 0 });
+    expect(el.setPixel).toHaveBeenNthCalledWith(2, 1, { r: 0, g: 1, b: 0 });
   });
 
   it('maps a matrix frame to row/col', () => {
@@ -966,14 +966,14 @@ describe('WS2812 parts — hardware-decoded frames (ESP32 RMT)', () => {
 
     logic.attachEvents!(el, sim as any, pinMap({ DIN: 6 }));
     sim.emitFrame(6, [
-      { r: 1, g: 1, b: 1 },
-      { r: 2, g: 2, b: 2 },
-      { r: 3, g: 3, b: 3 },
+      { r: 255, g: 0, b: 0 },
+      { r: 0, g: 51, b: 0 },
+      { r: 0, g: 0, b: 102 },
     ]);
 
-    expect(el.setPixel).toHaveBeenNthCalledWith(1, 0, 0, { r: 1, g: 1, b: 1 });
-    expect(el.setPixel).toHaveBeenNthCalledWith(2, 0, 1, { r: 2, g: 2, b: 2 });
-    expect(el.setPixel).toHaveBeenNthCalledWith(3, 1, 0, { r: 3, g: 3, b: 3 });
+    expect(el.setPixel).toHaveBeenNthCalledWith(1, 0, 0, { r: 1, g: 0, b: 0 });
+    expect(el.setPixel).toHaveBeenNthCalledWith(2, 0, 1, { r: 0, g: 0.2, b: 0 });
+    expect(el.setPixel).toHaveBeenNthCalledWith(3, 1, 0, { r: 0, g: 0, b: 0.4 });
   });
 
   it('releases the pin on cleanup so a rewire hands it back', () => {
