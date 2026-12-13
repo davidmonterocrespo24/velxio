@@ -22,8 +22,8 @@ const BOARD_DESCRIPTIONS: Record<BoardKind, string> = {
   esp32: 'Xtensa LX6 dual-core, WiFi+BT, 34 GPIO (QEMU)',
   'esp32-s3': 'Xtensa LX7 dual-core, WiFi+BT, AI accel (QEMU)',
   'esp32-c3': 'RISC-V single-core, WiFi+BLE, 22 GPIO (QEMU)',
-  'stm32-bluepill': 'STM32F103C8 Cortex-M3, 64KB flash, 37 GPIO (QEMU)',
-  'stm32-blackpill': 'STM32F411CE Cortex-M4, 512KB flash, 50 GPIO (QEMU)',
+  'stm32-bluepill': 'STM32F103C8 Cortex-M3, 64KB flash, 37 GPIO',
+  'stm32-blackpill': 'STM32F411CE Cortex-M4, 512KB flash, 36 GPIO',
 };
 
 const BOARD_ICON: Record<BoardKind, string> = {

@@ -911,7 +911,7 @@ void loop() {
     id: 'stm32-bluepill-blink',
     title: 'STM32 Blue Pill Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F103 Blue Pill (QEMU / libqemu-arm)',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F103 Blue Pill (Cortex-M3).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-bluepill',
@@ -921,7 +921,7 @@ void loop() {
         x: 100,
         y: 100,
         code: `// STM32 Blue Pill (STM32F103C8) blink + serial
-// Onboard LED is on PC13 (active LOW). Runs under QEMU via libqemu-arm.
+// Onboard LED is on PC13 (active LOW).
 
 void setup() {
   pinMode(PC13, OUTPUT);
@@ -940,7 +940,7 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'blue pill', 'f103', 'qemu', 'blink', 'cortex-m3'],
+    tags: ['stm32', 'blue pill', 'f103', 'blink', 'cortex-m3'],
   },
   {
     id: 'stm32-bluepill-serial-counter',
@@ -978,13 +978,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'blue pill', 'serial', 'usart', 'qemu'],
+    tags: ['stm32', 'blue pill', 'serial', 'usart'],
   },
   {
     id: 'stm32-f4-discovery-blink',
     title: 'STM32F4 Discovery LED Blink',
     description:
-      'Blink the onboard PD12 green LED and print to Serial on an STM32F4 Discovery (STM32F407VG, Cortex-M4) under QEMU.',
+      'Blink the onboard PD12 green LED and print to Serial on an STM32F4 Discovery (STM32F407VG, Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-f4-discovery',
@@ -994,7 +994,7 @@ void loop() {
         x: 100,
         y: 100,
         code: `// STM32F4 Discovery (STM32F407VG) — onboard LEDs PD12..PD15 (active HIGH).
-// PD12 green, PD13 orange, PD14 red, PD15 blue. Runs under QEMU (libqemu-arm).
+// PD12 green, PD13 orange, PD14 red, PD15 blue.
 
 void setup() {
   pinMode(PD12, OUTPUT);
@@ -1013,13 +1013,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'discovery', 'f407', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'discovery', 'f407', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-olimex-h405-blink',
     title: 'Olimex STM32-H405 Blink',
     description:
-      'Blink the onboard PC12 status LED and print to Serial on an Olimex STM32-H405 (STM32F405RG, Cortex-M4) under QEMU.',
+      'Blink the onboard PC12 status LED and print to Serial on an Olimex STM32-H405 (STM32F405RG, Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-olimex-h405',
@@ -1028,7 +1028,7 @@ void loop() {
         boardKind: 'stm32-olimex-h405',
         x: 100,
         y: 100,
-        code: `// Olimex STM32-H405 (STM32F405RG) — onboard status LED on PC12 (active HIGH).
+        code: `// Olimex STM32-H405 (STM32F405RG) — onboard status LED on PC12 (active LOW).
 
 void setup() {
   pinMode(PC12, OUTPUT);
@@ -1047,13 +1047,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'olimex', 'h405', 'f405', 'cortex-m4', 'qemu'],
+    tags: ['stm32', 'olimex', 'h405', 'f405', 'cortex-m4'],
   },
   {
     id: 'stm32-netduino-plus2-blink',
     title: 'Netduino Plus 2 Blink',
     description:
-      'Blink the onboard PA10 LED and print to Serial on a Netduino Plus 2 (STM32F405, Cortex-M4) under QEMU.',
+      'Blink the onboard PA10 LED and print to Serial on a Netduino Plus 2 (STM32F405, Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-netduino-plus2',
@@ -1081,13 +1081,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'netduino', 'f405', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'netduino', 'f405', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-netduino2-serial',
     title: 'Netduino 2 Serial Counter',
     description:
-      'Netduino 2 (STM32F205, Cortex-M3) prints an incrementing counter over Serial. GPIO/LED support arrives once the F205 SoC is wired; serial works today under QEMU.',
+      'Netduino 2 (STM32F205, Cortex-M3) prints an incrementing counter over Serial and toggles its onboard PA10 LED with every line.',
     category: 'communication',
     difficulty: 'beginner',
     boardFilter: 'stm32-netduino2',
@@ -1097,7 +1097,7 @@ void loop() {
         x: 100,
         y: 100,
         code: `// Netduino 2 (STM32F205) — serial counter at 115200 baud.
-// Onboard LED is on PA10; GPIO becomes visual once the F205 SoC is wired.
+// Onboard LED is on PA10 (active HIGH).
 unsigned long n = 0;
 
 void setup() {
@@ -1120,13 +1120,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'netduino', 'f205', 'serial', 'qemu'],
+    tags: ['stm32', 'netduino', 'f205', 'serial'],
   },
   {
     id: 'stm32-blackpill-f401-blink',
     title: 'STM32 Black Pill (F401) Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F401CE Black Pill (Cortex-M4) under QEMU.',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F401CE Black Pill (Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-blackpill-f401',
@@ -1154,13 +1154,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'black pill', 'f401', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'black pill', 'f401', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-bluepill-f103cb-blink',
     title: 'STM32 Blue Pill (F103CB) Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F103CB Blue Pill (Cortex-M3, 128KB flash) under QEMU.',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F103CB Blue Pill (Cortex-M3, 128KB flash).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-bluepill-f103cb',
@@ -1188,13 +1188,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'blue pill', 'f103cb', 'cortex-m3', 'qemu', 'blink'],
+    tags: ['stm32', 'blue pill', 'f103cb', 'cortex-m3', 'blink'],
   },
   {
     id: 'stm32-uno-gpio-mirror',
     title: '[STM32 + Arduino] GPIO Mirror',
     description:
-      'Cross-board demo: the STM32 Blue Pill toggles PA1 every 500 ms (wired to Arduino Uno pin 2). The Uno reads pin 2 and mirrors it to its built-in LED (pin 13). Shows heterogeneous multi-board simulation — QEMU STM32 driving an avr8js Arduino.',
+      'Cross-board demo: the STM32 Blue Pill toggles PA1 every 500 ms (wired to Arduino Uno pin 2). The Uno reads pin 2 and mirrors it to its built-in LED (pin 13). Two boards of different families in one circuit: an ARM chip driving an AVR one.',
     category: 'communication',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
@@ -1260,7 +1260,7 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'arduino', 'multi-board', 'gpio', 'interconnect', 'qemu'],
+    tags: ['stm32', 'arduino', 'multi-board', 'gpio', 'interconnect'],
   },
   {
     id: 'stm32-uno-serial-link',
@@ -1331,13 +1331,13 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'arduino', 'multi-board', 'serial', 'uart', 'interconnect', 'qemu'],
+    tags: ['stm32', 'arduino', 'multi-board', 'serial', 'uart', 'interconnect'],
   },
   {
     id: 'stm32-esp32-gpio-sync',
     title: '[STM32 + ESP32] GPIO Sync',
     description:
-      'Cross-board demo: the STM32 Blue Pill toggles PA1 (wired to ESP32 GPIO4). The ESP32 reads GPIO4 and prints its state + mirrors it onto GPIO2. Two QEMU backends (libqemu-arm + libqemu-xtensa) talking over a wire.',
+      'Cross-board demo: the STM32 Blue Pill toggles PA1 (wired to ESP32 GPIO4). The ESP32 reads GPIO4 and prints its state + mirrors it onto GPIO2. Two chips of different families talking over a wire.',
     category: 'communication',
     difficulty: 'advanced',
     boardFilter: 'stm32-bluepill',
@@ -1400,13 +1400,13 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'esp32', 'multi-board', 'gpio', 'interconnect', 'qemu'],
+    tags: ['stm32', 'esp32', 'multi-board', 'gpio', 'interconnect'],
   },
   {
     id: 'stm32-blackpill-blink',
     title: 'STM32 Black Pill Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F411 Black Pill (Cortex-M4, QEMU / libqemu-arm).',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F411 Black Pill (Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-blackpill',
@@ -1434,13 +1434,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'black pill', 'f411', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'black pill', 'f411', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-bluepill-blackpill-gpio',
     title: '[STM32 + STM32] Blue Pill → Black Pill',
     description:
-      'Two different STM32 boards talking: the Blue Pill (F103) toggles PA1, wired to the Black Pill (F411) PA0. The Black Pill reads PA0 and mirrors it to its onboard PC13 LED. Both run on separate libqemu-arm QEMU instances.',
+      'Two different STM32 boards talking: the Blue Pill (F103) toggles PA1, wired to the Black Pill (F411) PA0. The Black Pill reads PA0 and mirrors it to its onboard PC13 LED.',
     category: 'communication',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
@@ -1503,13 +1503,13 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'blue pill', 'black pill', 'multi-board', 'gpio', 'interconnect', 'qemu'],
+    tags: ['stm32', 'blue pill', 'black pill', 'multi-board', 'gpio', 'interconnect'],
   },
   {
     id: 'stm32-bluepill-bmp280',
     title: 'STM32: BMP280 Weather Sensor (I2C)',
     description:
-      'Read temperature and pressure from a BMP280 over I2C1 on an STM32 Blue Pill (SCL=PB6, SDA=PB7). The sensor runs as a QEMU I2C slave; values stream to the Serial Monitor. Demonstrates the STM32 hardware I2C master peripheral end to end.',
+      'Read temperature and pressure from a BMP280 over I2C1 on an STM32 Blue Pill (SCL=PB6, SDA=PB7). The values stream to the Serial Monitor. Demonstrates the STM32 hardware I2C master peripheral end to end.',
     libraries: ['Adafruit BMP280 Library', 'Adafruit Unified Sensor'],
     category: 'sensors',
     difficulty: 'intermediate',
@@ -1591,13 +1591,13 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'sensor', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'sensor'],
   },
   {
     id: 'stm32-bluepill-oled',
     title: 'STM32: SSD1306 OLED Display (I2C)',
     description:
-      'Drive a 128x64 SSD1306 OLED over I2C1 from an STM32 Blue Pill (SCL=PB6, SDA=PB7). The framebuffer writes are captured by the QEMU I2C slave and rendered on the canvas. Shows "Hello Velxio!" with a live frame counter.',
+      'Drive a 128x64 SSD1306 OLED over I2C1 from an STM32 Blue Pill (SCL=PB6, SDA=PB7). Shows "Hello Velxio!" with a live frame counter.',
     libraries: ['Adafruit SSD1306', 'Adafruit GFX Library'],
     category: 'displays',
     difficulty: 'intermediate',
@@ -1686,13 +1686,13 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'ssd1306', 'oled', 'display', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'ssd1306', 'oled', 'display'],
   },
   {
     id: 'stm32-bluepill-mpu6050',
     title: 'STM32: MPU6050 IMU (I2C)',
     description:
-      'Read the WHO_AM_I id and accelerometer axes from an MPU6050 6-axis IMU over I2C1 on the STM32 Blue Pill (SCL=PB6, SDA=PB7). The sensor runs as a QEMU I2C slave; raw Wire reads stream to the Serial Monitor.',
+      'Read the WHO_AM_I id and accelerometer axes from an MPU6050 6-axis IMU over I2C1 on the STM32 Blue Pill (SCL=PB6, SDA=PB7). Raw Wire reads stream to the Serial Monitor.',
     category: 'sensors',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
@@ -1772,7 +1772,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'mpu6050', 'imu', 'sensor', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'mpu6050', 'imu', 'sensor'],
   },
   {
     id: 'stm32-bluepill-rtc',
@@ -1851,7 +1851,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'ds1307', 'rtc', 'clock', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'ds1307', 'rtc', 'clock'],
   },
   {
     id: 'stm32-blackpill-oled',
@@ -1934,7 +1934,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'black pill', 'f411', 'i2c', 'ssd1306', 'oled', 'qemu'],
+    tags: ['stm32', 'black pill', 'f411', 'i2c', 'ssd1306', 'oled'],
   },
   {
     id: 'stm32-bluepill-weather-station',
@@ -2061,7 +2061,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'ssd1306', 'weather', 'dashboard', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'ssd1306', 'weather', 'dashboard'],
   },
   {
     id: 'stm32-bluepill-7segment',
