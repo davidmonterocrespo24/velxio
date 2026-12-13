@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { PinManager } from '../simulation/PinManager';
-import { attachOnboardLeds, sameLedVisual } from '../simulation/onboardLeds';
+import { attachOnboardLeds, perFrame, sameLedVisual } from '../simulation/onboardLeds';
 import type { OnboardLedVisual } from '../types/board';
 
 type Pixel = { r: number; g: number; b: number };
@@ -303,6 +303,27 @@ describe('attachOnboardLeds: lifecycle and helpers', () => {
     r.mcu(4, true);
     r.mcu(33, false);
     expect(r.seen).toEqual([]);
+  });
+
+  it('perFrame draws the last change of each LED, once a frame, and keeps none when it ends', () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f));
+    vi.stubGlobal('cancelAnimationFrame', (n: number) => {
+      if (n) frames[n - 1] = () => {};
+    });
+    const drawn: Record<string, OnboardLedVisual>[] = [];
+    const leds = perFrame((changed) => drawn.push(changed));
+    for (let i = 0; i < 1000; i++) leds.set('ld4', i / 1000);
+    leds.set('ld3', true);
+    expect(drawn).toEqual([]);
+    frames.shift()!();
+    expect(drawn).toEqual([{ ld4: 0.999, ld3: true }]);
+    // the subscription ends with a change waiting: drawn now, and not again
+    leds.set('ld4', false);
+    leds.flush();
+    frames.forEach((f) => f());
+    expect(drawn).toEqual([{ ld4: 0.999, ld3: true }, { ld4: false }]);
+    vi.unstubAllGlobals();
   });
 
   it('sameLedVisual compares by value', () => {

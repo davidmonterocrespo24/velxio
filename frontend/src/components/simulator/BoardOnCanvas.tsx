@@ -1,4 +1,5 @@
 import React from 'react';
+import { useBoardLedStore } from '../../store/useBoardLedStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { isBoardSeated } from '../../utils/socketSnap';
 import { getProBoard } from '../../lib/proBoardRegistry';
@@ -340,4 +341,10 @@ export const BoardOnCanvas = ({
       />
     </div>
   );
+};
+
+/** The board with the LEDs it has on now. A stopped one has no power, whatever its pads were left at. */
+export const LitBoardOnCanvas = (props: Omit<BoardOnCanvasProps, 'onboardLeds'>) => {
+  const leds = useBoardLedStore((s) => s.leds[props.board.id]);
+  return <BoardOnCanvas {...props} onboardLeds={props.board.running ? leds : undefined} />;
 };

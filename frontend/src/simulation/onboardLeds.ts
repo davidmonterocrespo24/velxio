@@ -138,6 +138,37 @@ export function attachOnboardLeds(
   return () => unsubs.forEach((u) => u());
 }
 
+/**
+ * Hand LED changes over once per drawn frame, the last of each LED. A fade
+ * with no delay changes its duty thousands of times a second, and drawing the
+ * canvas for each one took the page's main thread from 27 to 93 % busy.
+ * `flush` hands over what is waiting now: when the subscription ends, so the
+ * last change of an LED is not lost with it.
+ */
+export function perFrame(draw: (changed: Record<string, OnboardLedVisual>) => void): {
+  set(ledId: string, visual: OnboardLedVisual): void;
+  flush(): void;
+} {
+  let waiting: Record<string, OnboardLedVisual> | null = null;
+  let frame = 0;
+  const flush = () => {
+    cancelAnimationFrame(frame);
+    const changed = waiting;
+    waiting = null;
+    if (changed) draw(changed);
+  };
+  return {
+    set(ledId, visual) {
+      if (!waiting) {
+        waiting = {};
+        frame = requestAnimationFrame(flush);
+      }
+      waiting[ledId] = visual;
+    },
+    flush,
+  };
+}
+
 /** Two visuals that would draw the same thing. */
 export function sameLedVisual(a: OnboardLedVisual | undefined, b: OnboardLedVisual): boolean {
   if (typeof a !== 'object' || typeof b !== 'object') return a === b;
