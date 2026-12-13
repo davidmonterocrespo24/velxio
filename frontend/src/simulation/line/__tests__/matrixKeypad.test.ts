@@ -152,6 +152,34 @@ describe('matrix keypad: the circuit', () => {
     expect(rowAfter.releaseAtCycle).toBeGreaterThan(rowAfter.edges[0].atCycle);
   });
 
+  it('a row with no pull keeps the level its column left on it', () => {
+    // The Keypad library on an STM32F4: its INPUT_PULLUP is no pull-up there,
+    // so the rows float, low after a reset. The column goes low, high and is
+    // let go; the row went with it and stays high for the columns after it.
+    const m = createLineModel({
+      sensor_type: 'matrix-keypad',
+      pin: ROWS[0],
+      rows: ROWS,
+      cols: COLS,
+      pressed: [[1, 1]],
+    })!;
+    let cycle = 100;
+    const clock = { now: () => cycle, us: (n: number) => n * 16 };
+    const row = (pin: number, drive: PadEvent['drive'], level: boolean) => {
+      cycle += 10;
+      const e: PadEvent = { pin, drive, pull: 0, level, cycle, prev: INITIAL_PAD };
+      return framesOf(m.onPad(e, clock)).find((f) => f.pin === ROWS[1]);
+    };
+    row(ROWS[1], 'z', false);
+    expect(row(COLS[1], 'low', false)?.edges[0].level).toBe(false);
+    expect(row(COLS[1], 'high', true)?.edges[0].level).toBe(true);
+    const letGo = row(COLS[1], 'z', true)!;
+    expect(letGo.edges[0].level).toBe(true);
+    expect(letGo.releaseAtCycle).toBeGreaterThan(letGo.edges[0].atCycle);
+    // the next column finds nothing to say about it
+    expect(row(COLS[2], 'low', false)).toBeUndefined();
+  });
+
   it('an unwired row or column is skipped, never treated as pin -1', () => {
     const out = solveKeypad([9, -1, 7, 6], COLS, [[1, 0]], padsOf({ [COLS[0]]: pad('low') }));
     expect(out.has(-1)).toBe(false);

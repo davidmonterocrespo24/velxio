@@ -38,6 +38,12 @@
  * has no release at all: there, the last level the host injected is what the
  * line reads, so it has to keep agreeing with the guest.
  *
+ * A released wire with no pull holds no level of its own: it keeps the one it
+ * had (restingLevel in padEvent.ts). The Keypad library leaves the rows of an
+ * STM32F4 like that (its stand-in for INPUT_PULLUP writes a latch that is no
+ * pull-up there), and reads a key only because the column, driven high again
+ * before it is let go, takes the row up with it.
+ *
  * Levels are applied at the cycle the guest's event happened, which every host
  * lands before the guest's next instruction: the library's `digitalRead` of a
  * row a few instructions after `digitalWrite(col, LOW)` sees the key.
@@ -154,6 +160,8 @@ registerLineModel('matrix-keypad', (rec: LineSensorRecord) => {
    * in-browser ESP32 engines while the second pass saw it.
    */
   const applied = new Map<number, string>(wires.map((pin) => [pin, `${true}|${true}`]));
+  /** The level each wire last had, whoever gave it: what a floating one keeps. */
+  const wire = new Map<number, boolean>();
   /** Last cycle an edge was placed on each wire — see `at` below. */
   const lastAt = new Map<number, number>();
 
@@ -164,7 +172,11 @@ registerLineModel('matrix-keypad', (rec: LineSensorRecord) => {
     const frames: HostEdgeFrame[] = [];
     for (const [pin, target] of solveKeypad(rows, cols, held, padOf)) {
       const free = target === 'free';
-      const level = free ? padOf(pin).level : target === 'high';
+      const pad = padOf(pin);
+      const floats = pad.drive === 'z' && pad.pull === 0;
+      const own = floats ? (wire.get(pin) ?? pad.level) : pad.level;
+      const level = free ? own : target === 'high';
+      wire.set(pin, level);
       const key = `${level}|${free}`;
       if (applied.get(pin) === key) continue;
       applied.set(pin, key);
@@ -197,6 +209,7 @@ registerLineModel('matrix-keypad', (rec: LineSensorRecord) => {
     rest: () => wires.map((pin) => ({ pin, level: true, driven: false })),
     onPad(e, clock): LineFrames {
       pads.set(e.pin, { drive: e.drive, pull: e.pull, level: e.level });
+      wire.set(e.pin, e.level);
       return settle(clock);
     },
     update(props, clock): LineFrames {
@@ -208,6 +221,7 @@ registerLineModel('matrix-keypad', (rec: LineSensorRecord) => {
     },
     reset() {
       pads.clear();
+      wire.clear();
       lastAt.clear();
       // Back to what rest() is about to re-apply, not to "unknown": the same
       // reason the map is seeded at construction.
