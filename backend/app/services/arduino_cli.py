@@ -313,25 +313,40 @@ _STM32_EMPTY_HEADER = "wiring_private.h"
 _ADAFRUIT_TFT_INCLUDE = re.compile(
     r'^[ \t]*#[ \t]*include[ \t]*[<"]Adafruit_(?:ILI9341|ST77\w+)\.h[>"]', re.MULTILINE
 )
+# The Keypad library asks `#ifndef INPUT_PULLUP` and, in a core where that name
+# is an enum, as it is in the STM32 core 3.x, builds its rows as plain inputs.
+_KEYPAD_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Keypad\.h[>"]', re.MULTILINE)
+_INPUT_PULLUP_DEFINED = re.compile(r"^[ \t]*#[ \t]*define[ \t]+INPUT_PULLUP\b", re.MULTILINE)
 
 
-def add_stm32_header(sketch_dir: Path, sources: list[str]) -> str | None:
+def prepare_stm32_sketch(sketch_dir: Path, sources: dict[str, str]) -> list[str]:
     """Put the empty header in a sketch for an STM32, unless it has its own.
 
-    Returns what the build log says of it, for a sketch that includes one of
-    those libraries itself: the same sketch needs the file in the Arduino IDE.
+    `sources` is the project, text by file name. Returns what the build log
+    says: what the same sketch needs in the Arduino IDE, and what a library of
+    it does wrong on the real board as well.
     """
+    notes: list[str] = []
+    code = {name: _strip_comments(text) for name, text in sources.items()}
     header = sketch_dir / _STM32_EMPTY_HEADER
-    if header.exists():
-        return None
-    header.write_text("// Empty: the STM32 core has no such header.\n", encoding="utf-8")
-    if not any(_ADAFRUIT_TFT_INCLUDE.search(_strip_comments(s)) for s in sources):
-        return None
-    return (
-        f"[velxio] building with an empty {_STM32_EMPTY_HEADER}: Adafruit's TFT library "
-        "includes it and the STM32 core has none (in the Arduino IDE, add an empty file "
-        "of that name to the sketch)"
-    )
+    if not header.exists():
+        header.write_text("// Empty: the STM32 core has no such header.\n", encoding="utf-8")
+        if any(_ADAFRUIT_TFT_INCLUDE.search(text) for text in code.values()):
+            notes.append(
+                f"[velxio] building with an empty {_STM32_EMPTY_HEADER}: Adafruit's TFT "
+                "library includes it and the STM32 core has none (in the Arduino IDE, add "
+                "an empty file of that name to the sketch)"
+            )
+    if any(_KEYPAD_INCLUDE.search(text) for text in code.values()) and not (
+        _INPUT_PULLUP_DEFINED.search(code.get("hal_conf_extra.h", ""))
+    ):
+        notes.append(
+            "[velxio] the Keypad library leaves its rows without a pull-up on an STM32, "
+            "here and on the real board, so keys are missed or repeated: add a file "
+            "hal_conf_extra.h to the sketch with the line "
+            "#define INPUT_PULLUP INPUT_PULLUP"
+        )
+    return notes
 
 
 _FQBN_BOARD_OK = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+")
@@ -959,9 +974,9 @@ class ArduinoCLIService:
                     cmd += ["--output-dir", str(build_dir), str(sketch_dir)]
                 else:
                     if self._is_stm32_board(board_fqbn):
-                        note = add_stm32_header(sketch_dir, [f["content"] for f in files])
-                        if note:
-                            build_notes.append(note)
+                        build_notes += prepare_stm32_sketch(
+                            sketch_dir, {f["name"]: f["content"] for f in files},
+                        )
                     cmd = [self.cli_path, "compile", "--fqbn", board_fqbn,
                            "--output-dir", str(build_dir),
                            str(sketch_dir)]
