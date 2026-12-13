@@ -214,6 +214,7 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
   it('a PWM plays at the frequency the engine gives with its duty', () => {
     const esp32 = mount('gnd', 'run');
     esp32.pwm(0.5, 1000);
+    esp32.pwm(0.5, 1000); // told twice, one note
     esp32.pwm(0.5, 2000);
     expect(started).toEqual([1000, 2000]);
     esp32.pwm(0);

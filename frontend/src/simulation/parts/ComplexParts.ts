@@ -832,6 +832,7 @@ PartSimulationRegistry.register('buzzer', {
     // (software pin toggling); on a PWM pin its ~490Hz carrier would otherwise
     // fire spurious onsets at the duty edges. This flag mutes that path.
     let pwmActive = false;
+    let pwmHz = 0; // what that PWM last played
     const el = element as any;
 
     // Timer2 register addresses
@@ -1136,12 +1137,17 @@ PartSimulationRegistry.register('buzzer', {
           cancelRest();
           const cpu = (avrSimulator as any).cpu;
           if (dc > 0) {
-            pwmActive = true;
             // The carrier the engine reports with the duty: the note of an
             // ESP32's tone() or of an STM32 timer. An AVR reports none.
-            const freq = pinManager.getPwmFreq?.(pinSIG) || (cpu ? getFrequency(cpu) : BUZZER_STEADY_HZ);
-            dutyLevel = levelForDuty(dc);
-            startTone(Math.max(20, Math.min(20000, freq)), timeMs);
+            const carrier = pinManager.getPwmFreq?.(pinSIG);
+            const freq = Math.max(20, Math.min(20000, carrier || (cpu ? getFrequency(cpu) : BUZZER_STEADY_HZ)));
+            const level = levelForDuty(dc);
+            // ledcWriteTone() sets the timer and then the duty: the same note, told twice.
+            if (carrier && pwmActive && isSounding && freq === pwmHz && level === dutyLevel) return;
+            pwmActive = true;
+            pwmHz = freq;
+            dutyLevel = level;
+            startTone(freq, timeMs);
           } else {
             // The timer let the pin go, and a tone() made of levels may follow.
             // An AVR's duty is polled, after the edges it made: there the pin
