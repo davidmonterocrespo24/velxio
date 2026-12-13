@@ -27,11 +27,12 @@
  */
 
 import type { Wire, WireEndpoint } from '../types/wire';
-import type { BoardInstance } from '../types/board';
+import { isStm32BoardKind, type BoardInstance } from '../types/board';
+import { getBoardPinManager } from '../store/useSimulatorStore';
 import { boardPinToNumber } from '../utils/boardPinMapping';
 import { boardPinGroupFor } from './spice/boardPinGroups';
 import { traceDetailed, type TraceState } from './PinTrace';
-import { ADC_PIN_MAP } from './spice/connectAnalogInputsToMcu';
+import { ADC_PIN_MAP, adcPinsFor } from './spice/connectAnalogInputsToMcu';
 import { analogNetLabel } from '../store/useOscilloscopeStore';
 
 /** The ground net is a constant, and never appears in nodeVoltages. */
@@ -87,8 +88,19 @@ function vccOf(board: BoardInstance): number {
  * path emits no digital transitions to sample.
  */
 function isAdcPin(board: BoardInstance, pinName: string): boolean {
+  if (isStm32BoardKind(board.boardKind)) return stm32ReadsVoltage(board, boardPinToNumber(board.boardKind, pinName));
   const pins = ADC_PIN_MAP[board.boardKind];
   return !!pins?.some((p) => p.pinName === pinName);
+}
+
+/**
+ * An STM32's ADC pads are the pads of SPI1, USART2 and half the timers too, so
+ * one is a voltage only while the board has it as an input: the sketch says
+ * which, and until it runs the pad is a logic pin, as it always was here.
+ */
+function stm32ReadsVoltage(board: BoardInstance, pin: number | null): boolean {
+  if (pin === null || getBoardPinManager(board.id)?.getPinDirection(pin) !== 0) return false;
+  return !!adcPinsFor(board.boardKind)?.some((p) => boardPinToNumber(board.boardKind, p.pinName) === pin);
 }
 
 /**
@@ -101,6 +113,7 @@ function isAdcPin(board: BoardInstance, pinName: string): boolean {
  * resolved digital (observed live as a "D14" channel that drew nothing).
  */
 function isAdcPinNumber(board: BoardInstance, pin: number): boolean {
+  if (isStm32BoardKind(board.boardKind)) return stm32ReadsVoltage(board, pin);
   const pins = ADC_PIN_MAP[board.boardKind];
   if (!pins) return false;
   return pins.some((p) => boardPinToNumber(board.boardKind, p.pinName) === pin);

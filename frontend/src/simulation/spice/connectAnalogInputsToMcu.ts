@@ -2,7 +2,7 @@
  * connectAnalogInputsToMcu — bridge SPICE node voltages to MCU ADCs.
  *
  * Subscribes to the electrical store and injects voltages into the
- * running MCU sims (AVR / RP2040 / ESP32 QEMU) so that `analogRead`
+ * running MCU sims (AVR / RP2040 / ESP32 / STM32) so that `analogRead`
  * in user sketches returns physically-correct values.
  *
  * Solver-agnostic by design: this module knows ONLY the electrical
@@ -16,8 +16,8 @@
  *   • AC (.tran), AVR/RP2040: patch `onADCRead` so every analogRead
  *     samples the per-net waveform at the *exact wall-clock time*
  *     of the read.  Eliminates aliasing.
- *   • AC (.tran), ESP32: push the entire waveform to the QEMU MMIO
- *     via `setAdcWaveform` — QEMU does its own interpolation.
+ *   • AC (.tran), ESP32 and STM32: push the entire waveform to the
+ *     engine via `setAdcWaveform`, which interpolates on its own clock.
  *
  * A step (`stepWaveforms`, a one-shot capture: what the circuit does once
  * from a pad edge on, from the state it was in then) is read at the time
@@ -51,7 +51,7 @@ import { setAdcVoltage } from '../parts/partUtils';
 import { isPartOwnedPin } from '../partPinOwnership';
 import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
 import { EDGE_SOLVE_HOLD_MAX_MS, edgeSolvePending, whenEdgeSolvesSettle } from './edgeSolveHold';
-import type { BoardKind } from '../../types/board';
+import { isStm32BoardKind, type BoardKind } from '../../types/board';
 import { interpolateAt } from './waveformStats';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { getProBoard } from '../../lib/proBoardRegistry';
@@ -247,6 +247,16 @@ const ADC_PIN_TO_GPIO: Partial<Record<BoardKind, (pinName: string, channel: numb
 };
 
 /**
+ * The pads an STM32 board's ADC samples, by the names its wires carry: PA0 to
+ * PA7, PB0, PB1 and PC0 to PC5 are channels 0 to 15 of ADC1 on every part these
+ * boards have (the datasheets' pin tables; a board without one of the pads
+ * never wires it). Apart from ADC_PIN_MAP, which is also what the scope takes
+ * for a voltage: these are the pads of SPI1, USART2 and half the timers too
+ * (see stm32ReadsVoltage in probeResolve.ts).
+ */
+const STM32_ADC_PADS = [...adcRange('PA', 0, 8), ...adcRange('PB', 0, 2, 8), ...adcRange('PC', 0, 6, 10)];
+
+/**
  * Which pads on this board reach the ADC.
  *
  * ADC_PIN_MAP is keyed by the BoardKind union, so an overlay board — whose kind
@@ -254,19 +264,19 @@ const ADC_PIN_TO_GPIO: Partial<Record<BoardKind, (pinName: string, channel: numb
  * and was skipped outright. A board registered through proBoardRegistry
  * declares its own list instead (ProBoardDef.adcPins).
  */
-function adcPinsFor(kind: BoardKind): Array<{ pinName: string; channel: number }> | undefined {
-  return ADC_PIN_MAP[kind] ?? getProBoard(kind)?.adcPins;
+export function adcPinsFor(kind: BoardKind): Array<{ pinName: string; channel: number }> | undefined {
+  return ADC_PIN_MAP[kind] ?? (isStm32BoardKind(kind) ? STM32_ADC_PADS : getProBoard(kind)?.adcPins);
 }
 
-/** Silkscreen name -> GPIO for the ADC injection. ESP32-family boards go
- * through the canonical boardPinToNumber table (nano-esp32 'A0' -> GPIO1,
- * xiao 'D1' -> GPIO2, bare '34' -> 34, ...); AVR/ATtiny/Pico keep their
+/** Silkscreen name -> GPIO for the ADC injection. ESP32-family boards and the
+ * STM32 ones go through the canonical boardPinToNumber table (nano-esp32 'A0'
+ * -> GPIO1, xiao 'D1' -> GPIO2, bare '34' -> 34, ...); AVR/ATtiny/Pico keep their
  * legacy per-kind converters (their sims expect Arduino pin numbers, not
  * GPIOs — e.g. uno 'A0' -> 14). */
 function gpioForBoardPin(kind: BoardKind, pinName: string, channel: number): number {
   if (kind === 'esp32' || kind.startsWith('esp32') || kind.startsWith('xiao-esp32')
       || kind === 'arduino-nano-esp32' || kind === 'wemos-lolin32-lite'
-      || kind === 'aitewinrobot-esp32c3-supermini') {
+      || kind === 'aitewinrobot-esp32c3-supermini' || isStm32BoardKind(kind)) {
     const n = boardPinToNumber(kind, pinName);
     if (n != null && n >= 0) return n;
   }
@@ -506,7 +516,7 @@ export function connectAnalogInputsToMcu(): () => void {
               clipWarned.add(clipKey);
               // eslint-disable-next-line no-console
               console.warn(
-                `[adc-clip] ${clipKey}: ${clipped}/${samples.length} samples outside [0, 3.3] V (range ${observedMin.toFixed(2)}…${observedMax.toFixed(2)} V). ESP32 ADC reads will saturate at the rails. Add a divider or clamp if you need the full swing.`,
+                `[adc-clip] ${clipKey}: ${clipped}/${samples.length} samples outside [0, 3.3] V (range ${observedMin.toFixed(2)}…${observedMax.toFixed(2)} V). The board's ADC reads will saturate at the rails. Add a divider or clamp if you need the full swing.`,
               );
             }
             const gpioPin = gpioFn(pinName, channel);
