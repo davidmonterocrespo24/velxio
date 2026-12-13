@@ -90,12 +90,39 @@ describe('BOARD_ONBOARD_LEDS: the kinds that already worked keep their pin', () 
     expect(BOARD_ONBOARD_LEDS.attiny85).toEqual([gpio(1, false)]);
   });
 
-  it('the Linux Pis and the STM32 kinds declare none here', () => {
+  it('the Linux Pis declare none here', () => {
     for (const kind of Object.keys(BOARD_KIND_LABELS) as BoardKind[]) {
-      if (kind.startsWith('stm32-') || (kind.startsWith('raspberry-pi-') && kind !== 'raspberry-pi-pico')) {
+      if (kind.startsWith('raspberry-pi-') && kind !== 'raspberry-pi-pico') {
         expect(BOARD_ONBOARD_LEDS[kind]).toEqual([]);
       }
     }
+  });
+});
+
+// port * 16 + pin, as every STM32 pin in the app.
+describe('BOARD_ONBOARD_LEDS: the STM32 boards, from their schematics', () => {
+  it.each(['stm32-bluepill', 'stm32-bluepill-f103cb', 'stm32-blackpill', 'stm32-blackpill-f401'] as const)(
+    '%s: PC13, lit LOW',
+    (kind) => expect(BOARD_ONBOARD_LEDS[kind]).toEqual([gpio(45, true)]),
+  );
+
+  it('the Discovery has four, on PD12 to PD15, lit HIGH', () => {
+    const leds = BOARD_ONBOARD_LEDS['stm32-f4-discovery'];
+    expect(leds.map((l) => l.id)).toEqual(['ld4', 'ld3', 'ld5', 'ld6']);
+    expect(leds.map((l) => l.kind === 'gpio' && [l.pin, l.activeLow])).toEqual([
+      [60, false],
+      [61, false],
+      [62, false],
+      [63, false],
+    ]);
+  });
+
+  it('the Olimex STAT LED hangs from 3V3: PC12, lit LOW', () => {
+    expect(BOARD_ONBOARD_LEDS['stm32-olimex-h405']).toEqual([gpio(44, true)]);
+  });
+
+  it.each(['stm32-netduino2', 'stm32-netduino-plus2'] as const)('%s: PA10, lit HIGH', (kind) => {
+    expect(BOARD_ONBOARD_LEDS[kind]).toEqual([gpio(10, false)]);
   });
 });
 

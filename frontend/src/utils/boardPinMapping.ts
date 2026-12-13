@@ -604,11 +604,12 @@ export function boardPinToNumber(boardId: string, pinName: string): number | nul
       pinName.startsWith('GND') || pinName.startsWith('3V3') ||
       pinName.startsWith('3.3V') || pinName.startsWith('5V') ||
       pinName === 'VBAT' || pinName === 'VB' || pinName === 'NRST' ||
-      pinName === 'RST'
+      pinName === 'RST' || pinName === 'VIN' || pinName === 'VDDA' ||
+      pinName === 'AGND' || pinName === 'BOOT0'
     ) {
       return -1;
     }
-    const m = /^P([A-G])(\d{1,2})$/.exec(pinName);
+    const m = /^P([A-I])(\d{1,2})$/.exec(pinName);
     if (m) {
       const port = m[1].charCodeAt(0) - 'A'.charCodeAt(0); // A=0,B=1,C=2,...
       const pin = parseInt(m[2], 10);

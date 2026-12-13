@@ -1,6 +1,7 @@
 import {
   useSimulatorStore,
   getEsp32Bridge,
+  getStm32Bridge,
   getBoardBridge,
   getBoardSimulator,
   getBoardPinManager,
@@ -481,8 +482,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                 el,
                 sim: getBoardSimulator(board.id),
                 // ESP32-family boards get their QEMU/JS bridge; QEMU-Linux
-                // (piFamily) boards get the Raspberry Pi bridge instead.
-                bridge: getEsp32Bridge(board.id) ?? getBoardBridge(board.id),
+                // (piFamily) boards get the Raspberry Pi bridge instead, and
+                // the STM32 boards theirs.
+                bridge:
+                  getEsp32Bridge(board.id) ?? getStm32Bridge(board.id) ?? getBoardBridge(board.id),
               }),
             );
           } catch (e) {
@@ -1783,6 +1786,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             getPinState: (pin) => pm.getPinState(pin),
             getOutputPins: () => pm.getOutputPins(),
             onPinConfigChange: (pin, cb) => pm.onPinConfigChange(pin, cb),
+            onPwmChange: (pin, cb) => pm.onPwmChange(pin, (p, duty) => cb(p, duty)),
+            getPwmValue: (pin) => pm.getPwmValue(pin),
             observeWs2812: (pin, sink) =>
               observeBoardWs2812(board.id, (framePin, pixels) => {
                 if (framePin === pin) sink(pixels);

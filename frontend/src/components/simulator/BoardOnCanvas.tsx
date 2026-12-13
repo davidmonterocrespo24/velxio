@@ -19,16 +19,7 @@ import { RaspberryPi5 } from '../velxio-components/RaspberryPi5';
 import { Esp32 } from '../velxio-components/Esp32';
 import { Attiny85 } from '../velxio-components/Attiny85';
 import { PiPico, PiPicoW } from '../velxio-components/PiPicoW';
-import {
-  Stm32BluePill,
-  Stm32BlackPill,
-  Stm32BluePillF103CB,
-  Stm32BlackPillF401,
-  Stm32F4Discovery,
-  Stm32OlimexH405,
-  Stm32NetduinoPlus2,
-  Stm32Netduino2,
-} from '../velxio-components/Stm32BluePill';
+import { Stm32Board } from '../velxio-components/Stm32Board';
 import { PinOverlay } from './PinOverlay';
 
 // The size table lives in utils/boardGeometry (the store needs it too, for
@@ -72,8 +63,9 @@ export const BoardOnCanvas = ({
   zoom = 1,
 }: BoardOnCanvasProps) => {
   const { id, boardKind, x, y } = board;
-  // The AVR elements take one boolean for their single LED.
-  const led13 = onboardLeds?.led === true;
+  // The AVR elements take one boolean for their single LED; on PWM (a Mega's
+  // D13) it is lit.
+  const led13 = onboardLeds?.led === true || typeof onboardLeds?.led === 'number';
   const size = boardSize(boardKind);
   const rotation = normalizeRotation(board.rotation);
   // 1 except for a board seated on a breadboard (utils/boardSeat.ts), drawn
@@ -190,21 +182,23 @@ export const BoardOnCanvas = ({
       case 'aitewinrobot-esp32c3-supermini':
         return <Esp32 id={id} x={x} y={y} boardKind={boardKind} onboardLeds={onboardLeds} />;
       case 'stm32-bluepill':
-        return <Stm32BluePill id={id} x={x} y={y} />;
       case 'stm32-blackpill':
-        return <Stm32BlackPill id={id} x={x} y={y} />;
       case 'stm32-bluepill-f103cb':
-        return <Stm32BluePillF103CB id={id} x={x} y={y} />;
       case 'stm32-blackpill-f401':
-        return <Stm32BlackPillF401 id={id} x={x} y={y} />;
       case 'stm32-f4-discovery':
-        return <Stm32F4Discovery id={id} x={x} y={y} />;
       case 'stm32-olimex-h405':
-        return <Stm32OlimexH405 id={id} x={x} y={y} />;
       case 'stm32-netduino-plus2':
-        return <Stm32NetduinoPlus2 id={id} x={x} y={y} />;
       case 'stm32-netduino2':
-        return <Stm32Netduino2 id={id} x={x} y={y} />;
+        return (
+          <Stm32Board
+            id={id}
+            x={x}
+            y={y}
+            boardKind={boardKind}
+            onboardLeds={onboardLeds}
+            powered={!!board.running}
+          />
+        );
       case 'attiny85':
         return <Attiny85 id={id} x={x} y={y} led1={led13} />;
     }

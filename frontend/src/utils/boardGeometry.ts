@@ -60,10 +60,10 @@ export const BOARD_SIZE: Record<string, { w: number; h: number }> = {
   'stm32-blackpill-f401': { w: 103, h: 266 }, // reuses Black Pill SVG
   // Inline-rendered boards — sizes match Stm32BoardElement.inlineConfig()
   // (INLINE_W=158; h = 24 + rows*13 + 16).
-  'stm32-f4-discovery': { w: 158, h: 235 }, // 15 rows per side
-  'stm32-olimex-h405': { w: 158, h: 196 }, // 12 rows per side
-  'stm32-netduino-plus2': { w: 158, h: 196 }, // 12 rows per side
-  'stm32-netduino2': { w: 158, h: 196 }, // 12 rows per side
+  'stm32-f4-discovery': { w: 158, h: 365 }, // 25 rows per side
+  'stm32-olimex-h405': { w: 158, h: 209 }, // 13 rows per side
+  'stm32-netduino-plus2': { w: 158, h: 287 }, // 19 rows on the left
+  'stm32-netduino2': { w: 158, h: 287 }, // 19 rows on the left
   attiny85: { w: 160, h: 132 },
 };
 

@@ -5,13 +5,15 @@
  * The engine here is a stand-in with the in-tab bridges' surface.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BoardKind } from '../types/board';
+import type { BoardKind, OnboardLedVisual } from '../types/board';
 import type { Esp32Bridge } from '../simulation/Esp32Bridge';
+import { attachOnboardLeds } from '../simulation/onboardLeds';
 import { Stm32Bridge } from '../simulation/Stm32Bridge';
 import { createStm32Engine, installStm32EngineFactory } from '../simulation/Stm32EngineFactory';
 import { collectPinStates } from '../simulation/spice/collectPinStates';
 import {
   Esp32BridgeShim,
+  getBoardPinManager,
   getBoardSimulator,
   getStm32Bridge,
   useSimulatorStore,
@@ -122,16 +124,26 @@ describe('an STM32 board on an engine in the tab', () => {
     expect(engine.typed).toEqual([[[0x6f, 0x6b], undefined]]);
   });
 
-  it('paints the board LED and gives the circuit its levels and PWM', () => {
+  it('gives the board LED and the circuit its levels and PWM', () => {
     const { id, engine } = place();
-    const el = document.createElement('div') as HTMLElement & { led?: boolean };
-    el.id = id;
-    el.led = false;
-    document.body.append(el);
-    engine.onPinChange!(PC13, false); // the Blue Pill's LED lights on a LOW
-    expect(el.led).toBe(true);
+    const pm = getBoardPinManager(id)!;
+    const led: OnboardLedVisual[] = [];
+    const detach = attachOnboardLeds(
+      KIND,
+      {
+        onPinChange: (pin, cb) => pm.onPinChange(pin, cb),
+        getPinState: (pin) => pm.getPinState(pin),
+        getOutputPins: () => pm.getOutputPins(),
+        onPinConfigChange: (pin, cb) => pm.onPinConfigChange(pin, cb),
+        observeWs2812: () => () => {},
+      },
+      (_led, visual) => led.push(visual),
+    );
     engine.onPinChange!(PC13, true);
-    expect(el.led).toBe(false);
+    engine.onPinChange!(PC13, false); // the Blue Pill's LED lights on a LOW
+    engine.onPinChange!(PC13, true);
+    expect(led.slice(-2)).toEqual([true, false]);
+    detach();
     engine.onPinPwm!({ gpio: PA8, duty_pct: 25, freq_hz: 1000 });
     const wires = ['PC13', 'PA8'].map((pinName, i) => ({
       id: `w${i}`,

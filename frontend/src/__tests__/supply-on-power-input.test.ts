@@ -10,8 +10,8 @@
  *    5.5 V, so a 3.7 V supply (a Li-ion cell) powers it, and "the board's
  *    own supply holds at 5 V ... Set it to 5 V, or remove it" is false;
  *  - an STM32 board's 5V pin, the input its 3.3 V regulator is fed from,
- *    which Velxio puts on the 3.3 V rail: 5 V there is how the board is
- *    powered, not a back-feed to "set to 3.3 V".
+ *    which Velxio used to put on the 3.3 V rail: 5 V there is how the board
+ *    is powered, not a back-feed to "set to 3.3 V".
  * The pin's role comes from the board's (or chip's) pin data, never from its
  * name: a power input declares the range it runs from.
  */
@@ -83,18 +83,31 @@ describe("a supply on an ATtiny85's VCC, the chip's power input", () => {
 });
 
 describe("a supply on an STM32 board's 5V pin, its regulator's input", () => {
-  it('5 V powers the board: said so, and never "set it to 3.3 V"', async () => {
+  it('5 V, what the pin has from the USB, says nothing', async () => {
     const { result, mine } = await supplyFindings(onPin('stm32-bluepill', 'bp', '5V', 5));
+    expect(result.errors).toEqual([]);
+    expect(mine).toEqual([]);
+  });
+
+  it('4 V is below the 5 V of the USB, which holds it off; never "set it to 3.3 V"', async () => {
+    const { result, mine } = await supplyFindings(onPin('stm32-bluepill', 'bp', '5V', 4));
     expect(result.errors).toEqual([]);
     expect(mine.map((f) => f.code)).toEqual(['supply-on-rail']);
     expect(mine[0]!.message).toContain('5V pin of bp');
-    expect(mine[0]!.message).toMatch(/powers bp at 5 V/);
+    expect(mine[0]!.message).toMatch(/cannot sink current/);
     expect(mine[0]!.message).not.toMatch(/Set it to 3\.3 V|back-feed/);
+  });
+
+  it('9 V is above what its regulator takes: the board would burn', async () => {
+    const { result, mine } = await supplyFindings(onPin('stm32-bluepill', 'bp', '5V', 9));
+    expect(mine).toEqual([]);
+    expect(result.warnings.map((f) => [f.code, f.componentId])).toEqual([['over-voltage', 'bp']]);
+    expect(result.warnings[0]!.message).toMatch(/9\.0 V wired to its 5V pin/);
   });
 
   it('names the pin the supply is wired to when the 3V3 pin is wired too', async () => {
     const state: PreflightState = {
-      components: [supply(5), { id: 'r1', metadataId: 'resistor', properties: { value: '10k' } }],
+      components: [supply(4), { id: 'r1', metadataId: 'resistor', properties: { value: '10k' } }],
       wires: [
         wire('w0', 'r1:1', 'bp:3V3'),
         wire('w1', 'r1:2', 'bp:GND'),
@@ -117,10 +130,9 @@ describe("a supply on an STM32 board's 5V pin, its regulator's input", () => {
 });
 
 describe('the role is the pin data, not the board name', () => {
-  it('the ATtiny85 and STM32 groups declare their power inputs; an ESP32 declares none on its rail', () => {
+  it('the ATtiny85 declares its power input; a board with a regulator declares none on its rail', () => {
     expect(boardPinGroupFor('attiny85').powerInputs?.VCC).toEqual({ min: 2.7, max: 5.5 });
-    expect(boardPinGroupFor('stm32-bluepill').powerInputs?.['5V']).toBeDefined();
-    expect(boardPinGroupFor('stm32-blackpill-f401').powerInputs?.['5V']).toBeDefined();
+    expect(boardPinGroupFor('stm32-bluepill').powerInputs).toBeUndefined();
     expect(boardPinGroupFor('esp32').powerInputs).toBeUndefined();
   });
 

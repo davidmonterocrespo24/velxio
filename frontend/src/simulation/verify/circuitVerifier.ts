@@ -2013,8 +2013,7 @@ function boardRailsOf(netlist: string): BoardRails {
  *   its load really asks for more: an overload. One below it is held off by
  *   the USB 5 V, the same as above.
  * - a pin where the board or a bare chip takes its power in, with the range
- *   it runs from (BoardForSpice.powerInputs: an ATtiny85's VCC, an STM32
- *   board's 5V): a supply in that range powers it. The netlist still holds
+ *   it runs from (BoardForSpice.powerInputs: an ATtiny85's VCC): a supply in that range powers it. The netlist still holds
  *   the pin on the rail the simulated MCU runs at, so the message says that,
  *   and whether the supply is outside the range.
  * (velxio/velxio-prod#96)

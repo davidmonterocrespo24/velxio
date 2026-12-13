@@ -58,12 +58,12 @@ export function getTabSessionId(): string {
   return id;
 }
 
-const PORT_INDEX: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6 };
-const PORT_LETTER = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+const PORT_INDEX: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7, I: 8 };
+const PORT_LETTER = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
 
 /** 'PC13' -> 2*16+13 = 45. Returns -1 for non-GPIO names (power/reset). */
 export function stm32PinNameToLinear(name: string): number {
-  const m = /^P([A-G])(\d{1,2})$/.exec(name.trim().toUpperCase());
+  const m = /^P([A-I])(\d{1,2})$/.exec(name.trim().toUpperCase());
   if (!m) return -1;
   const port = PORT_INDEX[m[1]];
   const pin = parseInt(m[2], 10);

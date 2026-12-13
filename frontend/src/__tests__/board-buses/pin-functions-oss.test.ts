@@ -108,8 +108,6 @@ const DEFAULTS_OFF_HEADER: Partial<Record<BoardKind, number[]>> = {
   // Serial1 = 18/19 (USB D-/D+) are not XIAO or SuperMini pads.
   'xiao-esp32-c3': [18, 19],
   'aitewinrobot-esp32c3-supermini': [18, 19],
-  // SS = PB12: velxio draws only part of the Discovery headers.
-  'stm32-f4-discovery': [stm32PinNumber('PB12')],
 };
 
 /**
@@ -124,19 +122,17 @@ const PAD_MAP_GAPS: Partial<Record<BoardKind, number[]>> = {
   'raspberry-pi-3': [0, 1],
   'raspberry-pi-4': [0, 1],
   'raspberry-pi-5': [0, 1],
+  // Really on no header: the USB connector has PA11 and PA12, and on the
+  // Olimex the JTAG one has PA15, PB3 and PB4.
+  'stm32-f4-discovery': [11, 12],
+  'stm32-olimex-h405': [15, 19, 20],
 };
 
 /**
- * Boards velxio draws with part of the real header (Stm32BluePillElement
- * inlineConfig). Their tables keep the whole package, so the pad check only
- * runs one way for them.
+ * Boards whose table is the whole package's, of which the Arduino headers
+ * carry part: the pad check only runs one way for them.
  */
-const PARTIAL_HEADER_KINDS = new Set<BoardKind>([
-  'stm32-f4-discovery',
-  'stm32-olimex-h405',
-  'stm32-netduino-plus2',
-  'stm32-netduino2',
-]);
+const PARTIAL_HEADER_KINDS = new Set<BoardKind>(['stm32-netduino-plus2', 'stm32-netduino2']);
 
 // ── Coverage ─────────────────────────────────────────────────────────────────
 
