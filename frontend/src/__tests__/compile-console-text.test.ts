@@ -133,9 +133,9 @@ describe('the Output console text (#282, #294)', () => {
     expect(out, 'the scrolling output').not.toBeNull();
     expect(out!.style.paddingBottom).toBe('52px');
 
-    // The editor asks for it only while the explorer is hidden (the corner
-    // box exists only then).
+    // Account controls now live in the activity bar outside the console column,
+    // so EditorPage no longer renders a floating corner box over the console.
     const editor = readFileSync(resolve(__dirname, '../pages/EditorPage.tsx'), 'utf8');
-    expect(editor).toMatch(/bottomInset=\{!explorerOpen && accountBlock \? CORNER_BOX_INSET : 0\}/);
+    expect(editor).not.toContain('editor-account-corner');
   });
 });

@@ -6,7 +6,8 @@
         "addBoard": "Ajouter une carte à compiler",
         "loading": "Chargement…",
         "loadMicropython": "Charger MicroPython",
-        "compile": "Compiler (Ctrl+B)"
+        "compile": "Compiler (Ctrl+B)",
+        "options": "Options de compilation"
       },
       "run": {
         "addBoard": "Ajouter une carte à exécuter",
@@ -55,7 +56,10 @@
         "pick": "Quelle carte flasher ?",
         "active": "active"
       },
-      "dismissError": "Fermer l’erreur"
+      "dismissError": "Fermer l’erreur",
+      "connectAgentLabel": "Connecter un agent IA (Claude/Codex)",
+      "compileAllTargets": "Compiler toutes les cibles",
+      "rerunScript": "Relancer le script avec les dernières modifications (sans redémarrage)"
     },
     "fileExplorer": {
       "workspace": "ESPACE DE TRAVAIL",
@@ -202,7 +206,9 @@
         "copy": "Copier la carte (Ctrl+C)",
         "paste": "Coller (Ctrl+V)"
       },
-      "circuitCanvas": "Zone du circuit"
+      "circuitCanvas": "Zone du circuit",
+      "selectedBoard": "Carte sélectionnée",
+      "addComponents": "Ajouter des composants"
     },
     "componentPicker": {
       "title": "Ajouter un composant",
@@ -291,7 +297,8 @@
       "triggerLevelTitle": "Tension que le canal de déclenchement analogique doit franchir. Vide : le milieu de chaque capture.",
       "circuitNets": "Nœuds du circuit",
       "noNetsYet": "Lancez le circuit pour lister ses nœuds ici, ou faites un clic droit sur un fil et choisissez \"Add to scope\".",
-      "noChannelsHintCircuit": "Cliquez sur \"+ Ajouter un canal\" pour choisir un nœud du circuit, ou faites un clic droit sur un fil et choisissez \"Add to scope\"."
+      "noChannelsHintCircuit": "Cliquez sur \"+ Ajouter un canal\" pour choisir un nœud du circuit, ou faites un clic droit sur un fil et choisissez \"Add to scope\".",
+      "close": "Fermer l’oscilloscope"
     },
     "componentProps": {
       "close": "Fermer",
@@ -500,7 +507,10 @@
       "copy": "Copier",
       "paste": "Coller",
       "find": "Rechercher",
-      "replace": "Remplacer"
+      "replace": "Remplacer",
+      "account": "Compte",
+      "mainMenu": "Menu",
+      "importFromDisk": "Importer depuis le disque…"
     },
     "inspector": {
       "propertiesTab": "Propriétés",
@@ -609,6 +619,43 @@
           "noFiles": "pas d'espace pour les fichiers"
         }
       }
+    },
+    "activity": {
+      "label": "Vues de l’espace de travail",
+      "tools": "Outils de l’espace de travail",
+      "accountTools": "Compte et paramètres",
+      "explorer": "Explorateur",
+      "accountUnavailable": "Les comptes ne sont pas disponibles dans cette version.",
+      "terminal": "Terminal",
+      "serial": "Moniteur série",
+      "scope": "Oscilloscope"
+    },
+    "workspace": {
+      "resizeSidebar": "Redimensionner la barre latérale",
+      "dragOpenSidebar": "Faites glisser pour ouvrir la barre latérale",
+      "status": "État de l’espace de travail",
+      "switchBoard": "Changer de carte",
+      "selectBoard": "Sélectionner une carte"
+    },
+    "compileProgress": {
+      "compiling": "Compilation de {{board}}…",
+      "compilingBoards_one": "Compilation de {{count}} carte…",
+      "compilingBoards_other": "Compilation de {{count}} cartes…",
+      "queued": "En attente d’un créneau de compilation…",
+      "queuedHint": "La compilation est en file d’attente. Elle démarre automatiquement et n’est jamais annulée.",
+      "preparing": "Préparation de la compilation…",
+      "done": "Compilation réussie",
+      "failed": "Échec de la compilation",
+      "serverLoad": "Charge du serveur de compilation",
+      "load": {
+        "low": "Faible",
+        "moderate": "Modérée",
+        "high": "Élevée",
+        "peak": "Très élevée"
+      },
+      "priority": "Compilation prioritaire",
+      "showOutput": "Afficher la sortie",
+      "hide": "Masquer (la compilation continue)"
     }
   },
   "about": {

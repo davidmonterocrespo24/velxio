@@ -328,7 +328,7 @@ describe('what the scope does not know is "no data", not LOW', () => {
     clockMs = 2500;
     act(() => getBoardPinManager(BOARD)!.triggerPinChange(13, true, 'mcu'));
     render();
-    const clear = host.querySelector('button.osc-btn-danger') as HTMLButtonElement;
+    const clear = host.querySelector('button.workspace-panel-clear') as HTMLButtonElement;
     act(() => clear.click());
     expect(useOscilloscopeStore.getState().samples[id]).toEqual([
       { timeMs: 2500, state: true, unknownBefore: true },

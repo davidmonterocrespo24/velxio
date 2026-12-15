@@ -6,7 +6,8 @@
         "addBoard": "Adicionar uma placa para compilar",
         "loading": "Carregando…",
         "loadMicropython": "Carregar MicroPython",
-        "compile": "Compilar (Ctrl+B)"
+        "compile": "Compilar (Ctrl+B)",
+        "options": "Opções de compilação"
       },
       "run": {
         "addBoard": "Adicionar uma placa para executar",
@@ -55,7 +56,10 @@
         "pick": "Qual placa gravar?",
         "active": "ativa"
       },
-      "dismissError": "Fechar erro"
+      "dismissError": "Fechar erro",
+      "connectAgentLabel": "Conectar agente de IA (Claude/Codex)",
+      "compileAllTargets": "Compilar todos os alvos",
+      "rerunScript": "Executar novamente o script com as últimas alterações (sem reiniciar)"
     },
     "fileExplorer": {
       "workspace": "WORKSPACE",
@@ -202,7 +206,9 @@
         "copy": "Copiar placa (Ctrl+C)",
         "paste": "Colar (Ctrl+V)"
       },
-      "circuitCanvas": "Área do circuito"
+      "circuitCanvas": "Área do circuito",
+      "selectedBoard": "Placa selecionada",
+      "addComponents": "Adicionar componentes"
     },
     "componentPicker": {
       "title": "Adicionar Componente",
@@ -291,7 +297,8 @@
       "triggerLevelTitle": "Tensão que o canal de disparo analógico deve cruzar. Vazio: o meio de cada captura.",
       "circuitNets": "Nós do circuito",
       "noNetsYet": "Execute o circuito para listar seus nós aqui, ou clique com o botão direito em um fio e escolha \"Add to scope\".",
-      "noChannelsHintCircuit": "Clique em \"+ Adicionar Canal\" para escolher um nó do circuito, ou clique com o botão direito em um fio e escolha \"Add to scope\"."
+      "noChannelsHintCircuit": "Clique em \"+ Adicionar Canal\" para escolher um nó do circuito, ou clique com o botão direito em um fio e escolha \"Add to scope\".",
+      "close": "Fechar osciloscópio"
     },
     "componentProps": {
       "close": "Fechar",
@@ -500,7 +507,10 @@
       "copy": "Copiar",
       "paste": "Colar",
       "find": "Localizar",
-      "replace": "Substituir"
+      "replace": "Substituir",
+      "account": "Conta",
+      "mainMenu": "Menu",
+      "importFromDisk": "Importar do disco…"
     },
     "inspector": {
       "propertiesTab": "Propriedades",
@@ -609,6 +619,43 @@
           "noFiles": "sem espaço para arquivos"
         }
       }
+    },
+    "activity": {
+      "label": "Visualizações do espaço de trabalho",
+      "tools": "Ferramentas do espaço de trabalho",
+      "accountTools": "Conta e configurações",
+      "explorer": "Explorador",
+      "accountUnavailable": "As contas não estão disponíveis nesta versão.",
+      "terminal": "Terminal",
+      "serial": "Monitor serial",
+      "scope": "Osciloscópio"
+    },
+    "workspace": {
+      "resizeSidebar": "Redimensionar a barra lateral",
+      "dragOpenSidebar": "Arraste para abrir a barra lateral",
+      "status": "Status do espaço de trabalho",
+      "switchBoard": "Trocar de placa",
+      "selectBoard": "Selecionar placa"
+    },
+    "compileProgress": {
+      "compiling": "Compilando {{board}}…",
+      "compilingBoards_one": "Compilando {{count}} placa…",
+      "compilingBoards_other": "Compilando {{count}} placas…",
+      "queued": "Aguardando uma vaga para compilar…",
+      "queuedHint": "A compilação está na fila. Ela começa automaticamente e não é cancelada.",
+      "preparing": "Preparando a compilação…",
+      "done": "Compilação concluída",
+      "failed": "Falha na compilação",
+      "serverLoad": "Carga do servidor de compilação",
+      "load": {
+        "low": "Baixa",
+        "moderate": "Moderada",
+        "high": "Alta",
+        "peak": "Muito alta"
+      },
+      "priority": "Compilação prioritária",
+      "showOutput": "Mostrar saída",
+      "hide": "Ocultar (a compilação continua)"
     }
   },
   "about": {
