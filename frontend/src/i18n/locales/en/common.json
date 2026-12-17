@@ -204,7 +204,7 @@
   "examples": {
     "heading": "Featured Projects",
     "subtitle": "Explore and run example projects, organized by board",
-    "searchPlaceholder": "Search examples — try 'esp32 oled', 'blink', 'dht'…",
+    "searchPlaceholder": "Search examples: try 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "Search examples",
     "clearSearch": "Clear search",
     "clear": "Clear",
@@ -228,7 +228,9 @@
         "beginner": "Beginner",
         "intermediate": "Intermediate",
         "advanced": "Advanced"
-      }
+      },
+      "boardLabel": "Board",
+      "allBoards": "All boards"
     },
     "copyLink": "Copy shareable link",
     "empty": "No examples found with the selected filters",

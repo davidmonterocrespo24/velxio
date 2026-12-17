@@ -228,7 +228,9 @@
         "beginner": "Anfänger",
         "intermediate": "Fortgeschritten",
         "advanced": "Experte"
-      }
+      },
+      "boardLabel": "Board",
+      "allBoards": "Alle Boards"
     },
     "copyLink": "Teilbaren Link kopieren",
     "empty": "Keine Beispiele mit den ausgewählten Filtern gefunden",

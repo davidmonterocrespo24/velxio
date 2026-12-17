@@ -204,7 +204,7 @@
   "examples": {
     "heading": "Progetti in evidenza",
     "subtitle": "Esplora ed esegui progetti di esempio, organizzati per scheda",
-    "searchPlaceholder": "Cerca esempi — prova 'esp32 oled', 'blink', 'dht'…",
+    "searchPlaceholder": "Cerca esempi: prova 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "Cerca esempi",
     "clearSearch": "Cancella ricerca",
     "clear": "Cancella",
@@ -228,7 +228,9 @@
         "beginner": "Principiante",
         "intermediate": "Intermedio",
         "advanced": "Avanzato"
-      }
+      },
+      "boardLabel": "Scheda",
+      "allBoards": "Tutte le schede"
     },
     "copyLink": "Copia link condivisibile",
     "empty": "Nessun esempio trovato con i filtri selezionati",

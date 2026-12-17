@@ -204,7 +204,7 @@
   "examples": {
     "heading": "注目のプロジェクト",
     "subtitle": "ボード別に整理されたサンプルプロジェクトを探して実行",
-    "searchPlaceholder": "サンプルを検索 — 'esp32 oled', 'blink', 'dht'…",
+    "searchPlaceholder": "サンプルを検索: 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "サンプルを検索",
     "clearSearch": "検索をクリア",
     "clear": "クリア",
@@ -228,7 +228,9 @@
         "beginner": "初心者",
         "intermediate": "中級",
         "advanced": "上級"
-      }
+      },
+      "boardLabel": "ボード",
+      "allBoards": "すべてのボード"
     },
     "copyLink": "共有リンクをコピー",
     "empty": "選択したフィルターに一致するサンプルはありません",

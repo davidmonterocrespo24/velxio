@@ -204,7 +204,7 @@
   "examples": {
     "heading": "Projets en vedette",
     "subtitle": "Explorez et exécutez des exemples de projets, organisés par carte",
-    "searchPlaceholder": "Rechercher des exemples — essayez 'esp32 oled', 'blink', 'dht'…",
+    "searchPlaceholder": "Rechercher des exemples : essayez 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "Rechercher des exemples",
     "clearSearch": "Effacer la recherche",
     "clear": "Effacer",
@@ -228,7 +228,9 @@
         "beginner": "Débutant",
         "intermediate": "Intermédiaire",
         "advanced": "Avancé"
-      }
+      },
+      "boardLabel": "Carte",
+      "allBoards": "Toutes les cartes"
     },
     "copyLink": "Copier le lien partageable",
     "empty": "Aucun exemple trouvé avec les filtres sélectionnés",

@@ -204,7 +204,7 @@
   "examples": {
     "heading": "Projetos em Destaque",
     "subtitle": "Explore e execute projetos de exemplo, organizados por placa",
-    "searchPlaceholder": "Pesquisar exemplos — tente 'esp32 oled', 'blink', 'dht'…",
+    "searchPlaceholder": "Pesquisar exemplos: tente 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "Pesquisar exemplos",
     "clearSearch": "Limpar pesquisa",
     "clear": "Limpar",
@@ -228,7 +228,9 @@
         "beginner": "Iniciante",
         "intermediate": "Intermediário",
         "advanced": "Avançado"
-      }
+      },
+      "boardLabel": "Placa",
+      "allBoards": "Todas as placas"
     },
     "copyLink": "Copiar link compartilhável",
     "empty": "Nenhum exemplo encontrado com os filtros selecionados",

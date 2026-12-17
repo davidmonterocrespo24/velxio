@@ -204,7 +204,7 @@
   "examples": {
     "heading": "精选项目",
     "subtitle": "浏览并运行示例项目，按开发板分类",
-    "searchPlaceholder": "搜索示例——试试 'esp32 oled', 'blink', 'dht'…",
+    "searchPlaceholder": "搜索示例：试试 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "搜索示例",
     "clearSearch": "清除搜索",
     "clear": "清除",
@@ -228,7 +228,9 @@
         "beginner": "初级",
         "intermediate": "中级",
         "advanced": "高级"
-      }
+      },
+      "boardLabel": "开发板",
+      "allBoards": "所有开发板"
     },
     "copyLink": "复制可分享链接",
     "empty": "未找到符合所选筛选条件的示例",
