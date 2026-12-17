@@ -367,7 +367,24 @@
     "installing": "Installazione librerie ({{done}}/{{total}})",
     "loadingExample": "Caricamento esempio...",
     "notFound": "Esempio \"{{id}}\" non trovato.",
-    "browseAll": "Sfoglia tutti gli esempi"
+    "browseAll": "Sfoglia tutti gli esempi",
+    "detail": {
+      "examples": "Esempi",
+      "open": "Apri nel simulatore",
+      "noInstall": "Funziona nel browser, senza installare nulla.",
+      "parts": "Componenti di questo circuito",
+      "wiring": "Collegamenti",
+      "from": "Da",
+      "to": "A",
+      "code": "Codice",
+      "moreLines_one": "Ancora {{count}} riga. Apri l'esempio per vedere tutto il file.",
+      "moreLines_other": "Altre {{count}} righe. Apri l'esempio per vedere tutto il file.",
+      "moreFiles": "Altri file di questo progetto: {{files}}",
+      "libraries": "Librerie",
+      "librariesNote": "Installate automaticamente quando apri l'esempio.",
+      "related": "Esempi correlati",
+      "boardPage": "Il simulatore di {{board}}"
+    }
   },
   "starBanner": {
     "ariaLabel": "Metti una stella a Velxio su GitHub",

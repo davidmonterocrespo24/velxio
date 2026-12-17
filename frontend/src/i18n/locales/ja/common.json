@@ -367,7 +367,24 @@
     "installing": "ライブラリをインストール中（{{done}}/{{total}}）",
     "loadingExample": "サンプルを読み込み中...",
     "notFound": "サンプル「{{id}}」が見つかりません。",
-    "browseAll": "すべてのサンプルを閲覧"
+    "browseAll": "すべてのサンプルを閲覧",
+    "detail": {
+      "examples": "サンプル",
+      "open": "シミュレーターで開く",
+      "noInstall": "ブラウザで動作し、インストールは不要です。",
+      "parts": "この回路の部品",
+      "wiring": "配線",
+      "from": "接続元",
+      "to": "接続先",
+      "code": "コード",
+      "moreLines_one": "残り {{count}} 行。全体はサンプルを開いて確認できます。",
+      "moreLines_other": "残り {{count}} 行。全体はサンプルを開いて確認できます。",
+      "moreFiles": "このプロジェクトの他のファイル：{{files}}",
+      "libraries": "ライブラリ",
+      "librariesNote": "サンプルを開くと自動でインストールされます。",
+      "related": "関連するサンプル",
+      "boardPage": "{{board}} シミュレーターについて"
+    }
   },
   "starBanner": {
     "ariaLabel": "GitHubでVelxioにスターを付ける",

@@ -367,7 +367,24 @@
     "installing": "Installing libraries ({{done}}/{{total}})",
     "loadingExample": "Loading example...",
     "notFound": "Example \"{{id}}\" not found.",
-    "browseAll": "Browse all examples"
+    "browseAll": "Browse all examples",
+    "detail": {
+      "examples": "Examples",
+      "open": "Open in the simulator",
+      "noInstall": "Runs in your browser, nothing to install.",
+      "parts": "Parts in this circuit",
+      "wiring": "Wiring",
+      "from": "From",
+      "to": "To",
+      "code": "Code",
+      "moreLines_one": "{{count}} more line. Open the example to see the whole file.",
+      "moreLines_other": "{{count}} more lines. Open the example to see the whole file.",
+      "moreFiles": "More files in this project: {{files}}",
+      "libraries": "Libraries",
+      "librariesNote": "Installed for you when you open the example.",
+      "related": "Related examples",
+      "boardPage": "About the {{board}} simulator"
+    }
   },
   "starBanner": {
     "ariaLabel": "Star Velxio on GitHub",

@@ -6,3 +6,6 @@
 import type React from 'react';
 
 export const MARKETING_ROUTE_COMPONENTS: Record<string, React.FC> = {};
+
+/** An overlay may register its gallery examples here, so the prerender gives them pages too. */
+export const registerExamplesForPrerender: (() => Promise<void>) | undefined = undefined;

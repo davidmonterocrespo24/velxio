@@ -367,7 +367,24 @@
     "installing": "正在安装库（{{done}}/{{total}}）",
     "loadingExample": "正在加载示例...",
     "notFound": "未找到示例 \"{{id}}\"。",
-    "browseAll": "浏览所有示例"
+    "browseAll": "浏览所有示例",
+    "detail": {
+      "examples": "示例",
+      "open": "在仿真器中打开",
+      "noInstall": "直接在浏览器中运行，无需安装。",
+      "parts": "电路中的元件",
+      "wiring": "接线",
+      "from": "起点",
+      "to": "终点",
+      "code": "代码",
+      "moreLines_one": "还有 {{count}} 行。打开示例可查看完整文件。",
+      "moreLines_other": "还有 {{count}} 行。打开示例可查看完整文件。",
+      "moreFiles": "此项目的其他文件：{{files}}",
+      "libraries": "库",
+      "librariesNote": "打开示例时会自动安装。",
+      "related": "相关示例",
+      "boardPage": "了解 {{board}} 仿真器"
+    }
   },
   "starBanner": {
     "ariaLabel": "在 GitHub 上为 Velxio 加星",

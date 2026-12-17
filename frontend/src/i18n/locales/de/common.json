@@ -367,7 +367,24 @@
     "installing": "Installiere Bibliotheken ({{done}}/{{total}})",
     "loadingExample": "Lade Beispiel...",
     "notFound": "Beispiel \"{{id}}\" nicht gefunden.",
-    "browseAll": "Alle Beispiele durchsuchen"
+    "browseAll": "Alle Beispiele durchsuchen",
+    "detail": {
+      "examples": "Beispiele",
+      "open": "Im Simulator öffnen",
+      "noInstall": "Läuft im Browser, ohne Installation.",
+      "parts": "Bauteile dieser Schaltung",
+      "wiring": "Verdrahtung",
+      "from": "Von",
+      "to": "Nach",
+      "code": "Code",
+      "moreLines_one": "Noch {{count}} Zeile. Öffne das Beispiel, um die ganze Datei zu sehen.",
+      "moreLines_other": "Noch {{count}} Zeilen. Öffne das Beispiel, um die ganze Datei zu sehen.",
+      "moreFiles": "Weitere Dateien in diesem Projekt: {{files}}",
+      "libraries": "Bibliotheken",
+      "librariesNote": "Werden beim Öffnen des Beispiels automatisch installiert.",
+      "related": "Ähnliche Beispiele",
+      "boardPage": "Mehr zum {{board}}-Simulator"
+    }
   },
   "starBanner": {
     "ariaLabel": "Velxio auf GitHub mit Stern markieren",

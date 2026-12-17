@@ -367,7 +367,24 @@
     "installing": "Installation des bibliothèques ({{done}}/{{total}})",
     "loadingExample": "Chargement de l'exemple...",
     "notFound": "Exemple \"{{id}}\" introuvable.",
-    "browseAll": "Parcourir tous les exemples"
+    "browseAll": "Parcourir tous les exemples",
+    "detail": {
+      "examples": "Exemples",
+      "open": "Ouvrir dans le simulateur",
+      "noInstall": "Fonctionne dans le navigateur, rien à installer.",
+      "parts": "Composants de ce circuit",
+      "wiring": "Câblage",
+      "from": "De",
+      "to": "Vers",
+      "code": "Code",
+      "moreLines_one": "Encore {{count}} ligne. Ouvrez l'exemple pour voir le fichier complet.",
+      "moreLines_other": "Encore {{count}} lignes. Ouvrez l'exemple pour voir le fichier complet.",
+      "moreFiles": "Autres fichiers de ce projet : {{files}}",
+      "libraries": "Bibliothèques",
+      "librariesNote": "Installées automatiquement à l'ouverture de l'exemple.",
+      "related": "Exemples similaires",
+      "boardPage": "À propos du simulateur {{board}}"
+    }
   },
   "starBanner": {
     "ariaLabel": "Mettre une étoile à Velxio sur GitHub",
