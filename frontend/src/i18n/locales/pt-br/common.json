@@ -25,130 +25,6 @@
     "search": "Pesquisar",
     "shareProject": "Compartilhar projeto"
   },
-  "footer": {
-    "about": "Velxio é um simulador gratuito e de código aberto de circuitos e microcontroladores que roda inteiramente no seu navegador. Arduino, ESP32, RP2040 e ATtiny85, com co-simulação analógica precisa em SPICE. Construído para makers, estudantes e engenheiros embarcados que aprendem na prática. AGPLv3."
-  },
-  "landing": {
-    "hero": {
-      "titleLine1": "Arduino, ESP32 e Raspberry Pi.",
-      "titleAccent": "Direto no seu navegador.",
-      "subtitle": "Escreva código, conecte componentes, execute. 35 placas, um agente de IA que monta circuitos para você, emulação real de CPU, app desktop offline, código aberto AGPLv3.",
-      "ctaPrimary": "Experimente o Simulador Grátis Online →",
-      "ctaGithub": "Ver no GitHub",
-      "trustLine": "Agente de IA incluído · Funciona offline · Código aberto AGPLv3 · Sem cadastro",
-      "imageAlt": "Editor Velxio com circuito de semáforo Arduino Uno"
-    },
-    "boards": {
-      "label": "Hardware Suportado",
-      "titleLine1": "Todas as arquiteturas.",
-      "titleLine2": "Uma ferramenta.",
-      "subtitle": "35 placas em 6 arquiteturas de CPU — AVR8, ARM Cortex-M, ARM Cortex-A, RISC-V, Xtensa e Linux. Incluindo placas dos parceiros Pimoroni, M5Stack, Seeed Studio e DFRobot. Tudo roda localmente, sem nuvem."
-    },
-    "features": {
-      "label": "Recursos",
-      "title": "Tudo o que você precisa.",
-      "subtitle": "Um IDE completo, compilador e simulador multiarquitetura — rodando localmente sem serviços externos.",
-      "spice": {
-        "title": "SPICE Analógico em Tempo Real",
-        "desc": "Mecanismo ngspice-WASM — Análise Nodal Modificada completa a ~60 Hz. Resistores, capacitores, amplificadores operacionais, BJTs, MOSFETs, reguladores se comportam como silício real, não modelos idealizados."
-      },
-      "engines": {
-        "title": "5 Mecanismos de Emulação",
-        "desc": "AVR8 (ATmega328P, ATmega2560, ATtiny85), RP2040 (ARM Cortex-M0+), RV32IMC (ESP32-C3 via QEMU), Xtensa LX6/LX7 (ESP32 via QEMU) e ARM Cortex-A53 (Raspberry Pi 3 Linux)."
-      },
-      "customChips": {
-        "title": "Chips Personalizados",
-        "desc": "Crie seus próprios circuitos integrados em C, Rust ou AssemblyScript usando a API de Chips Personalizados do Wokwi. Compile para WebAssembly e reutilize em vários projetos."
-      },
-      "components": {
-        "title": "Mais de 100 Componentes",
-        "desc": "Componentes analógicos precisos em SPICE, além de mais de 48 componentes visuais wokwi — LEDs, LCDs, TFT ILI9341, servos, buzzers, sensores ultrassônicos, teclados, tiras NeoPixel."
-      },
-      "instruments": {
-        "title": "Instrumentos ao Vivo",
-        "desc": "Osciloscópio multicanal, voltímetro, amperímetro, gerador de sinais. Coloque em qualquer nó e veja as formas de onda se atualizarem em tempo real enquanto a simulação roda."
-      },
-      "monaco": {
-        "title": "Editor Monaco + arduino-cli",
-        "desc": "Editor C++ de nível VS Code com espaço de trabalho multiarquivo. O arduino-cli local compila para arquivos .hex / .uf2 / .bin reais — sem ida e volta à nuvem."
-      }
-    },
-    "support": {
-      "title": "Apoie o projeto",
-      "subtitle": "Velxio é gratuito e de código aberto. Se ele economiza seu tempo, considere apoiar seu desenvolvimento.",
-      "ctaSponsors": "GitHub Sponsors",
-      "ctaPaypal": "Doar via PayPal"
-    },
-    "licensing": {
-      "label": "Licenciamento",
-      "title": "Grátis, com opção comercial.",
-      "subtitle": "AGPLv3 para a versão open-source. Licença comercial para times que precisam embarcar o Velxio em produtos de código fechado.",
-      "opensource": {
-        "title": "Open source — AGPLv3",
-        "desc": "Grátis para sempre para uso pessoal, educação, pesquisa e self-hosting. Modifique, faça fork e redistribua — suas alterações também ficam sob AGPLv3.",
-        "cta": "Ver código no GitHub →"
-      },
-      "commercial": {
-        "badge": "Comercial",
-        "title": "Licença comercial",
-        "desc": "Para produtos de código fechado, SaaS proprietário ou uso interno corporativo onde a reciprocidade da AGPLv3 não combina com o modelo de negócio.",
-        "cta": "Contate para preços →"
-      }
-    },
-    "ai": {
-      "label": "Agente IA",
-      "title": "Movido por agentes de IA.",
-      "subtitle": "Um agente multi-etapas roda dentro do editor. Ele lê seu canvas, escreve código, coloca componentes e os conecta — tudo por linguagem natural. Suportado por LLMs de fronteira auto-roteados por custo e disponibilidade.",
-      "cards": {
-        "wire": {
-          "title": "Encaixe e conecte",
-          "desc": "Peça \"adicione um botão em D2 com pull-up para 5V\". O agente escolhe os componentes, os coloca no canvas, conecta cada pino e rotula os fios."
-        },
-        "code": {
-          "title": "Sketches que funcionam",
-          "desc": "Descreva o que a placa deve fazer e o agente escreve o código Arduino / MicroPython, compila e carrega — sem copiar-colar do chat."
-        },
-        "debug": {
-          "title": "Diagnostica circuitos ao vivo",
-          "desc": "Travou em um bug de fiação? Envie um screenshot do canvas e o agente lê o esquema, roda a sim, e diz qual pino está errado."
-        }
-      }
-    },
-    "pricing": {
-      "label": "Preços",
-      "title": "Grátis para rodar circuitos. Pague pela IA.",
-      "subtitle": "O simulador continua grátis para sempre. Os planos só aumentam a cota do agente de IA — os créditos renovam todo dia.",
-      "popular": "Mais popular",
-      "tiers": {
-        "free": {
-          "name": "Free",
-          "tagline": "Descubra o simulador + ajuda leve da IA.",
-          "f1": "20 créditos diários de IA (até 600/mês)",
-          "f2": "Mais de 30 placas + 48+ componentes",
-          "f3": "Emulação real de CPU, projetos públicos",
-          "cta": "Começar"
-        },
-        "maker": {
-          "name": "Maker",
-          "tagline": "Para makers que constroem circuitos reais com ajuda de IA.",
-          "f1": "1.500 créditos de IA por dia (até 15.000/mês)",
-          "f2": "Projetos não listados + Velxio Desktop (offline)",
-          "f3": "Tempo de simulação ilimitado em ESP32, STM32 e Raspberry Pi",
-          "cta": "Começar com Maker"
-        },
-        "pro": {
-          "name": "Pro",
-          "tagline": "Projetos privados, sincronização com GitHub e exportações de BOM.",
-          "f1": "5.000 créditos de IA por dia (até 60.000/mês)",
-          "f2": "Projetos privados + BOM CSV + esquemático PNG",
-          "f3": "GitHub Sync + embeds sem marca d'água",
-          "cta": "Assinar Pro"
-        }
-      },
-      "classroomBanner": "Está trazendo o Velxio para um curso? Velxio for Classroom dá acesso Pro a cada aluno a partir de US$ 40/ano.",
-      "classroomCta": "Ver planos para aulas →"
-    }
-  },
   "profile": {
     "newProject": "Novo projeto",
     "loading": "Carregando…",
@@ -156,12 +32,6 @@
     "private": "Privado",
     "copyLink": "Copiar link compartilhável",
     "notFound": "Usuário não encontrado."
-  },
-  "pricing": {
-    "title": "Preços",
-    "selfHosted": "Esta instância do Velxio é auto-hospedada a partir da imagem de código aberto — todos os recursos são gratuitos para todos que a utilizam.",
-    "hostedVersion": "A versão hospedada em <link>velxio.dev</link> oferece um nível Pro opcional que ajuda a financiar o desenvolvimento.",
-    "sourceCode": "O código-fonte tem <link>licença MIT no GitHub</link>."
   },
   "admin": {
     "loading": "Carregando…",
@@ -333,7 +203,7 @@
   },
   "examples": {
     "heading": "Projetos em Destaque",
-    "subtitle": "Explore e execute projetos de exemplo — organizados por placa",
+    "subtitle": "Explore e execute projetos de exemplo, organizados por placa",
     "searchPlaceholder": "Pesquisar exemplos — tente 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "Pesquisar exemplos",
     "clearSearch": "Limpar pesquisa",
@@ -448,6 +318,10 @@
         "privateLabel": "Privado",
         "privateHint": "Apenas você pode ver este projeto."
       }
+    },
+    "about": {
+      "title": "Editor do simulador de Arduino, ESP32 e Raspberry Pi Pico",
+      "body": "Coloque uma placa, conecte os componentes, escreva o código e clique em Executar. O sketch é compilado e roda em um chip emulado, com o monitor serial e o circuito ao lado."
     }
   },
   "news": {

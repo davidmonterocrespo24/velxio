@@ -8,8 +8,11 @@
  * 3. For each route with seoMeta in seoRoutes.ts:
  *    a. Renders the React component to HTML via renderToString
  *    b. Replaces <title>, <meta>, OG/Twitter tags, canonical URL from seoMeta
- *    c. Injects the rendered HTML into #root-seo
- * 4. Writes to dist/{route}/index.html
+ *    c. Adds the page's structured data and its hreflang set
+ *    d. Injects the rendered HTML into #root-seo
+ *    e. Does it once per language: dist/{route}/index.html is the English
+ *       page, dist/{locale}/{route}/index.html the others
+ * 4. Writes an English page per example: dist/examples/{id}/index.html
  *
  * nginx's try_files ($uri/) serves these automatically.
  *
@@ -20,15 +23,30 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { createServer } from 'vite';
-import { addExamplesToSitemap, addToHead, escapeHtml, replaceRootSeo, setPageHead, withSlash } from './seo-html.mjs';
+import {
+  addExamplesToSitemap,
+  addToHead,
+  escapeHtml,
+  jsonLdTag,
+  replaceRootSeo,
+  setPageHead,
+  withSlash,
+} from './seo-html.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = join(__dirname, '..', 'dist');
 
 // Check that dist exists (vite build must have run first)
 if (!existsSync(join(distDir, 'index.html'))) {
-  console.error('❌ dist/index.html not found. Run `vite build` first.');
+  console.error('dist/index.html not found. Run `vite build` first.');
   process.exit(1);
+}
+
+// The desktop app opens this build from disk: nobody crawls it, and a static
+// copy of every page would only make its installer bigger.
+if (process.env.VITE_DESKTOP) {
+  console.log('Desktop build: no prerendered pages.');
+  process.exit(0);
 }
 
 const baseHtml = readFileSync(join(distDir, 'index.html'), 'utf-8');
@@ -69,7 +87,7 @@ async function overlayModule(name) {
 const overlay = { ...(await overlayModule('prerender.mjs')), ...(await overlayModule('sitemap.mjs')) };
 
 // ── Start Vite in SSR mode ──────────────────────────────────────────────────
-console.log('🔧 Starting Vite SSR transform pipeline...');
+console.log('Starting Vite SSR transform pipeline...');
 
 const vite = await createServer({
   server: { middlewareMode: true },
@@ -82,7 +100,7 @@ let generated = 0;
 try {
   // Load entry-server.tsx through Vite's transform pipeline
   const { getPrerenderedRoutes, render, getPrerenderedExampleRoutes, renderExample,
-          loadNames, loadRouteComponents } =
+          loadNames, loadRouteComponents, seoTextOf, setRenderLocale } =
     await vite.ssrLoadModule('/src/entry-server.tsx');
 
   // The names the example pages use: this repo's catalogue, then the parts
@@ -106,8 +124,7 @@ try {
   // client, and the prod app shell, which emits it for the /<locale>/
   // variants nginx has no static file for).
   const { LOCALES, LOCALE_META, DEFAULT_LOCALE } = await vite.ssrLoadModule('/src/i18n/config.ts');
-  const localizedPath = (path, locale) =>
-    locale === DEFAULT_LOCALE ? path : `/${locale}${path === '/' ? '' : path}`;
+  const { localizedPath } = await vite.ssrLoadModule('/src/i18n/path.ts');
   const hreflangTags = (routePath) => {
     const variant = (l) => withSlash(`${DOMAIN}${localizedPath(routePath, l)}`);
     return [
@@ -149,47 +166,53 @@ try {
   // body per request: index.html becomes the home page below.
   writeFileSync(join(distDir, 'app-shell.html'), replaceRootSeo(baseHtml, ''), 'utf-8');
 
-  console.log(`📄 Prerendering ${routes.length} SEO pages + ${exampleRoutes.length} example pages...\n`);
+  console.log(
+    `Prerendering ${routes.length} SEO pages in ${LOCALES.length} languages + ${exampleRoutes.length} example pages...\n`,
+  );
 
-  for (const route of routes) {
-    const { seoMeta } = route;
-    if (!seoMeta) continue;
+  // One page per language: /es/arduino-simulator/ is the Spanish one. The
+  // server used to answer for them with the English home page's body. English
+  // last, so the examples below are rendered in it.
+  for (const locale of [...LOCALES.filter((l) => l !== DEFAULT_LOCALE), DEFAULT_LOCALE]) {
+    await setRenderLocale(locale);
+    let count = 0;
+    for (const route of routes) {
+      // A page whose canonical is another one (/v2 -> /) has no versions: no
+      // alternates, and no static file but its own.
+      const ownCanonical = withSlash(route.seoMeta.url) === withSlash(`${DOMAIN}${route.path}`);
+      if (locale !== DEFAULT_LOCALE && (!ownCanonical || route.noindex)) continue;
 
-    // Render the React component to HTML
-    let bodyHtml = render(route.path);
+      const text = seoTextOf(route.path, locale);
+      const { html: body, data } = render(route.path, locale);
+      const meta = LOCALE_META[locale];
+      let html = setPageHead(baseHtml, {
+        title: text.title,
+        description: text.description,
+        url: ownCanonical ? `${DOMAIN}${localizedPath(route.path, locale)}` : route.seoMeta.url,
+        noindex: route.noindex,
+        lang: meta.htmlLang,
+        ogLocale: meta.ogLocale,
+      });
+      if (ownCanonical) html = withHreflang(html, route.path);
+      if (data.length > 0) html = addToHead(html, jsonLdTag(data));
+      // The page itself, or its title and description when it has no component.
+      html = replaceRootSeo(
+        html,
+        body || `<h1>${escapeHtml(text.title.split(' | ')[0])}</h1><p>${escapeHtml(text.description)}</p>`,
+      );
 
-    let html = setPageHead(baseHtml, { ...seoMeta, noindex: route.noindex });
-    // hreflang only for a page that is its own canonical; a page pointing
-    // its canonical elsewhere (/v2 -> /) must not declare alternates.
-    if (withSlash(seoMeta.url) === withSlash(`${DOMAIN}${route.path}`)) {
-      html = withHreflang(html, route.path);
-    }
-
-    // Replace #root-seo content with SSR-rendered body (or fallback to title+description)
-    const seoBody = bodyHtml
-      ? bodyHtml
-      : `<h1>${escapeHtml(seoMeta.title.split(' | ')[0])}</h1><p>${escapeHtml(seoMeta.description)}</p>`;
-
-    html = replaceRootSeo(html, seoBody);
-
-    // Write to dist/{path}/index.html
-    const routePath = route.path === '/' ? '' : route.path.slice(1);
-    if (routePath) {
-      const dir = join(distDir, routePath);
-      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+      const dir = join(distDir, localizedPath(route.path, locale));
+      mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, 'index.html'), html, 'utf-8');
-    } else {
-      // Root — update dist/index.html in place
-      writeFileSync(join(distDir, 'index.html'), html, 'utf-8');
+      count++;
+      if (!body) console.log(`  (meta only) ${localizedPath(route.path, locale)}`);
     }
-
-    generated++;
-    const ssrStatus = bodyHtml ? '✓' : '⚠ (meta only)';
-    console.log(`  ${ssrStatus} ${route.path}`);
+    generated += count;
+    console.log(`  ${locale}: ${count} pages`);
   }
 
   // ── Prerender example detail pages ──────────────────────────────────────────
-  console.log('\n📦 Prerendering example pages...\n');
+  console.log('\nPrerendering example pages...\n');
   let examplesGenerated = 0;
 
   for (const exRoute of exampleRoutes) {
@@ -208,7 +231,7 @@ try {
     writeFileSync(join(dir, 'index.html'), html, 'utf-8');
 
     examplesGenerated++;
-    const ssrStatus = bodyHtml ? '✓' : '⚠ (meta only)';
+    const ssrStatus = bodyHtml ? 'ok' : '(meta only)';
     if (examplesGenerated <= 5 || examplesGenerated % 20 === 0) {
       console.log(`  ${ssrStatus} /examples/${exampleId}`);
     }
@@ -240,4 +263,4 @@ try {
   await vite.close();
 }
 
-console.log(`\n✅ Prerendered ${generated} SEO pages with SSR content`);
+console.log(`\nPrerendered ${generated} SEO pages with SSR content`);

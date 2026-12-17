@@ -25,130 +25,6 @@
     "search": "検索",
     "shareProject": "プロジェクトを共有"
   },
-  "footer": {
-    "about": "Velxioは、ブラウザ上で完全に動作する無料のオープンソース回路・マイクロコントローラシミュレータです。Arduino、ESP32、RP2040、ATtiny85に対応し、SPICE精度のアナログ同時シミュレーションを提供します。メーカー、学生、組み込みエンジニアが実践的に学ぶために作られました。AGPLv3ライセンス。"
-  },
-  "landing": {
-    "hero": {
-      "titleLine1": "Arduino、ESP32、Raspberry Pi。",
-      "titleAccent": "ブラウザ上で。",
-      "subtitle": "コードを書き、部品を配線し、実行を押すだけ。35のボード、48以上の部品、リアルなCPUエミュレーション—ハードウェア不要、インストール不要、クラウド不要。",
-      "ctaPrimary": "シミュレータをオンラインで無料で試す →",
-      "ctaGithub": "GitHubで見る",
-      "trustLine": "サインアップ不要 · 100%ブラウザで動作 · 無料＆オープンソース",
-      "imageAlt": "Arduino Uno交通信号回路を使ったVelxioエディター"
-    },
-    "boards": {
-      "label": "対応ハードウェア",
-      "titleLine1": "すべてのアーキテクチャ。",
-      "titleLine2": "1つのツール。",
-      "subtitle": "6つのCPUアーキテクチャ（AVR8、ARM Cortex-M、ARM Cortex-A、RISC-V、Xtensa、Linux）にわたる35のボード。Pimoroni、M5Stack、Seeed Studio、DFRobot のパートナーボードも含みます。すべてローカルで動作し、クラウドは不要です。"
-    },
-    "features": {
-      "label": "機能",
-      "title": "必要なものすべて。",
-      "subtitle": "完全なIDE、コンパイラ、マルチアーキテクチャシミュレータ—外部サービス不要でローカル動作。",
-      "spice": {
-        "title": "リアルタイムSPICEアナログ",
-        "desc": "ngspice-WASMエンジン—完全な修正節点解析を約60Hzで実行。抵抗、コンデンサ、オペアンプ、BJT、MOSFET、レギュレータは理想モデルではなく、実際のシリコンのように動作します。"
-      },
-      "engines": {
-        "title": "5つのエミュレーションエンジン",
-        "desc": "AVR8（ATmega328P、ATmega2560、ATtiny85）、RP2040（ARM Cortex-M0+）、RV32IMC（ESP32-C3 via QEMU）、Xtensa LX6/LX7（ESP32 via QEMU）、ARM Cortex-A53（Raspberry Pi 3 Linux）。"
-      },
-      "customChips": {
-        "title": "カスタムチップ",
-        "desc": "Wokwi Custom Chips APIを使用して、C、Rust、またはAssemblyScriptで独自の集積回路を作成。WebAssemblyにコンパイルしてプロジェクト間で再利用。"
-      },
-      "components": {
-        "title": "100以上のコンポーネント",
-        "desc": "SPICE精度のアナログ部品に加え、48以上のwokwiビジュアルコンポーネント—LED、LCD、ILI9341 TFT、サーボ、ブザー、超音波センサー、キーパッド、NeoPixelストリップ。"
-      },
-      "instruments": {
-        "title": "ライブ計測器",
-        "desc": "マルチチャンネルオシロスコープ、電圧計、電流計、信号発生器。任意のノードに配置し、シミュレーション実行中に波形がリアルタイムで更新されるのを確認。"
-      },
-      "monaco": {
-        "title": "Monaco Editor + arduino-cli",
-        "desc": "VS CodeグレードのC++エディター、マルチファイルワークスペース対応。ローカルのarduino-cliが実際の.hex/.uf2/.binファイルにコンパイル—クラウド往復なし。"
-      }
-    },
-    "support": {
-      "title": "プロジェクトを支援",
-      "subtitle": "Velxioは無料でオープンソースです。時間を節約できたなら、開発を支援することを検討してください。",
-      "ctaSponsors": "GitHub Sponsors",
-      "ctaPaypal": "PayPalで寄付"
-    },
-    "licensing": {
-      "label": "ライセンス",
-      "title": "無料、商用オプションあり。",
-      "subtitle": "オープンソース版はAGPLv3。クローズドソース製品にVelxioを組み込む必要があるチーム向けの商用ライセンスもあります。",
-      "opensource": {
-        "title": "オープンソース — AGPLv3",
-        "desc": "個人利用・教育・研究・セルフホスティングは永久無料。改変・フォーク・再配布も自由 — ただし変更内容もAGPLv3で公開する必要があります。",
-        "cta": "GitHubでソースを見る →"
-      },
-      "commercial": {
-        "badge": "商用",
-        "title": "商用ライセンス",
-        "desc": "クローズドソース製品、プロプライエタリSaaS、AGPLv3の相互ライセンス条件がビジネスモデルに合わない社内利用向け。",
-        "cta": "価格を問い合わせる →"
-      }
-    },
-    "ai": {
-      "label": "AIエージェント",
-      "title": "AIエージェントが動かしています。",
-      "subtitle": "マルチステップAIエージェントがエディタ内で動作。あなたのキャンバスを読み、コードを書き、部品を配置・配線します。自然言語ですべて完結。最先端LLMをコストと可用性で自動ルーティング。",
-      "cards": {
-        "wire": {
-          "title": "配置と配線",
-          "desc": "「D2にプルアップ抵抗付きのボタンを追加」と頼むだけ。エージェントが部品を選び、キャンバスに置き、各ピンを接続して配線にラベルを付けます。"
-        },
-        "code": {
-          "title": "動くスケッチを生成",
-          "desc": "やりたい動作を伝えると、エージェントがArduino / MicroPythonコードを書き、コンパイル、書き込みまで実行 — チャットからのコピペ不要。"
-        },
-        "debug": {
-          "title": "ライブ回路を診断",
-          "desc": "配線のバグで詰まった?キャンバスのスクリーンショットを送れば、エージェントが回路図を読み、シミュレートし、どのピンが間違っているか教えます。"
-        }
-      }
-    },
-    "pricing": {
-      "label": "料金",
-      "title": "回路は無料。AIだけ有料。",
-      "subtitle": "シミュレータは永年無料。プランはAIエージェントの上限を引き上げるだけ — クレジットは毎日リセット。",
-      "popular": "人気",
-      "tiers": {
-        "free": {
-          "name": "Free",
-          "tagline": "シミュレータと軽量AIアシストを体験。",
-          "f1": "1日20 AIクレジット(月最大600)",
-          "f2": "30種類以上のボード + 48+のコンポーネント",
-          "f3": "実機CPUエミュレーション、公開プロジェクト",
-          "cta": "始める"
-        },
-        "maker": {
-          "name": "Maker",
-          "tagline": "AI支援で実物の回路を作るメーカー向け。",
-          "f1": "AIクレジット1日1,500回（月15,000回まで）",
-          "f2": "非公開プロジェクト + Velxio Desktop（オフライン）",
-          "f3": "ESP32・STM32・Raspberry Pi のシミュレーション時間が無制限",
-          "cta": "Makerを始める"
-        },
-        "pro": {
-          "name": "Pro",
-          "tagline": "プライベートプロジェクト、GitHub同期、BOMエクスポート。",
-          "f1": "AIクレジット1日5,000回（月60,000回まで）",
-          "f2": "プライベートプロジェクト + BOM CSV + 回路図PNG",
-          "f3": "GitHub Sync + ウォーターマーク無しの埋め込み",
-          "cta": "Proを購読"
-        }
-      },
-      "classroomBanner": "コースでVelxioを使いますか？ Velxio for Classroomは年$40から学生全員にProアクセスを提供します。",
-      "classroomCta": "クラスプランを見る →"
-    }
-  },
   "profile": {
     "newProject": "新規プロジェクト",
     "loading": "読み込み中…",
@@ -156,12 +32,6 @@
     "private": "非公開",
     "copyLink": "共有リンクをコピー",
     "notFound": "ユーザーが見つかりません。"
-  },
-  "pricing": {
-    "title": "料金",
-    "selfHosted": "このVelxioインスタンスはオープンソースイメージからセルフホストされています—すべての機能は利用者全員に無料です。",
-    "hostedVersion": "ホスト版（<link>velxio.dev</link>）では、開発資金を支援するオプションのProプランを提供しています。",
-    "sourceCode": "ソースコードは<link>GitHub上でMITライセンス</link>です。"
   },
   "admin": {
     "loading": "読み込み中…",
@@ -333,7 +203,7 @@
   },
   "examples": {
     "heading": "注目のプロジェクト",
-    "subtitle": "サンプルプロジェクトを探索して実行—ボード別に整理",
+    "subtitle": "ボード別に整理されたサンプルプロジェクトを探して実行",
     "searchPlaceholder": "サンプルを検索 — 'esp32 oled', 'blink', 'dht'…",
     "searchLabel": "サンプルを検索",
     "clearSearch": "検索をクリア",
@@ -448,6 +318,10 @@
         "privateLabel": "非公開",
         "privateHint": "あなただけがこのプロジェクトを見ることができます。"
       }
+    },
+    "about": {
+      "title": "Arduino・ESP32・Raspberry Pi Pico シミュレーターのエディター",
+      "body": "ボードを置き、部品を配線し、コードを書いて実行を押します。スケッチはコンパイルされ、エミュレートされたチップ上で動作します。シリアルモニターと回路も同じ画面で確認できます。"
     }
   },
   "news": {

@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { LOCALES, LOCALE_META, DEFAULT_LOCALE } from '../i18n/config';
 import { getLocaleFromPath, stripLocaleFromPath, localizedPath } from '../i18n/path';
+import { seoTextFor, type SeoText } from '../lib/seoText';
 import { SEO_ROUTES } from '../seoRoutes';
 
 export interface SEOMeta {
@@ -36,6 +38,23 @@ function withTrailingSlash(u: string): string {
 
 const DOMAIN = 'https://velxio.dev';
 const HREFLANG_ATTR = 'data-seo-hreflang';
+/** On the structured data of the page: this hook's, and the prerender's copy of it. */
+const PAGE_DATA_ATTR = 'data-seo-page';
+
+/**
+ * The structured data of the last page rendered on the server. Effects do not
+ * run there, so the prerender takes it from here and writes it into the static
+ * page: a crawler that runs no JavaScript never saw it.
+ */
+let renderedPageData: object[] = [];
+function keepPageData(data: object[]): void {
+  renderedPageData = data;
+}
+export function takeRenderedPageData(): object[] {
+  const data = renderedPageData;
+  renderedPageData = [];
+  return data;
+}
 
 /**
  * Pages that exist once per locale (`/es/esp32-simulator/` renders the same
@@ -88,16 +107,47 @@ function localeLinks(url: string): { canonical: string; alternates: { hreflang: 
   };
 }
 
+/** The title and description for the language in the address bar, for a page that has one per language. */
+function textHere(url: string, english: SeoText): SeoText {
+  if (typeof window === 'undefined' || !window.location) return english;
+  const locale = getLocaleFromPath(window.location.pathname);
+  if (locale === DEFAULT_LOCALE) return english;
+  try {
+    const path = stripLocaleFromPath(new URL(url, DOMAIN).pathname);
+    return (isLocalizedRoute(path) && seoTextFor(path, locale)) || english;
+  } catch {
+    return english;
+  }
+}
+
 /**
  * Updates document.title, meta description, OG/Twitter tags, and canonical
- * to reflect the current page. Restores originals on unmount.
+ * to reflect the current page. Restores originals on unmount. A page that
+ * exists once per language gets the text of its own (lib/seoText.ts).
  *
- * jsonLd (if provided) is injected as a <script type="application/ld+json">
- * once on mount and removed on unmount. Pass a module-level constant to avoid
- * unnecessary re-injection.
+ * jsonLd (if provided) is in the page as a <script type="application/ld+json">
+ * while the page is, and follows what the page shows: a page that builds it from
+ * its own texts may pass a new object on every render.
  */
-export function useSEO({ title, description, url, ogImage, jsonLd, noindex }: SEOMeta) {
-  const scriptRef = useRef<HTMLScriptElement | null>(null);
+export function useSEO({ title: enTitle, description: enDescription, url, ogImage, jsonLd, noindex }: SEOMeta) {
+  // Not for its t(): a language's texts arrive after the page has rendered.
+  useTranslation();
+  const { title, description } = textHere(url, { title: enTitle, description: enDescription });
+  const data = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
+  const pageData = data.length > 0 ? JSON.stringify(data) : '';
+  if (import.meta.env.SSR) keepPageData(data);
+
+  useEffect(() => {
+    // The copy a prerendered page came with goes: from here on the page is live.
+    for (const stale of document.head.querySelectorAll(`script[${PAGE_DATA_ATTR}]`)) stale.remove();
+    if (!pageData) return;
+    const script = document.createElement('script');
+    script.type = 'application/ld+json';
+    script.setAttribute(PAGE_DATA_ATTR, '1');
+    script.textContent = pageData;
+    document.head.appendChild(script);
+    return () => script.remove();
+  }, [pageData]);
 
   useEffect(() => {
     const origTitle = document.title;
@@ -170,16 +220,6 @@ export function useSEO({ title, description, url, ogImage, jsonLd, noindex }: SE
     set(twDescEl, description);
     activeCanonical.setAttribute('href', canonicalUrl);
 
-    // Inject JSON-LD once (module-level constants don't change)
-    if (jsonLd && !scriptRef.current) {
-      const script = document.createElement('script');
-      script.type = 'application/ld+json';
-      script.setAttribute('data-seo-page', '1');
-      script.textContent = JSON.stringify(Array.isArray(jsonLd) ? jsonLd : [jsonLd]);
-      document.head.appendChild(script);
-      scriptRef.current = script;
-    }
-
     return () => {
       document.title = origTitle;
       set(descEl, origDesc);
@@ -197,11 +237,6 @@ export function useSEO({ title, description, url, ogImage, jsonLd, noindex }: SE
       } else {
         activeCanonical?.setAttribute('href', origCanonical);
       }
-      if (scriptRef.current) {
-        document.head.removeChild(scriptRef.current);
-        scriptRef.current = null;
-      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [title, description, url, ogImage, noindex]);
 }

@@ -34,9 +34,10 @@ function setMeta(html, attr, name, value) {
  * The page's own <head>: title, description, canonical, Open Graph and
  * Twitter tags, and the robots rule of a page that must stay out of the
  * index. Whatever is not given keeps the template's value. `image` is
- * { url, width, height, type }; only its url is required.
+ * { url, width, height, type }; only its url is required. `lang` and
+ * `ogLocale` are for a page in another language.
  */
-export function setPageHead(html, { title, description, url, image, noindex, lang }) {
+export function setPageHead(html, { title, description, url, image, noindex, lang, ogLocale }) {
   const canonical = withSlash(url);
   let out = put(html, /<title>[^<]*<\/title>/, `<title>${escapeHtml(title)}</title>`);
   out = setMeta(out, 'name', 'description', description);
@@ -46,6 +47,7 @@ export function setPageHead(html, { title, description, url, image, noindex, lan
     : put(out, '</head>', `  ${canonicalTag}\n  </head>`);
   if (noindex) out = setMeta(out, 'name', 'robots', 'noindex, follow');
   if (lang) out = put(out, /<html lang="[^"]*"/, `<html lang="${escapeHtml(lang)}"`);
+  if (ogLocale) out = setMeta(out, 'property', 'og:locale', ogLocale);
   for (const prefix of ['og', 'twitter']) {
     const attr = prefix === 'og' ? 'property' : 'name';
     out = setMeta(out, attr, `${prefix}:title`, title);
@@ -71,9 +73,12 @@ export function addToHead(html, block) {
   return put(html, '</head>', `  ${block}\n  </head>`);
 }
 
-/** Structured data as a script tag; "<" escaped, so no text in it can close the tag. */
+/**
+ * A page's structured data as a script tag; "<" escaped, so no text in it can
+ * close the tag. The mark is useSEO's: the live page puts its own in its place.
+ */
 export function jsonLdTag(data) {
-  return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
+  return `<script type="application/ld+json" data-seo-page="1">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
 }
 
 /**
