@@ -11,16 +11,16 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLocalizedHref } from '../../i18n/useLocalizedNavigate';
-
-export const examplePath = (id: string): string => `/examples/${id}/`;
+import { examplePath } from './examplePath';
 
 interface Props {
   id: string;
   onOpen?: () => void;
+  className?: string;
   children: React.ReactNode;
 }
 
-export const ExampleLink: React.FC<Props> = ({ id, onOpen, children }) => {
+export const ExampleLink: React.FC<Props> = ({ id, onOpen, className, children }) => {
   const navigate = useNavigate();
   const localize = useLocalizedHref();
   const onClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -32,7 +32,7 @@ export const ExampleLink: React.FC<Props> = ({ id, onOpen, children }) => {
     else navigate(localize(examplePath(id)));
   };
   return (
-    <a href={examplePath(id)} onClick={onClick}>
+    <a href={examplePath(id)} className={className} onClick={onClick}>
       {children}
     </a>
   );
