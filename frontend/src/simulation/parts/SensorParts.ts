@@ -1040,6 +1040,13 @@ export function attachWs2812Part(
 
 // ─── LED Ring (WS2812B NeoPixel ring) ────────────────────────────────────────
 
+/**
+ * What the ring element is handed for a channel of `v` (0 to 255 on the wire):
+ * a share of full, on the curve the eye reads LEDs by. 10 of 255 is plainly
+ * lit on a bench, and linear it could not be told from off.
+ */
+export const ledRingShare = (v: number): number => (v / 255) ** 0.45;
+
 PartSimulationRegistry.register('led-ring', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pinDIN = getArduinoPinHelper('DIN');
@@ -1049,11 +1056,8 @@ PartSimulationRegistry.register('led-ring', {
 
     const unsub = attachWs2812Part(simulator, pinDIN, (index, r, g, b) => {
       try {
-        // The element paints each channel, a share of full, as a screen colour
-        // as it is. On the curve the eye reads LEDs by: 10 of 255 is plainly
-        // lit on a bench, and linear it could not be told from off.
-        const lit = (v: number) => (v / 255) ** 0.45;
-        el.setPixel(index, { r: lit(r), g: lit(g), b: lit(b) });
+        // The element paints each channel, a share of full, as a screen colour as it is.
+        el.setPixel(index, { r: ledRingShare(r), g: ledRingShare(g), b: ledRingShare(b) });
       } catch (_) {
         // setPixel not yet available (element not upgraded) — ignore
       }
