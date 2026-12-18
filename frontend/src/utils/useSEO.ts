@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LOCALES, LOCALE_META, DEFAULT_LOCALE } from '../i18n/config';
 import { getLocaleFromPath, stripLocaleFromPath, localizedPath } from '../i18n/path';
-import { seoTextFor, type SeoText } from '../lib/seoText';
+import { seoTextFor, useSeoTextVersion, type SeoText } from '../lib/seoText';
 import { SEO_ROUTES } from '../seoRoutes';
 
 export interface SEOMeta {
@@ -132,6 +132,8 @@ function textHere(url: string, english: SeoText): SeoText {
 export function useSEO({ title: enTitle, description: enDescription, url, ogImage, jsonLd, noindex }: SEOMeta) {
   // Not for its t(): a language's texts arrive after the page has rendered.
   useTranslation();
+  // Nor for its number: the titles of the other languages arrive later still.
+  useSeoTextVersion();
   const { title, description } = textHere(url, { title: enTitle, description: enDescription });
   const data = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
   const pageData = data.length > 0 ? JSON.stringify(data) : '';

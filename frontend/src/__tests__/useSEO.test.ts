@@ -9,7 +9,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../i18n';
-import { installSeoText } from '../lib/seoText';
+import { installSeoText, seoTextChanged } from '../lib/seoText';
 import { useSEO, type SEOMeta } from '../utils/useSEO';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,6 +61,24 @@ describe('the title and the description', () => {
       expect(document.title).toBe(EDITOR.title);
       expect(content('description')).toBe(EDITOR.description);
     }
+  });
+
+  it('follow a source that is installed, and the texts it gets, after the page is on screen', () => {
+    // A page of the app is up before an overlay is: nobody has its Spanish title yet.
+    installSeoText(() => null);
+    open('/es/editor/', EDITOR);
+    expect(document.title).toBe(EDITOR.title);
+
+    // The overlay installs its source; the Spanish texts are still on their way.
+    const texts: Record<string, typeof EDITOR_ES | undefined> = {};
+    act(() => installSeoText((path, locale) => texts[`${locale}${path}`]));
+    expect(document.title).toBe(EDITOR.title);
+
+    texts['es/editor'] = EDITOR_ES;
+    act(() => seoTextChanged());
+    expect(document.title).toBe(EDITOR_ES.title);
+    expect(content('description')).toBe(EDITOR_ES.description);
+    expect(content('og:title')).toBe(EDITOR_ES.title);
   });
 
   it('are the ones given for a page that exists in one language: an example, a project', () => {
