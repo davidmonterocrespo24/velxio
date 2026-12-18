@@ -1,0 +1,302 @@
+.exd-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--wb-2);
+}
+
+.exd-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 24px 80px;
+}
+
+.exd-breadcrumb {
+  width: 100%;
+  max-width: 760px;
+  margin-bottom: 32px;
+  font-size: 13px;
+  color: var(--wb-11);
+}
+
+.exd-breadcrumb a {
+  color: var(--wb-11);
+  text-decoration: none;
+}
+
+.exd-breadcrumb a:hover {
+  text-decoration: underline;
+}
+
+.exd-breadcrumb span {
+  color: var(--wb-12);
+}
+
+.exd-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 760px;
+  padding: 40px 48px;
+  background: var(--wb-3);
+  border: 1px solid var(--wb-6);
+  border-radius: 12px;
+}
+
+.exd-thumb {
+  width: 100%;
+  margin-bottom: 28px;
+  overflow: hidden;
+  border: 1px solid var(--wb-6);
+  border-radius: 8px;
+}
+
+.exd-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.exd-badge {
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: var(--wb-4);
+  color: var(--wb-11);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.exd-badge--category {
+  background: var(--color-accent-soft);
+  color: #4fc3f7;
+}
+
+.exd-badge--beginner {
+  background: #4caf5022;
+  color: #4caf50;
+}
+
+.exd-badge--intermediate {
+  background: #ff980022;
+  color: #ff9800;
+}
+
+.exd-badge--advanced {
+  background: #f4433622;
+  color: #f44336;
+}
+
+.exd-card > h1 {
+  margin: 0 0 16px;
+  color: var(--wb-12);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.exd-description {
+  margin: 0 0 24px;
+  color: var(--wb-11);
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.exd-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.exd-open {
+  padding: 12px 28px;
+  border-radius: 6px;
+  background: #0e639c;
+  color: var(--color-fg-on-action);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+}
+
+.exd-open:hover {
+  background: #1177bb;
+}
+
+.exd-note {
+  margin: 0;
+  color: var(--wb-11);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.exd-section {
+  margin-top: 36px;
+}
+
+.exd-section > h2 {
+  margin: 0 0 12px;
+  color: var(--wb-12);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.exd-text {
+  margin: 0 0 4px;
+  color: var(--wb-12);
+  font-size: 14px;
+}
+
+.exd-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--wb-12);
+  font-size: 14px;
+}
+
+.exd-count {
+  color: var(--wb-11);
+  font-weight: 400;
+}
+
+.exd-table-wrap {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--wb-6);
+  border-radius: 8px;
+}
+
+.exd-wires {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--wb-12);
+  font-size: 13px;
+}
+
+.exd-wires th {
+  position: sticky;
+  top: 0;
+  background: var(--wb-4);
+  color: var(--wb-11);
+  font-weight: 600;
+  text-align: left;
+}
+
+.exd-wires th,
+.exd-wires td {
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--wb-6);
+}
+
+.exd-wires tr:last-child td {
+  border-bottom: none;
+}
+
+.exd-wires code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--wb-4);
+  font-size: 12px;
+}
+
+.exd-file {
+  margin: 16px 0 8px;
+  color: var(--wb-11);
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.exd-code {
+  max-height: 480px;
+  margin: 0 0 8px;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid var(--wb-6);
+  border-radius: 8px;
+  background: var(--wb-1);
+  color: var(--wb-12);
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.exd-related {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.exd-related a,
+.exd-more a {
+  color: #4fc3f7;
+  text-decoration: none;
+}
+
+.exd-related a:hover,
+.exd-more a:hover {
+  text-decoration: underline;
+}
+
+[data-theme='light'] .exd-related a,
+[data-theme='light'] .exd-more a,
+[data-theme='light'] .exd-badge--category {
+  color: #0b6bcb;
+}
+
+.exd-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 36px 0 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--wb-6);
+  font-size: 14px;
+}
+
+.exd-missing {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  color: var(--wb-11);
+  font-size: 16px;
+}
+
+.exd-missing-code {
+  color: var(--wb-8);
+  font-size: 48px;
+}
+
+.exd-link-button {
+  padding: 8px 20px;
+  border: 1px solid #4fc3f7;
+  border-radius: 4px;
+  color: #4fc3f7;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+@media (max-width: 640px) {
+  .exd-main {
+    padding: 24px 12px 56px;
+  }
+
+  .exd-card {
+    padding: 24px 18px;
+  }
+}

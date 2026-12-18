@@ -28,6 +28,7 @@ import {
 import { BOARD_KIND_LABELS } from '../../types/board';
 import { parseSearchQuery, scoreSearch } from '../../utils/searchMatch';
 import { exampleSearchFields } from '../../utils/exampleSearch';
+import { ExampleLink } from './ExampleLink';
 import { ExampleThumbnail } from './ExampleThumbnail';
 import './ExamplesGallery.css';
 
@@ -501,7 +502,11 @@ export const ExamplesGallery: React.FC<ExamplesGalleryProps> = ({ onLoadExample 
                 />
               </div>
               <div className="example-info">
-                <h3 className="example-title">{example.title}</h3>
+                <h3 className="example-title">
+                  <ExampleLink id={example.id} onOpen={() => onLoadExample(example)}>
+                    {example.title}
+                  </ExampleLink>
+                </h3>
                 <p className="example-description">{example.description}</p>
                 <div className="example-meta">
                   <span

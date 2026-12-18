@@ -21,13 +21,6 @@ import LanguageDetector from "i18next-browser-languagedetector";
 
 import enCommon from "./locales/en/common.json";
 import enCommon2 from "./locales/en/common2.json";
-import enReleases from "./locales/en/releases.json";
-import enDocs from "./locales/en/docs.json";
-import enDocs2 from "./locales/en/docs2.json";
-import enSeo from "./locales/en/seo.json";
-import enSeo2 from "./locales/en/seo2.json";
-import enSeo3 from "./locales/en/seo3.json";
-import enSeo4 from "./locales/en/seo4.json";
 import { DEFAULT_LOCALE, LOCALES, type Locale } from "./config";
 
 /**
@@ -78,16 +71,7 @@ void i18n
   .init({
     resources: {
       en: {
-        common: {
-          ...deepMerge(deepMerge(enCommon, enCommon2), enReleases),
-          seo: {
-            ...enSeo.seo,
-            ...enSeo2.seo,
-            ...enSeo3.seo,
-            ...enSeo4.seo,
-          },
-          docs: { ...enDocs.docs, ...enDocs2.docs },
-        },
+        common: deepMerge(enCommon, enCommon2),
       },
     },
     // Start at the default locale (its resources are inlined above). The
@@ -131,43 +115,11 @@ void i18n
 export async function loadLocale(locale: Locale): Promise<void> {
   if (locale === DEFAULT_LOCALE) return;
   if (i18n.hasResourceBundle(locale, "common")) return;
-  const [
-    commonMod,
-    common2Mod,
-    releasesMod,
-    docsMod,
-    docs2Mod,
-    seoMod,
-    seo2Mod,
-    seo3Mod,
-    seo4Mod,
-  ] = await Promise.all([
+  const [commonMod, common2Mod] = await Promise.all([
     import(`./locales/${locale}/common.json`),
     import(`./locales/${locale}/common2.json`).catch(() => ({ default: {} })),
-    import(`./locales/${locale}/releases.json`),
-    import(`./locales/${locale}/docs.json`),
-    import(`./locales/${locale}/docs2.json`),
-    import(`./locales/${locale}/seo.json`).catch(() => ({ default: { seo: {} } })),
-    import(`./locales/${locale}/seo2.json`).catch(() => ({ default: { seo: {} } })),
-    import(`./locales/${locale}/seo3.json`).catch(() => ({ default: { seo: {} } })),
-    import(`./locales/${locale}/seo4.json`).catch(() => ({ default: { seo: {} } })),
   ]);
-  const docs1Body = (docsMod.default ?? docsMod).docs ?? {};
-  const docs2Body = (docs2Mod.default ?? docs2Mod).docs ?? {};
-  const seoBody = {
-    ...((seoMod.default ?? seoMod).seo ?? {}),
-    ...((seo2Mod.default ?? seo2Mod).seo ?? {}),
-    ...((seo3Mod.default ?? seo3Mod).seo ?? {}),
-    ...((seo4Mod.default ?? seo4Mod).seo ?? {}),
-  };
-  const merged = {
-    ...deepMerge(
-      deepMerge(commonMod.default ?? commonMod, common2Mod.default ?? common2Mod),
-      releasesMod.default ?? releasesMod,
-    ),
-    seo: seoBody,
-    docs: { ...docs1Body, ...docs2Body },
-  };
+  const merged = deepMerge(commonMod.default ?? commonMod, common2Mod.default ?? common2Mod);
   i18n.addResourceBundle(locale, "common", merged, true, true);
 }
 

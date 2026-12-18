@@ -25,6 +25,8 @@ interface Props {
   height?: number;
   background?: string;
   style?: CSSProperties;
+  /** 'eager' where it is the first thing on the page; a grid of cards waits. */
+  loading?: 'eager' | 'lazy';
 }
 
 export const ExampleThumbnail = ({
@@ -33,6 +35,7 @@ export const ExampleThumbnail = ({
   height = 180,
   background = '#0a0a0c',
   style,
+  loading = 'lazy',
 }: Props) => {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -44,7 +47,7 @@ export const ExampleThumbnail = ({
         alt={example.title}
         className="example-preview-image"
         style={style}
-        loading="lazy"
+        loading={loading}
       />
     );
   }
@@ -67,7 +70,7 @@ export const ExampleThumbnail = ({
       alt={example.title}
       className="example-preview-image"
       style={style}
-      loading="lazy"
+      loading={loading}
       onError={() => setImgFailed(true)}
     />
   );
