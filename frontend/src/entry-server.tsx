@@ -81,13 +81,17 @@ export async function loadRouteComponents(): Promise<Record<string, React.FC>> {
     };
     // The overlay's own namespace ("pro": landing sections, pricing...),
     // else its t() calls render as keys too.
+    let reg: { registerProI18n?: () => void; loadProLocale?: (locale: string) => Promise<void> } | undefined;
     try {
-      const reg = await import('@pro/i18n/register');
-      reg.registerProI18n?.();
-      loadOverlayLocale = reg.loadProLocale;
+      reg = await import('@pro/i18n/register');
     } catch (err) {
       console.warn('  warning: pro i18n not registered for SSR:', (err as Error).message);
     }
+    // An overlay that has the module and cannot register it stops the
+    // prerender: under a warning its pages would be written with keys for
+    // text, or in English in every language, and the build would go on.
+    reg?.registerProI18n?.();
+    loadOverlayLocale = reg?.loadProLocale;
     // The overlay registers its examples when the app starts, which never
     // happens here: without this their pages had no static file, and the
     // server answered for them with the home page's head.
