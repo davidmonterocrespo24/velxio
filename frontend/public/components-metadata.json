@@ -5201,6 +5201,44 @@
         "motion",
         "sensor"
       ]
+    },
+    {
+      "id": "tp4056",
+      "tagName": "velxio-tp4056",
+      "name": "TP4056 LiPo Charger",
+      "category": "analog",
+      "description": "TP4056 single-cell Li-ion/LiPo charger module with protection (4.2 V, CC/CV). Feed 5 V on IN+/IN−, the cell goes on B+/B−, and the load on OUT+/OUT−. Charge current is set by the chargeCurrent property.",
+      "properties": [
+        {
+          "name": "chargeCurrent",
+          "type": "string",
+          "defaultValue": "1",
+          "control": "select",
+          "description": "Charge current (A), set by PROG R",
+          "options": [
+            "0.1",
+            "0.2",
+            "0.5",
+            "1"
+          ]
+        }
+      ],
+      "defaultValues": {
+        "chargeCurrent": "1"
+      },
+      "pinCount": 6,
+      "tags": [
+        "tp4056",
+        "charger",
+        "lipo",
+        "li-ion",
+        "battery",
+        "18650",
+        "cc-cv",
+        "power",
+        "analog"
+      ],
+      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/><rect x=\"6\" y=\"14\" width=\"52\" height=\"28\" rx=\"3\" fill=\"#1d4f8c\" stroke=\"#0d2c52\"/><rect x=\"24\" y=\"22\" width=\"16\" height=\"10\" fill=\"#15181e\"/><text x=\"32\" y=\"30\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"5\" fill=\"#e8e8e8\">TP4056</text><g stroke=\"#b8b8b8\" stroke-width=\"2\"><line x1=\"12\" y1=\"42\" x2=\"12\" y2=\"50\"/><line x1=\"24\" y1=\"42\" x2=\"24\" y2=\"50\"/><line x1=\"40\" y1=\"42\" x2=\"40\" y2=\"50\"/><line x1=\"52\" y1=\"42\" x2=\"52\" y2=\"50\"/></g></svg>"
     }
   ]
 }

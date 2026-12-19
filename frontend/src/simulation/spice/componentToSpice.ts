@@ -1149,6 +1149,40 @@ const MAPPERS: Record<string, Mapper> = {
     };
   },
 
+  // ── TP4056 single-cell charger ──────────────────────────────────────────
+  // TP4056 single-cell Li-ion charger (CC/CV). IN+ feeds B+ through a
+  // controlled current source while IN is above 4.5 V and the cell is below
+  // 4.2 V. The charge current is the `chargeCurrent` property (A, set by the
+  // PROG resistor on the real board: I = 1.2 kΩ / R_PROG, capped at 1 A).
+  // Above 4.15 V the current tapers linearly to zero at 4.2 V (CV phase).
+  // Written as a plain `if` taper: the min/max form does not converge in ngspice.
+  // B+ also reaches OUT+ through the protection MOSFET (~50 mΩ), so a load on
+  // OUT+ runs from the cell. A 1 MΩ bleed keeps B+ defined with no cell.
+  'tp4056': (comp, netLookup) => {
+    const inp = netLookup('IN+');
+    const inn = netLookup('IN-');
+    const bp = netLookup('B+');
+    const bn = netLookup('B-');
+    const op = netLookup('OUT+');
+    const on = netLookup('OUT-');
+    if (!inp || !inn || !bp || !bn) return null;
+    const id = comp.id;
+    const ich = Math.max(0.05, parseFloat(String(comp.properties.chargeCurrent ?? 1)) || 1);
+    const vb = `V(${bp},${bn})`;
+    const vin = `V(${inp},${inn})`;
+    const cards = [
+      `B_${id}_chg ${inp} ${bp} I = ${ich}*u(${vin}-4.5)*if(${vb}>4.15, (4.2-${vb})/0.05, 1)`,
+      `R_${id}_bleed ${bp} ${bn} 1Meg`,
+      `R_${id}_in_bleed ${inp} ${inn} 10Meg`,
+    ];
+    // The grounds are one net on the board. Tie them only when the netlist
+    // has not already merged them (a 0-ohm loop to the same node is degenerate).
+    if (inn !== bn) cards.push(`R_${id}_gnd ${inn} ${bn} 0.001`);
+    if (op) cards.push(`R_${id}_prot ${bp} ${op} 0.05`);
+    if (op && on && on !== bn) cards.push(`R_${id}_gnd_out ${on} ${bn} 0.001`);
+    return { cards, modelsUsed: new Set(), supplies: [op ?? bp] };
+  },
+
   // ── Battery / DC cell sources ────────────────────────────────────────────
   // Modelled as a V-source + tiny series resistance (approx. ESR). The
   // positive terminal is 'VCC' / '+' and the negative is 'GND' / '−'.
