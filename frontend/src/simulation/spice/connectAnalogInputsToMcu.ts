@@ -278,10 +278,16 @@ const STM32_ADC_PADS = [...adcRange('PA', 0, 8), ...adcRange('PB', 0, 2, 8), ...
  * ADC_PIN_MAP is keyed by the BoardKind union, so an overlay board — whose kind
  * is a runtime string, not a member of that union — could never appear in it
  * and was skipped outright. A board registered through proBoardRegistry
- * declares its own list instead (ProBoardDef.adcPins).
+ * declares its own list instead (ProBoardDef.adcPins). Its list comes before
+ * the STM32 one, so an overlay STM32 board can name the pads it repeats on a
+ * second header ('PA0.1'), which the STM32 list does not.
  */
 export function adcPinsFor(kind: BoardKind): Array<{ pinName: string; channel: number }> | undefined {
-  return ADC_PIN_MAP[kind] ?? (isStm32BoardKind(kind) ? STM32_ADC_PADS : getProBoard(kind)?.adcPins);
+  return (
+    ADC_PIN_MAP[kind] ??
+    getProBoard(kind)?.adcPins ??
+    (isStm32BoardKind(kind) ? STM32_ADC_PADS : undefined)
+  );
 }
 
 /** Silkscreen name -> GPIO for the ADC injection. ESP32-family boards and the

@@ -15,12 +15,15 @@
  * images downloaded perfectly.
  */
 
-import { isStm32BoardKind } from '../types/board';
+import { isKnownBoardKind, isStm32BoardKind } from '../types/board';
 import { QemuDownloadPrompt, type QemuRuntimeConfig } from './QemuDownloadPrompt';
 
-const STM32_CONFIG: QemuRuntimeConfig = {
+export const STM32_CONFIG: QemuRuntimeConfig = {
   label: 'STM32',
-  matchKind: (kind) => isStm32BoardKind(kind),
+  // A kind this build does not know (an overlay board that only runs in the
+  // browser tab, saved in a project) has no QEMU machine: never offer the
+  // download for it.
+  matchKind: (kind) => isStm32BoardKind(kind) && isKnownBoardKind(kind),
   statusCmd: 'stm32_qemu_status',
   eligibilityCmd: 'stm32_qemu_eligibility',
   installCmd: 'stm32_qemu_install',

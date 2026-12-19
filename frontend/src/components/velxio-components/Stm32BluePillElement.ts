@@ -24,7 +24,8 @@
  * and whoever runs the board listens.
  *
  * Registers one custom element per board (one tag, one subclass), all driven by
- * the shared Stm32BoardElement class and the CONFIGS table.
+ * the shared Stm32BoardElement class and the CONFIGS table. A private overlay
+ * adds a board of its own to them with registerStm32BoardConfig().
  */
 import type { BoardLedVisuals } from '../../types/board';
 import { ledVisualColor, ledVisualOpacity } from './ledVisual';
@@ -68,6 +69,13 @@ interface BoardConfig {
   leds: Record<string, LedDef>;
   buttons: ButtonDef[];
 }
+
+export type {
+  BoardConfig as Stm32BoardConfig,
+  PinDef as Stm32PinDef,
+  LedDef as Stm32LedDef,
+  ButtonDef as Stm32ButtonDef,
+};
 
 // ── STM32 Blue Pill (F103C8) — 22.855 x 54.193 mm -> 114 x 271 px ───────────
 const BLUEPILL_PINS: PinDef[] = [
@@ -697,5 +705,18 @@ if (typeof customElements !== 'undefined') {
       const cls = class extends Stm32BoardElement {};
       customElements.define(tag, cls);
     }
+  }
+}
+
+/**
+ * Draw one more STM32 board with this element, as `velxio-<kind>`. A private overlay calls it
+ * before the board is first rendered; the open-source build never does.
+ */
+export function registerStm32BoardConfig(kind: string, config: BoardConfig): void {
+  CONFIGS[kind] = config;
+  const tag = `velxio-${kind}`;
+  TAG_TO_KIND[tag] = kind;
+  if (typeof customElements !== 'undefined' && !customElements.get(tag)) {
+    customElements.define(tag, class extends Stm32BoardElement {});
   }
 }

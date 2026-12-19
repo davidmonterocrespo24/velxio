@@ -19,7 +19,7 @@ import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { BoardKind } from '../../types/board';
-import { BOARD_KIND_LABELS } from '../../types/board';
+import { BOARD_KIND_LABELS, isStm32BoardKind } from '../../types/board';
 import { blockedByBoardGate, isProBoardKind } from '../../lib/proBoardGate';
 import {
   listProBoards,
@@ -298,7 +298,16 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
         ...pro('esp-sensairshuttle'),
       ],
     },
-    { title: 'STM32', entries: STM32_BOARDS.map(oss) },
+    // The open boards, then any STM32 board the overlay registered.
+    {
+      title: 'STM32',
+      entries: [
+        ...STM32_BOARDS.map(oss),
+        ...defs
+          .filter((d) => isStm32BoardKind(d.kind))
+          .map((d) => ({ kind: d.kind, blurb: d.description })),
+      ],
+    },
     {
       title: 'Raspberry Pi',
       entries: [

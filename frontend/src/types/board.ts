@@ -488,13 +488,14 @@ export const BOARD_ONBOARD_LEDS: Record<BoardKind, readonly OnboardLed[]> = {
 };
 
 /**
- * The on-board LEDs of a kind. A kind this file does not know (an overlay
- * board, or a string from a project file) has none here; the overlay's
- * boards light their own elements.
+ * The on-board LEDs of a kind. An overlay board declares its own
+ * (ProBoardDef.onboardLeds), since this table is keyed by the union and can
+ * never name it; any other kind this file does not know (a string from a
+ * project file) has none.
  */
 export function onboardLedsFor(kind: string): readonly OnboardLed[] {
   // hasOwnProperty, not `in`: see isKnownBoardKind.
   return Object.prototype.hasOwnProperty.call(BOARD_ONBOARD_LEDS, kind)
     ? BOARD_ONBOARD_LEDS[kind as BoardKind]
-    : NO_ONBOARD_LED;
+    : (getProBoard(kind)?.onboardLeds ?? NO_ONBOARD_LED);
 }

@@ -129,7 +129,7 @@ export const BoardOnCanvas = ({
     // like any other board Web Component.
     const proDef = getProBoard(boardKind);
     if (proDef) {
-      if (proDef.render) return proDef.render({ id, x, y, running: !!board.running });
+      if (proDef.render) return proDef.render({ id, x, y, running: !!board.running, onboardLeds });
       return React.createElement(proDef.tag, {
         id,
         style: { position: 'absolute', left: x, top: y },

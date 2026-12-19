@@ -610,7 +610,8 @@ export function boardPinToNumber(boardId: string, pinName: string): number | nul
     ) {
       return -1;
     }
-    const m = /^P([A-I])(\d{1,2})$/.exec(pinName);
+    // 'PA5.1' is PA5 again, on a second header (pinsOf names repeats so).
+    const m = /^P([A-I])(\d{1,2})(?:\.\d+)?$/.exec(pinName);
     if (m) {
       const port = m[1].charCodeAt(0) - 'A'.charCodeAt(0); // A=0,B=1,C=2,...
       const pin = parseInt(m[2], 10);
