@@ -383,7 +383,7 @@ For a 244-byte script this adds ~600 ms of injection time — imperceptible in a
 | `frontend/src/components/editor/EditorToolbar.tsx` | Stops current session before re-run to prevent double `start_esp32` |
 | `backend/app/services/esp32_worker.py` | QEMU worker subprocess; IO-thread lock around `uart_receive`; `qemu_system_shutdown_request` for clean stop |
 | `backend/app/services/esp32_lib_manager.py` | Manages worker processes; routes `uart_send` commands; `_UartBuffer` byte accumulator |
-| `test/backend/e2e/test_micropython_esp32.mjs` | End-to-end test: downloads firmware, builds flash image, runs simulation, injects code, verifies output |
+| `test/backend/e2e/test_micropython_esp32.mjs` | Boots the bundled firmware over WebSocket, writes a Python module to flash and checks its output |
 
 ---
 
@@ -394,6 +394,7 @@ For a 244-byte script this adds ~600 ms of injection time — imperceptible in a
 ```bash
 # Requires backend running on :8001
 node test/backend/e2e/test_micropython_esp32.mjs --timeout=60
+node test/backend/e2e/test_micropython_esp32.mjs --board=esp32-s3 --timeout=60
 ```
 
 **What it checks:**
@@ -403,7 +404,7 @@ node test/backend/e2e/test_micropython_esp32.mjs --timeout=60
 | Magic byte `0xE9` at flash offset `0x1000` | Bug #1 fix |
 | No "smaller than binary image header" in serial | Bug #2 fix |
 | No `OSError: ESP_ERR_FLASH_NOT_INITIALISED` | Bug #2 fix |
-| `"MicroPython v1.20.0"` banner appears | QEMU boots cleanly |
+| MicroPython banner appears | QEMU boots the selected firmware |
 | `">>>"` prompt received | Bug #4 fix (UART flush) |
 | `"raw REPL; CTRL-B to exit"` received | Bug #5 fix (raw REPL confirmed) |
 | `"velxio_micropython_ok"` in output | Injection works end-to-end |
@@ -422,6 +423,27 @@ Expected output on success:
 ```
 
 ---
+
+## ESP32-S3 flash mode on self-hosted QEMU
+
+The official MicroPython 1.28.0 S3 build configures ESP-IDF for quad I/O (QIO). On the 4 MB QEMU flash, setting the quad-enable bit fails. MicroPython then reads the size of an uninitialised flash chip in `boardctrl_startup` and reboots before the REPL. The QEMU S3 image uses dual I/O (DIO) with the same firmware and SDK versions. Its separate IndexedDB key lets existing projects pick up the fix on their next run. The optional external RAM probe can still report that no PSRAM is fitted. [Issue #430](https://github.com/davidmonterocrespo24/velxio/issues/430)
+
+To rebuild the bundled image from the repository root, use the upstream release and its matching ESP-IDF toolchain. [MicroPython v1.28.0 source and license](https://github.com/micropython/micropython/tree/v1.28.0)
+
+```sh
+docker run --rm -v "$PWD/frontend/public/firmware:/out" espressif/idf:v5.5.1 bash -ec '
+  git clone --depth 1 --branch v1.28.0 https://github.com/micropython/micropython.git /tmp/micropython
+  cd /tmp/micropython
+  export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+  export MICROPY_GIT_TAG=v1.28.0-velxio-dio
+  export MICROPY_GIT_HASH=$(git rev-parse --short=12 HEAD)
+  sed -i s/CONFIG_ESPTOOLPY_FLASHMODE_QIO/CONFIG_ESPTOOLPY_FLASHMODE_DIO/ ports/esp32/boards/ESP32_GENERIC_S3/sdkconfig.board
+  make -C mpy-cross -j4
+  make -C ports/esp32 BOARD=ESP32_GENERIC_S3 submodules
+  make -C ports/esp32 BOARD=ESP32_GENERIC_S3
+  cp ports/esp32/build-ESP32_GENERIC_S3/firmware.bin /out/micropython-esp32s3-qemu-dio-v1.28.0.bin
+'
+```
 
 ## Additional notes
 
