@@ -134,11 +134,14 @@ type AllBoardKinds = BoardKind | 'default';
 
 const STM32_GROUP: BoardPinGroup = {
   vcc: 3.3,
-  // The Discovery's two headers have ten ground pads and five VDD ones.
+  // The Discovery's two headers have ten ground pads and five VDD ones; the
+  // Olimex's EXT headers and JTAG box twelve grounds and four 3.3 V pads.
   gnd: [
-    'GND', 'GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND.5', 'GND.6', 'GND.7', 'GND.8', 'GND.9', 'AGND',
+    'GND', 'GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND.5', 'GND.6', 'GND.7', 'GND.8', 'GND.9',
+    'GND.10', 'GND.11', 'AGND',
   ],
-  vcc_pins: ['3V3', '3V3.1', '3V3.2', '3V3.3', '3V3.4', 'VBAT', 'VB', 'VDDA'],
+  // IOREF: the Netduinos' power header carries the 3.3 V rail there too.
+  vcc_pins: ['3V3', '3V3.1', '3V3.2', '3V3.3', '3V3.4', 'VBAT', 'VB', 'VDDA', 'IOREF'],
   // The USB 5 V side, which the board's 3.3 V regulator is fed from.
   aux: { volts: 5, pins: ['5V', '5V.1'] },
 };

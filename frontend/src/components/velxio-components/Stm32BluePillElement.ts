@@ -2,16 +2,15 @@
  * STM32 board Web Components.
  *
  * Per CLAUDE.md rule 6a, boards that take wire connections MUST be real Web
- * Components exposing a `pinInfo` getter. Two render modes:
+ * Components exposing a `pinInfo` getter. Every board is a picture of the real
+ * one, public/boards/<file>.svg, with its pins, LEDs and buttons placed on it:
  *
- *  - 'svg':    renders the official wokwi-boards SVG with hand-placed pin
- *              coordinates (Blue Pill / Black Pill, and the pin-compatible
- *              F103CB / F401 variants reuse those exact SVGs).
- *  - 'inline': draws the board in-component (no SVG file): a PCB with an MCU
- *              square and the board's real headers, pad for pad. Used by the
- *              Discovery / Olimex / Netduino boards, for which wokwi-boards
- *              ships no SVG. Not to scale: two pads of a double-row header
- *              share a line.
+ *  - the Blue Pill and the Black Pill are the official wokwi-boards SVGs with
+ *    hand-placed pin coordinates (the pin-compatible F103CB / F401 variants
+ *    reuse those exact SVGs);
+ *  - the Discovery, the Olimex and the two Netduinos were drawn for Velxio
+ *    from their makers' layouts, in mm, and their pins are the pads of their
+ *    real headers, placed in the same mm (see px() below).
  *
  * Pin `name`s are the real port labels ('PA9', 'PC13', ...) so examples wire to
  * them; Stm32Bridge.stm32PinNameToLinear() maps them to the backend's linear
@@ -42,42 +41,30 @@ interface LedDef {
   x: number;
   y: number;
   color: string;
-  /** Its name on the board, where the picture does not print it already. */
-  label?: string;
 }
 
 /** A button of the board: a GPIO's (linear pin number) or the reset. */
 interface ButtonDef {
   x: number;
   y: number;
-  label: string;
   title: string;
   gpio?: number;
   /** The picture shows the button already: only its plunger is ours. */
   drawn?: boolean;
-  color?: string;
+  /**
+   * The picture draws the plunger as well, this wide and this high (px): ours
+   * is then clear, a lid that lights the drawn one while it is pressed.
+   */
+  plunger?: readonly [number, number];
 }
 
 interface BoardConfig {
-  render: 'svg' | 'inline';
+  svgUrl: string;
   w: number;
   h: number;
   pins: PinDef[];
   leds: Record<string, LedDef>;
   buttons: ButtonDef[];
-  // 'svg' mode only:
-  svgUrl?: string;
-  // 'inline' mode only:
-  label?: string;
-  pads?: PadDef[];
-}
-
-/** A drawn pad of an inline board, and the text beside it. */
-interface PadDef {
-  x: number;
-  y: number;
-  text: string;
-  side: 'left' | 'right';
 }
 
 // ── STM32 Blue Pill (F103C8) — 22.855 x 54.193 mm -> 114 x 271 px ───────────
@@ -168,156 +155,352 @@ const BLACKPILL_PINS: PinDef[] = [
   { name: 'PB12', x: 89, y: 256 },
 ];
 
-// ── Inline-rendered boards (no SVG): a PCB drawn from its header layout ──────
-// Geometry constants shared by every inline board.
-const PAD_PITCH = 13;
-const MARGIN_TOP = 24;
-const MARGIN_BOTTOM = 16;
-const INLINE_W = 158;
-const TIP_L = 9; // left header, outer column: pin tip x (wire connection point)
-const TIP_R = INLINE_W - 9; // right header, outer column
-
 const LED_GREEN = '#00e676';
 const LED_ORANGE = '#ff9100';
 const LED_RED = '#ff3b30';
 const LED_BLUE = '#2f9bff';
+const LED_WHITE = '#fff6d8';
+
+// ── Boards drawn for Velxio, in mm ──────────────────────────────────────────
+// Their pictures are drawn in mm (1 SVG unit = 1 mm from the top left of the
+// picture, a connector that sticks out past the board included) and the canvas
+// shows them at 5 px per mm, as it does the Pills: their pads are written in mm
+// below, and px() turns a length into the canvas's.
+const PX_PER_MM = 5;
+const px = (mm: number) => Math.round(mm * PX_PER_MM * 100) / 100;
+
+/** A pad where the picture draws it: its wire name, x and y in mm, and what the board calls it. */
+type PadAt = readonly [name: string, x: number, y: number, description?: string];
 
 /**
- * One pad of a header as it is written below: 'PA0' (the wire name, printed
- * as it is), 'name|text' where the board prints another text ('3V3|VDD', '_'
- * for a blank), or 'NC' for a pad with nothing on it.
+ * The pads of a header, one line per row as its maker lists them: one pad, or
+ * two separated by a blank (the odd pin, then the even one). A pad is its wire
+ * name ('PA0'), 'name|text' where the board or its manual says another text
+ * ('3V3|VDD'), or 'NC' for a pad with nothing on it. Pin n of the header (1 is
+ * the first pad of the first line) is at `at(n)`, in mm.
  */
-type Pad = string;
+function header(
+  label: string,
+  lines: readonly string[],
+  at: (n: number) => readonly [number, number],
+): PadAt[] {
+  const pads: PadAt[] = [];
+  let n = 0;
+  for (const line of lines) {
+    for (const pad of line.split(' ')) {
+      n += 1;
+      const [name, text] = pad.split('|');
+      const [x, y] = at(n);
+      pads.push([name, x, y, text ? `${label} pin ${n}, ${text}` : `${label} pin ${n}`]);
+    }
+  }
+  return pads;
+}
+
+/** Pin n of a double-row header: its row (0 is the first), and whether it is odd. */
+const row = (n: number) => Math.floor((n - 1) / 2);
+const odd = (n: number) => n % 2 === 1;
 
 /**
- * A BoardConfig for an inline board from its headers. Each line of a header
- * is one pad, or two separated by a blank: the order on the board, left to
- * right. Pads that repeat a name (GND, 3V3) get '.1', '.2'... after the first,
- * so a wire stays on the pad it was drawn to.
+ * A board's pins from its pads, in order. Pads that repeat a name (GND, 3V3)
+ * get '.1', '.2'... after the first, so a wire stays on the pad it was drawn
+ * to; an 'NC' pad has no pin.
  */
-function inlineConfig(opts: {
-  label: string;
-  left: readonly string[];
-  right: readonly string[];
-  leds: Record<string, LedDef>;
-  buttons: ButtonDef[];
-}): BoardConfig {
-  const rows = Math.max(opts.left.length, opts.right.length);
-  const h = MARGIN_TOP + rows * PAD_PITCH + MARGIN_BOTTOM;
-  const pins: PinDef[] = [];
-  const pads: PadDef[] = [];
+function pinsOf(pads: readonly PadAt[]): PinDef[] {
   const seen = new Map<string, number>();
-  const add = (pad: Pad, x: number, y: number, side: 'left' | 'right') => {
-    const [name, silk = name] = pad.split('|');
-    const text = silk.replace('_', ' ');
-    pads.push({ x, y, text, side });
-    if (!name || name === 'NC') return;
+  const pins: PinDef[] = [];
+  for (const [name, x, y, description] of pads) {
+    if (name === 'NC') continue;
     const n = seen.get(name) ?? 0;
     seen.set(name, n + 1);
     pins.push({
       name: n === 0 ? name : `${name}.${n}`,
-      x,
-      y,
-      ...(text !== name ? { description: text } : {}),
+      x: px(x),
+      y: px(y),
+      ...(description ? { description } : {}),
     });
-  };
-  const header = (lines: readonly string[], side: 'left' | 'right') =>
-    lines.forEach((line, i) => {
-      const y = MARGIN_TOP + i * PAD_PITCH + PAD_PITCH / 2;
-      const two = line.split(' ');
-      if (side === 'left') two.forEach((pad, c) => add(pad, TIP_L + c * PAD_PITCH, y, side));
-      else two.forEach((pad, c) => add(pad, TIP_R - (two.length - 1 - c) * PAD_PITCH, y, side));
-    });
-  header(opts.left, 'left');
-  header(opts.right, 'right');
+  }
+  return pins;
+}
+
+// ── STM32F4 Discovery (MB997) — 66 x 101.4 mm -> 330 x 507 px ──────────────
+// The board is 66 x 97 mm (UM1472 figure 5); CN1 sticks out 1.65 mm past its
+// top edge and the audio jack 2.75 mm past its bottom one. P1 and P2, pin 1 at
+// the top left of each (UM1472 table 7): the odd pins in the left column, the
+// first row 33.82 mm below the board's top edge.
+const DISCOVERY: BoardConfig = {
+  svgUrl: '/boards/stm32-f4-discovery.svg',
+  w: 330,
+  h: 507,
+  pins: pinsOf([
+    ...header(
+      'P1',
+      [
+        'GND GND',
+        '3V3|VDD 3V3|VDD',
+        'GND NRST',
+        'PC1 PC0',
+        'PC3 PC2',
+        'PA1 PA0',
+        'PA3 PA2',
+        'PA5 PA4',
+        'PA7 PA6',
+        'PC5 PC4',
+        'PB1 PB0',
+        'GND PB2',
+        'PE7 PE8',
+        'PE9 PE10',
+        'PE11 PE12',
+        'PE13 PE14',
+        'PE15 PB10',
+        'PB11 PB12',
+        'PB13 PB14',
+        'PB15 PD8',
+        'PD9 PD10',
+        'PD11 PD12',
+        'PD13 PD14',
+        'PD15 NC',
+        'GND GND',
+      ],
+      (n) => [odd(n) ? 6.33 : 8.87, 35.47 + 2.54 * row(n)],
+    ),
+    ...header(
+      'P2',
+      [
+        'GND GND',
+        '5V 5V',
+        '3V3|3V 3V3|3V',
+        'PH0 PH1',
+        'PC14 PC15',
+        'PE6 PC13',
+        'PE4 PE5',
+        'PE2 PE3',
+        'PE0 PE1',
+        'PB8 PB9',
+        'BOOT0 3V3|VDD',
+        'PB6 PB7',
+        'PB4 PB5',
+        'PD7 PB3',
+        'PD5 PD6',
+        'PD3 PD4',
+        'PD1 PD2',
+        'PC12 PD0',
+        'PC10 PC11',
+        'PA14 PA15',
+        'PA10 PA13',
+        'PA8 PA9',
+        'PC8 PC9',
+        'PC6 PC7',
+        'GND GND',
+      ],
+      (n) => [odd(n) ? 57.13 : 59.67, 35.47 + 2.54 * row(n)],
+    ),
+  ]),
+  // The four user LEDs are the cross around the accelerometer.
+  leds: {
+    ld3: { x: px(33.51), y: px(63.37), color: LED_ORANGE },
+    ld4: { x: px(29.34), y: px(67.57), color: LED_GREEN },
+    ld5: { x: px(37.65), y: px(67.57), color: LED_RED },
+    ld6: { x: px(33.53), y: px(71.76), color: LED_BLUE },
+    power: { x: px(41.54), y: px(14.01), color: LED_RED },
+    ld7: { x: px(29.2), y: px(96.33), color: LED_GREEN },
+    ld8: { x: px(44.39), y: px(96.33), color: LED_RED },
+  },
+  buttons: [
+    { x: px(21.01), y: px(66.87), title: 'B1 USER (PA0)', gpio: 0, drawn: true, plunger: [18, 18] },
+    { x: px(44.95), y: px(66.87), title: 'B2 RESET', drawn: true, plunger: [18, 18] },
+  ],
+};
+
+// ── Olimex STM32-H405 (rev. C) — 67.818 x 34.29 mm -> 339 x 171 px ─────────
+// The board is 60.96 x 34.29 mm; the USB-B shell sticks out 6.858 mm past its
+// left edge. EXT1 runs along the bottom edge and EXT2 along the top, turned
+// 180 degrees from each other (user's manual 2.3 and 6.3, Olimex's dimension
+// drawing): pin 1 of each is the square pad, the odd pins are on the inner
+// row. The 2x10 JTAG box at the right edge carries PA13 to PA15, PB3, PB4 and
+// the reset too (schematic); its pins 11, 17 and 19 reach resistors only.
+const OLIMEX_H405: BoardConfig = {
+  svgUrl: '/boards/stm32-olimex-h405.svg',
+  w: 339,
+  h: 171,
+  pins: pinsOf([
+    ...header(
+      'EXT1',
+      [
+        'PA11 PA8',
+        'PA12 PA9',
+        '3V3|3.3V GND',
+        'PA10 PC10',
+        'PC11|DISC PC12|LED',
+        'PD2 PB5',
+        'PB6 PA6',
+        'PB7 PB8',
+        'PB9 PA5',
+        'PC0 PC1',
+        'PB0 PA7',
+        'VBAT PC13',
+        'NRST|RST PB1',
+      ],
+      (n) => [24.003 + 2.54 * row(n), odd(n) ? 28.575 : 31.115],
+    ),
+    ...header(
+      'EXT2',
+      [
+        'VDDA PC2',
+        'AGND|VSS PA0',
+        '3V3|3.3V GND',
+        'PA2 PA1',
+        'PC3 PA3',
+        'PA4 PC4|USB_P',
+        'PC5 PB10',
+        'PB11 PB13',
+        'PB12 PB14',
+        'PB15 PC6',
+        'PC7 PC8',
+        '5V|+5V_USB PC9',
+        'GND|GND_VSS VIN',
+      ],
+      (n) => [54.483 - 2.54 * row(n), odd(n) ? 5.715 : 3.175],
+    ),
+    ...header(
+      'JTAG',
+      [
+        '3V3|VREF 3V3',
+        'PB4|TRST GND',
+        'PA15|TDI GND',
+        'PA13|TMS/SWDIO GND',
+        'PA14|TCK/SWCLK GND',
+        'NC GND',
+        'PB3|TDO/SWO GND',
+        'NRST|RST GND',
+        'NC GND',
+        'NC GND',
+      ],
+      (n) => [odd(n) ? 62.103 : 64.643, 5.715 + 2.54 * row(n)],
+    ),
+  ]),
+  leds: {
+    led: { x: px(10.465), y: px(31.674), color: LED_GREEN },
+    power: { x: px(10.465), y: px(28.169), color: LED_RED },
+  },
+  buttons: [
+    { x: px(22.098), y: px(21.158), title: 'BUT (PA0)', gpio: 0, drawn: true, plunger: [16, 16] },
+    { x: px(22.098), y: px(12.446), title: 'RESET', drawn: true, plunger: [14, 8] },
+  ],
+};
+
+// ── Netduino 2 / Netduino Plus 2 — 71.12 x 53.34 mm -> 356 x 267 px ────────
+// The boards are 68.58 x 53.34 mm, the Arduino outline, drawn 2.54 mm from the
+// picture's left edge: the power jack and the USB (and the RJ45 on the Plus 2)
+// stick out past theirs. Both have the Arduino headers with the same pin on
+// each pad (MicroPython boards/NETDUINO_PLUS_2/pins.csv, and the boards'
+// netlists in WildernessLabs/Netduino_Hardware). PA4, PA5, PA7, PB0 and PB1
+// are on no header: velxio drew them on one before the real headers were here,
+// and saved projects are wired to them, so each picture gives them a strip of
+// pads where its board has room (`strip`, from x0 on, `step` mm apart). PA10
+// is at the LED it drives and PB11 at the button.
+const D13_TO_D8 = ['PB13', 'PB14', 'PB15', 'PB10', 'PA6', 'PA0'];
+const D7_TO_D0 = ['PA1', 'PB9', 'PB8', 'PB12', 'PA2', 'PA3', 'PC6', 'PC7'];
+const A0_TO_A5 = ['PC0', 'PC1', 'PC2', 'PC3', 'PC4', 'PC5'];
+
+function netduino(opts: {
+  svgUrl: string;
+  strip: { x0: number; y: number; step: number; notes: readonly string[] };
+  powerLed: readonly [number, number];
+}): BoardConfig {
+  const { x0, y, step, notes } = opts.strip;
   return {
-    render: 'inline',
-    label: opts.label,
-    w: INLINE_W,
-    h,
-    pins,
-    pads,
-    leds: opts.leds,
-    buttons: opts.buttons,
+    svgUrl: opts.svgUrl,
+    w: 356,
+    h: 267,
+    pins: pinsOf([
+      // The power header, after its first socket (not connected) and IOREF.
+      ['NRST', 35.56, 50.8, '/RESET'],
+      ['3V3', 38.1, 50.8],
+      ['5V', 40.64, 50.8],
+      ['GND', 43.18, 50.8],
+      ['GND', 45.72, 50.8],
+      ['VIN', 48.26, 50.8],
+      ...A0_TO_A5.map((name, i): PadAt => [name, 53.34 + 2.54 * i, 50.8, `A${i}`]),
+      ...['PA4', 'PA5', 'PA7', 'PB0', 'PB1'].map(
+        (name, i): PadAt => [name, x0 + step * i, y, notes[i]],
+      ),
+      ['PA10', 62.39, 11.89, 'the LED, on no header'],
+      ['PB11', 54.285, 24.726, 'the button BTN, on no header'],
+      // The digital header: SCL, SDA, AREF (not connected), GND, D13 to D8.
+      ['PB6', 21.336, 2.54, 'SCL'],
+      ['PB7', 23.876, 2.54, 'SDA'],
+      ['GND', 28.956, 2.54],
+      ...D13_TO_D8.map((name, i): PadAt => [name, 31.496 + 2.54 * i, 2.54, `D${13 - i}`]),
+      ...D7_TO_D0.map((name, i): PadAt => [name, 48.26 + 2.54 * i, 2.54, `D${7 - i}`]),
+      // The power header's second pad: the 3V3 pad's net, which shields
+      // read for the level of the logic.
+      ['IOREF', 33.02, 50.8],
+    ]),
+    leds: {
+      led: { x: px(62.39), y: px(10.84), color: LED_BLUE },
+      power: { x: px(opts.powerLed[0]), y: px(opts.powerLed[1]), color: LED_WHITE },
+    },
+    buttons: [
+      {
+        x: px(57.735),
+        y: px(26.226),
+        title: 'BTN (SW1, PB11)',
+        gpio: 27,
+        drawn: true,
+        plunger: [13, 13],
+      },
+    ],
   };
 }
 
-const CX = INLINE_W / 2;
-
-// The Netduino 2 and the Netduino Plus 2 share the Arduino headers and which
-// pin each carries (MicroPython boards/NETDUINO_PLUS_2/pins.csv). The second
-// text is the board's silk. The last seven on the left are on no header: five
-// pads velxio drew on one before the real headers were here, and the LED and
-// the button; saved projects are wired to them.
-const NETDUINO_LEFT = [
-  'NRST|RST',
-  '3V3',
-  '5V',
-  'GND',
-  'GND',
-  'VIN',
-  'PC0|PC0_A0',
-  'PC1|PC1_A1',
-  'PC2|PC2_A2',
-  'PC3|PC3_A3',
-  'PC4|PC4_A4',
-  'PC5|PC5_A5',
-  'PA4|(PA4)',
-  'PA5|(PA5)',
-  'PA7|(PA7)',
-  'PB0|(PB0)',
-  'PB1|(PB1)',
-  'PA10|(PA10)',
-  'PB11|(PB11)',
-];
-const NETDUINO_RIGHT = [
-  'PB6|SCL_PB6',
-  'PB7|SDA_PB7',
-  'GND',
-  'PB13|D13_PB13',
-  'PB14|D12_PB14',
-  'PB15|D11_PB15',
-  'PB10|D10_PB10',
-  'PA6|D9_PA6',
-  'PA0|D8_PA0',
-  'PA1|D7_PA1',
-  'PB9|D6_PB9',
-  'PB8|D5_PB8',
-  'PB12|D4_PB12',
-  'PA2|D3_PA2',
-  'PA3|D2_PA3',
-  'PC6|D1_PC6',
-  'PC7|D0_PC7',
-];
-const netduino = (label: string): BoardConfig =>
-  inlineConfig({
-    label,
-    left: NETDUINO_LEFT,
-    right: NETDUINO_RIGHT,
-    leds: { led: { x: CX, y: 46, color: LED_BLUE, label: 'LED' } },
-    buttons: [{ x: CX, y: 226, label: 'SW1', title: 'SW1 (PB11)', gpio: 27 }],
-  });
+const NETDUINO2 = netduino({
+  svgUrl: '/boards/stm32-netduino2.svg',
+  // Nothing on the Netduino 2 is wired to them.
+  strip: {
+    x0: 50.94,
+    y: 22.35,
+    step: 2.54,
+    notes: new Array<string>(5).fill('on no header, not connected'),
+  },
+  powerLed: [12.075, 33.328],
+});
+const NETDUINO_PLUS2 = netduino({
+  svgUrl: '/boards/stm32-netduino-plus2.svg',
+  // On the Plus 2 the Ethernet controller and the microSD card have them.
+  strip: {
+    x0: 49.19,
+    y: 9.95,
+    step: 2.25,
+    notes: [
+      'on no header: the Ethernet INT',
+      'on no header: the Ethernet SCK',
+      'on no header: the Ethernet MOSI',
+      'on no header: the microSD CS',
+      'on no header: the microSD power',
+    ],
+  },
+  powerLed: [12.119, 28.448],
+});
 
 // What the pin-compatible boards share.
 const BLUEPILL: BoardConfig = {
-  render: 'svg',
   svgUrl: '/boards/stm32-bluepill.svg',
   w: 114,
   h: 271,
   pins: BLUEPILL_PINS,
   leds: { led: { x: 37, y: 228, color: LED_RED }, power: { x: 74.5, y: 227.5, color: LED_RED } },
-  buttons: [{ x: 57, y: 44, label: '', title: 'RESET' }],
+  buttons: [{ x: 57, y: 44, title: 'RESET' }],
 };
 const BLACKPILL: BoardConfig = {
-  render: 'svg',
   svgUrl: '/boards/stm32-blackpill.svg',
   w: 103,
   h: 266,
   pins: BLACKPILL_PINS,
   leds: { led: { x: 26.5, y: 55, color: LED_BLUE }, power: { x: 76, y: 55, color: LED_RED } },
   buttons: [
-    { x: 61, y: 59, label: '', title: 'KEY (PA0)', gpio: 0, drawn: true },
-    { x: 39.5, y: 188.5, label: '', title: 'NRST', drawn: true },
+    { x: 61, y: 59, title: 'KEY (PA0)', gpio: 0, drawn: true },
+    { x: 39.5, y: 188.5, title: 'NRST', drawn: true },
   ],
 };
 
@@ -326,122 +509,10 @@ const CONFIGS: Record<string, BoardConfig> = {
   'stm32-bluepill-f103cb': BLUEPILL,
   'stm32-blackpill': BLACKPILL,
   'stm32-blackpill-f401': BLACKPILL,
-  // P1 and P2, pin 1 at the top left of each: UM1472 table 5. The LEDs are the
-  // cross around the accelerometer.
-  'stm32-f4-discovery': inlineConfig({
-    label: 'STM32F4 Discovery',
-    left: [
-      'GND GND',
-      '3V3|VDD 3V3|VDD',
-      'GND NRST',
-      'PC1 PC0',
-      'PC3 PC2',
-      'PA1 PA0',
-      'PA3 PA2',
-      'PA5 PA4',
-      'PA7 PA6',
-      'PC5 PC4',
-      'PB1 PB0',
-      'GND PB2',
-      'PE7 PE8',
-      'PE9 PE10',
-      'PE11 PE12',
-      'PE13 PE14',
-      'PE15 PB10',
-      'PB11 PB12',
-      'PB13 PB14',
-      'PB15 PD8',
-      'PD9 PD10',
-      'PD11 PD12',
-      'PD13 PD14',
-      'PD15 NC',
-      'GND GND',
-    ],
-    right: [
-      'GND GND',
-      '5V 5V',
-      '3V3|3V 3V3|3V',
-      'PH0 PH1',
-      'PC14 PC15',
-      'PE6 PC13',
-      'PE4 PE5',
-      'PE2 PE3',
-      'PE0 PE1',
-      'PB8 PB9',
-      'BOOT0|BT0 3V3|VDD',
-      'PB6 PB7',
-      'PB4 PB5',
-      'PD7 PB3',
-      'PD5 PD6',
-      'PD3 PD4',
-      'PD1 PD2',
-      'PC12 PD0',
-      'PC10 PC11',
-      'PA14 PA15',
-      'PA10 PA13',
-      'PA8 PA9',
-      'PC8 PC9',
-      'PC6 PC7',
-      'GND GND',
-    ],
-    leds: {
-      ld3: { x: CX, y: 218, color: LED_ORANGE },
-      ld4: { x: CX - 11, y: 229, color: LED_GREEN },
-      ld5: { x: CX + 11, y: 229, color: LED_RED },
-      ld6: { x: CX, y: 240, color: LED_BLUE },
-      power: { x: CX, y: 24, color: LED_RED },
-      ld7: { x: CX - 13, y: 326, color: LED_GREEN, label: 'LD7' },
-      ld8: { x: CX + 13, y: 326, color: LED_RED, label: 'LD8' },
-    },
-    buttons: [
-      { x: CX - 9, y: 276, label: 'B1', title: 'B1 USER (PA0)', gpio: 0, color: '#1f6feb' },
-      { x: CX + 9, y: 276, label: 'RST', title: 'B2 RESET' },
-    ],
-  }),
-  // EXT1 and EXT2: STM32-H405 user's manual 6.3.1 and 6.3.2.
-  'stm32-olimex-h405': inlineConfig({
-    label: 'Olimex STM32-H405',
-    left: [
-      'PA11 PA8',
-      'PA12 PA9',
-      '3V3 GND',
-      'PA10 PC10',
-      'PC11 PC12',
-      'PD2 PB5',
-      'PB6 PA6',
-      'PB7 PB8',
-      'PB9 PA5',
-      'PC0 PC1',
-      'PB0 PA7',
-      'VBAT|VBT PC13',
-      'NRST|RST PB1',
-    ],
-    right: [
-      'VDDA PC2',
-      'AGND PA0',
-      '3V3 GND',
-      'PA2 PA1',
-      'PC3 PA3',
-      'PA4 PC4',
-      'PC5 PB10',
-      'PB11 PB13',
-      'PB12 PB14',
-      'PB15 PC6',
-      'PC7 PC8',
-      '5V PC9',
-      'GND VIN',
-    ],
-    leds: {
-      led: { x: CX - 8, y: 34, color: LED_GREEN, label: 'STAT' },
-      power: { x: CX + 8, y: 34, color: LED_RED, label: 'PWR' },
-    },
-    buttons: [
-      { x: CX - 9, y: 156, label: 'BUT', title: 'BUT (PA0)', gpio: 0 },
-      { x: CX + 9, y: 156, label: 'RST', title: 'RESET' },
-    ],
-  }),
-  'stm32-netduino-plus2': netduino('Netduino Plus 2'),
-  'stm32-netduino2': netduino('Netduino 2'),
+  'stm32-f4-discovery': DISCOVERY,
+  'stm32-olimex-h405': OLIMEX_H405,
+  'stm32-netduino-plus2': NETDUINO_PLUS2,
+  'stm32-netduino2': NETDUINO2,
 };
 
 /** Tag name -> CONFIGS key. One custom element per board kind. */
@@ -536,40 +607,33 @@ class Stm32BoardElement extends HTMLElementCtor {
           position: absolute; width: 8px; height: 8px; border-radius: 50%;
           opacity: 0; transition: opacity 40ms linear; pointer-events: none;
         }
-        .off {
-          position: absolute; width: 6px; height: 4px; background: #cfd4cf; opacity: 0.55;
-          pointer-events: none;
-        }
         .btn { position: absolute; cursor: pointer; border-radius: 3px; touch-action: none; }
         .btn.ours { background: #b9bcc0; box-shadow: 0 1px 1px rgba(0,0,0,0.5); }
         .btn .cap { position: absolute; border-radius: 50%; }
         .btn:hover .cap { filter: brightness(1.5); }
         .btn.down .cap { transform: scale(0.82); filter: brightness(1.8); }
-        .tiny {
-          position: absolute; font: 5px ui-sans-serif, system-ui, sans-serif; color: #d6efe0;
-          line-height: 1; white-space: nowrap; transform: translateX(-50%); pointer-events: none;
+        .btn.lid:hover .cap { filter: none; backdrop-filter: brightness(1.3); }
+        .btn.lid.down .cap {
+          transform: none; filter: none; backdrop-filter: brightness(1.75);
+          box-shadow: inset 0 1px 3px rgba(0,0,0,0.6);
         }
       </style>
-      ${cfg.render === 'inline' ? this.inlineBody(cfg) : `<img src="${cfg.svgUrl}" width="${cfg.w}" height="${cfg.h}" draggable="false" alt="STM32 board" />`}
+      <img src="${cfg.svgUrl}" width="${cfg.w}" height="${cfg.h}" draggable="false" alt="STM32 board" />
       ${Object.entries(cfg.leds)
-        .map(([id, l]) => {
-          const body =
-            cfg.render === 'inline'
-              ? `<div class="off" style="left:${l.x - 3}px; top:${l.y - 2}px;"></div>`
-              : '';
-          const label = l.label
-            ? `<div class="tiny" style="left:${l.x}px; top:${l.y + 6}px;">${l.label}</div>`
-            : '';
-          return `${body}<div class="led" id="led-${id}" data-onboard-led="${id}" style="left:${l.x - 4}px; top:${l.y - 4}px; background:${l.color}; box-shadow:0 0 6px 2px ${l.color};"></div>${label}`;
-        })
+        // background-color, not the shorthand: beside box-shadow, jsdom drops
+        // the whole style with it, and the tests read where an LED is.
+        .map(
+          ([id, l]) =>
+            `<div class="led" id="led-${id}" data-onboard-led="${id}" style="left:${l.x - 4}px; top:${l.y - 4}px; background-color:${l.color}; box-shadow:0 0 6px 2px ${l.color};"></div>`,
+        )
         .join('')}
       ${cfg.buttons
         .map((b, i) => {
-          const s = b.drawn ? { w: 17, h: 21, cw: 12, ch: 16 } : { w: 13, h: 13, cw: 8, ch: 8 };
-          const label = b.label
-            ? `<div class="tiny" style="left:${b.x}px; top:${b.y + s.h / 2 + 2}px;">${b.label}</div>`
-            : '';
-          return `<div class="btn${b.drawn ? '' : ' ours'}" data-button="${i}" title="${b.title}" style="left:${b.x - s.w / 2}px; top:${b.y - s.h / 2}px; width:${s.w}px; height:${s.h}px;"><div class="cap" style="left:${(s.w - s.cw) / 2}px; top:${(s.h - s.ch) / 2}px; width:${s.cw}px; height:${s.ch}px; background:${b.color ?? '#26181f'};"></div></div>${label}`;
+          const [cw, ch] = b.plunger ?? (b.drawn ? [12, 16] : [8, 8]);
+          const [w, h] = [cw + 5, ch + 5];
+          const kind = b.plunger ? ' lid' : b.drawn ? '' : ' ours';
+          const fill = b.plunger ? '' : ' background:#26181f;';
+          return `<div class="btn${kind}" data-button="${i}" title="${b.title}" style="left:${b.x - w / 2}px; top:${b.y - h / 2}px; width:${w}px; height:${h}px;"><div class="cap" style="left:2.5px; top:2.5px; width:${cw}px; height:${ch}px;${fill}"></div></div>`;
         })
         .join('')}
     `;
@@ -614,66 +678,6 @@ class Stm32BoardElement extends HTMLElementCtor {
     el.addEventListener('pointerdown', press);
     el.addEventListener('pointerup', release);
     el.addEventListener('pointercancel', release);
-  }
-
-  private inlineBody(cfg: BoardConfig): string {
-    const { w, h, pads = [], label } = cfg;
-    const rows = new Map<string, PadDef[]>();
-    for (const p of pads) {
-      const key = `${p.side}/${p.y}`;
-      const row = rows.get(key);
-      if (row) row.push(p);
-      else rows.set(key, [p]);
-    }
-    const padHtml = pads
-      .map((p) => {
-        const none = p.text === 'NC' ? ' nc' : '';
-        return `<div class="pad${none}" style="left:${p.x - 4.5}px; top:${p.y - 4}px;"></div>`;
-      })
-      .join('');
-    const labelHtml = [...rows.values()]
-      .map((row) => {
-        const text = row.map((p) => p.text).join(' ');
-        const at =
-          row[0].side === 'left'
-            ? `left:${Math.max(...row.map((p) => p.x)) + 6.5}px;`
-            : `right:${w - Math.min(...row.map((p) => p.x)) + 6.5}px;`;
-        return `<div class="plabel" style="top:${row[0].y - 3}px; ${at}">${text}</div>`;
-      })
-      .join('');
-    const mcu = 32;
-    return `
-      <style>
-        .pcb {
-          position: relative; box-sizing: border-box;
-          background: #0b6b3a; border-radius: 8px;
-          box-shadow: inset 0 0 0 1px rgba(255,255,255,0.10);
-          font-family: ui-sans-serif, system-ui, sans-serif;
-        }
-        .title {
-          position: absolute; top: 6px; left: 0; right: 0; text-align: center;
-          font-size: 8px; color: #d6efe0; letter-spacing: 0.3px; line-height: 1;
-        }
-        .mcu {
-          position: absolute; background: #161616; border-radius: 3px;
-          box-shadow: inset 0 0 0 1px #333, 0 1px 2px rgba(0,0,0,0.4);
-        }
-        .pad {
-          position: absolute; width: 9px; height: 8px;
-          background: #d4af37; border-radius: 2px;
-        }
-        .pad.nc { opacity: 0.4; }
-        .plabel {
-          position: absolute; font-size: 6px; color: #eaf5ee;
-          line-height: 1; white-space: nowrap;
-        }
-      </style>
-      <div class="pcb" style="width:${w}px; height:${h}px;">
-        <div class="title">${label ?? 'STM32'}</div>
-        <div class="mcu" style="left:${w / 2 - mcu / 2}px; top:${h * 0.4}px; width:${mcu}px; height:${mcu}px;"></div>
-        ${padHtml}
-        ${labelHtml}
-      </div>`;
   }
 }
 

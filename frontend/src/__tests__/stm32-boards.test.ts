@@ -4,9 +4,12 @@
  * supplies, the on-board LEDs and the buttons.
  *
  * The four boards drawn in the component showed a part of their pins, one LED
- * each and no button (velxio/velxio-prod #331 to #335).
+ * each and no button (velxio/velxio-prod #331 to #335). They are pictures of
+ * the real boards now, drawn in mm, with their pins on the real pads.
  */
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import '../components/velxio-components/Stm32BluePillElement';
 import { BOARD_ONBOARD_LEDS, type BoardKind, type BoardLedVisuals } from '../types/board';
 import { boardPinToNumber } from '../utils/boardPinMapping';
@@ -75,15 +78,21 @@ describe('the headers', () => {
     expect(at('PA1').x).toBeLessThan(at('PA0').x);
   });
 
-  it('the Olimex has EXT1 and EXT2 whole: 52 pads, 41 of them I/O pins', () => {
-    expect(names('stm32-olimex-h405')).toHaveLength(52);
-    expect(ports('stm32-olimex-h405')).toHaveLength(41);
+  it('the Olimex has EXT1 and EXT2 whole, 52 pads with 41 I/O pins, and the JTAG box', () => {
+    const pins = mount('stm32-olimex-h405').pinInfo;
+    const on = (header: string) => pins.filter((p) => p.description?.startsWith(`${header} pin `));
+    const io = (list: Pin[]) => list.filter((p) => /^P[A-I]\d+$/.test(p.name));
+    expect([
+      on('EXT1').length + on('EXT2').length,
+      io([...on('EXT1'), ...on('EXT2')]).length,
+    ]).toEqual([52, 41]);
+    // 20 pins, of which 11, 17 and 19 only reach resistors.
+    expect(on('JTAG')).toHaveLength(17);
+    expect(io(on('JTAG')).map((p) => p.name)).toEqual(['PB4', 'PA15', 'PA13', 'PA14', 'PB3']);
+    expect(pins).toHaveLength(69);
   });
 
   it('the Netduinos have D0 to D13 and A0 to A5 where the board has them', () => {
-    const silk = new Map(
-      mount('stm32-netduino-plus2').pinInfo.map((p) => [p.description?.split(' ')[0], p.name]),
-    );
     const d = [
       'PC7',
       'PC6',
@@ -100,28 +109,127 @@ describe('the headers', () => {
       'PB14',
       'PB13',
     ];
-    d.forEach((pin, i) => expect(silk.get(`D${i}`), `D${i}`).toBe(pin));
-  });
-
-  it('keeps every name a saved project may be wired to', () => {
-    const before: Record<string, string> = {
-      'stm32-f4-discovery':
-        '3V3 GND PA0 PA1 PA2 PA3 PA4 PA5 PA6 PA7 PB0 PB1 PB2 PE0 PE1 5V PD12 PD13 PD14 PD15 PC0 PC1 PC2 PC3 PB6 PB7 PB8 PB9 PE2',
-      'stm32-olimex-h405':
-        '3V3 GND PA0 PA1 PA2 PA3 PB6 PB7 PB8 PB9 PC0 PC1 5V PC12 PC10 PC11 PA4 PA5 PA6 PA7 PB0 PB1 PB10',
-      'stm32-netduino-plus2':
-        '3V3 GND PA0 PA1 PA2 PA3 PA4 PA5 PB6 PB7 PB8 PB9 5V PA10 PB11 PC0 PC1 PC2 PC3 PA6 PA7 PB0 PB1',
-      'stm32-netduino2':
-        '3V3 GND PA0 PA1 PA2 PA3 PA4 PA5 PB6 PB7 PB8 PB9 5V PA10 PB11 PC0 PC1 PC2 PC3 PA6 PA7 PB0 PB1',
-    };
-    for (const [kind, list] of Object.entries(before)) {
-      const now = new Set(names(kind));
-      expect(
-        list.split(' ').filter((n) => !now.has(n)),
-        kind,
-      ).toEqual([]);
+    for (const kind of ['stm32-netduino2', 'stm32-netduino-plus2']) {
+      const pins = mount(kind).pinInfo;
+      const silk = new Map(pins.map((p) => [p.description?.split(' ')[0], p]));
+      d.forEach((pin, i) => expect(silk.get(`D${i}`)?.name, `${kind} D${i}`).toBe(pin));
+      ['PC0', 'PC1', 'PC2', 'PC3', 'PC4', 'PC5'].forEach((pin, i) =>
+        expect(silk.get(`A${i}`)?.name, `${kind} A${i}`).toBe(pin),
+      );
+      // One row along the top edge, one along the bottom, 2.54 mm a pad.
+      const top = d.map((_, i) => silk.get(`D${i}`)!);
+      expect(new Set(top.map((p) => p.y)).size).toBe(1);
+      expect(silk.get('D0')!.x - silk.get('D1')!.x).toBeCloseTo(12.7, 1);
+      expect(silk.get('A0')!.y).toBeGreaterThan(top[0].y);
     }
   });
+});
+
+describe('the names', () => {
+  // Every name the four boards had when the component drew them (two headers
+  // of pads), which holds the names of the first drawing too: saved projects
+  // are wired to these.
+  const BEFORE: Record<string, string> = {
+    'stm32-f4-discovery':
+      'GND GND.1 3V3 3V3.1 GND.2 NRST PC1 PC0 PC3 PC2 PA1 PA0 PA3 PA2 PA5 PA4 PA7 PA6 ' +
+      'PC5 PC4 PB1 PB0 GND.3 PB2 PE7 PE8 PE9 PE10 PE11 PE12 PE13 PE14 PE15 PB10 PB11 ' +
+      'PB12 PB13 PB14 PB15 PD8 PD9 PD10 PD11 PD12 PD13 PD14 PD15 GND.4 GND.5 GND.6 ' +
+      'GND.7 5V 5V.1 3V3.2 3V3.3 PH0 PH1 PC14 PC15 PE6 PC13 PE4 PE5 PE2 PE3 PE0 PE1 PB8 ' +
+      'PB9 BOOT0 3V3.4 PB6 PB7 PB4 PB5 PD7 PB3 PD5 PD6 PD3 PD4 PD1 PD2 PC12 PD0 PC10 ' +
+      'PC11 PA14 PA15 PA10 PA13 PA8 PA9 PC8 PC9 PC6 PC7 GND.8 GND.9',
+    'stm32-olimex-h405':
+      'PA11 PA8 PA12 PA9 3V3 GND PA10 PC10 PC11 PC12 PD2 PB5 PB6 PA6 PB7 PB8 PB9 PA5 ' +
+      'PC0 PC1 PB0 PA7 VBAT PC13 NRST PB1 VDDA PC2 AGND PA0 3V3.1 GND.1 PA2 PA1 PC3 PA3 ' +
+      'PA4 PC4 PC5 PB10 PB11 PB13 PB12 PB14 PB15 PC6 PC7 PC8 5V PC9 GND.2 VIN',
+    'stm32-netduino-plus2':
+      'NRST 3V3 5V GND GND.1 VIN PC0 PC1 PC2 PC3 PC4 PC5 PA4 PA5 PA7 PB0 PB1 PA10 PB11 ' +
+      'PB6 PB7 GND.2 PB13 PB14 PB15 PB10 PA6 PA0 PA1 PB9 PB8 PB12 PA2 PA3 PC6 PC7',
+    'stm32-netduino2':
+      'NRST 3V3 5V GND GND.1 VIN PC0 PC1 PC2 PC3 PC4 PC5 PA4 PA5 PA7 PB0 PB1 PA10 PB11 ' +
+      'PB6 PB7 GND.2 PB13 PB14 PB15 PB10 PA6 PA0 PA1 PB9 PB8 PB12 PA2 PA3 PC6 PC7',
+  };
+  const before = (kind: string) => BEFORE[kind].split(' ');
+
+  it.each(Object.keys(BEFORE))('%s keeps every name a saved project may be wired to', (kind) => {
+    const now = new Set(names(kind));
+    expect(before(kind).filter((n) => !now.has(n))).toEqual([]);
+  });
+
+  it.each(Object.keys(BEFORE))(
+    '%s keeps them first and in their order, which numbers a repeated name',
+    (kind) => {
+      expect(names(kind).slice(0, before(kind).length)).toEqual(before(kind));
+    },
+  );
+
+  it('adds only pads the real boards have besides', () => {
+    const added = (kind: string) => names(kind).filter((n) => !before(kind).includes(n));
+    expect(added('stm32-f4-discovery')).toEqual([]);
+    // The Olimex's JTAG box.
+    expect(added('stm32-olimex-h405')).toEqual([
+      '3V3.2',
+      '3V3.3',
+      'PB4',
+      'GND.3',
+      'PA15',
+      'GND.4',
+      'PA13',
+      'GND.5',
+      'PA14',
+      'GND.6',
+      'GND.7',
+      'PB3',
+      'GND.8',
+      'NRST.1',
+      'GND.9',
+      'GND.10',
+      'GND.11',
+    ]);
+    // The second pad of the Netduinos' power header.
+    expect(added('stm32-netduino2')).toEqual(['IOREF']);
+    expect(added('stm32-netduino-plus2')).toEqual(['IOREF']);
+  });
+});
+
+describe('the pictures', () => {
+  const PUBLIC = join(__dirname, '../../public');
+
+  it.each(KINDS)('%s is drawn at 5 px per mm, at the size the canvas gives it', (kind) => {
+    const img = mount(kind).shadowRoot!.querySelector('img')!;
+    const { w, h } = boardSize(kind);
+    expect([img.getAttribute('width'), img.getAttribute('height')]).toEqual([`${w}`, `${h}`]);
+    const svg = readFileSync(join(PUBLIC, img.getAttribute('src')!), 'utf-8');
+    const mm = (attr: string) =>
+      Number(new RegExp(`<svg[^>]*\\s${attr}="([\\d.]+)mm"`).exec(svg)![1]);
+    expect(Math.abs(mm('width') * 5 - w)).toBeLessThan(1);
+    expect(Math.abs(mm('height') * 5 - h)).toBeLessThan(1);
+  });
+
+  it.each(KINDS)('%s: its LEDs and buttons are on the board', (kind) => {
+    const el = mount(kind);
+    const { w, h } = boardSize(kind);
+    const parts = [...el.shadowRoot!.querySelectorAll<HTMLElement>('.led, .btn')];
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) {
+      const [x, y] = [parseFloat(p.style.left), parseFloat(p.style.top)];
+      const [pw, ph] = [parseFloat(p.style.width) || 8, parseFloat(p.style.height) || 8];
+      expect(x >= 0 && y >= 0 && x + pw <= w && y + ph <= h, `${kind} ${p.title || p.id}`).toBe(
+        true,
+      );
+    }
+  });
+
+  it.each(['stm32-f4-discovery', 'stm32-olimex-h405', 'stm32-netduino2', 'stm32-netduino-plus2'])(
+    '%s: the picture draws its buttons whole, and ours only lights them',
+    (kind) => {
+      const buttons = [...mount(kind).shadowRoot!.querySelectorAll<HTMLElement>('.btn')];
+      expect(buttons.length).toBeGreaterThan(0);
+      for (const b of buttons) {
+        expect(b.classList.contains('lid'), b.title).toBe(true);
+        expect(b.querySelector<HTMLElement>('.cap')!.style.background, b.title).toBe('');
+      }
+    },
+  );
 });
 
 describe('the supplies', () => {

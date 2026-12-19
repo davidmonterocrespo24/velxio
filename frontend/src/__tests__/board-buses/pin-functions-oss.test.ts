@@ -122,10 +122,9 @@ const PAD_MAP_GAPS: Partial<Record<BoardKind, number[]>> = {
   'raspberry-pi-3': [0, 1],
   'raspberry-pi-4': [0, 1],
   'raspberry-pi-5': [0, 1],
-  // Really on no header: the USB connector has PA11 and PA12, and on the
-  // Olimex the JTAG one has PA15, PB3 and PB4.
+  // Really on no header: the USB connector has PA11 and PA12. (The Olimex's
+  // PA15, PB3 and PB4 are pads of its JTAG box, which the board now draws.)
   'stm32-f4-discovery': [11, 12],
-  'stm32-olimex-h405': [15, 19, 20],
 };
 
 /**
