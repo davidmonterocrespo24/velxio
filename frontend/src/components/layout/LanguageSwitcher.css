@@ -28,6 +28,13 @@
   letter-spacing: 0.4px;
 }
 
+/* A phone's header has no room for the code next to the globe. */
+@media (max-width: 380px) {
+  .app-header .velxio-language-current {
+    display: none;
+  }
+}
+
 .velxio-language-menu {
   position: absolute;
   right: 0;

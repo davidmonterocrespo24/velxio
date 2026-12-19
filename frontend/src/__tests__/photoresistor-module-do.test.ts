@@ -255,7 +255,12 @@ describe("DO is the board's output stage: the LM393's open collector and a 10 kO
       boards: uno,
     };
     expect(await preflightErrors(state)).toEqual([]);
-    expect((await solveCanvas(state)).volts('uno:7')).toBeCloseTo(5, 2);
+    // The gate's output stage (outputStage.ts, 45 ohm at 5 V) sources the
+    // LM393's 16 mA and sags by what that takes, as a 74HC output does: the
+    // pin still reads a firm HIGH (the ATmega's VIH is 0.6 VCC, 3 V).
+    const v = (await solveCanvas(state)).volts('uno:7');
+    expect(v).toBeGreaterThan(5 - 0.017 * 45);
+    expect(v).toBeLessThan(5 - 0.015 * 45);
   });
 });
 

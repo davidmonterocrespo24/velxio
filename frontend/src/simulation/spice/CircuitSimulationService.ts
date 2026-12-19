@@ -30,12 +30,13 @@
 import { buildInputFromStore } from './storeAdapter';
 import { beginEdgeSolve } from './edgeSolveHold';
 import { buildNetlist, sanitizeSpiceId } from './NetlistBuilder';
+import { isGateLoadCard } from './gateLoad';
 import type { NodeMemoryCell, SwitchMemoryCell, TimeWaveforms } from './types';
 import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
 import { PadTimeline, stateKey, type WindowResult, type WindowState } from './PadTimeline';
 import { transientShortfall } from './transientShortfall';
 import { mixCaptures } from './waveformStats';
-import type { SolveAnalysis, SolveResult } from './ports/SolverPort';
+import type { SolveAnalysis, SolveResult, SolveVector } from './ports/SolverPort';
 import { digitalPowerUpLevels, gateOutputLevel } from '../digital/latchHandoff';
 
 /** What the service needs from the simulator store. */
@@ -345,6 +346,12 @@ interface ReactiveDevice {
   /** A capacitor's two nodes ('0' is ground). */
   a?: string;
   b?: string;
+  /**
+   * A gate's input load on a feedback loop (gateLoad.ts): settled in under a
+   * nanosecond. A step starts it where it was (the latch keeps its state
+   * through the step's initial conditions) but never runs for it alone.
+   */
+  fast?: boolean;
 }
 
 /** The top-level C and L cards of a netlist. */
@@ -361,7 +368,11 @@ export function reactiveDevicesOf(netlist: string): ReactiveDevice[] {
     if (kind !== 'C' && kind !== 'L') continue;
     const t = line.split(/\s+/);
     if (t.length < 4) continue;
-    out.push(kind === 'C' ? { name: t[0]!, kind, a: t[1]!, b: t[2]! } : { name: t[0]!, kind });
+    if (kind === 'C') {
+      out.push({ name: t[0]!, kind, a: t[1]!, b: t[2]!, ...(isGateLoadCard(t[0]!) ? { fast: true } : {}) });
+    } else {
+      out.push({ name: t[0]!, kind });
+    }
   }
   return out;
 }
@@ -560,6 +571,8 @@ function stepNeedsS(
   const half = reactiveStateOf(result, devices, stopS / 2);
   let need = 0;
   for (const d of devices) {
+    // A gate's input load is wherever its loop put it (ReactiveDevice.fast).
+    if (d.fast) continue;
     const target = goal.get(d.name);
     const x = end.get(d.name);
     if (target === undefined || x === undefined) continue;
@@ -599,6 +612,13 @@ interface StepRun {
    * way (velxio/velxio-prod#107).
    */
   follow?: boolean;
+  /**
+   * The state it was run into is a PWM pad's mean (pwmStepFrom): the curve
+   * is where the circuit is on average on its way to the mix of the split
+   * states, not a state it is ever in, so the oscilloscope keeps what it
+   * showed before.
+   */
+  pwm?: boolean;
 }
 
 export class CircuitSimulationService {
@@ -1076,21 +1096,38 @@ export class CircuitSimulationService {
     return this.chain;
   }
 
+  /** Whose canvas it is now: the digital gate engine's to evaluate
+   *  (isAllDigital), where nothing is solved here, and whether it holds no
+   *  board. */
+  private canvasOwner(): { engine: boolean; boardless: boolean } {
+    const canvas = this.simStore.getState() as { components: unknown[]; boards?: unknown[] };
+    const boardless = (canvas.boards?.length ?? 0) === 0;
+    return {
+      engine: digitalGatesEnabled() && isAllDigital(canvas.components as never[], boardless),
+      boardless,
+    };
+  }
+
   /** Full rebuild + solve of the deck, coalesced: ticks asked for while one
    *  runs fold into a single one after it. */
   async tick(): Promise<void> {
     if (this.stopped) return;
-    if (
-      digitalGatesEnabled() &&
-      isAllDigital((this.simStore.getState() as { components: unknown[] }).components as never[])
-    ) {
-      return;
-    }
+    if (this.canvasOwner().engine) return;
     if (this.tickQueued) return;
     this.tickQueued = true;
     await this.run(async () => {
       this.tickQueued = false;
       if (this.stopped) return;
+      // Asked again when its turn comes: a project loads in several writes
+      // (its boards, its parts, its wires), and a solve asked for between
+      // two of them waits behind the one before, which on a cold page is
+      // the seconds the engine takes to boot. By then a canvas with no
+      // board may be the digital engine's, and solving it here would
+      // publish a circuit whose flip-flops have no model. A canvas with a
+      // board keeps the solve it was asked for, as it always has: what a
+      // board canvas of gates should get is another question.
+      const owner = this.canvasOwner();
+      if (owner.engine && owner.boardless) return;
       try {
         await this.runSolve();
       } catch (err) {
@@ -1190,7 +1227,15 @@ export class CircuitSimulationService {
     if (this.stopped || !this.timeline || !this.loadedContext) return;
     const levels = this.timeline.current();
     const key = stateKey(levels);
-    if (this.pwmSplit(levels)) {
+    const split = this.pwmSplit(levels);
+    if (split) {
+      // Entered at an edge, it starts where the circuit is, as any state
+      // does (pwmStepFrom).
+      if (this.step?.key !== key) {
+        const onset = this.lastEdge ?? { wallMs: nowMs() };
+        const step = await this.pwmStepFrom(split, key, onset, this.stateAt(onset), this.loadedContext.settleS);
+        if (step) this.step = step;
+      }
       const ms = CircuitSimulationService.PUBLISH_WINDOW_MS;
       await this.publishStates([{ key, levels, ms }], { key, levels, ms: 0 }, ms);
       return;
@@ -1299,9 +1344,134 @@ export class CircuitSimulationService {
       const start = from.get(d.name) ?? target;
       if (start === undefined) continue;
       ic.push({ device: d.name, value: start });
-      if (target === undefined || !sameReactiveState(d.kind, start, target)) moves = true;
+      if (!d.fast && (target === undefined || !sameReactiveState(d.kind, start, target))) moves = true;
     }
     return moves ? ic : null;
+  }
+
+  /**
+   * The step into a state whose static PWM pads sit at their mean (pad state
+   * `key`, split into `split`), from `from` (stateAt at `onset`), or null
+   * when there is none to run (see stepStart) (velxio/velxio-prod#245).
+   *
+   * The circuit is never in that state: it goes through the split states,
+   * and where it settles is their operating points weighted by their shares
+   * of the period (mixedReactiveState). It does not get there at once. Taken
+   * as settled there, a fan written 128 from rest was at half speed in the
+   * circuit at the edge, only its part easing toward it, and the step out of
+   * the PWM started from that settled mean wherever the shaft really was:
+   * practice 27.1's fan jumped from 8345 to 8429 rpm when the sketch went
+   * from 240 to 255, and a burst of PWM from rest jumped to half speed at the
+   * edge that ended it.
+   *
+   * That mean is what a winding that conducts all period long averages
+   * (motorCircuit's model): driven by its switch, then by its flyback path.
+   * Such a circuit moves with the dynamics of the split state that conducts,
+   * toward the mean. So the step is that state's own transient (runStep),
+   * started as far from its operating point as the circuit is from the mean,
+   * and read shifted onto the mean: one transient, as for any other edge. The
+   * state that conducts is the one whose capacitors and inductors sit
+   * furthest from rest. The start is taken on the side of that state's
+   * operating point the circuit can be on (between the split states'
+   * operating points and `from`); a start mirrored across the operating point
+   * moves the same way in a linear circuit, and the curve is mirrored back.
+   */
+  private async pwmStepFrom(
+    split: ReadonlyArray<{ levels: number[]; weight: number }>, key: string, onset: Onset,
+    from: Map<string, number> | null, settleS = this.loadedContext?.settleS,
+  ): Promise<StepRun | null> {
+    const ctx = this.loadedContext;
+    if (!ctx || settleS === undefined || ctx.reactive.length === 0 || !from) return null;
+    if (!this.scheduler.solvePadState) return null;
+    const subs: Array<{ levels: number[]; key: string; weight: number; vec: StateVectors; goal: Map<string, number> }> = [];
+    for (const sub of split) {
+      const subKey = stateKey(sub.levels);
+      const vec = await this.vectorsFor(sub.levels, subKey);
+      if (!vec) return null;
+      subs.push({ ...sub, key: subKey, vec, goal: reactiveStateOf(vec.result, ctx.reactive, null) });
+    }
+    const mix = mixedReactiveState(subs.map((s) => ({ result: s.vec.result, weight: s.weight })), ctx.reactive);
+    // The devices with a state on both sides, and whether any has to move.
+    // A gate's input load (ReactiveDevice.fast) settles within each level:
+    // it starts at the driven state's value and decides nothing below.
+    const devices = ctx.reactive.filter((d) => mix.has(d.name) && subs.every((s) => s.goal.has(d.name)));
+    const slow = devices.filter((d) => !d.fast);
+    if (!slow.some((d) => {
+      const start = from.get(d.name);
+      return start !== undefined && !sameReactiveState(d.kind, start, mix.get(d.name)!);
+    })) {
+      return null;
+    }
+    // The split state that conducts: its devices furthest from rest, each
+    // measured against the largest it is in any split state.
+    let driven = subs[0]!;
+    let best = -1;
+    for (const s of subs) {
+      let score = 0;
+      for (const d of slow) {
+        const peak = Math.max(...subs.map((o) => Math.abs(o.goal.get(d.name)!)));
+        if (peak > 0) score += Math.abs(s.goal.get(d.name)!) / peak;
+      }
+      if (score > best) {
+        best = score;
+        driven = s;
+      }
+    }
+    // How far each start of a side falls outside what the circuit can be in.
+    const outside = (sign: number): number => {
+      let sum = 0;
+      for (const d of slow) {
+        const at = driven.goal.get(d.name)!;
+        const start = at + sign * ((from.get(d.name) ?? mix.get(d.name)!) - mix.get(d.name)!);
+        const known = [...subs.map((s) => s.goal.get(d.name)!), from.get(d.name) ?? at];
+        const lo = Math.min(...known);
+        const hi = Math.max(...known);
+        const tol = reactiveTolerance(d.kind, lo, hi);
+        const span = Math.max(hi - lo, tol);
+        if (start < lo - tol) sum += (lo - start) / span;
+        else if (start > hi + tol) sum += (start - hi) / span;
+      }
+      return sum;
+    };
+    const sign = outside(1) <= outside(-1) ? 1 : -1;
+    const ic = devices.map((d) => ({
+      device: d.name,
+      value: d.fast
+        ? driven.goal.get(d.name)!
+        : driven.goal.get(d.name)! + sign * ((from.get(d.name) ?? mix.get(d.name)!) - mix.get(d.name)!),
+    }));
+    const run = await this.runStep(driven.levels, driven.key, ic, onset, driven.vec, settleS);
+    if (!run) return null;
+    // Every vector read back shifted from the driven state's operating point
+    // onto the mean of the split states' (mirrored back when the start was).
+    const last = (r: SolveResult, name: string): number | undefined => {
+      const v = r.vectors.get(name);
+      return v && v.real.length > 0 ? v.real[v.real.length - 1] : undefined;
+    };
+    const vectors = new Map<string, SolveVector>();
+    for (const [name, v] of run.result.vectors) {
+      const at = last(driven.vec.result, name);
+      if (at === undefined) continue;
+      let mean = 0;
+      let known = true;
+      for (const s of subs) {
+        const x = last(s.vec.result, name);
+        if (x === undefined) {
+          known = false;
+          break;
+        }
+        mean += s.weight * x;
+      }
+      if (!known) continue;
+      const real = new Float64Array(v.real.length);
+      for (let i = 0; i < real.length; i++) real[i] = mean + sign * (v.real[i]! - at);
+      vectors.set(name, { name, real, imag: null });
+    }
+    const result: SolveResult = { ...run.result, vectors };
+    const capture = this.extract(result, ctx, true).timeWaveforms;
+    if (!capture) return null;
+    capture.oneShot = run.capture.oneShot;
+    return { key, capture, result, pwm: true };
   }
 
   /**
@@ -2014,8 +2184,15 @@ export class CircuitSimulationService {
         CircuitSimulationService.stepElapsedS(shot, onset) < (stepUnderWay.capture.time.at(-1) ?? 0)
           ? stepUnderWay
           : null;
-      const ic = kept || this.pwmSplit(levels) ? null : this.stepStart(vec, carried, settleS);
-      const step = kept ?? (ic ? await this.runStep(levels, key, ic, onset, vec, settleS, follow) : null);
+      const split = kept ? null : this.pwmSplit(levels);
+      const ic = kept || split ? null : this.stepStart(vec, carried, settleS);
+      const step =
+        kept ??
+        (split
+          ? await this.pwmStepFrom(split, key, onset, carried, settleS)
+          : ic
+            ? await this.runStep(levels, key, ic, onset, vec, settleS, follow)
+            : null);
       if (step) {
         this.step = step;
       } else if (analysis.kind === 'tran') {
@@ -2102,7 +2279,10 @@ export class CircuitSimulationService {
     // operating point: the curve is what the circuit does from the edge on,
     // the operating point where it ends up (ElectricalSnapshot.stepWaveforms).
     // Any other state ends it.
-    const step = key !== undefined && !synthetic && this.step?.key === key ? this.step : null;
+    const step =
+      key !== undefined && this.step?.key === key && (synthetic ? this.step.pwm === true : !this.step.pwm)
+        ? this.step
+        : null;
     if (!step) this.step = null;
     this.current = { op: vec.result, step, ...(synthetic && mix ? { mix } : {}) };
     // The capture published is this state's own or none (see
@@ -2111,7 +2291,7 @@ export class CircuitSimulationService {
     const own = synthetic ? splitCapture : vec.timeWaveforms;
     const timeWaveforms = ctx.analysisKind === 'tran' ? own : undefined;
     if (ctx.analysisKind !== 'tran') this.lastTimeWaveforms = undefined;
-    else if (step) this.lastTimeWaveforms = step.capture;
+    else if (step && !step.pwm) this.lastTimeWaveforms = step.capture;
     else if (own) this.lastTimeWaveforms = own;
     else if (vec.timeWaveforms) this.lastTimeWaveforms = vec.timeWaveforms;
     const snapshot: ElectricalSnapshot = {

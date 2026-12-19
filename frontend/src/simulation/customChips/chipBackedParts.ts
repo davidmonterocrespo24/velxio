@@ -20,6 +20,7 @@
  */
 import { registerChipLikePads } from './chipLikePads';
 import type { ChipBlobSpec } from './chipBlobs';
+import type { LogicOutputDrive } from '../spice/outputStage';
 
 /** The metadata id of the user-programmed custom chip. */
 export const CUSTOM_CHIP_ID = 'custom-chip';
@@ -49,6 +50,12 @@ export interface ChipBackedPartSpec {
    * two ends of a chain would each resolve to the other.
    */
   outputs: readonly string[];
+  /**
+   * The output stage of a driven pad in the circuit solve, by PAD name
+   * (spice/outputStage). Unset, or undefined for a pad: a 74HC standard
+   * output. A 74HC595's Q outputs are bus drivers.
+   */
+  outputDrive?: (pad: string) => LogicOutputDrive | undefined;
   /**
    * Attribute values the chip reads (vx_attr_read, vx_attr_string_read). The
    * component's own `properties.attrs` (the custom chip's storage) override

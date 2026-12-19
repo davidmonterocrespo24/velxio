@@ -10,11 +10,11 @@
  *     example pre-loaded.
  *   - Bookmarkable: a tab title and back-button history that point
  *     at the example, not at a generic `/editor`.
- *   - SEO-friendly: each example gets its own URL the same way
- *     /examples/<id> already gave it a landing page. The two co-
- *     exist on purpose — `/examples/<id>` (plural) is the marketing
- *     landing with preview + description, `/example/<id>` (singular)
- *     is the live editor with the example pre-loaded.
+ *
+ * `/examples/<id>` (plural) is the example's page, with its parts, wiring
+ * and code as text, and the one search engines index; this route (singular)
+ * is the live editor with the example loaded, and names that page as its
+ * canonical.
  *
  * If the user starts editing and clicks "Save", the pro overlay's
  * save modal asks for a name and creates a NEW project (no project
@@ -62,8 +62,12 @@ export const ExampleEditorPage: React.FC = () => {
     description: board
       ? starterDescription(board)
       : (example?.description ?? 'Arduino example running on Velxio.'),
+    // Two addresses open an example, its page (/examples/<id>) and this
+    // editor. The page is the one to index: it has the parts, the wiring and
+    // the code as text. A starter keeps its own, it answers another search
+    // ("new esp32 project").
     url: example
-      ? `${DOMAIN}/example/${example.id}`
+      ? `${DOMAIN}/${board ? 'example' : 'examples'}/${example.id}`
       : `${DOMAIN}/examples`,
   });
 

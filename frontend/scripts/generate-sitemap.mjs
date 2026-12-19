@@ -41,17 +41,20 @@ function parseRouteArray(path, name) {
   return new Function('DOMAIN', `return [${arrayStr}]`)(DOMAIN);
 }
 
-// seoRoutes.ts binds the literal table to OSS_SEO_ROUTES and exports
-// SEO_ROUTES = [...OSS_SEO_ROUTES, ...PRO_SEO_ROUTES].
-const routes = parseRouteArray(resolve(__dirname, '../src/seoRoutes.ts'), 'OSS_SEO_ROUTES');
+// seoRoutes.ts binds its own literal table to OSS_SEO_ROUTES and exports
+// SEO_ROUTES: the overlay's routes, plus its own for the paths the overlay does
+// not have.
+let routes = parseRouteArray(resolve(__dirname, '../src/seoRoutes.ts'), 'OSS_SEO_ROUTES');
 
-// The overlay's own SEO routes (per-board simulator landings) are spread into
-// SEO_ROUTES through the `@pro/seoRoutes` alias, which this text parser cannot
-// follow — read the overlay file directly, as for proExamples below.
+// The overlay's routes reach SEO_ROUTES through the `@pro/seoRoutes` alias,
+// which this text parser cannot follow: read the overlay file directly, as for
+// proExamples below.
 if (process.env.VITE_PRO_BUILD && process.env.PRO_OVERLAY_PATH) {
   const proRoutesPath = resolve(process.env.PRO_OVERLAY_PATH, 'seoRoutes.ts');
   if (existsSync(proRoutesPath)) {
-    routes.push(...parseRouteArray(proRoutesPath, 'PRO_SEO_ROUTES'));
+    const overlaid = parseRouteArray(proRoutesPath, 'PRO_SEO_ROUTES');
+    const paths = new Set(overlaid.map((r) => r.path));
+    routes = [...routes.filter((r) => !paths.has(r.path)), ...overlaid];
   }
 }
 

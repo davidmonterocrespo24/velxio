@@ -2,14 +2,15 @@ import { WifiIcon } from '../ui/CustomIcons';
 import {
   useSimulatorStore,
   getEsp32Bridge,
+  getStm32Bridge,
   getBoardBridge,
   getBoardSimulator,
   getBoardPinManager,
   observeBoardWs2812,
   scopeSeedFor,
 } from '../../store/useSimulatorStore';
-import { attachOnboardLeds, sameLedVisual } from '../../simulation/onboardLeds';
-import type { BoardLedVisuals } from '../../types/board';
+import { attachOnboardLeds, perFrame } from '../../simulation/onboardLeds';
+import { useBoardLedStore } from '../../store/useBoardLedStore';
 import {
   getBoardBuiltins,
   getProBoard,
@@ -38,7 +39,7 @@ import { ComponentCameraToggles } from './ComponentCameraToggles';
 import { WireLayer } from './WireLayer';
 import type { SegmentHandle, WaypointHandle, AlignmentGuide } from './WireLayer';
 import { ElectricalOverlay } from '../analog-ui/ElectricalOverlay';
-import { BoardOnCanvas } from './BoardOnCanvas';
+import { LitBoardOnCanvas } from './BoardOnCanvas';
 import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../../utils/boardGeometry';
 import { BoardDock } from './BoardDock';
 import { PartSimulationRegistry } from '../../simulation/parts';
@@ -475,8 +476,10 @@ export const SimulatorCanvas = ({
                 el,
                 sim: getBoardSimulator(board.id),
                 // ESP32-family boards get their QEMU/JS bridge; QEMU-Linux
-                // (piFamily) boards get the Raspberry Pi bridge instead.
-                bridge: getEsp32Bridge(board.id) ?? getBoardBridge(board.id),
+                // (piFamily) boards get the Raspberry Pi bridge instead, and
+                // the STM32 boards theirs.
+                bridge:
+                  getEsp32Bridge(board.id) ?? getStm32Bridge(board.id) ?? getBoardBridge(board.id),
               }),
             );
           } catch (e) {
@@ -573,10 +576,6 @@ export const SimulatorCanvas = ({
   // Sensor control panel (shown instead of property dialog for sensor components during simulation)
   const [sensorControlComponentId, setSensorControlComponentId] = useState<string | null>(null);
   const [sensorControlMetadataId, setSensorControlMetadataId] = useState<string | null>(null);
-
-  // Board built-in LED states (pin 13 for AVR, GPIO25 for RP2040, etc.)
-  // Tracks directly from pinManager — independent of any led-builtin component.
-  const [boardLedStates, setBoardLedStates] = useState<Record<string, BoardLedVisuals>>({});
 
   // Board context menu (right-click)
   const [boardInspectorId, setBoardInspectorId] = useState<string | null>(null);
@@ -1744,6 +1743,7 @@ export const SimulatorCanvas = ({
 
     boards.forEach((board) => {
       const pm = getBoardPinManager(board.id) ?? pinManager;
+      const leds = perFrame((changed) => useBoardLedStore.getState().light(board.id, changed));
       unsubs.push(
         attachOnboardLeds(
           board.boardKind,
@@ -1752,18 +1752,16 @@ export const SimulatorCanvas = ({
             getPinState: (pin) => pm.getPinState(pin),
             getOutputPins: () => pm.getOutputPins(),
             onPinConfigChange: (pin, cb) => pm.onPinConfigChange(pin, cb),
+            onPwmChange: (pin, cb) => pm.onPwmChange(pin, (p, duty) => cb(p, duty)),
+            getPwmValue: (pin) => pm.getPwmValue(pin),
             observeWs2812: (pin, sink) =>
               observeBoardWs2812(board.id, (framePin, pixels) => {
                 if (framePin === pin) sink(pixels);
               }),
           },
-          (ledId, visual) => {
-            setBoardLedStates((prev) => {
-              if (sameLedVisual(prev[board.id]?.[ledId], visual)) return prev;
-              return { ...prev, [board.id]: { ...prev[board.id], [ledId]: visual } };
-            });
-          },
+          leds.set,
         ),
+        leds.flush,
       );
     });
 
@@ -1776,15 +1774,7 @@ export const SimulatorCanvas = ({
   // LOW reports nothing at all; the render below also hides a stopped
   // board's LEDs, so neither shows for the frame between the two.
   useEffect(() => {
-    setBoardLedStates((prev) => {
-      let next: Record<string, BoardLedVisuals> | null = null;
-      for (const board of boards) {
-        if (board.running || !prev[board.id]) continue;
-        next ??= { ...prev };
-        delete next[board.id];
-      }
-      return next ?? prev;
-    });
+    useBoardLedStore.getState().powered(boards.filter((b) => b.running).map((b) => b.id));
   }, [boards]);
 
   // ESP32 input components: forward button presses to the bridge (boards that opt out of
@@ -3588,7 +3578,7 @@ export const SimulatorCanvas = ({
               // the overlays — fingers can't reliably hit a 12px pin anyway.
               const showPins = !dialogOpen && !isTouchDevice && (Boolean(wireInProgress) || isHovered);
               return (
-                <BoardOnCanvas
+                <LitBoardOnCanvas
                   key={board.id}
                   board={board}
                   running={running}
@@ -3596,7 +3586,6 @@ export const SimulatorCanvas = ({
                   isSelected={board.id === selectedBoardId}
                   showPins={showPins}
                   wiring={Boolean(wireInProgress)}
-                  onboardLeds={board.running ? boardLedStates[board.id] : undefined}
                   onMouseEnter={() => setHoveredBoardId(board.id)}
                   onMouseLeave={() =>
                     setHoveredBoardId((curr) => (curr === board.id ? null : curr))

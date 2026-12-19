@@ -135,6 +135,7 @@ function makeEsp32Shim() {
       triggerPinChange: vi.fn(),
       // The real PinManager's side table: 0 until an engine reports a frequency.
       getPwmFreq: vi.fn().mockReturnValue(0),
+      getPwmValue: vi.fn().mockReturnValue(0),
     },
     setPinState: vi.fn(),
     isRunning: vi.fn().mockReturnValue(true),
@@ -280,12 +281,18 @@ describe('Servo — ESP32 PWM subscription', () => {
     expect(shim._unsubPwm).toHaveBeenCalled();
   });
 
-  it('does NOT subscribe to onPinChange (AVR cycle measurement)', () => {
+  it('reads nothing from the edges of a guest whose clock is not here (a backend QEMU)', () => {
+    // They come when the socket brings them: what lies between two of them is
+    // no pulse. The engines with a clock here: servo-pulse-range.test.ts.
     const shim = makeEsp32Shim();
-    const el = makeElement();
+    const el = makeElement() as any;
     logic().attachEvents!(el, shim as any, pinMap({ PWM: 13 }), 'servo-no-pin');
+    const before = el.angle;
 
-    expect(shim.pinManager.onPinChange).not.toHaveBeenCalled();
+    const onEdge = shim.pinManager.onPinChange.mock.calls[0][1] as (pin: number, high: boolean) => void;
+    onEdge(13, true);
+    onEdge(13, false);
+    expect(el.angle).toBe(before);
   });
 });
 

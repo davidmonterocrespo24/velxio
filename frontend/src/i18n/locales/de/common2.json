@@ -196,7 +196,7 @@
         "mpyUnavailable": "MicroPython-Projekte können von hier aus nicht geflasht werden: nur Arduino-Sketches",
         "ready": "Den kompilierten Sketch auf ein echtes, per USB angeschlossenes Board flashen",
         "willCompile": "Den Sketch kompilieren und auf ein echtes, per USB angeschlossenes Board flashen",
-        "uf2Download": "Sketch kompilieren und die .uf2 fuer das USB-Laufwerk des Boards herunterladen"
+        "uf2Download": "Sketch kompilieren und die .uf2 für das USB-Laufwerk des Boards herunterladen"
       },
       "wifiPanel": "WLAN-Panel",
       "dock": {
@@ -566,18 +566,18 @@
         "compiling": "Sketch wird vor dem Flashen kompiliert...",
         "recompiling": "Code seit dem letzten Build geändert: wird vor dem Flashen neu kompiliert...",
         "compiled": "Build OK in {{seconds}} s. Flashen startet...",
-        "compilingRevision": "Build fuer {{revision}} (nur zum Flashen; der Simulator behaelt seinen eigenen Build)..."
+        "compilingRevision": "Build für {{revision}} (nur zum Flashen; der Simulator behält seinen eigenen Build)..."
       },
       "downloadUf2": ".uf2 herunterladen",
       "downloadUf2Hint": "Lieber selbst kopieren? Speichere die .uf2 und lege sie auf das USB-Laufwerk des Boards (RPI-RP2 oder RP2350).",
       "downloadOnlyIntro": "Dieser Browser kann nicht per USB flashen (Web Serial und WebUSB gibt es nur in Chrome und Edge). Du kannst die kompilierte .uf2 trotzdem herunterladen und auf das Board kopieren.",
-      "downloadOnlyHint": "Halte BOOTSEL beim Einstecken gedrueckt: das Board erscheint als USB-Laufwerk. Lege die Datei dort ab, und das Board startet mit deinem Sketch neu.",
+      "downloadOnlyHint": "Halte BOOTSEL beim Einstecken gedrückt: das Board erscheint als USB-Laufwerk. Lege die Datei dort ab, und das Board startet mit deinem Sketch neu.",
       "compileDownload": "Kompilieren und .uf2 herunterladen",
       "downloaded": "{{file}} gespeichert. Kopiere die Datei auf das USB-Laufwerk des Boards.",
-      "noUf2": "Der Build hat keine .uf2 fuer dieses Board erzeugt. Kompiliere gegen den aktuellen Server neu und versuche es erneut.",
+      "noUf2": "Der Build hat keine .uf2 für dieses Board erzeugt. Kompiliere gegen den aktuellen Server neu und versuche es erneut.",
       "bootloader": {
         "title": "Board nicht im Bootloader-Modus?",
-        "manual": "Halte die BOOTSEL-Taste beim Einstecken gedrueckt und lasse sie dann los. Das Board erscheint als USB-Laufwerk namens RPI-RP2 oder RP2350.",
+        "manual": "Halte die BOOTSEL-Taste beim Einstecken gedrückt und lasse sie dann los. Das Board erscheint als USB-Laufwerk namens RPI-RP2 oder RP2350.",
         "automatic": "Per USB in den Bootloader neu starten",
         "rebooting": "Board wird in den Bootloader-Modus neu gestartet...",
         "rebooted": "Fertig. Das Board ist im Bootloader-Modus: klicke auf Flashen.",
@@ -656,82 +656,6 @@
       "priority": "Priorisierte Kompilierung",
       "showOutput": "Ausgabe anzeigen",
       "hide": "Ausblenden (Kompilierung läuft weiter)"
-    }
-  },
-  "about": {
-    "hero": {
-      "title": "Über Velxio",
-      "subtitle": "Ein kostenloser, quelloffener Emulator für eingebettete Systeme – entwickelt von einem einzelnen Entwickler mit Leidenschaft für Hardware und Open Source."
-    },
-    "story": {
-      "heading": "Die Geschichte",
-      "p1": "Velxio begann als persönliche Erkundung, wie Mikrocontroller-Emulatoren intern funktionieren – CPU-Befehle, Speicherverwaltung, Peripherie-Timing und Low-Level-Architektur. Was als Lernprojekt während eines Urlaubs begann, wuchs schnell zu etwas Größerem heran.",
-      "p2": "Die Idee war einfach: <strong>Was wäre, wenn jeder Arduino-, ESP32- und Raspberry-Pi-Boards direkt im Browser simulieren könnte, ohne Hardware zu kaufen, ohne Toolchains zu installieren, ohne Cloud-Konten?</strong>",
-      "p3": "Velxio v1 startete auf Product Hunt und Hacker News und unterstützte Arduino Uno und Raspberry Pi Pico. Das Feedback der Maker- und Embedded-Community war unglaublich – und trieb das Projekt voran.",
-      "p4": "<strong>Velxio 2.0</strong> wurde mit ESP32-Emulation über QEMU (unter Verwendung des lcgamboa-Forks), einem Raspberry Pi 3 mit echtem Linux, RISC-V-Unterstützung für ESP32-C3, realistischer Sensor-Simulation (DHT22, HC-SR04, WS2812B NeoPixel) und 19 Boards auf 5 CPU-Architekturen ausgeliefert – alle mit echtem kompiliertem Code.",
-      "p5": "Der v2-Start erreichte die <strong>Titelseite von Hacker News für über 20 Stunden</strong> und erreichte fast 600 GitHub-Sterne und Tausende von Besuchern in weniger als 24 Stunden. Es wird jetzt von Studenten, Professoren und Makern auf der ganzen Welt genutzt."
-    },
-    "howItWorks": {
-      "heading": "Wie es funktioniert",
-      "avrRp2040Body": "Zyklengenaue Emulation läuft vollständig im Browser mit avr8js und rp2040js. Für die Simulation wird kein Backend benötigt.",
-      "esp32Body": "Xtensa ESP32 und ESP32-S3 laufen auf Backend-QEMU (lcgamboa-Fork) mit echten Flash-Images, GPIO, ADC und Timern.",
-      "riscvBody": "ESP32-C3 (DevKit, XIAO, SuperMini) werden über den QEMU lcgamboa-Fork mit libqemu-riscv32 emuliert, dem gleichen Backend-Muster wie Xtensa ESP32.",
-      "raspiBody": "Vollständiges ARM Cortex-A53 Linux über QEMU raspi3b – startet echtes Raspberry Pi OS und führt Python mit RPi.GPIO aus."
-    },
-    "openSource": {
-      "heading": "Open-Source-Philosophie",
-      "lead": "Velxio ist <strong>100 % Open Source</strong> unter der AGPLv3-Lizenz. Keine Cloud-Abhängigkeit, keine Studentenkonten, keine Daten, die Ihr Netzwerk verlassen. Universitäten und Bootcamps können es mit einem einzigen Docker-Befehl auf ihren eigenen Servern bereitstellen und jedem Studenten Zugang zu einer vollständigen Embedded-Entwicklungsumgebung geben – kostenlos.",
-      "creditsIntro": "Das Projekt baut auf erstaunlicher Open-Source-Arbeit der Community auf:",
-      "credits": {
-        "avr8js": "AVR8-CPU-Emulation von Wokwi",
-        "rp2040js": "RP2040-Emulation von Wokwi",
-        "wokwiElements": "48+ visuelle elektronische Komponenten von Wokwi",
-        "qemuLcgamboa": "ESP32- und Raspberry-Pi-QEMU-Emulation",
-        "arduinoCli": "Arduino-Kompilierungstoolchain"
-      },
-      "inspiredBy": "Velxio wurde von <a>Wokwi</a> inspiriert, einem fantastischen Tool. Das Ziel von Velxio ist es, einen anderen Weg zu gehen: vollständig Open Source, selbst hostbar und Unterstützung mehrerer heterogener Boards in derselben Schaltung."
-    },
-    "creator": {
-      "heading": "Der Schöpfer",
-      "role": "Application Architect @ IBM · Montevideo, Uruguay",
-      "bio1": "Application Architect mit über 10 Jahren Erfahrung in der Leitung der Entwicklung großer Unternehmensökosysteme. Spezialist für Generative KI (LLMs, RAG, LangChain), Cloud-Native-Architekturen (OpenShift, Kubernetes) und zertifizierter Odoo-ERP-Experte. Derzeit bei IBM an Unternehmensanwendungen für die Uruguayische Staatsversicherungsbank (BSE) tätig.",
-      "bio2": "Studierte Computer Science Engineering an der Universidad de Oriente in Kuba (2012-2017), zog dann nach Uruguay, wo er eine Karriere mit Stationen bei Quanam (Odoo-Implementierungen für Regierungsinstitutionen) und IBM (Unternehmensarchitektur für BPS und BSE) aufbaute.",
-      "bio3": "Programmier- und Robotik-Enthusiast. Schöpfer anderer Open-Source-Projekte, darunter ein <a>3D-Rennspiel, das auf einem ESP32 läuft</a> (viral auf Reddit mit über 40.000 Aufrufen) und ein iPod-Classic-Klon für Raspberry Pi.",
-      "techStack": "Technologie-Stack"
-    },
-    "releases": {
-      "heading": "Aktuelle Veröffentlichungen",
-      "latest": "Neueste",
-      "v3Tagline": "Retro-CPUs, Multi-Board-Systeme, vollständige Schaltungsgenauigkeit",
-      "v3Blurb": "Programmierbare Z80/8080/4004 Retro-CPUs mit benutzerdefiniertem ROM, MicroSD- und ePaper-Emulation, echter Multi-Board-UART/I2C/SPI-Verbindung, ESP32-CAM, vollständiges Rückgängig/Wiederholen, die vollständige ngspice-WASM-Migration, ein 88 % kleineres Bundle und über 100 neue Beispiele.",
-      "v25Tagline": "Arduino trifft SPICE in Ihrem Browser",
-      "v25Blurb": "Echtzeit-Analogschaltungssimulation über ngspice-WASM, verbunden mit Arduino, ESP32 und Raspberry Pi Pico. Über 100 SPICE-genaue Komponenten, Live-Amperemeter und Voltmeter, 40 neue analoge/hybride Beispiele – co-simuliert mit Ihrer Firmware.",
-      "v2Tagline": "Multi-Board-Zeichenfläche, ESP32, Raspberry Pi 3",
-      "v2Blurb": "Vollständige QEMU-gesteuerte ESP32-Emulation mit WiFi/BLE, Raspberry Pi 3B Linux, MicroPython-Unterstützung auf Pico/ESP32, benutzerdefinierte WASM-Chips und eine neu gestaltete Zeichenfläche mit Multi-Board-Co-Simulation.",
-      "readNotes": "Startnotizen lesen →"
-    },
-    "quote": {
-      "p1": "\"Ich habe von 2012 bis 2017 in Kuba Informatik studiert, und als ich nach Uruguay zog, war die häufigste Frage: <em>'Wie hast du als Ingenieur abschließen können, ohne Internet, ohne Computer, ohne YouTube?'</em>",
-      "p2": "Ich hatte nur 4 Worte für die Antwort: <strong>Durchhaltevermögen! Durchhaltevermögen! Durchhaltevermögen! Durchhaltevermögen!</strong>",
-      "p3": "Es gibt keine bessere Motivation, als keinen Plan B zu haben.\""
-    },
-    "community": {
-      "heading": "Community & Presse",
-      "stats": {
-        "githubStars": "GitHub-Sterne",
-        "countries": "Länder",
-        "supportedBoards": "Unterstützte Boards",
-        "cpuArchitectures": "CPU-Architekturen"
-      },
-      "featuredOn": "Vorgestellt auf:",
-      "press": {
-        "hackerNews": "Hacker News (Titelseite)"
-      }
-    },
-    "cta": {
-      "title": "Bereit, Velxio auszuprobieren?",
-      "subtitle": "Keine Anmeldung erforderlich. Läuft zu 100 % in Ihrem Browser. Kostenlos und Open Source.",
-      "openEditor": "Editor öffnen"
     }
   }
 }

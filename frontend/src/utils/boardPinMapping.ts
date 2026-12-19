@@ -599,16 +599,19 @@ export function boardPinToNumber(boardId: string, pinName: string): number | nul
   // backend (hw/arm/stm32_picsimlab.c) and Stm32Bridge.stm32PinNameToLinear.
   // PA0..PA15=0..15, PB0..PB15=16..31, PC13..PC15=44..47.
   if (boardId === 'stm32-bluepill' || boardId.startsWith('stm32-')) {
-    // Power / reset pins — not GPIOs.
+    // Power / reset pins — not GPIOs. NRST.1 is the Olimex's second reset
+    // pad (its JTAG box), IOREF the Netduinos' I/O reference.
     if (
       pinName.startsWith('GND') || pinName.startsWith('3V3') ||
       pinName.startsWith('3.3V') || pinName.startsWith('5V') ||
-      pinName === 'VBAT' || pinName === 'VB' || pinName === 'NRST' ||
-      pinName === 'RST'
+      pinName === 'VBAT' || pinName === 'VB' || /^NRST(\.\d+)?$/.test(pinName) ||
+      pinName === 'RST' || pinName === 'VIN' || pinName === 'VDDA' ||
+      pinName === 'AGND' || pinName === 'BOOT0' || pinName === 'IOREF'
     ) {
       return -1;
     }
-    const m = /^P([A-G])(\d{1,2})$/.exec(pinName);
+    // 'PA5.1' is PA5 again, on a second header (pinsOf names repeats so).
+    const m = /^P([A-I])(\d{1,2})(?:\.\d+)?$/.exec(pinName);
     if (m) {
       const port = m[1].charCodeAt(0) - 'A'.charCodeAt(0); // A=0,B=1,C=2,...
       const pin = parseInt(m[2], 10);

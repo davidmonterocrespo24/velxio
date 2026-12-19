@@ -121,4 +121,38 @@ describe('KY-040 edges on the guest clock (velxio/velxio-prod#157)', () => {
     expect(rises.map((r) => r.dt)).toEqual([false, false, true]);
     for (let i = 1; i < rises.length; i++) expect(rises[i]!.ms - rises[i - 1]!.ms).toBeGreaterThanOrEqual(10);
   });
+
+  it('a board that offers its clock apart (an engine behind a bridge) gets the edges there too', () => {
+    const edges: Array<[number, boolean, number]> = [];
+    const clock = {
+      getCurrentCycles: () => 72_000,
+      getClockHz: () => 72_000_000,
+      schedulePinChange: (pin: number, level: boolean, at: number) => edges.push([pin, level, at]),
+    };
+    const set = vi.fn();
+    let running = true;
+    const sim = { setPinState: set, getCurrentCycles: () => -1, linkClock: () => (running ? clock : null) };
+    const element = new EventTarget() as unknown as HTMLElement;
+    const pins: Record<string, number> = { CLK, DT, SW: 4 };
+    PartSimulationRegistry.get('ky-040')!.attachEvents!(element, sim as never, (n: string) => pins[n] ?? null, 'enc2');
+    set.mockClear();
+    element.dispatchEvent(new Event('rotate-cw'));
+    element.dispatchEvent(new Event('rotate-ccw'));
+    const step = 5 * 72_000;
+    expect(edges).toEqual([
+      [CLK, false, 72_000],
+      [DT, false, 72_000 + step],
+      [CLK, true, 72_000 + 2 * step],
+      [DT, true, 72_000 + 3 * step],
+      [DT, false, 72_000 + 4 * step],
+      [CLK, false, 72_000 + 5 * step],
+      [DT, true, 72_000 + 6 * step],
+      [CLK, true, 72_000 + 7 * step],
+    ]);
+    expect(set).not.toHaveBeenCalled();
+    // stopped, it has no clock: the level is written at once
+    running = false;
+    element.dispatchEvent(new Event('rotate-cw'));
+    expect(set).toHaveBeenCalledWith(CLK, false);
+  });
 });

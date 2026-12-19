@@ -1,0 +1,618 @@
+/* ── The page of one gallery example (/examples/<id>) ──
+ *
+ * Laid out like the site's landing pages: a black ground whatever the reader's
+ * theme (the page pins data-theme="dark"), the brand blue and its wash behind
+ * the top, white titles with tight letter spacing, muted grey text, hairline
+ * borders and the picture big in a framed stage with a blue halo.
+ *
+ *   .exd-wash     the colour behind the top of the page, fading into black
+ *   .exd-media    the picture (or what an extension puts in its place)
+ *   .exd-card     the badges, the title, the description and the button, then
+ *                 the parts, the wiring, the code, the libraries and the
+ *                 examples to look at next
+ */
+
+.exd-page {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--bg, #0a0a0c);
+  color: var(--text, #f5f5f7);
+  color-scheme: dark;
+  /* `clip`, not `hidden`: hidden makes a scroll container and stops the
+     sticky header. It also keeps the full-width wash from adding a
+     horizontal scroll. */
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* The header rides on the wash: glass over the colour, then over the page. */
+.exd-page .app-header {
+  position: sticky;
+  top: 0;
+  background: rgba(0, 0, 0, 0.4);
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+/* ── The wash ─────────────────────────────────────────── */
+/* Colour at the rims, black in the middle where the picture stands, fine
+   vertical lines at the edges, all of it fading into the page. */
+.exd-wash {
+  position: absolute;
+  inset: 0 0 auto;
+  height: clamp(540px, 60vw, 860px);
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 42%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 42%, transparent 100%);
+}
+
+.exd-wash::before,
+.exd-wash::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.exd-wash::before {
+  background:
+    radial-gradient(120% 92% at -10% 38%, rgba(0, 122, 255, 0.9) 0%, rgba(0, 90, 200, 0) 58%),
+    radial-gradient(120% 92% at 110% 44%, rgba(64, 190, 255, 0.8) 0%, rgba(48, 170, 255, 0) 58%),
+    radial-gradient(95% 70% at 50% -18%, rgba(108, 78, 245, 0.66) 0%, rgba(94, 68, 224, 0) 62%),
+    radial-gradient(58% 78% at 50% 52%, rgba(0, 0, 0, 0.94) 0%, rgba(0, 0, 0, 0) 72%),
+    #000;
+  animation: exd-drift 26s ease-in-out infinite alternate;
+}
+
+.exd-wash::after {
+  background-image: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.11) 0 1px, transparent 1px 8px);
+  -webkit-mask-image: radial-gradient(52% 58% at 50% 46%, transparent 30%, #000 100%);
+  mask-image: radial-gradient(52% 58% at 50% 46%, transparent 30%, #000 100%);
+}
+
+@keyframes exd-drift {
+  from {
+    transform: translate3d(-1.5%, 0, 0) scale(1.04);
+  }
+  to {
+    transform: translate3d(1.5%, -1%, 0) scale(1.09);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exd-wash::before {
+    animation: none;
+  }
+}
+
+/* ── Layout ───────────────────────────────────────────── */
+/* As wide as a landing page's sections, and on a short screen only as wide as
+   lets the title show under the picture without scrolling. */
+.exd-main {
+  flex: 1;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: clamp(880px, calc((100vh - 280px) * 5 / 3 + 48px), 1180px);
+  margin: 0 auto;
+  padding: 22px 24px 104px;
+}
+
+.exd-breadcrumb {
+  margin: 0 0 20px;
+  overflow: hidden;
+  font-size: 13px;
+  color: rgba(245, 245, 247, 0.55);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.exd-breadcrumb a {
+  color: rgba(245, 245, 247, 0.62);
+  text-decoration: none;
+  transition: color 0.15s;
+}
+
+.exd-breadcrumb a:hover {
+  color: #f5f5f7;
+}
+
+.exd-breadcrumb span {
+  color: rgba(245, 245, 247, 0.86);
+}
+
+/* ── The picture ──────────────────────────────────────── */
+/* The frame of the home's stage: hairline border, 14 px corners, the blue
+   halo. Its shape is the pictures' (5:3), whatever an extension shows in it,
+   so nothing under it moves when that arrives. */
+.exd-media {
+  position: relative;
+  aspect-ratio: 5 / 3;
+  margin: 0 0 44px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background: #0b0b0d;
+  box-shadow:
+    0 30px 80px rgba(0, 0, 0, 0.55),
+    0 0 100px 8px rgba(0, 113, 227, 0.22),
+    0 0 160px 40px rgba(94, 68, 224, 0.1);
+}
+
+.exd-media > img,
+.exd-media > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ── What the example is ──────────────────────────────── */
+.exd-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.exd-badge {
+  padding: 4px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-pill, 9999px);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(245, 245, 247, 0.78);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.exd-badge--category {
+  border-color: rgba(0, 113, 227, 0.5);
+  background: rgba(0, 113, 227, 0.16);
+  color: #7cbcff;
+}
+
+.exd-badge--beginner {
+  border-color: rgba(48, 209, 88, 0.4);
+  background: rgba(48, 209, 88, 0.12);
+  color: #5fe08a;
+}
+
+.exd-badge--intermediate {
+  border-color: rgba(255, 159, 10, 0.4);
+  background: rgba(255, 159, 10, 0.12);
+  color: #ffb340;
+}
+
+.exd-badge--advanced {
+  border-color: rgba(255, 69, 58, 0.4);
+  background: rgba(255, 69, 58, 0.12);
+  color: #ff7a70;
+}
+
+.exd-card > h1 {
+  max-width: 980px;
+  margin: 0 0 16px;
+  color: #f5f5f7;
+  font-size: clamp(32px, 4vw, 52px);
+  font-weight: 600;
+  line-height: 1.07;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.exd-description {
+  max-width: 780px;
+  margin: 0 0 28px;
+  color: rgba(245, 245, 247, 0.74);
+  font-size: 18px;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.exd-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+
+/* The home's primary button: a blue pill. */
+.exd-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px 26px 13px 22px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--accent, #0071e3);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.1px;
+  text-decoration: none;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+
+.exd-open:hover {
+  background: var(--accent-hover, #0a84ff);
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.exd-open:focus-visible,
+.exd-related-card:focus-visible,
+.exd-more a:focus-visible,
+.exd-link-button:focus-visible {
+  outline: 2px solid #7cbcff;
+  outline-offset: 3px;
+}
+
+.exd-note {
+  margin: 0;
+  color: rgba(245, 245, 247, 0.58);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+/* ── What it is made of ───────────────────────────────── */
+.exd-section {
+  margin-top: 56px;
+  padding-top: 40px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.exd-section > h2 {
+  margin: 0 0 20px;
+  color: #f5f5f7;
+  font-size: clamp(22px, 2.2vw, 28px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.exd-section > .exd-note {
+  margin-top: 12px;
+}
+
+.exd-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exd-chip {
+  padding: 7px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-pill, 9999px);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f5f5f7;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.exd-chip--board {
+  border-color: rgba(0, 113, 227, 0.5);
+  background: rgba(0, 113, 227, 0.16);
+  color: #cfe6ff;
+  font-weight: 500;
+}
+
+.exd-chip--mono {
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+}
+
+.exd-count {
+  color: rgba(245, 245, 247, 0.5);
+  font-weight: 400;
+}
+
+.exd-table-wrap {
+  max-height: 440px;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.exd-wires {
+  width: 100%;
+  border-collapse: collapse;
+  color: rgba(245, 245, 247, 0.86);
+  font-size: 14px;
+}
+
+.exd-wires th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #111114;
+  color: rgba(245, 245, 247, 0.55);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.exd-wires th,
+.exd-wires td {
+  width: 50%;
+  padding: 10px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.exd-wires tr:last-child td {
+  border-bottom: none;
+}
+
+.exd-wires tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.exd-wires code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(0, 113, 227, 0.14);
+  color: #9fd0ff;
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+}
+
+/* A file as an editor shows it: its name on a tab over the code. */
+.exd-source {
+  margin: 0 0 16px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: #0b0b0d;
+}
+
+.exd-file {
+  margin: 0;
+  padding: 10px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(245, 245, 247, 0.72);
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.exd-code {
+  max-height: 560px;
+  margin: 0;
+  padding: 18px 20px;
+  overflow: auto;
+  background: transparent;
+  color: #e6e6e6;
+  font-family: var(--font-mono, monospace);
+  font-size: 13px;
+  line-height: 1.65;
+  tab-size: 2;
+}
+
+/* ── Where to go next ─────────────────────────────────── */
+/* The landing pages' example cards: the picture, the name, the board. */
+.exd-related {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.exd-related-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 12px 12px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    transform 0.2s;
+}
+
+.exd-related-card:hover {
+  border-color: rgba(124, 188, 255, 0.55);
+  background: rgba(255, 255, 255, 0.06);
+  transform: translateY(-2px);
+}
+
+.exd-related-thumb {
+  display: block;
+  aspect-ratio: 5 / 3;
+  margin-bottom: 6px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #0b0b0d;
+}
+
+.exd-related-name {
+  padding: 0 4px;
+  color: #f5f5f7;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.exd-related-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-top: auto;
+  padding: 0 4px;
+  color: rgba(245, 245, 247, 0.5);
+  font-size: 12.5px;
+}
+
+.exd-related-meta > span + span::before {
+  content: '\00b7';
+  margin-right: 8px;
+}
+
+.exd-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 56px 0 0;
+  padding-top: 28px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 14px;
+}
+
+.exd-more a {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-pill, 9999px);
+  background: rgba(10, 10, 12, 0.55);
+  color: rgba(245, 245, 247, 0.82);
+  text-decoration: none;
+  transition:
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.exd-more a:hover {
+  border-color: rgba(124, 188, 255, 0.55);
+  color: #f5f5f7;
+}
+
+/* ── Not found ────────────────────────────────────────── */
+.exd-missing {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 96px 24px;
+  color: rgba(245, 245, 247, 0.7);
+  font-size: 16px;
+  text-align: center;
+}
+
+.exd-missing p {
+  margin: 0;
+}
+
+.exd-missing-code {
+  color: #f5f5f7;
+  font-size: 72px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -2px;
+}
+
+.exd-link-button {
+  padding: 11px 24px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--accent, #0071e3);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.exd-link-button:hover {
+  background: var(--accent-hover, #0a84ff);
+  color: #fff;
+}
+
+/* ── Narrow screens ───────────────────────────────────── */
+@media (max-width: 720px) {
+  .exd-main {
+    padding: 14px 16px 72px;
+  }
+
+  .exd-breadcrumb {
+    margin-bottom: 14px;
+  }
+
+  .exd-media {
+    margin-bottom: 28px;
+    border-radius: 10px;
+    box-shadow:
+      0 18px 50px rgba(0, 0, 0, 0.5),
+      0 0 60px 4px rgba(0, 113, 227, 0.2);
+  }
+
+  /* The two rim washes meet in the middle on a phone: back to the edges. */
+  .exd-wash {
+    height: 520px;
+  }
+
+  .exd-wash::before {
+    background:
+      radial-gradient(125% 55% at -25% 20%, rgba(0, 122, 255, 0.85) 0%, rgba(0, 90, 200, 0) 52%),
+      radial-gradient(125% 55% at 125% 28%, rgba(64, 190, 255, 0.7) 0%, rgba(48, 170, 255, 0) 52%),
+      radial-gradient(95% 42% at 50% -8%, rgba(108, 78, 245, 0.55) 0%, rgba(94, 68, 224, 0) 58%),
+      radial-gradient(72% 62% at 50% 46%, rgba(0, 0, 0, 0.96) 0%, rgba(0, 0, 0, 0) 70%),
+      #000;
+  }
+
+  .exd-card > h1 {
+    letter-spacing: -0.02em;
+  }
+
+  .exd-description {
+    font-size: 16px;
+  }
+
+  .exd-section {
+    margin-top: 40px;
+    padding-top: 32px;
+  }
+
+  .exd-wires th,
+  .exd-wires td {
+    padding: 8px 12px;
+  }
+
+  .exd-code {
+    padding: 14px 16px;
+    font-size: 12px;
+  }
+
+  .exd-related {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .exd-related-card {
+    padding: 8px 8px 12px;
+    border-radius: 12px;
+  }
+
+  .exd-related-thumb {
+    border-radius: 8px;
+  }
+
+  .exd-related-name {
+    font-size: 13.5px;
+  }
+
+  .exd-more {
+    margin-top: 40px;
+  }
+}

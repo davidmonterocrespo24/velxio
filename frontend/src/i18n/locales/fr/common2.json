@@ -190,13 +190,13 @@
         "remove": "Supprimer"
       },
       "boardOptions": "Options de la carte...",
-      "flashToBoard": "Flasher la carte reelle",
+      "flashToBoard": "Flasher la carte réelle",
       "flashHint": {
         "mpy": "Installer MicroPython (si besoin) et envoyer ce projet vers une carte réelle branchée en USB",
         "mpyUnavailable": "Les projets MicroPython ne peuvent pas être flashés depuis ici : sketches Arduino uniquement",
         "ready": "Flasher le sketch compilé sur une carte réelle branchée en USB",
         "willCompile": "Compiler le sketch et le flasher sur une carte réelle branchée en USB",
-        "uf2Download": "Compiler le sketch et telecharger le .uf2 pour le lecteur USB de la carte"
+        "uf2Download": "Compiler le sketch et télécharger le .uf2 pour le lecteur USB de la carte"
       },
       "wifiPanel": "Panneau WiFi",
       "dock": {
@@ -569,23 +569,23 @@
         "compilingRevision": "Compilation pour {{revision}} (flash seulement ; le simulateur garde sa propre compilation)..."
       },
       "downloadUf2": "Telecharger le .uf2",
-      "downloadUf2Hint": "Vous preferez copier le fichier vous-meme ? Enregistrez le .uf2 et deposez-le sur le lecteur USB de la carte (RPI-RP2 ou RP2350).",
-      "downloadOnlyIntro": "Ce navigateur ne peut pas flasher par USB (Web Serial et WebUSB n'existent que dans Chrome et Edge). Vous pouvez tout de meme telecharger le .uf2 compile et le copier sur la carte.",
-      "downloadOnlyHint": "Maintenez BOOTSEL en branchant la carte : elle apparait comme un lecteur USB. Deposez-y le fichier et la carte redemarre avec votre sketch.",
-      "compileDownload": "Compiler et telecharger le .uf2",
-      "downloaded": "{{file}} enregistre. Copiez-le sur le lecteur USB de la carte.",
-      "noUf2": "La compilation n'a produit aucun .uf2 pour cette carte. Recompilez avec le serveur actuel et reessayez.",
+      "downloadUf2Hint": "Vous préférez copier le fichier vous-même ? Enregistrez le .uf2 et déposez-le sur le lecteur USB de la carte (RPI-RP2 ou RP2350).",
+      "downloadOnlyIntro": "Ce navigateur ne peut pas flasher par USB (Web Serial et WebUSB n'existent que dans Chrome et Edge). Vous pouvez tout de même télécharger le .uf2 compilé et le copier sur la carte.",
+      "downloadOnlyHint": "Maintenez BOOTSEL en branchant la carte : elle apparaît comme un lecteur USB. Déposez-y le fichier et la carte redémarre avec votre sketch.",
+      "compileDownload": "Compiler et télécharger le .uf2",
+      "downloaded": "{{file}} enregistré. Copiez-le sur le lecteur USB de la carte.",
+      "noUf2": "La compilation n'a produit aucun .uf2 pour cette carte. Recompilez avec le serveur actuel et réessayez.",
       "bootloader": {
         "title": "La carte n'est pas en mode bootloader ?",
-        "manual": "Maintenez le bouton BOOTSEL en branchant la carte, puis relachez-le. Elle apparait comme un lecteur USB nomme RPI-RP2 ou RP2350.",
-        "automatic": "Redemarrer en mode bootloader par USB",
-        "rebooting": "Redemarrage de la carte en mode bootloader...",
-        "rebooted": "Termine. La carte est en mode bootloader : cliquez sur le bouton de flash.",
-        "failed": "Impossible de redemarrer la carte : {{error}}"
+        "manual": "Maintenez le bouton BOOTSEL en branchant la carte, puis relâchez-le. Elle apparaît comme un lecteur USB nommé RPI-RP2 ou RP2350.",
+        "automatic": "Redémarrer en mode bootloader par USB",
+        "rebooting": "Redémarrage de la carte en mode bootloader...",
+        "rebooted": "Terminé. La carte est en mode bootloader : cliquez sur le bouton de flash.",
+        "failed": "Impossible de redémarrer la carte : {{error}}"
       },
-      "revision": "Revision de la carte reelle",
+      "revision": "Révision de la carte réelle",
       "saveToDrive": "Copier sur le lecteur de la carte",
-      "savedToDrive": "{{file}} copie sur {{drive}}. La carte redemarre avec votre sketch.",
+      "savedToDrive": "{{file}} copié sur {{drive}}. La carte redémarre avec votre sketch.",
       "settings": {
         "title": "Réglages de la carte",
         "sourceProject": "Enregistrés avec ce projet",
@@ -656,82 +656,6 @@
       "priority": "Compilation prioritaire",
       "showOutput": "Afficher la sortie",
       "hide": "Masquer (la compilation continue)"
-    }
-  },
-  "about": {
-    "hero": {
-      "title": "À propos de Velxio",
-      "subtitle": "Un émulateur de systèmes embarqués gratuit et open source — créé par un développeur passionné de matériel et d'open source."
-    },
-    "story": {
-      "heading": "L'Histoire",
-      "p1": "Velxio a commencé comme une exploration personnelle du fonctionnement interne des émulateurs de microcontrôleurs — instructions CPU, gestion de la mémoire, temporisation des périphériques et architecture bas niveau. Ce qui a commencé comme un projet d'apprentissage pendant des vacances a rapidement grandi.",
-      "p2": "L'idée était simple : <strong>et si n'importe qui pouvait simuler des cartes Arduino, ESP32 et Raspberry Pi directement dans le navigateur, sans acheter de matériel, sans installer de chaînes d'outils, sans comptes cloud ?</strong>",
-      "p3": "Velxio v1 a été lancé sur Product Hunt et Hacker News, prenant en charge Arduino Uno et Raspberry Pi Pico. Les retours de la communauté maker et embarquée ont été incroyables — et ont poussé le projet vers l'avant.",
-      "p4": "<strong>Velxio 2.0</strong> a apporté l'émulation ESP32 via QEMU (en utilisant le fork lcgamboa), un Raspberry Pi 3 faisant tourner du vrai Linux, le support RISC-V pour ESP32-C3, la simulation réaliste de capteurs (DHT22, HC-SR04, WS2812B NeoPixel), et 19 cartes sur 5 architectures CPU — le tout exécutant du code compilé réel.",
-      "p5": "Le lancement de v2 a atteint la <strong>première page de Hacker News pendant plus de 20 heures</strong>, atteignant près de 600 étoiles GitHub et des milliers de visiteurs en moins de 24 heures. Il est maintenant utilisé par des étudiants, des professeurs et des makers du monde entier."
-    },
-    "howItWorks": {
-      "heading": "Comment ça marche",
-      "avrRp2040Body": "L'émulation précise au cycle près s'exécute entièrement dans votre navigateur en utilisant avr8js et rp2040js. Aucun backend nécessaire pour la simulation.",
-      "esp32Body": "Les Xtensa ESP32 et ESP32-S3 tournent sur le backend QEMU (fork lcgamboa) avec de vraies images flash, GPIO, ADC et temporisateurs.",
-      "riscvBody": "Les ESP32-C3 (DevKit, XIAO, SuperMini) sont émulés via le fork QEMU lcgamboa avec libqemu-riscv32, le même modèle backend que Xtensa ESP32.",
-      "raspiBody": "Linux ARM Cortex-A53 complet via QEMU raspi3b — démarre un vrai Raspberry Pi OS et exécute Python avec RPi.GPIO."
-    },
-    "openSource": {
-      "heading": "Philosophie open source",
-      "lead": "Velxio est <strong>100 % open source</strong> sous licence AGPLv3. Aucune dépendance cloud, aucun compte étudiant, aucune donnée quittant votre réseau. Les universités et bootcamps peuvent le déployer sur leurs propres serveurs avec une seule commande Docker et donner à chaque étudiant un accès à un environnement de développement embarqué complet — gratuitement.",
-      "creditsIntro": "Le projet s'appuie sur un travail open source incroyable de la communauté :",
-      "credits": {
-        "avr8js": "Émulation CPU AVR8 par Wokwi",
-        "rp2040js": "Émulation RP2040 par Wokwi",
-        "wokwiElements": "48+ composants électroniques visuels par Wokwi",
-        "qemuLcgamboa": "Émulation QEMU ESP32 et Raspberry Pi",
-        "arduinoCli": "Chaîne d'outils de compilation Arduino"
-      },
-      "inspiredBy": "Velxio a été inspiré par <a>Wokwi</a>, qui est un outil fantastique. L'objectif de Velxio est de prendre une voie différente : entièrement open source, auto-hébergeable et prenant en charge plusieurs cartes hétérogènes dans le même circuit."
-    },
-    "creator": {
-      "heading": "Le Créateur",
-      "role": "Architecte d'application @ IBM · Montevideo, Uruguay",
-      "bio1": "Architecte d'application avec plus de 10 ans d'expérience dans la direction du développement d'écosystèmes d'entreprise à grande échelle. Spécialiste en IA générative (LLM, RAG, LangChain), architectures Cloud-Natives (OpenShift, Kubernetes) et expert certifié Odoo ERP. Actuellement chez IBM, travaillant sur des applications d'entreprise pour la Banque d'Assurance de l'État uruguayen (BSE).",
-      "bio2": "A étudié l'ingénierie informatique à l'Universidad de Oriente à Cuba (2012-2017), puis a déménagé en Uruguay où il a construit une carrière couvrant des postes chez Quanam (implémentations Odoo pour des institutions gouvernementales) et IBM (architecture d'entreprise pour BPS et BSE).",
-      "bio3": "Passionné de programmation et de robotique. Créateur d'autres projets open source, dont un <a>jeu de course 3D fonctionnant sur un ESP32</a> (viral sur Reddit avec plus de 40 000 vues) et un clone d'iPod Classic pour Raspberry Pi.",
-      "techStack": "Stack technique"
-    },
-    "releases": {
-      "heading": "Versions récentes",
-      "latest": "Dernière",
-      "v3Tagline": "CPU rétro, systèmes multi-cartes, précision de circuit complète",
-      "v3Blurb": "CPU rétro programmables Z80/8080/4004 avec ROM personnalisée, émulation MicroSD et ePaper, interconnexion UART/I2C/SPI multi-cartes, ESP32-CAM, annulation/rétablissement complet, migration complète ngspice WASM, bundle 88 % plus petit, et plus de 100 nouveaux exemples.",
-      "v25Tagline": "Arduino rencontre SPICE dans votre navigateur",
-      "v25Blurb": "Simulation de circuit analogique en temps réel via ngspice-WASM, câblée à Arduino, ESP32 et Raspberry Pi Pico. Plus de 100 composants précis SPICE, ampèremètres et voltmètres en direct, 40 nouveaux exemples analogiques/hybrides — co-simulés avec votre firmware.",
-      "v2Tagline": "Canevas multi-cartes, ESP32, Raspberry Pi 3",
-      "v2Blurb": "Émulation ESP32 complète pilotée par QEMU avec WiFi/BLE, Raspberry Pi 3B Linux, support MicroPython sur Pico/ESP32, puces WASM personnalisées, et un canevas repensé avec co-simulation multi-cartes.",
-      "readNotes": "Lire les notes de lancement →"
-    },
-    "quote": {
-      "p1": "\"J'ai étudié l'informatique à Cuba de 2012 à 2017, et quand j'ai déménagé en Uruguay, la question la plus courante était : <em>'Comment avez-vous obtenu votre diplôme d'ingénieur sans internet, sans ordinateur, sans YouTube ?'</em>",
-      "p2": "Je n'avais que 4 mots pour répondre : <strong>Persévérance ! Persévérance ! Persévérance ! Persévérance !</strong>",
-      "p3": "Il n'y a pas de meilleure motivation que de ne pas avoir de plan B.\""
-    },
-    "community": {
-      "heading": "Communauté & Presse",
-      "stats": {
-        "githubStars": "Étoiles GitHub",
-        "countries": "Pays",
-        "supportedBoards": "Cartes supportées",
-        "cpuArchitectures": "Architectures CPU"
-      },
-      "featuredOn": "Présenté sur :",
-      "press": {
-        "hackerNews": "Hacker News (Première page)"
-      }
-    },
-    "cta": {
-      "title": "Prêt à essayer Velxio ?",
-      "subtitle": "Aucune inscription requise. Fonctionne à 100 % dans votre navigateur. Gratuit et open source.",
-      "openEditor": "Ouvrir l'éditeur"
     }
   }
 }

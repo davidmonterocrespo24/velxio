@@ -26,6 +26,8 @@ import {
   BOARD_SUPPORTS_MICROPYTHON,
   registerPiFamilyKind,
   type BoardKind,
+  type BoardLedVisuals,
+  type OnboardLed,
 } from '../types/board';
 
 /** Structural contract for an overlay-provided in-browser board simulator.
@@ -132,8 +134,24 @@ export interface ProBoardDef {
    *  shell right before the auto-run command executes. */
   quietBoot?: boolean;
   /** Canvas renderer. Receives the placed board's props; return a React node.
-   *  When omitted, the canvas renders `<tag id=... style=absolute@x,y>`. */
-  render?: (props: { id: string; x: number; y: number; running: boolean }) => React.ReactNode;
+   *  When omitted, the canvas renders `<tag id=... style=absolute@x,y>`.
+   *  `onboardLeds` is what the canvas worked out for the LEDs below, handed
+   *  over only while the board runs. */
+  render?: (props: {
+    id: string;
+    x: number;
+    y: number;
+    running: boolean;
+    onboardLeds?: BoardLedVisuals;
+  }) => React.ReactNode;
+  /**
+   * The LEDs on the board itself: which pin lights which one, and at which
+   * level. The overlay's version of BOARD_ONBOARD_LEDS, which is keyed by the
+   * BoardKind union and so can never name a pro board. The canvas lights them
+   * as it lights an open board's (polarity, PWM duty, the first pixel of a
+   * WS2812) and hands the result to `render`; the ids are the element's.
+   */
+  onboardLeds?: readonly OnboardLed[];
   /** pinInfo name -> GPIO number (power/ground pins -> -1). Falls back to the
    *  generic numeric parse when omitted. Return null for "not mine". */
   pinToNumber?: (pinName: string) => number | null;

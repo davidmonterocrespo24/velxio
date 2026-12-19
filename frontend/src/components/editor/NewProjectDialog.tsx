@@ -19,7 +19,7 @@ import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { BoardKind } from '../../types/board';
-import { BOARD_KIND_LABELS } from '../../types/board';
+import { BOARD_KIND_LABELS, isStm32BoardKind } from '../../types/board';
 import { blockedByBoardGate, isProBoardKind } from '../../lib/proBoardGate';
 import {
   listProBoards,
@@ -53,14 +53,14 @@ const BOARD_BLURBS: Record<string, string> = {
   'esp32-cam': 'ESP32 + OV2640 camera, streams to LCD (QEMU)',
   'xiao-esp32-s3': 'Seeed XIAO tiny form, 8MB flash+PSRAM (QEMU)',
   'xiao-esp32-c3': 'Seeed XIAO ESP32-C3 mini board (QEMU)',
-  'stm32-bluepill': 'STM32F103C8 Cortex-M3, 64KB flash, 37 GPIO (QEMU)',
-  'stm32-blackpill': 'STM32F411CE Cortex-M4, 512KB flash, 50 GPIO (QEMU)',
-  'stm32-bluepill-f103cb': 'STM32F103CB Cortex-M3, 128KB flash, 37 GPIO (QEMU)',
-  'stm32-blackpill-f401': 'STM32F401CE Cortex-M4, 512KB flash, 50 GPIO (QEMU)',
-  'stm32-f4-discovery': 'STM32F407VG Cortex-M4, 1MB flash, 4 onboard LEDs (QEMU)',
-  'stm32-olimex-h405': 'Olimex STM32-H405, F405RG Cortex-M4, 1MB flash (QEMU)',
-  'stm32-netduino-plus2': 'Netduino Plus 2, STM32F405 Cortex-M4 (QEMU)',
-  'stm32-netduino2': 'Netduino 2, STM32F205 Cortex-M3 (QEMU, serial)',
+  'stm32-bluepill': 'STM32F103C8 Cortex-M3, 64KB flash, 37 GPIO',
+  'stm32-blackpill': 'STM32F411CE Cortex-M4, 512KB flash, 36 GPIO',
+  'stm32-bluepill-f103cb': 'STM32F103CB Cortex-M3, 128KB flash, 37 GPIO',
+  'stm32-blackpill-f401': 'STM32F401CE Cortex-M4, 512KB flash, 36 GPIO',
+  'stm32-f4-discovery': 'STM32F407VG Cortex-M4, 1MB flash, 4 onboard LEDs',
+  'stm32-olimex-h405': 'Olimex STM32-H405, F405RG Cortex-M4, 1MB flash',
+  'stm32-netduino-plus2': 'Netduino Plus 2, STM32F405 Cortex-M4, 1MB flash',
+  'stm32-netduino2': 'Netduino 2, STM32F205 Cortex-M3, 1MB flash',
   'raspberry-pi-pico': 'RP2040 dual-core Cortex-M0+',
   'raspberry-pi-3': 'ARM64 Cortex-A53 quad-core, Linux/Python (QEMU)',
   'raspberry-pi-4': 'ARM64 Cortex-A72 quad-core, Linux/Python (QEMU)',
@@ -298,7 +298,16 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
         ...pro('esp-sensairshuttle'),
       ],
     },
-    { title: 'STM32', entries: STM32_BOARDS.map(oss) },
+    // The open boards, then any STM32 board the overlay registered.
+    {
+      title: 'STM32',
+      entries: [
+        ...STM32_BOARDS.map(oss),
+        ...defs
+          .filter((d) => isStm32BoardKind(d.kind))
+          .map((d) => ({ kind: d.kind, blurb: d.description })),
+      ],
+    },
     {
       title: 'Raspberry Pi',
       entries: [

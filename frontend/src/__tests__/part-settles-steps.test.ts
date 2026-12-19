@@ -25,7 +25,7 @@
  * rest it draws 100 mA, falling to 50 mA as the 2 mF charges to 2.5 V
  * (tau = 50 ms).
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   CircuitSimulationService,
   type ElectricalSnapshot,
@@ -101,6 +101,7 @@ const services: CircuitSimulationService[] = [];
 afterEach(() => {
   for (const s of services.splice(0)) s.stop();
   __resetMixedModeScheduler();
+  vi.restoreAllMocks();
 });
 
 function service(canvas: ReturnType<typeof rig>, initial: Record<string, PinSourceState>) {
@@ -188,5 +189,71 @@ describe('a part that stores energy in its own cards (velxio/velxio-prod#164)', 
     // gate at 2.5 V that passes nothing, would have left it.
     expect(stepAmps(high, 0)).toBeCloseTo(0.075, 2);
     expect(svc.stepSolveCount).toBe(1);
+  });
+});
+
+/**
+ * Under a PWM the circuit settles at the mean of the split states, but not at
+ * once: taken as settled there from the edge, the step out of the PWM started
+ * from that mean wherever the circuit was (velxio/velxio-prod#245). The test
+ * part's mean is its 2 mF at 1.25 V and 25 mA; it moves there on the HIGH
+ * state's 25 ohm x 2 mF, 50 ms, as a load whose current flows all period long
+ * would.
+ */
+describe('a PWM pad that leaves the part static still takes time (velxio/velxio-prod#245)', () => {
+  /** The service's clock, moved by hand. */
+  function clock(): { at: (ms: number) => void } {
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    return { at: (ms) => { now = 1000 + ms; } };
+  }
+
+  it('chopped from rest, it steps toward the mean on the HIGH state\'s time constant', { timeout: 60_000 }, async () => {
+    clock();
+    const { svc, published, setPins } = service(rig(), { '9': { type: 'digital', v: 0 } });
+    await svc.tick();
+    setPins({ '9': { type: 'pwm', duty: 0.5 } });
+    await svc.tick();
+    const pwm = published.at(-1)!;
+    expect(pwm.stepWaveforms?.oneShot).toBeDefined();
+    // Half of the 100 mA the empty 2 mF lets through, falling on 50 ms to the
+    // mean of 50 mA and nothing.
+    expect(stepAmps(pwm, 0)).toBeCloseTo(0.05, 3);
+    expect(stepAmps(pwm, 0.05)).toBeCloseTo(0.025 + 0.025 * Math.exp(-1), 3);
+    expect(stepAmps(pwm, 0.5)).toBeCloseTo(0.025, 3);
+    // Where it settles is the mean, as it was.
+    expect(pwm.window?.states.filter((s) => s.weight > 0).map((s) => Math.round(s.weight * 100))).toEqual([50, 50]);
+  });
+
+  it('held HIGH 20 ms into the PWM, it steps from where the PWM had got it, not from the mean', { timeout: 60_000 }, async () => {
+    const t = clock();
+    const { svc, published, setPins } = service(rig(), { '9': { type: 'digital', v: 0 } });
+    await svc.tick();
+    setPins({ '9': { type: 'pwm', duty: 0.5 } });
+    await svc.tick();
+    t.at(20);
+    setPins({ '9': { type: 'digital', v: 5 } });
+    await svc.tick();
+    const high = published.at(-1)!;
+    // The 2 mF at 1.25 V x (1 - e^-0.4) = 0.41 V: (5 - 0.41) / 50. From the
+    // mean, 1.25 V, it was 75 mA.
+    const vc = 1.25 * (1 - Math.exp(-0.4));
+    expect(stepAmps(high, 0)).toBeCloseTo((5 - vc) / 50, 3);
+  });
+
+  it('chopped from full on, it falls to the mean on the same 50 ms, not on the LOW state\'s 100 ms', { timeout: 60_000 }, async () => {
+    clock();
+    const { svc, published, setPins } = service(rig(), { '9': { type: 'digital', v: 5 } });
+    await svc.tick();
+    setPins({ '9': { type: 'pwm', duty: 0.5 } });
+    await svc.tick();
+    const pwm = published.at(-1)!;
+    // On the mean's own terms, a load driven all period long at the duty's
+    // 2.5 V: the 2 mF already holds 2.5 V, so nothing flows at first, and as
+    // it falls to 1.25 V the current rises to the mean, 25 mA, on 50 ms. On
+    // the LOW state's 100 ms it would be at 10 mA after 50 ms, not 16.
+    expect(stepAmps(pwm, 0)).toBeCloseTo(0, 3);
+    expect(stepAmps(pwm, 0.05)).toBeCloseTo(0.025 * (1 - Math.exp(-1)), 3);
+    expect(stepAmps(pwm, 0.5)).toBeCloseTo(0.025, 3);
   });
 });

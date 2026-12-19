@@ -173,8 +173,23 @@ export function connectDigitalInputsToMcu(): () => void {
   });
   // Reset the cache when boards change (Run / Reset spawns a fresh QEMU whose
   // GPIO inputs default LOW, so we must re-emit even unchanged levels).
+  //
+  // A board that starts gets the levels the circuit already solved, before
+  // its first instruction: its simulator exists by the time it is marked
+  // running, and its first frame has not run. A sketch that reads a DIP
+  // switch or a slide switch once, in setup(), used to read the pin before
+  // the first solve after Run had set it: a closed lever from 5 V read 0
+  // (review of 2026-12-12). What is pushed here is not remembered: an engine
+  // that is still connecting (a backend QEMU) drops it, and the next solve
+  // sends every level again, as it did.
   const unsubBoards = useSimulatorStore.subscribe((state, prev) => {
-    if (state.boards !== prev.boards) lastLevel.clear();
+    if (state.boards === prev.boards) return;
+    lastLevel.clear();
+    const wasRunning = new Set((prev.boards ?? []).filter((b) => b.running).map((b) => b.id));
+    if (state.boards.some((b) => b.running && !wasRunning.has(b.id))) {
+      injectDigitalInputs();
+      lastLevel.clear();
+    }
   });
   // Initial pass for examples that pre-populate the store before mount.
   injectDigitalInputs();

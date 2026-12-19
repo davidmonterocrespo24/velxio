@@ -377,9 +377,10 @@ export type OnboardLed =
 
 /**
  * What the canvas tells a board element to draw for one LED: lit or not for
- * a single-colour LED, the colour for an RGB one (all zero = off).
+ * a single-colour LED, the share of the time it is lit (above 0, below 1) for
+ * one on PWM, the colour for an RGB one (all zero = off).
  */
-export type OnboardLedVisual = boolean | { r: number; g: number; b: number };
+export type OnboardLedVisual = boolean | number | { r: number; g: number; b: number };
 /** The visuals of one board's LEDs, keyed by OnboardLed.id. */
 export type BoardLedVisuals = Record<string, OnboardLedVisual>;
 
@@ -458,30 +459,43 @@ export const BOARD_ONBOARD_LEDS: Record<BoardKind, readonly OnboardLed[]> = {
   // an RGB LED on that pin instead, so an Arduino LED_BUILTIN write becomes
   // a WS2812 stream there; sketches for this board write GPIO8 directly.
   'aitewinrobot-esp32c3-supermini': [{ id: 'led', kind: 'gpio', pin: 8, activeLow: true }],
-  // The STM32 kinds light their LED from the Stm32Bridge in the store, with
-  // their own pin and polarity table (STM32_LED). Not repeated here so the
-  // two paths can never drive one LED against each other.
-  'stm32-bluepill': NO_ONBOARD_LED,
-  'stm32-blackpill': NO_ONBOARD_LED,
-  'stm32-bluepill-f103cb': NO_ONBOARD_LED,
-  'stm32-blackpill-f401': NO_ONBOARD_LED,
-  'stm32-f4-discovery': NO_ONBOARD_LED,
-  'stm32-olimex-h405': NO_ONBOARD_LED,
-  'stm32-netduino-plus2': NO_ONBOARD_LED,
-  'stm32-netduino2': NO_ONBOARD_LED,
+  // The STM32 kinds number their pins port * 16 + pin (Stm32Bridge). Blue and
+  // Black Pill: PC13 sinks the LED from 3V3, so LOW lights it.
+  'stm32-bluepill': [{ id: 'led', kind: 'gpio', pin: 45, activeLow: true }],
+  'stm32-blackpill': [{ id: 'led', kind: 'gpio', pin: 45, activeLow: true }],
+  'stm32-bluepill-f103cb': [{ id: 'led', kind: 'gpio', pin: 45, activeLow: true }],
+  'stm32-blackpill-f401': [{ id: 'led', kind: 'gpio', pin: 45, activeLow: true }],
+  // UM1472 6.3: LD4 green PD12, LD3 orange PD13, LD5 red PD14, LD6 blue PD15,
+  // each lit by a high level. They are the four channels of TIM4.
+  'stm32-f4-discovery': [
+    { id: 'ld4', kind: 'gpio', pin: 60, activeLow: false },
+    { id: 'ld3', kind: 'gpio', pin: 61, activeLow: false },
+    { id: 'ld5', kind: 'gpio', pin: 62, activeLow: false },
+    { id: 'ld6', kind: 'gpio', pin: 63, activeLow: false },
+    // Beside the user USB connector (UM1472 figure 15): LD7 follows VBUS,
+    // which is PA9, and LD8 the over-current line of its switch, PD5.
+    { id: 'ld7', kind: 'gpio', pin: 9, activeLow: false },
+    { id: 'ld8', kind: 'gpio', pin: 53, activeLow: true },
+  ],
+  // STAT hangs from 3V3 through R4 to PC12 (Olimex schematic): LOW lights it.
+  'stm32-olimex-h405': [{ id: 'led', kind: 'gpio', pin: 44, activeLow: true }],
+  // The blue LED on PA10 (MicroPython NETDUINO_PLUS_2: LED on = pin high).
+  'stm32-netduino-plus2': [{ id: 'led', kind: 'gpio', pin: 10, activeLow: false }],
+  'stm32-netduino2': [{ id: 'led', kind: 'gpio', pin: 10, activeLow: false }],
   // PB1, the Digispark convention; the bare DIP-8 element draws no LED and
   // examples wire a real one to PB1.
   attiny85: [{ id: 'led', kind: 'gpio', pin: 1, activeLow: false }],
 };
 
 /**
- * The on-board LEDs of a kind. A kind this file does not know (an overlay
- * board, or a string from a project file) has none here; the overlay's
- * boards light their own elements.
+ * The on-board LEDs of a kind. An overlay board declares its own
+ * (ProBoardDef.onboardLeds), since this table is keyed by the union and can
+ * never name it; any other kind this file does not know (a string from a
+ * project file) has none.
  */
 export function onboardLedsFor(kind: string): readonly OnboardLed[] {
   // hasOwnProperty, not `in`: see isKnownBoardKind.
   return Object.prototype.hasOwnProperty.call(BOARD_ONBOARD_LEDS, kind)
     ? BOARD_ONBOARD_LEDS[kind as BoardKind]
-    : NO_ONBOARD_LED;
+    : (getProBoard(kind)?.onboardLeds ?? NO_ONBOARD_LED);
 }

@@ -1,9 +1,12 @@
 import { PartSimulationRegistry } from './PartSimulationRegistry';
 import { useElectricalStore } from '../../store/useElectricalStore';
+import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { emitPropertyChange, firstBoardPin } from './partUtils';
+import { dipSwitchValues } from '../benchParts';
 import { releaseLineGap, requestLine } from '../line/requestLine';
 import { LED_VISIBLE_BRIGHTNESS, reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
 import { senseBranchKey } from '../spice/branchKey';
+import { digitalEnginePaints } from '../digital/enginePaints';
 
 /**
  * Boards whose digital inputs are driven from the SPICE solve
@@ -123,34 +126,65 @@ PartSimulationRegistry.register('slide-switch', {
  * Pin layout: 1A-8A on one side, 1B-8B on the other
  */
 PartSimulationRegistry.register('dip-switch-8', {
-  attachEvents: (element, avrSimulator, getArduinoPinHelper) => {
+  attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
     // Each switch i has pins (i+1)A and (i+1)B; we use the A side as output
     const pins: (number | null)[] = [];
     for (let i = 1; i <= 8; i++) {
       pins.push(getArduinoPinHelper(`${i}A`) ?? getArduinoPinHelper(`${i}a`));
     }
 
+    // Where the eight levers stand, read the way the netlist reads them.
+    const positions = (): boolean[] => dipSwitchValues((element as any).values);
+    // The switch is eight contacts in the netlist, with a board on the canvas
+    // or without one (spice/componentToSpice). A board that takes its inputs
+    // from the solve (spiceDrivenInputs: all but the Raspberry Pi's Linux
+    // guest) reads each lever's pin from the wiring, its pull-up included, as
+    // it reads a slide switch's. Only a board that does not keeps the old
+    // fixed level: HIGH on a closed lever.
+    const drive = (closed: boolean[]) => {
+      if (spiceDriven(avrSimulator)) return;
+      pins.forEach((pin, i) => {
+        if (pin !== null) avrSimulator.setPinState(pin, closed[i]);
+      });
+    };
+
     // Sync initial states
-    const values: number[] = (element as any).values || new Array(8).fill(0);
-    pins.forEach((pin, i) => {
-      if (pin !== null) avrSimulator.setPinState(pin, values[i] === 1);
-    });
+    drive(positions());
+
+    // The canvas holds where the levers stand, in the `values` property: a
+    // saved project keeps them, and the netlist reads them from there. Told
+    // only what it does not hold already: the
+    // canvas hands its own positions back to the element after every edit,
+    // and a text being typed into the property is not to be rewritten.
+    const tellCanvas = (closed: boolean[]) => {
+      const held = useSimulatorStore.getState().components.find((c) => c.id === componentId)?.properties?.values;
+      const known = dipSwitchValues(held);
+      if (closed.every((on, i) => on === known[i])) return;
+      emitPropertyChange(componentId, 'values', closed.map((on) => (on ? 1 : 0)));
+    };
 
     const onChange = () => {
-      const newValues: number[] = (element as any).values || new Array(8).fill(0);
-      pins.forEach((pin, i) => {
-        if (pin !== null) {
-          const state = newValues[i] === 1;
-          avrSimulator.setPinState(pin, state);
-        }
-      });
+      const closed = positions();
+      drive(closed);
+      tellCanvas(closed);
     };
 
     element.addEventListener('change', onChange);
     element.addEventListener('input', onChange);
+    // A lever flipped by hand (a click, or the keys 1 to 8): the element
+    // writes its own array and fires this event, and no other. It reaches
+    // the canvas, where the netlist (and the digital engine, with no board)
+    // reads the levers, and the solve gives the board pin its level. It does
+    // NOT drive the pin on a board that does not take its inputs from the
+    // solve: the fixed level would put HIGH on a closed lever whatever its
+    // other side is wired to, and in most saved projects that side is on GND
+    // with INPUT_PULLUP, where a closed lever reads LOW.
+    const onHandFlip = () => tellCanvas(positions());
+    element.addEventListener('switch-change', onHandFlip);
     return () => {
       element.removeEventListener('change', onChange);
       element.removeEventListener('input', onChange);
+      element.removeEventListener('switch-change', onHandFlip);
     };
   },
 });
@@ -196,6 +230,10 @@ PartSimulationRegistry.register('led', {
     const HOLD_MS = 500;
 
     const update = () => {
+      // On a canvas the digital gate engine evaluates, its controller paints
+      // this LED and nothing is solved for this logic to read: it leaves the
+      // element alone (enginePaints.ts).
+      if (digitalEnginePaints()) return;
       // A burnt-out LED stays dark for the rest of the run, no matter what
       // the solver reports next.
       if (burnt) {
@@ -416,7 +454,8 @@ PartSimulationRegistry.register('led-bar-graph', {
  *
  * The edges of a click are placed on the GUEST's clock when the board's
  * simulator can place them there (schedulePinChange with the cycle counter
- * and clock it runs on: the AVR, RP2040 and overlay ARM simulators), and
+ * and clock it runs on: the AVR, RP2040 and overlay ARM simulators; the
+ * in-browser ESP32 and STM32 engines offer theirs apart, as linkClock()), and
  * KY040_STEP_MS of guest time apart. They used to be a setTimeout(1) chain:
  * an Uno runs only inside its animation frames, so when both timers fired in
  * the idle gap between two frames (a light frame, a fast machine) the guest
@@ -433,7 +472,9 @@ interface GuestEdgeClock {
 }
 
 function guestEdgeClockOf(simulator: unknown): GuestEdgeClock | null {
-  const s = simulator as Partial<GuestEdgeClock> | null;
+  const link = (simulator as { linkClock?: () => Partial<GuestEdgeClock> | null } | null)?.linkClock;
+  const s =
+    typeof link === 'function' ? link.call(simulator) : (simulator as Partial<GuestEdgeClock> | null);
   if (
     !s ||
     typeof s.schedulePinChange !== 'function' ||

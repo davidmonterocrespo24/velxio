@@ -24,10 +24,11 @@
  */
 import { lineGaps } from '../line/requestLine';
 import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
-import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
+import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, isSpiceMapped, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
+import { outputStageNodes } from '../spice/outputStage';
 import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
 import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
 import type { BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
@@ -36,9 +37,11 @@ import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
 import { COMPONENT_RATINGS } from './componentRatings';
 import { chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
+import { hasChipLikePads } from '../customChips/chipLikePads';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
 import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
 import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
+import { SEVEN_SEGMENT_PINS, sevenSegmentDigits, sevenSegmentSenseKey, sevenSegmentWiredDigits } from '../benchParts';
 import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
 import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
 import { flagProperty } from '../../utils/flagProperty';
@@ -690,6 +693,20 @@ export async function verifyCircuit(
       }
     }
 
+    // A part that only joins pads to each other: a breadboard, a terminal
+    // block, a bus bar. Its connectivity is folded into the nets already and
+    // it conducts nowhere else. A part can declare internal nets and be a
+    // part like any other beside them: a motor driver module shorts a header
+    // to its screws or joins its two grounds, and its supply reaches its
+    // outputs all the same. Such a part drives loads off pads of its own
+    // (hasChipLikePads) or is in the netlist. Left out of the regions as a
+    // breadboard is, it cut what hangs on its outputs off every source: a
+    // motor on the screws of such a driver was reported as "No power source
+    // reaches" and its battery as having "no path back", in a circuit that
+    // runs.
+    const joinsPadsOnly = (metadataId: string): boolean =>
+      hasInternalNets(metadataId) && !hasChipLikePads(metadataId) && !isSpiceMapped(metadataId);
+
     // Which pins of a part conduct to each other internally. Most parts join
     // all their wired pins (over-approximating conduction keeps false
     // positives down); transistors only conduct through their channel (a
@@ -716,9 +733,9 @@ export async function verifyCircuit(
         if (entityId === opts.excludeId) continue;
         if (opts.power && dcSourceIds.has(entityId)) continue;
         const comp = compById.get(entityId);
-        // A part that shorts its own pins (breadboard, carrier board) has
-        // that connectivity already folded into the nets.
-        if (comp && hasInternalNets(comp.metadataId)) continue;
+        // A part that only shorts its own pins (breadboard, carrier board)
+        // has that connectivity already folded into the nets.
+        if (comp && joinsPadsOnly(comp.metadataId)) continue;
         // Channel-only conduction applies to POWER reachability (a MOSFET
         // gate cannot power the drain rail). For RETURN reachability every
         // pin joins: voltage-driven inputs (BJT base, MOSFET gate) are
@@ -796,7 +813,7 @@ export async function verifyCircuit(
       dcSourceIds.has(c.id) ||
       boardVccByKind.has(c.metadataId) ||
       isActiveChip(c.metadataId) ||
-      hasInternalNets(c.metadataId) ||
+      joinsPadsOnly(c.metadataId) ||
       c.metadataId.startsWith('instr-');
 
     const powerRegions = buildRegions({ power: true });
@@ -1339,6 +1356,52 @@ export async function verifyCircuit(
       }
     }
   }
+  // A 7-segment display on a canvas with no board is one die per segment of
+  // each digit, a sense source each (simulation/benchParts): the same limit,
+  // said once per display for the segment that carries the most. A display
+  // the netlist leaves out (with a board; with a chip's output on a pin) has
+  // no such source and is skipped. A segment held off carries leakage, as
+  // most segments of a display do at any moment: no finding for that.
+  for (const display of input.components.filter((c) => c.metadataId === '7segment')) {
+    const drawn = sevenSegmentDigits(display.properties.digits);
+    let worst: { what: string; amps: number } | null = null;
+    let unstable: string | null = null;
+    for (let d = 0; d < sevenSegmentWiredDigits(drawn); d++) {
+      for (const pin of SEVEN_SEGMENT_PINS) {
+        const key = sevenSegmentSenseKey(display.id, d, pin);
+        const what = drawn > 1 ? `segment ${pin} of digit ${d + 1}` : `segment ${pin}`;
+        if (nonFiniteBranches.has(key)) {
+          unstable ??= what;
+          continue;
+        }
+        const raw = branchCurrents[key];
+        if (raw === undefined) continue;
+        const amps = Math.abs(raw);
+        if (amps > config.ledMaxAmps && (!worst || amps > worst.amps)) worst = { what, amps };
+      }
+    }
+    if (unstable) {
+      errors.push({
+        severity: 'error',
+        code: 'unstable-solve',
+        componentId: display.id,
+        message:
+          `7-segment display ${display.id} could not be solved: the current through its ${unstable} has no stable value. ` +
+          'This almost always means the segment is wired with no series resistor. Add a series resistor to each segment pin.',
+      });
+    } else if (worst) {
+      errors.push({
+        severity: 'error',
+        code: 'led-overcurrent',
+        componentId: display.id,
+        message:
+          worst.amps > LED_UNLIMITED_AMPS
+            ? `7-segment display ${display.id} has nothing limiting the current through its ${worst.what} (no series resistor): a real display would burn out at once. Add a series resistor to each segment pin.`
+            : `7-segment display ${display.id} is carrying ${formatAmps(worst.amps)} through its ${worst.what}, above the 20 mA absolute maximum of a segment. Add or increase the series resistor of each segment pin.`,
+        metric: worst.amps,
+      });
+    }
+  }
 
   // ── Rule 3: resistor power above its rating ────────────────────────────
   // Resistors don't have a built-in sense source, so we recover their
@@ -1853,6 +1916,14 @@ interface SourceCard {
  * the light-sensor module's DO sink) holds no voltage, as NetlistBuilder
  * reads it too: another source on its nodes is no conflict, and a board pin
  * there is not taken.
+ *
+ * A logic output (a gate's, a chip's driven pad) is its level's source behind
+ * an output stage (spice/outputStage): it is read as that source on its pin,
+ * as it was before it had the stage. So the pre-flight still takes a board
+ * pin a gate drives for an input (occupiedSourcePairs), and a gate output
+ * wired to ground, to a rail or to another output is still a conflict.
+ * Behind the stage's resistance the deck solves there; the wiring is the
+ * fault it was.
  */
 function parseSourceCards(netlist: string): SourceCard[] {
   const raw: SourceCard[] = [];
@@ -1865,6 +1936,13 @@ function parseSourceCards(netlist: string): SourceCard[] {
   for (const text of netlist.split('\n')) {
     const line = text.trim();
     if (!line || line.startsWith('*') || line.startsWith('.')) continue;
+    const stage = outputStageNodes(line);
+    if (stage) {
+      const x = find(stage[0]);
+      const y = find(stage[1]);
+      if (x !== y) parent.set(x === '0' ? y : x, x === '0' ? x : y);
+      continue;
+    }
     const m = /^([VB]\S*)\s+(\S+)\s+(\S+)/.exec(line);
     if (!m) continue;
     if (/^B\S*\s+\S+\s+\S+\s+I\s*=/i.test(line)) continue;
@@ -1935,8 +2013,7 @@ function boardRailsOf(netlist: string): BoardRails {
  *   its load really asks for more: an overload. One below it is held off by
  *   the USB 5 V, the same as above.
  * - a pin where the board or a bare chip takes its power in, with the range
- *   it runs from (BoardForSpice.powerInputs: an ATtiny85's VCC, an STM32
- *   board's 5V): a supply in that range powers it. The netlist still holds
+ *   it runs from (BoardForSpice.powerInputs: an ATtiny85's VCC): a supply in that range powers it. The netlist still holds
  *   the pin on the rail the simulated MCU runs at, so the message says that,
  *   and whether the supply is outside the range.
  * (velxio/velxio-prod#96)

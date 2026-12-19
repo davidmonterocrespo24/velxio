@@ -196,7 +196,7 @@
         "mpyUnavailable": "I progetti MicroPython non si possono caricare da qui: solo sketch Arduino",
         "ready": "Carica lo sketch compilato su una scheda reale collegata via USB",
         "willCompile": "Compila lo sketch e caricalo su una scheda reale collegata via USB",
-        "uf2Download": "Compila lo sketch e scarica il .uf2 per l'unita USB della scheda"
+        "uf2Download": "Compila lo sketch e scarica il .uf2 per l'unità USB della scheda"
       },
       "wifiPanel": "Pannello WiFi",
       "dock": {
@@ -569,22 +569,22 @@
         "compilingRevision": "Compilazione per {{revision}} (solo per la programmazione; il simulatore mantiene la sua build)..."
       },
       "downloadUf2": "Scarica .uf2",
-      "downloadUf2Hint": "Preferisci copiare il file a mano? Salva il .uf2 e trascinalo sull'unita USB della scheda (RPI-RP2 o RP2350).",
-      "downloadOnlyIntro": "Questo browser non puo programmare via USB (Web Serial e WebUSB esistono solo in Chrome ed Edge). Puoi comunque scaricare il .uf2 compilato e copiarlo sulla scheda.",
-      "downloadOnlyHint": "Tieni premuto BOOTSEL mentre colleghi la scheda: compare come unita USB. Trascina li il file e la scheda si riavvia con il tuo sketch.",
+      "downloadUf2Hint": "Preferisci copiare il file a mano? Salva il .uf2 e trascinalo sull'unità USB della scheda (RPI-RP2 o RP2350).",
+      "downloadOnlyIntro": "Questo browser non può programmare via USB (Web Serial e WebUSB esistono solo in Chrome ed Edge). Puoi comunque scaricare il .uf2 compilato e copiarlo sulla scheda.",
+      "downloadOnlyHint": "Tieni premuto BOOTSEL mentre colleghi la scheda: compare come unità USB. Trascina lì il file e la scheda si riavvia con il tuo sketch.",
       "compileDownload": "Compila e scarica .uf2",
-      "downloaded": "Salvato {{file}}. Copialo sull'unita USB della scheda.",
+      "downloaded": "Salvato {{file}}. Copialo sull'unità USB della scheda.",
       "noUf2": "La compilazione non ha prodotto alcun .uf2 per questa scheda. Ricompila con il server attuale e riprova.",
       "bootloader": {
-        "title": "La scheda non e in modalita bootloader?",
-        "manual": "Tieni premuto il pulsante BOOTSEL mentre colleghi la scheda, poi rilascialo. Compare come unita USB chiamata RPI-RP2 o RP2350.",
-        "automatic": "Riavvia in modalita bootloader via USB",
-        "rebooting": "Riavvio della scheda in modalita bootloader...",
-        "rebooted": "Fatto. La scheda e in modalita bootloader: premi il pulsante di programmazione.",
+        "title": "La scheda non è in modalità bootloader?",
+        "manual": "Tieni premuto il pulsante BOOTSEL mentre colleghi la scheda, poi rilascialo. Compare come unità USB chiamata RPI-RP2 o RP2350.",
+        "automatic": "Riavvia in modalità bootloader via USB",
+        "rebooting": "Riavvio della scheda in modalità bootloader...",
+        "rebooted": "Fatto. La scheda è in modalità bootloader: premi il pulsante di programmazione.",
         "failed": "Impossibile riavviare la scheda: {{error}}"
       },
       "revision": "Revisione della scheda reale",
-      "saveToDrive": "Copia sull'unita della scheda",
+      "saveToDrive": "Copia sull'unità della scheda",
       "savedToDrive": "{{file}} copiato su {{drive}}. La scheda si riavvia con il tuo sketch.",
       "settings": {
         "title": "Impostazioni della scheda",
@@ -656,82 +656,6 @@
       "priority": "Compilazione prioritaria",
       "showOutput": "Mostra output",
       "hide": "Nascondi (la compilazione continua)"
-    }
-  },
-  "about": {
-    "hero": {
-      "title": "Informazioni su Velxio",
-      "subtitle": "Un emulatore di sistemi embedded gratuito e open source — creato da un singolo sviluppatore con passione per l'hardware e l'open source."
-    },
-    "story": {
-      "heading": "La Storia",
-      "p1": "Velxio è nato come un'esplorazione personale su come funzionano internamente gli emulatori di microcontrollori — istruzioni CPU, gestione della memoria, temporizzazione delle periferiche e architettura di basso livello. Quello che è iniziato come un progetto di apprendimento durante una vacanza è rapidamente cresciuto in qualcosa di più grande.",
-      "p2": "L'idea era semplice: <strong>e se chiunque potesse simulare schede Arduino, ESP32 e Raspberry Pi direttamente nel browser, senza acquistare hardware, senza installare toolchain, senza account cloud?</strong>",
-      "p3": "Velxio v1 è stato lanciato su Product Hunt e Hacker News, supportando Arduino Uno e Raspberry Pi Pico. Il feedback della community maker e embedded è stato incredibile — e ha spinto il progetto in avanti.",
-      "p4": "<strong>Velxio 2.0</strong> è stato rilasciato con emulazione ESP32 tramite QEMU (usando il fork lcgamboa), un Raspberry Pi 3 che esegue Linux reale, supporto RISC-V per ESP32-C3, simulazione realistica di sensori (DHT22, HC-SR04, WS2812B NeoPixel) e 19 schede su 5 architetture CPU — tutto eseguito con codice compilato reale.",
-      "p5": "Il lancio della v2 ha raggiunto la <strong>prima pagina di Hacker News per oltre 20 ore</strong>, ottenendo quasi 600 stelle GitHub e migliaia di visitatori in meno di 24 ore. Ora è utilizzato da studenti, professori e maker in tutto il mondo."
-    },
-    "howItWorks": {
-      "heading": "Come Funziona",
-      "avrRp2040Body": "L'emulazione ciclo-esatta viene eseguita interamente nel browser utilizzando avr8js e rp2040js. Nessun backend necessario per la simulazione.",
-      "esp32Body": "Xtensa ESP32 e ESP32-S3 vengono eseguiti su QEMU backend (fork lcgamboa) con immagini flash reali, GPIO, ADC e timer.",
-      "riscvBody": "ESP32-C3 (DevKit, XIAO, SuperMini) sono emulati tramite il fork QEMU lcgamboa con libqemu-riscv32, lo stesso schema backend di Xtensa ESP32.",
-      "raspiBody": "Linux ARM Cortex-A53 completo tramite QEMU raspi3b — avvia il vero Raspberry Pi OS ed esegue Python con RPi.GPIO."
-    },
-    "openSource": {
-      "heading": "Filosofia Open Source",
-      "lead": "Velxio è <strong>100% open source</strong> sotto licenza AGPLv3. Nessuna dipendenza dal cloud, nessun account studente, nessun dato che lascia la tua rete. Università e bootcamp possono distribuirlo sui propri server con un singolo comando Docker e dare a ogni studente accesso a un ambiente di sviluppo embedded completo — gratuitamente.",
-      "creditsIntro": "Il progetto si basa su straordinari lavori open source della community:",
-      "credits": {
-        "avr8js": "Emulazione CPU AVR8 di Wokwi",
-        "rp2040js": "Emulazione RP2040 di Wokwi",
-        "wokwiElements": "48+ componenti elettronici visivi di Wokwi",
-        "qemuLcgamboa": "Emulazione QEMU per ESP32 e Raspberry Pi",
-        "arduinoCli": "Toolchain di compilazione Arduino"
-      },
-      "inspiredBy": "Velxio è stato ispirato da <a>Wokwi</a>, che è uno strumento fantastico. L'obiettivo di Velxio è seguire una strada diversa: completamente open source, auto-ospitabile e supportare più schede eterogenee nello stesso circuito."
-    },
-    "creator": {
-      "heading": "Il Creatore",
-      "role": "Application Architect @ IBM · Montevideo, Uruguay",
-      "bio1": "Application Architect con oltre 10 anni di esperienza nella guida dello sviluppo di ecosistemi enterprise su larga scala. Specialista in Generative AI (LLM, RAG, LangChain), architetture Cloud-Native (OpenShift, Kubernetes) e consulente certificato Odoo ERP. Attualmente in IBM lavora su applicazioni enterprise per la Banca di Assicurazioni dello Stato uruguaiano (BSE).",
-      "bio2": "Ha studiato Ingegneria Informatica all'Universidad de Oriente a Cuba (2012-2017), poi si è trasferito in Uruguay dove ha costruito una carriera che spazia tra ruoli in Quanam (implementazioni Odoo per istituzioni governative) e IBM (architettura enterprise per BPS e BSE).",
-      "bio3": "Appassionato di programmazione e robotica. Creatore di altri progetti open source tra cui un <a>gioco di corse 3D su ESP32</a> (virale su Reddit con oltre 40.000 visualizzazioni) e un clone di iPod Classic per Raspberry Pi.",
-      "techStack": "Stack Tecnologico"
-    },
-    "releases": {
-      "heading": "Versioni recenti",
-      "latest": "Ultima",
-      "v3Tagline": "CPU retro, sistemi multi-scheda, precisione circuitale completa",
-      "v3Blurb": "CPU retro programmabili Z80/8080/4004 con ROM personalizzata, emulazione MicroSD ed ePaper, interconnessione UART/I2C/SPI multi-scheda reale, ESP32-CAM, undo/redo completo, migrazione completa ngspice WASM, bundle ridotto dell'88% e oltre 100 nuovi esempi.",
-      "v25Tagline": "Arduino incontra SPICE nel tuo browser",
-      "v25Blurb": "Simulazione circuitale analogica in tempo reale tramite ngspice-WASM, collegata ad Arduino, ESP32 e Raspberry Pi Pico. Oltre 100 componenti SPICE-accurati, amperometri e voltmetri live, 40 nuovi esempi analogici/ibridi — co-simulati con il tuo firmware.",
-      "v2Tagline": "Canvas multi-scheda, ESP32, Raspberry Pi 3",
-      "v2Blurb": "Emulazione ESP32 completa basata su QEMU con WiFi/BLE, Raspberry Pi 3B Linux, supporto MicroPython su Pico/ESP32, chip WASM personalizzati e un canvas ridisegnato con co-simulazione multi-scheda.",
-      "readNotes": "Leggi le note di lancio →"
-    },
-    "quote": {
-      "p1": "\"Ho studiato Informatica a Cuba dal 2012 al 2017, e quando mi sono trasferito in Uruguay, la domanda più comune era: <em>'Come hai fatto a laurearti in ingegneria senza internet, senza computer, senza YouTube?'</em>",
-      "p2": "Avevo solo 4 parole per rispondere: <strong>Perseveranza! Perseveranza! Perseveranza! Perseveranza!</strong>",
-      "p3": "Non c'è motivazione migliore che non avere un piano B.\""
-    },
-    "community": {
-      "heading": "Community e Stampa",
-      "stats": {
-        "githubStars": "Stelle GitHub",
-        "countries": "Paesi",
-        "supportedBoards": "Schede supportate",
-        "cpuArchitectures": "Architetture CPU"
-      },
-      "featuredOn": "In evidenza su:",
-      "press": {
-        "hackerNews": "Hacker News (Prima pagina)"
-      }
-    },
-    "cta": {
-      "title": "Pronto a provare Velxio?",
-      "subtitle": "Nessuna registrazione richiesta. Funziona al 100% nel tuo browser. Gratuito e open source.",
-      "openEditor": "Apri Editor"
     }
   }
 }

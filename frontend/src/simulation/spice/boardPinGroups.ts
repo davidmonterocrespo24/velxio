@@ -134,14 +134,16 @@ type AllBoardKinds = BoardKind | 'default';
 
 const STM32_GROUP: BoardPinGroup = {
   vcc: 3.3,
-  gnd: ['GND', 'GND.1', 'GND.2', 'GND.3', 'GND.4'],
-  vcc_pins: ['3V3', '3V3.1', '3V3.2', '5V', 'VBAT', 'VB'],
-  // The 5V pin is the USB 5 V side, which the board's 3.3 V low-dropout
-  // regulator is fed from (RT9193 or XC6206 on the Blue Pill, ME6211 on the
-  // Black Pill, LD3985 on the F4 Discovery): about 3.6 V of input keeps
-  // 3.3 V out, and the smallest of them takes 5.5 V. Velxio keeps the pin on
-  // the 3.3 V rail.
-  powerInputs: { '5V': { min: 3.6, max: 5.5 } },
+  // The Discovery's two headers have ten ground pads and five VDD ones; the
+  // Olimex's EXT headers and JTAG box twelve grounds and four 3.3 V pads.
+  gnd: [
+    'GND', 'GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND.5', 'GND.6', 'GND.7', 'GND.8', 'GND.9',
+    'GND.10', 'GND.11', 'AGND',
+  ],
+  // IOREF: the Netduinos' power header carries the 3.3 V rail there too.
+  vcc_pins: ['3V3', '3V3.1', '3V3.2', '3V3.3', '3V3.4', 'VBAT', 'VB', 'VDDA', 'IOREF'],
+  // The USB 5 V side, which the board's 3.3 V regulator is fed from.
+  aux: { volts: 5, pins: ['5V', '5V.1'] },
 };
 
 export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {

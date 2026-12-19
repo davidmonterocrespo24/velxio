@@ -9,8 +9,10 @@
  * scratch after every button change: the gallery's nand-sr-latch ("Memory
  * without a clock!") read 2.500 V / 2.500 V after SET or RESET was released,
  * with its LED half lit. Gates on a feedback loop now drive their pins
- * through 25 ohm and the deck seeds the loop with .nodeset: with where it was
- * at the last solve, or a definite power-up state (the first gate low).
+ * through 25 ohm (since 2026-12-12 every gate drives its pin through its
+ * output stage, 45 ohm at 5 V: outputStage.ts) and the deck seeds the loop
+ * with .nodeset: with where it was at the last solve, or a definite power-up
+ * state (the first gate low).
  *
  * Digital engine. The slide switch only drove its common with the selected
  * throw's level, so the textbook debouncer (common to GND, throws on the
@@ -74,7 +76,7 @@ describe('the analog NAND latch powers up in a state (velxio/velxio-prod#147)', 
     expect(r.dcValue(`v(${pinNetMap.get('g2:Y')})`)).toBeGreaterThan(4.9);
   });
 
-  it('a gate on no loop is emitted exactly as before', () => {
+  it('a gate on no loop has its output stage, and no seed or input load of a loop', () => {
     const { netlist } = buildNetlist({
       components: [{ id: 'g', metadataId: 'logic-gate-and', properties: {} }],
       wires: [
@@ -86,9 +88,10 @@ describe('the analog NAND latch powers up in a state (velxio/velxio-prod#147)', 
       analysis: { kind: 'op' },
     });
     expect(netlist).not.toMatch(/\.nodeset/);
-    expect(netlist).not.toMatch(/R_g_ro\b/);
-    expect(netlist).toMatch(/^B_g \S+ 0 V = /m);
-    expect(netlist).not.toMatch(/g_yi/);
+    expect(netlist).not.toMatch(/^Cin_g /m);
+    // Every gate drives its pin through its output stage (outputStage.ts).
+    expect(netlist).toMatch(/^B_g g_yi 0 V = /m);
+    expect(netlist).toMatch(/^R_g_ro g_yi \S+ 45$/m);
   });
 });
 

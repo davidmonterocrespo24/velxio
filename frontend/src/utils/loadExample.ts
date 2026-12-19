@@ -16,7 +16,7 @@ import { serverProvidesGalleryLibraries } from '../services/galleryLibrariesGate
 import { isBoardComponent } from './boardPinMapping';
 import { getInstalledLibraries, installLibrary } from '../services/libraryService';
 import { trackOpenExample } from './analytics';
-import { stripBrandPrefix } from './exampleToBuildNetlistInput';
+import { exampleIsBoardless, stripBrandPrefix } from './exampleToBuildNetlistInput';
 import { resolveExamplePartSdFiles, resolveExampleSdFiles } from './sdCardFiles';
 import { exampleWireCorners } from './exampleWireRoutes';
 import { implicitBoardOptions, type ESP32BoardOptions } from '../types/boardOptions';
@@ -331,8 +331,7 @@ export async function loadExample(
     // boards as residue. This mirrors the multi-board path above; the
     // setComponents/setWires calls below replace components and wires
     // wholesale.
-    const filter = (example as { boardFilter?: string }).boardFilter;
-    const isBoardless = filter === 'analog' || filter === 'digital';
+    const isBoardless = exampleIsBoardless(example);
 
     boards.forEach((b) => removeBoard(b.id));
 

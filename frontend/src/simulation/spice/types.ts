@@ -214,6 +214,14 @@ export interface BuildNetlistInput {
   components: ComponentForSpice[];
   wires: WireForSpice[];
   boards: BoardForSpice[];
+  /**
+   * Whether the canvas has no board, for the parts that are in the circuit
+   * only on a bench (MapperContext.boardless). Absent: read from `boards`,
+   * which is the whole canvas for every caller that builds from the store. A
+   * caller that leaves the boards out of a canvas that has them (the
+   * examples' helper) says so here.
+   */
+  boardless?: boolean;
   analysis: AnalysisMode;
   /** Extra cards to append verbatim (e.g., `.options abstol=1n`). */
   extraCards?: string[];

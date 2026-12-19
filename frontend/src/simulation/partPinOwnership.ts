@@ -31,7 +31,7 @@
  * reading the real circuit.
  */
 
-import { isSpiceMapped } from './spice/componentToSpice';
+import { isSpiceMapped, mappedPartDrivesPins } from './spice/componentToSpice';
 
 /** boardId -> pin -> set of component ids currently claiming it. */
 const claims = new Map<string, Map<number, Set<string>>>();
@@ -103,8 +103,11 @@ export function withPartPinOwnership<T extends object | null>(
   // read stuck, not "work anyway"). Ownership is for the parts SPICE says
   // nothing about: the sensors, the encoders, the keypads, whose only model is
   // their own event code. The day one of them gets a mapper, it stops claiming
-  // and the circuit takes over, with nothing to update here.
-  if (!sim || !boardId || isSpiceMapped(metadataId)) return sim;
+  // and the circuit takes over, with nothing to update here. Unless its mapper
+  // describes only some of its pins and its code drives the others (a gear
+  // motor: a winding on M1 / M2 in the netlist, encoder edges on A / B):
+  // registerMappedPartDrivesPins keeps it claiming what it drives.
+  if (!sim || !boardId || (isSpiceMapped(metadataId) && !mappedPartDrivesPins(metadataId))) return sim;
   const claim = (pin: unknown) => {
     if (typeof pin === 'number') claimPartPin(boardId, pin, ownerId);
   };

@@ -26,6 +26,7 @@ import {
   type ChipNetState,
 } from '../simulation/customChips/chipNets';
 import { componentToSpice } from '../simulation/spice/componentToSpice';
+import { HC_STANDARD_OUTPUT, outputStageCards } from '../simulation/spice/outputStage';
 import { setChipPinDrive, clearChipDrives } from '../simulation/customChips/chipPinDrives';
 import { connectChipInputsToSolve } from '../simulation/spice/connectChipInputsToSolve';
 import { syntheticChipPin } from '../simulation/customChips/syntheticPins';
@@ -108,15 +109,30 @@ describe('the chip net index', () => {
 });
 
 describe('the SPICE mapper', () => {
-  it('a driven chip pin is a source on the net of the pad it is, named by the chip pin', () => {
-    setChipPinDrive('u1', 'DOUT', 5);
+  it('a driven chip pin is a source named by the chip pin, behind an output stage to the net of the pad it is', () => {
+    setChipPinDrive('u1', 'DOUT', 5, 5);
     const nets: Record<string, string> = { OUT: 'n_out', IN: 'n_in' };
     const emission = componentToSpice(
       { id: 'u1', metadataId: PART, properties: {} },
       (pad) => nets[pad] ?? null,
       { vcc: 5 },
     );
-    expect(emission?.cards).toEqual(['V_u1_DOUT n_out 0 DC 5']);
+    expect(emission?.cards).toEqual([
+      'V_u1_DOUT u1_DOUT_o 0 DC 5',
+      ...outputStageCards('u1_DOUT', 'u1_DOUT_o', 'n_out', 5, 5, HC_STANDARD_OUTPUT),
+    ]);
+    expect(emission?.drives).toEqual(['n_out']);
+  });
+
+  it('an analog level names no supply and is held on the net as it is', () => {
+    setChipPinDrive('u1', 'DOUT', 1.2);
+    const emission = componentToSpice(
+      { id: 'u1', metadataId: PART, properties: {} },
+      (pad) => ({ OUT: 'n_out' })[pad] ?? null,
+      { vcc: 5 },
+    );
+    expect(emission?.cards).toEqual(['V_u1_DOUT n_out 0 DC 1.2']);
+    expect(emission?.drives).toBeUndefined();
   });
 
   it('nothing driven, nothing emitted', () => {

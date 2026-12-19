@@ -105,6 +105,32 @@ export const COMPONENT_RATINGS: Record<string, ComponentRating> = {
     ],
     gndPins: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND'],
   },
+  // 3V3 is the chip's VDD, 4.0 V at most (STM32 datasheets, absolute maximum
+  // ratings); 5V feeds the regulator, 5.5 V to 6 V depending on the board.
+  ...Object.fromEntries(
+    (
+      [
+        ['stm32-bluepill', 'STM32 Blue Pill'],
+        ['stm32-bluepill-f103cb', 'STM32 Blue Pill (F103CB)'],
+        ['stm32-blackpill', 'STM32 Black Pill'],
+        ['stm32-blackpill-f401', 'STM32 Black Pill (F401)'],
+        ['stm32-f4-discovery', 'STM32F4 Discovery'],
+        ['stm32-olimex-h405', 'Olimex STM32-H405'],
+        ['stm32-netduino-plus2', 'Netduino Plus 2'],
+        ['stm32-netduino2', 'Netduino 2'],
+      ] as const
+    ).map(([kind, label]): [string, ComponentRating] => [
+      kind,
+      {
+        label,
+        supplyPins: [
+          { name: '3V3', absMaxVoltage: 4 },
+          { name: '5V', absMaxVoltage: 6 },
+        ],
+        gndPins: ['GND', 'GND.1', 'GND.2'],
+      },
+    ]),
+  ),
   attiny85: { label: 'ATtiny85', supplyPins: [{ name: 'VCC', absMaxVoltage: 6 }], gndPins: ['GND'] },
   'arduino-uno': {
     label: 'Arduino Uno',

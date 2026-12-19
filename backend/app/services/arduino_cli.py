@@ -304,6 +304,51 @@ _ESP32_FLASH_BYTES: dict[str, int] = {
     "16M": 16 * 1024 * 1024,
 }
 
+# Adafruit's TFT libraries (ILI9341, ST7735 and ST7789) include this header of
+# the AVR and SAMD cores and use nothing of it. The STM32 core has none, so a
+# sketch with one of them did not build (nor does it in the Arduino IDE): an
+# empty one in the sketch folder, which that core puts on the include path of
+# every library, is all they ask for.
+_STM32_EMPTY_HEADER = "wiring_private.h"
+_ADAFRUIT_TFT_INCLUDE = re.compile(
+    r'^[ \t]*#[ \t]*include[ \t]*[<"]Adafruit_(?:ILI9341|ST77\w+)\.h[>"]', re.MULTILINE
+)
+# The Keypad library asks `#ifndef INPUT_PULLUP` and, in a core where that name
+# is an enum, as it is in the STM32 core 3.x, builds its rows as plain inputs.
+_KEYPAD_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Keypad\.h[>"]', re.MULTILINE)
+_INPUT_PULLUP_DEFINED = re.compile(r"^[ \t]*#[ \t]*define[ \t]+INPUT_PULLUP\b", re.MULTILINE)
+
+
+def prepare_stm32_sketch(sketch_dir: Path, sources: dict[str, str]) -> list[str]:
+    """Put the empty header in a sketch for an STM32, unless it has its own.
+
+    `sources` is the project, text by file name. Returns what the build log
+    says: what the same sketch needs in the Arduino IDE, and what a library of
+    it does wrong on the real board as well.
+    """
+    notes: list[str] = []
+    code = {name: _strip_comments(text) for name, text in sources.items()}
+    header = sketch_dir / _STM32_EMPTY_HEADER
+    if not header.exists():
+        header.write_text("// Empty: the STM32 core has no such header.\n", encoding="utf-8")
+        if any(_ADAFRUIT_TFT_INCLUDE.search(text) for text in code.values()):
+            notes.append(
+                f"[velxio] building with an empty {_STM32_EMPTY_HEADER}: Adafruit's TFT "
+                "library includes it and the STM32 core has none (in the Arduino IDE, add "
+                "an empty file of that name to the sketch)"
+            )
+    if any(_KEYPAD_INCLUDE.search(text) for text in code.values()) and not (
+        _INPUT_PULLUP_DEFINED.search(code.get("hal_conf_extra.h", ""))
+    ):
+        notes.append(
+            "[velxio] the Keypad library leaves its rows without a pull-up on an STM32, "
+            "here and on the real board, so keys are missed or repeated: add a file "
+            "hal_conf_extra.h to the sketch with the line "
+            "#define INPUT_PULLUP INPUT_PULLUP"
+        )
+    return notes
+
+
 _FQBN_BOARD_OK = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+")
 
 # `board details` answers per board FQBN, kept for the life of the process:
@@ -873,7 +918,7 @@ class ArduinoCLIService:
                 # ESP32 lcgamboa emulator requires DIO flash mode and
                 # IRAM-safe interrupt placement to avoid cache errors.
                 # Force these at compile time for all ESP32 targets.
-                esp32_notes: list[str] = []
+                build_notes: list[str] = []
                 esp32_flash_bytes = 4 * 1024 * 1024
                 if self._is_esp32_board(board_fqbn):
                     # FlashMode=dio: required by esp32-picsimlab QEMU machine
@@ -912,7 +957,7 @@ class ArduinoCLIService:
                         )
                         if entries is None:
                             user_table.unlink()
-                            esp32_notes.append(
+                            build_notes.append(
                                 f"[velxio] partitions.csv is not used ({reason}); "
                                 "building with the selected partition scheme"
                             )
@@ -922,12 +967,16 @@ class ArduinoCLIService:
                             )
                             cmd += ["--build-property",
                                     f"upload.maximum_size={smallest_app_size(entries)}"]
-                            esp32_notes.append(
+                            build_notes.append(
                                 "[velxio] using the partitions.csv of the project "
                                 "instead of the partition scheme"
                             )
                     cmd += ["--output-dir", str(build_dir), str(sketch_dir)]
                 else:
+                    if self._is_stm32_board(board_fqbn):
+                        build_notes += prepare_stm32_sketch(
+                            sketch_dir, {f["name"]: f["content"] for f in files},
+                        )
                     cmd = [self.cli_path, "compile", "--fqbn", board_fqbn,
                            "--output-dir", str(build_dir),
                            str(sketch_dir)]
@@ -944,8 +993,8 @@ class ArduinoCLIService:
 
                 result = await asyncio.to_thread(run_compile)
                 _discard_sketch_build_cache(sketch_dir)
-                if esp32_notes:
-                    result.stdout = "\n".join(esp32_notes) + "\n" + (result.stdout or "")
+                if build_notes:
+                    result.stdout = "\n".join(build_notes) + "\n" + (result.stdout or "")
 
                 print(f"Process return code: {result.returncode}")
                 print(f"Stdout: {result.stdout}")

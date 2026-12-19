@@ -58,12 +58,11 @@ export const BOARD_SIZE: Record<string, { w: number; h: number }> = {
   'stm32-blackpill': { w: 103, h: 266 }, // 20.695 × 53.125 mm (wokwi-boards SVG)
   'stm32-bluepill-f103cb': { w: 114, h: 271 }, // reuses Blue Pill SVG
   'stm32-blackpill-f401': { w: 103, h: 266 }, // reuses Black Pill SVG
-  // Inline-rendered boards — sizes match Stm32BoardElement.inlineConfig()
-  // (INLINE_W=158; h = 24 + rows*13 + 16).
-  'stm32-f4-discovery': { w: 158, h: 235 }, // 15 rows per side
-  'stm32-olimex-h405': { w: 158, h: 196 }, // 12 rows per side
-  'stm32-netduino-plus2': { w: 158, h: 196 }, // 12 rows per side
-  'stm32-netduino2': { w: 158, h: 196 }, // 12 rows per side
+  // Drawn for Velxio at 5 px/mm, with the connectors that stick out past the board.
+  'stm32-f4-discovery': { w: 330, h: 507 }, // 66 × 101.4 mm (board 66 × 97, CN1 and the jack)
+  'stm32-olimex-h405': { w: 339, h: 171 }, // 67.818 × 34.29 mm (board 60.96 wide, the USB-B)
+  'stm32-netduino-plus2': { w: 356, h: 267 }, // 71.12 × 53.34 mm (board 68.58 wide, the RJ45)
+  'stm32-netduino2': { w: 356, h: 267 }, // 71.12 × 53.34 mm (board 68.58 wide, the USB, the jack)
   attiny85: { w: 160, h: 132 },
 };
 

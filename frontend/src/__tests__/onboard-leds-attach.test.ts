@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { PinManager } from '../simulation/PinManager';
-import { attachOnboardLeds, sameLedVisual } from '../simulation/onboardLeds';
+import { attachOnboardLeds, perFrame, sameLedVisual } from '../simulation/onboardLeds';
 import type { OnboardLedVisual } from '../types/board';
 
 type Pixel = { r: number; g: number; b: number };
@@ -36,6 +36,8 @@ function rig(kind: string, beforeAttach?: (pm: PinManager) => void) {
       getPinState: (pin) => pm.getPinState(pin),
       getOutputPins: () => pm.getOutputPins(),
       onPinConfigChange: (pin, cb) => pm.onPinConfigChange(pin, cb),
+      onPwmChange: (pin, cb) => pm.onPwmChange(pin, (p, duty) => cb(p, duty)),
+      getPwmValue: (pin) => pm.getPwmValue(pin),
       observeWs2812,
     },
     (id, visual) => seen.push([id, visual]),
@@ -221,8 +223,47 @@ describe('attachOnboardLeds: the addressable LED of the two Espressif DevKits', 
   });
 });
 
+describe('attachOnboardLeds: an LED on PWM is as bright as the duty', () => {
+  it('lit HIGH: the duty, and the edges of the same PWM change nothing', () => {
+    const r = rig('stm32-f4-discovery');
+    r.mcu(60, true);
+    r.pm.updatePwm(60, 0.25);
+    expect(r.last()).toEqual(['ld4', 0.25]);
+    r.mcu(60, false);
+    expect(r.last()).toEqual(['ld4', 0.25]);
+    r.mcu(60, true);
+    expect(r.last()).toEqual(['ld4', 0.25]);
+  });
+
+  it('lit LOW: the rest of the period', () => {
+    const r = rig('stm32-bluepill');
+    r.pm.updatePwm(45, 0.25);
+    expect(r.last()).toEqual(['led', 0.75]);
+    r.pm.updatePwm(45, 1);
+    expect(r.last()).toEqual(['led', false]);
+  });
+
+  it('with the PWM over, the level again', () => {
+    const r = rig('stm32-f4-discovery');
+    r.pm.updatePwm(60, 0.5);
+    r.pm.updatePwm(60, 0);
+    r.mcu(60, true);
+    expect(r.last()).toEqual(['ld4', true]);
+    r.mcu(60, false);
+    expect(r.last()).toEqual(['ld4', false]);
+  });
+});
+
+describe('attachOnboardLeds: the Pills at pinMode(PC13, OUTPUT), before any write', () => {
+  it('the output latch is 0 after reset, so the LED lights', () => {
+    const r = rig('stm32-bluepill');
+    r.dir(45, 1);
+    expect(r.last()).toEqual(['led', true]);
+  });
+});
+
 describe('attachOnboardLeds: boards with no user LED subscribe to nothing', () => {
-  it.each(['esp32-devkit-c-v4', 'xiao-esp32-c3', 'raspberry-pi-4', 'stm32-bluepill', 'no-such-kind'])(
+  it.each(['esp32-devkit-c-v4', 'xiao-esp32-c3', 'raspberry-pi-4', 'no-such-kind'])(
     '%s',
     (kind) => {
       const r = rig(kind);
@@ -262,6 +303,27 @@ describe('attachOnboardLeds: lifecycle and helpers', () => {
     r.mcu(4, true);
     r.mcu(33, false);
     expect(r.seen).toEqual([]);
+  });
+
+  it('perFrame draws the last change of each LED, once a frame, and keeps none when it ends', () => {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f));
+    vi.stubGlobal('cancelAnimationFrame', (n: number) => {
+      if (n) frames[n - 1] = () => {};
+    });
+    const drawn: Record<string, OnboardLedVisual>[] = [];
+    const leds = perFrame((changed) => drawn.push(changed));
+    for (let i = 0; i < 1000; i++) leds.set('ld4', i / 1000);
+    leds.set('ld3', true);
+    expect(drawn).toEqual([]);
+    frames.shift()!();
+    expect(drawn).toEqual([{ ld4: 0.999, ld3: true }]);
+    // the subscription ends with a change waiting: drawn now, and not again
+    leds.set('ld4', false);
+    leds.flush();
+    frames.forEach((f) => f());
+    expect(drawn).toEqual([{ ld4: 0.999, ld3: true }, { ld4: false }]);
+    vi.unstubAllGlobals();
   });
 
   it('sameLedVisual compares by value', () => {

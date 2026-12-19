@@ -105,8 +105,8 @@ export function collectPinStates(
   const outputPins = pm.getOutputPins();
 
   // STM32 names pins PA0/PC13 and keys its PinManager on the linear pin
-  // (port*16+pin). It runs in backend QEMU; the worker streams gpio_change
-  // for outputs and gpio_pull for inputs. Outputs were historically LEFT OUT
+  // (port*16+pin). Its worker, or the overlay's engine in the tab, reports
+  // gpio_change for outputs and gpio_pull for inputs. Outputs were historically LEFT OUT
   // of the netlist ("the part layer will render them") — but the part layer
   // never drove wired parts, so a correctly-wired LED sat at ~0 A forever
   // (lianqi 07-23, emulation-gaps F3). Now that the name mapping is right,
@@ -117,6 +117,12 @@ export function collectPinStates(
     for (const pinName of pinNames) {
       const linear = stm32PinNameToLinear(pinName);
       if (linear < 0) continue;
+      // Reported by an engine in the tab; the QEMU worker sends no PWM.
+      const duty = pm.getPwmValue(linear);
+      if (duty > 0) {
+        result[pinName] = { type: 'pwm', duty };
+        continue;
+      }
       if (outputPins.has(linear)) {
         result[pinName] = {
           type: 'digital',

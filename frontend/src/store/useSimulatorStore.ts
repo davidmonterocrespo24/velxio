@@ -42,8 +42,8 @@ import { PiBridgeShim } from '../simulation/PiBridgeShim';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
 import type { Ws2812Pixel } from '../simulation/Esp32Bridge';
 import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
-import { Stm32Bridge, stm32PinNameToLinear } from '../simulation/Stm32Bridge';
-import { STM32_LED } from '../components/velxio-components/Stm32BluePillElement';
+import { Stm32Bridge } from '../simulation/Stm32Bridge';
+import { createStm32Engine } from '../simulation/Stm32EngineFactory';
 import { useEditorStore } from './useEditorStore';
 import { useProjectStore } from './useProjectStore';
 import {
@@ -1154,7 +1154,14 @@ function makePinPullHandler(boardId: string) {
     // guest read 0 forever. On wired+sourced nets the connector overrides
     // with the solved level right after, so the "mis-wired button still
     // works" bug does NOT come back: the solve remains authoritative.
-    if (pull !== 0 && !pm?.getOutputPins().has(gpio)) {
+    // An engine that says it reads its own pulls (`readsOwnPulls`) needs none
+    // of it, and loses by it: a pull that comes and goes inside one pinMode
+    // would leave its level behind, and so would the one a 10 kohm resistor
+    // of the board beats.
+    const bridge = (stm32BridgeMap.get(boardId) ?? esp32BridgeMap.get(boardId)) as
+      | { readsOwnPulls?: boolean }
+      | undefined;
+    if (pull !== 0 && !bridge?.readsOwnPulls && !pm?.getOutputPins().has(gpio)) {
       const sim = simulatorMap.get(boardId) as
         | { setPinState?: (pin: number, state: boolean) => void }
         | undefined;
@@ -1789,8 +1796,9 @@ interface SimulatorState {
   /** Recreate an ESP32-family board's simulation bridge + shim through the
    *  Esp32BridgeFactory seam. Called by the pro overlay after it installs a
    *  factory (the overlay loads via async import, so a deep-linked example
-   *  can create boards before the factory exists). No-op (false) for
-   *  non-ESP32 kinds or while the board is running. */
+   *  can create boards before the factory exists). An STM32 board is rebuilt
+   *  the same way through the Stm32EngineFactory seam. No-op (false) for any
+   *  other kind or while the board is running. */
   rebuildEsp32Bridge: (boardId: string) => boolean;
   /** Bumped every time rebuildEsp32Bridge swaps a board's bridge, or a board
    *  whose kind registered late gets its simulation (#209). Whatever captured
@@ -2510,12 +2518,20 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     } else if (isEsp32Kind(boardKind)) {
       wireEsp32Board(id, boardKind, pm);
     } else if (isStm32BoardKind(boardKind)) {
+      // An overlay may run this board in the tab (Stm32EngineFactory): wired
+      // as an in-tab ESP32 engine is, kept where every STM32 bridge is kept.
+      const engine = createStm32Engine(id, boardKind);
+      if (engine) {
+        wireEsp32Board(id, boardKind, pm, engine, stm32BridgeMap as unknown as Map<string, Esp32Bridge>);
+        engine.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
+          engine.disconnect(),
+        );
+        // The crash notice of wireEsp32Board is about an ESP32.
+        engine.onCrash = (data) =>
+          serialCallback(`\r\n[Velxio] ${String(data['message'] ?? 'The firmware crashed.')}\r\n`);
+        return;
+      }
       const bridge = new Stm32Bridge(id, boardKind);
-      // Onboard-LED pin + polarity per board kind. Blue/Black Pill drive PC13
-      // active-LOW; the F4 Discovery / Olimex / Netduino boards drive their LED
-      // active-HIGH on a different port pin (see STM32_LED).
-      const ledCfg = STM32_LED[boardKind] ?? { pin: 'PC13', activeLow: true };
-      const ledLinear = stm32PinNameToLinear(ledCfg.pin);
       bridge.onSerialData = serialCallback;
       bridge.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
         bridge.disconnect(),
@@ -2523,10 +2539,6 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       bridge.onPinChange = (gpioPin, state) => {
         const boardPm = pinManagerMap.get(id);
         if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
-        if (gpioPin === ledLinear) {
-          const dom = document.getElementById(id) as (HTMLElement & { led?: boolean }) | null;
-          if (dom && 'led' in dom) dom.led = ledCfg.activeLow ? !state : !!state;
-        }
       };
       bridge.onPinChangeWithTime = getOscilloscopeCallback(id);
       // Record the guest's internal pull so NetlistBuilder stamps the weak
@@ -2642,13 +2654,21 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     }
   }
 
-  function wireEsp32Board(id: string, boardKind: BoardKind, pm: PinManager): void {
+  function wireEsp32Board(
+    id: string,
+    boardKind: BoardKind,
+    pm: PinManager,
+    bridge: Esp32Bridge = createEsp32Bridge(id, boardKind),
+    bridges: Map<string, Esp32Bridge> = esp32BridgeMap,
+  ): void {
     // UART0 only, as in setBoardType: a bridge that names another UART is
-    // talking to a peripheral on the header, not to the console.
+    // talking to a peripheral on the header, not to the console. A bridge
+    // whose board has its console on another UART says which one it is.
+    const consoleOf = bridge as unknown as { isConsoleUart?: (uart: number) => boolean };
     const serialCallback = (ch: string, uart?: number) => {
-      if (!uart) appendSerial(id, ch);
+      const shown = uart && consoleOf.isConsoleUart ? consoleOf.isConsoleUart(uart) : !uart;
+      if (shown) appendSerial(id, ch);
     };
-    const bridge = createEsp32Bridge(id, boardKind);
     bridge.onSerialData = serialCallback;
     bridge.onError = (message: string) => {
       // Surface backend/worker errors in the Serial Monitor so the user sees
@@ -2724,7 +2744,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     bridge.onSerialLink = (link) => {
       useSimulatorStore.getState().setBoardSerialLink(id, link);
     };
-    esp32BridgeMap.set(id, bridge);
+    bridges.set(id, bridge);
     // Provide a shim so PartSimulationRegistry components (DHT22, etc.)
     // can call setPinState / access pinManager on ESP32 boards.
     const shim = new Esp32BridgeShim(bridge, pm);
@@ -3069,9 +3089,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     rebuildEsp32Bridge: (boardId: string): boolean => {
       const board = get().boards.find((b) => b.id === boardId);
       const pm = pinManagerMap.get(boardId);
-      if (!board || !pm || !isEsp32Kind(board.boardKind)) return false;
+      if (!board || !pm) return false;
+      const stm32 = isStm32BoardKind(board.boardKind);
+      if (!stm32 && !isEsp32Kind(board.boardKind)) return false;
       if (board.running) return false; // never yank a live simulation
-      const old = esp32BridgeMap.get(boardId);
+      const old = stm32 ? stm32BridgeMap.get(boardId) : esp32BridgeMap.get(boardId);
       if (old) {
         try {
           old.disconnect();
@@ -3079,7 +3101,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           /* ignore */
         }
       }
-      wireEsp32Board(boardId, board.boardKind, pm);
+      if (stm32) attachBoardRuntime(boardId, board.boardKind, pm);
+      else wireEsp32Board(boardId, board.boardKind, pm);
       // A deep-linked overlay board is created BEFORE the overlay registers
       // its kinds, so isEsp32Kind() was false at addBoard time and the board
       // was wired as a generic AVR. Parts attach their device models against
@@ -4646,10 +4669,14 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // Pre-register I2C devices (BMP280, MPU6050, SSD1306, …) so the QEMU
           // worker builds each slave on the bus BEFORE the firmware's Wire
           // master starts probing. Keyed like the part's own record (see the
-          // ESP32 path); the bus map says which controller each is on.
+          // ESP32 path); the bus map says which controller each is on. Only
+          // for a worker, as there: an in-tab engine answers from the fabric.
+          const workerI2c =
+            (stm32Bridge as unknown as { hostsCustomChips?: () => boolean }).hostsCustomChips?.() !==
+            false;
           const { components } = get();
           const sensors: Array<Record<string, unknown>> = [];
-          for (const comp of components) {
+          for (const comp of workerI2c ? components : []) {
             const i2cDef = I2C_SENSOR_MAP[comp.metadataId];
             if (!i2cDef) continue;
             const addr = i2cSensorAddress(comp.metadataId, comp.properties) ?? i2cDef.defaultAddr;
@@ -4787,6 +4814,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // stale frame instead of freezing on whatever was lit.
           // Same semantics as Stop — both behave like cutting power.
           getBoardPinManager(boardId)?.hardResetPinStates();
+          // An in-tab STM32 engine is reset through its bridge (its shim's
+          // reset() has no CPU); the stock bridge has no such method.
+          (
+            getStm32Bridge(boardId) as unknown as { resetBoard?: () => void } | undefined
+          )?.resetBoard?.();
           // NOTE: do NOT reassign sim.onSerialData here. sim.reset()
           // recreates the USART but the new usart.onByteTransmit
           // already chains through `this.onSerialData`, which is the

@@ -18,6 +18,10 @@
  * velxio.dev, 2026-10-04). So a pad is also painted from its current level
  * whenever it becomes an output, which PinManager reports on the config
  * channel, and once at attach for a board already running.
+ *
+ * A pad on PWM has no level to show: an engine plays its edges, all of them,
+ * some or none, beside the duty it reports. While there is a duty the LED
+ * shows that, as collectPinStates does for the circuit.
  */
 import { onboardLedsFor, type OnboardLedVisual } from '../types/board';
 
@@ -34,6 +38,9 @@ export interface OnboardLedSources {
    * already held", which moves no level and so never reaches onPinChange.
    */
   onPinConfigChange: (pin: number, cb: () => void) => () => void;
+  /** PWM the engine resolved to a pin, and the last one told: 0 to 1, 0 with none. */
+  onPwmChange?: (pin: number, cb: (pin: number, duty: number) => void) => () => void;
+  getPwmValue?: (pin: number) => number;
   /** Decoded WS2812 frames going out on one pin of this board. */
   observeWs2812: (
     pin: number,
@@ -61,8 +68,18 @@ export function attachOnboardLeds(
   for (const led of onboardLedsFor(boardKind)) {
     switch (led.kind) {
       case 'gpio': {
-        const lit = (state: boolean): boolean => (led.activeLow ? !state : state);
+        const lit = (state: boolean): OnboardLedVisual => {
+          const duty = src.getPwmValue?.(led.pin) ?? 0;
+          if (duty > 0 && duty < 1) return led.activeLow ? 1 - duty : duty;
+          const high = duty >= 1 || state;
+          return led.activeLow ? !high : high;
+        };
         unsubs.push(src.onPinChange(led.pin, (_pin, state) => setLed(led.id, lit(state))));
+        if (src.onPwmChange) {
+          unsubs.push(
+            src.onPwmChange(led.pin, () => setLed(led.id, lit(src.getPinState(led.pin)))),
+          );
+        }
         // The boot case from the header: paint from the pad's level when it
         // becomes an output. An active-HIGH LED reads LOW as dark here, which
         // is what it already showed, so only the active-LOW boards change.
@@ -121,8 +138,39 @@ export function attachOnboardLeds(
   return () => unsubs.forEach((u) => u());
 }
 
+/**
+ * Hand LED changes over once per drawn frame, the last of each LED. A fade
+ * with no delay changes its duty thousands of times a second, and drawing the
+ * canvas for each one took the page's main thread from 27 to 93 % busy.
+ * `flush` hands over what is waiting now: when the subscription ends, so the
+ * last change of an LED is not lost with it.
+ */
+export function perFrame(draw: (changed: Record<string, OnboardLedVisual>) => void): {
+  set(ledId: string, visual: OnboardLedVisual): void;
+  flush(): void;
+} {
+  let waiting: Record<string, OnboardLedVisual> | null = null;
+  let frame = 0;
+  const flush = () => {
+    cancelAnimationFrame(frame);
+    const changed = waiting;
+    waiting = null;
+    if (changed) draw(changed);
+  };
+  return {
+    set(ledId, visual) {
+      if (!waiting) {
+        waiting = {};
+        frame = requestAnimationFrame(flush);
+      }
+      waiting[ledId] = visual;
+    },
+    flush,
+  };
+}
+
 /** Two visuals that would draw the same thing. */
 export function sameLedVisual(a: OnboardLedVisual | undefined, b: OnboardLedVisual): boolean {
-  if (typeof a === 'boolean' || typeof b === 'boolean' || a === undefined) return a === b;
+  if (typeof a !== 'object' || typeof b !== 'object') return a === b;
   return a.r === b.r && a.g === b.g && a.b === b.b;
 }

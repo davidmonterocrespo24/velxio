@@ -49,8 +49,10 @@ COPY prebuilt/qemu/ /qemu/
 # device answers on the S3 and attachInterrupt() reaches its ISR, #405;
 # 2026-11-30: 1.2.11, xtensa and riscv32, reads the ADC through each chip's
 # attenuation and eFuse calibration on the ESP32, S3 and C3, reports the
-# configured WiFi RSSI without jitter and sends beacons every 100 TU).
-ARG QEMU_ASSETS_REV=xtensa-1.2.11
+# configured WiFi RSSI without jitter and sends beacons every 100 TU;
+# 2026-12-12: 1.2.12 gives the LEDC duty as value / 2^N, as the chip counts
+# it: 50.0 % for 128 at 8 bits, not 50.2 %, velxio/velxio-prod#262).
+ARG QEMU_ASSETS_REV=xtensa-1.2.12
 # Download arch-specific .so and arch-independent ROM files.
 # The gated endpoint serves the same byte-for-byte content as the legacy
 # GitHub Release path; asset paths just drop the .so extension since the

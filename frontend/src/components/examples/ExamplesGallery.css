@@ -367,6 +367,15 @@
   line-height: 1.3;
 }
 
+.example-title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.example-title a:hover {
+  text-decoration: underline;
+}
+
 .example-description {
   font-size: 13px;
   color: var(--text-muted);

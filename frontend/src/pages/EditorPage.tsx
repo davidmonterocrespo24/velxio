@@ -7,6 +7,7 @@ import { ChevronDown, CircuitBoard, CodeXml, Package, PanelsLeftRight } from 'lu
 import { useTranslation } from 'react-i18next';
 import { startSimulation } from '../simulation/spice/start';
 import { useSEO } from '../utils/useSEO';
+import { getSeoMeta } from '../seoRoutes';
 import { CodeEditor } from '../components/editor/CodeEditor';
 import { EditorToolbar } from '../components/editor/EditorToolbar';
 import { FileExplorer } from '../components/editor/FileExplorer';
@@ -77,12 +78,7 @@ function announceStarBanner(action: 'shown' | 'click' | 'dismiss', round: 1 | 2)
 
 export const EditorPage: React.FC = () => {
   const { t } = useTranslation();
-  useSEO({
-    title: 'Multi-Board Simulator Editor — Arduino, ESP32, RP2040, RISC-V | Velxio',
-    description:
-      'Write, compile and simulate Arduino, ESP32, Raspberry Pi Pico, ESP32-C3, and Raspberry Pi 3 code in your browser. 19 boards, 5 CPU architectures, 48+ components. Free and open-source.',
-    url: 'https://velxio.dev/editor',
-  });
+  useSEO(getSeoMeta('/editor')!);
 
   const autoSave = useAutoSaveProject();
   const sidebarView = useEditorPreferences((state) => state.sidebarView);

@@ -8,7 +8,7 @@
  *   ds1307        — I2C RTC  (VirtualDS1307)
  *   mpu6050       — I2C IMU  (VirtualMPU6050)
  *   dht22         — single-wire temp/humidity
- *   hx711         — 2-wire load-cell ADC
+ *   hx711         — 2-wire load-cell ADC (line contract)
  *   ir-receiver   — the air → a real NEC envelope on its DAT pin
  *   ir-remote     — a button press → the air
  *   microsd-card  — SPI SD init handshake
@@ -1910,79 +1910,52 @@ describe('dht22 — single-wire sensor (the line contract)', () => {
 
 // ─── hx711 ───────────────────────────────────────────────────────────────────
 
-describe('hx711 — load cell amplifier', () => {
-  it('drives DOUT LOW (ready) on attach', () => {
-    const sim = makePinSim();
+/** By the names the element gives them (VCC DT SCK GND): the part once asked for a `DOUT` no element has. */
+const HX711_PINS = { SCK: 2, DT: 3 };
+
+describe('hx711 — load cell amplifier (the line contract)', () => {
+  it('asks the board to host it, keyed by its data pin', () => {
+    const { sim, hub, port } = makeLineSim();
     const logic = PartSimulationRegistry.get('hx711')!;
-    logic.attachEvents!(makeElement(), sim as any, pinMap({ SCK: 2, DOUT: 3 }));
-    expect(sim.setPinState).toHaveBeenCalledWith(3, false);
+    logic.attachEvents!(makeElement(), sim as any, pinMap(HX711_PINS), 'hx-1');
+    expect(hub.size).toBe(1);
+    expect(hub.ownsPin(3)).toBe(true);
+    expect(hub.ownsPin(2)).toBe(false);
+    expect(port.rests).toEqual([[3, true, true]]);
   });
 
-  it('registers onPinChange for SCK pin', () => {
-    const sim = makePinSim();
-    const logic = PartSimulationRegistry.get('hx711')!;
-    logic.attachEvents!(makeElement(), sim as any, pinMap({ SCK: 2, DOUT: 3 }));
-    expect(sim.pinManager.onPinChange).toHaveBeenCalledWith(2, expect.any(Function));
+  it('the element has the pins it asks for', async () => {
+    const { HX711Element } = await import('@wokwi/elements');
+    const pins = new HX711Element().pinInfo.map((p) => p.name);
+    expect(pins).toEqual(expect.arrayContaining(Object.keys(HX711_PINS)));
   });
 
-  it('outputs 24 bits on 24 rising SCK edges (MSB first)', () => {
-    const sim = makePinSim();
+  it('promises the first word once the guest touches SCK', () => {
+    const { sim, port } = makeLineSim();
     const logic = PartSimulationRegistry.get('hx711')!;
-    // weight=100 → raw = 100000 = 0x0186A0
-    logic.attachEvents!(makeElement({ weight: 100 }), sim as any, pinMap({ SCK: 2, DOUT: 3 }));
-    const cb = sim.pinManager.onPinChange.mock.calls[0][1] as (p: number, s: boolean) => void;
-    sim.setPinState.mockClear();
-
-    // 24 rising edges
-    const doutValues: boolean[] = [];
-    for (let i = 0; i < 24; i++) {
-      cb(2, true); // rising
-      const last = (sim.setPinState as ReturnType<typeof vi.fn>).mock.lastCall;
-      if (last && last[0] === 3) doutValues.push(last[1]);
-      cb(2, false); // falling
-    }
-    expect(doutValues).toHaveLength(24);
-
-    // Reconstruct 24-bit value
-    const reconstructed = doutValues.reduce((acc, bit, i) => acc | ((bit ? 1 : 0) << (23 - i)), 0);
-    const expected = (100 * 1000) & 0xff_ffff; // = 100000 = 0x0186A0
-    expect(reconstructed).toBe(expected);
+    logic.attachEvents!(makeElement({ load: 1, type: '5kg' }), sim as any, pinMap(HX711_PINS), 'hx-2');
+    sim.guest(2, ['low']);
+    expect(port.edges).toEqual([[3, false, 0.4 * 16e6]]);
   });
 
-  it('drives DOUT HIGH after 25 rising edges (gain select done)', () => {
-    const sim = makePinSim();
+  it('forwards the load from the panel to the host', () => {
+    const { sim, hub } = makeLineSim();
     const logic = PartSimulationRegistry.get('hx711')!;
-    logic.attachEvents!(makeElement(), sim as any, pinMap({ SCK: 2, DOUT: 3 }));
-    const cb = sim.pinManager.onPinChange.mock.calls[0][1] as (p: number, s: boolean) => void;
-    // 24 data bits + 1 gain pulse
-    for (let i = 0; i < 25; i++) {
-      cb(2, true);
-      cb(2, false);
-    }
-    // After 25th rising, DOUT goes HIGH
-    const highCalls = (sim.setPinState as ReturnType<typeof vi.fn>).mock.calls.filter(
-      ([pin, state]) => pin === 3 && state === true,
-    );
-    expect(highCalls.length).toBeGreaterThanOrEqual(1);
+    const cleanup = logic.attachEvents!(makeElement(), sim as any, pinMap(HX711_PINS), 'hx-3');
+    const spy = vi.spyOn(hub, 'update');
+    dispatchSensorUpdate('hx-3', { load: 2.5 });
+    expect(spy).toHaveBeenCalledWith(3, { load: 2.5 });
+    cleanup();
+    expect(hub.size).toBe(0);
   });
 
-  it('no-op if SCK or DOUT not connected', () => {
-    const sim = makePinSim();
+  it('no-op if SCK or DT not connected', () => {
+    const { sim, hub } = makeLineSim();
     const logic = PartSimulationRegistry.get('hx711')!;
     expect(() => {
-      const c = logic.attachEvents!(makeElement(), sim as any, noPins);
-      c();
+      logic.attachEvents!(makeElement(), sim as any, pinMap({ SCK: 2 }), 'hx-4')();
     }).not.toThrow();
-    expect(sim.pinManager.onPinChange).not.toHaveBeenCalled();
-  });
-
-  it('cleanup drives DOUT HIGH', () => {
-    const sim = makePinSim();
-    const logic = PartSimulationRegistry.get('hx711')!;
-    const cleanup = logic.attachEvents!(makeElement(), sim as any, pinMap({ SCK: 2, DOUT: 3 }));
-    sim.setPinState.mockClear();
-    cleanup();
-    expect(sim.setPinState).toHaveBeenCalledWith(3, true);
+    expect(hub.size).toBe(0);
   });
 });
 

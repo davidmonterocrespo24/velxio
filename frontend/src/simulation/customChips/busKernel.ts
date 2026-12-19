@@ -109,6 +109,28 @@ function settle(): void {
   }
 }
 
+/**
+ * Run `fn`, then settle once: every level it publishes lands in the same
+ * delta. For a caller whose one change is several drives (the nets a closed
+ * switch joins all move together). Settled one drive at a time, a reader of
+ * two of those nets sees them disagree for a delta, and a flip-flop clocked
+ * from that takes an edge that never was. Inside a settle it only runs `fn`:
+ * what it publishes joins the next delta, as any publish there does.
+ */
+export function settleTogether(fn: () => void): void {
+  if (settling) {
+    fn();
+    return;
+  }
+  settling = true;
+  try {
+    fn();
+  } finally {
+    settling = false;
+  }
+  if (pending.size > 0) settle();
+}
+
 /** Test seam: clear all settle state. */
 export function resetBusKernel(): void {
   pending.clear();

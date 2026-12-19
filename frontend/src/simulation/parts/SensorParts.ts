@@ -923,8 +923,11 @@ function reportPixelDataArrivedLate(pinDIN: number, msIntoRun: number): void {
  * the decoder is what left the `neopixel` part black on every ESP32 — the
  * sketch ran, the engine had the colours, and nothing on the canvas was
  * listening for them.
+ *
+ * `onPixel` gets the bytes as they are on the wire, 0 to 255 a channel. An
+ * overlay part that draws a strip of its own attaches here too.
  */
-function attachWs2812Part(
+export function attachWs2812Part(
   simulator: unknown,
   pinDIN: number,
   onPixel: (index: number, r: number, g: number, b: number) => void,
@@ -1037,6 +1040,13 @@ function attachWs2812Part(
 
 // ─── LED Ring (WS2812B NeoPixel ring) ────────────────────────────────────────
 
+/**
+ * What the ring element is handed for a channel of `v` (0 to 255 on the wire):
+ * a share of full, on the curve the eye reads LEDs by. 10 of 255 is plainly
+ * lit on a bench, and linear it could not be told from off.
+ */
+export const ledRingShare = (v: number): number => (v / 255) ** 0.45;
+
 PartSimulationRegistry.register('led-ring', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pinDIN = getArduinoPinHelper('DIN');
@@ -1046,7 +1056,8 @@ PartSimulationRegistry.register('led-ring', {
 
     const unsub = attachWs2812Part(simulator, pinDIN, (index, r, g, b) => {
       try {
-        el.setPixel(index, { r, g, b });
+        // The element paints each channel, a share of full, as a screen colour as it is.
+        el.setPixel(index, { r: ledRingShare(r), g: ledRingShare(g), b: ledRingShare(b) });
       } catch (_) {
         // setPixel not yet available (element not upgraded) — ignore
       }
@@ -1070,7 +1081,8 @@ PartSimulationRegistry.register('neopixel-matrix', {
       const row = Math.floor(index / cols);
       const col = index % cols;
       try {
-        el.setPixel(row, col, { r, g, b });
+        // A share of full too, and this element lifts a dim one by itself.
+        el.setPixel(row, col, { r: r / 255, g: g / 255, b: b / 255 });
       } catch (_) {
         // ignore
       }
