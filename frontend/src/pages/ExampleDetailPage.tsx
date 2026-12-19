@@ -8,9 +8,14 @@
  * the simulator and links to the next ones. The build renders every one of
  * these pages to a static file (scripts/prerender-seo.mjs), so nothing here
  * may touch the browser while rendering.
+ *
+ * Laid out on black whatever the reader's theme, like the site's landing
+ * pages: the picture big at the top in a frame, then what the example is,
+ * then what it is made of. An extension can fill the frame and add a footer
+ * (lib/examplePageSlots.ts).
  */
 
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -26,6 +31,7 @@ import { ExampleThumbnail } from '../components/examples/ExampleThumbnail';
 import registry from '../services/ComponentRegistry';
 import { useLocalizedHref } from '../i18n/useLocalizedNavigate';
 import { boardPageFor } from '../lib/boardPages';
+import { useExamplePageSlots } from '../lib/examplePageSlots';
 import { galleryExamples } from '../lib/galleryExampleFilter';
 import { isProBoardKind } from '../lib/proBoardGate';
 import {
@@ -69,6 +75,54 @@ function shownSource(files: ExampleFile[]): { shown: ExampleFile[]; moreLines: n
   return { shown, moreLines, moreFiles };
 }
 
+/**
+ * An extension's fault in one of the page's places leaves there what the page
+ * shows by itself (the picture, or nothing at the end): never a blank page.
+ */
+class SlotBoundary extends React.Component<
+  { fallback: React.ReactNode; children: React.ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown): void {
+    console.error('[examples] an extension of the example page failed:', error);
+  }
+
+  render(): React.ReactNode {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+/**
+ * The page's frame: the dark ground (whatever the reader's theme, as on the
+ * site's landing pages), the colour behind the top, the header, and what an
+ * extension puts at the end.
+ *
+ * `velxio-dark-surface` is the class of a pinned-dark subtree (App.css): it
+ * hides the header's theme switch, which here would set a preference the
+ * page does not show.
+ */
+const PageFrame: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
+  const { footer: Footer } = useExamplePageSlots();
+  return (
+    <div className="exd-page velxio-dark-surface" data-theme="dark">
+      <div className="exd-wash" aria-hidden="true" />
+      <AppHeader />
+      {children}
+      {Footer && (
+        <SlotBoundary fallback={null}>
+          <Footer />
+        </SlotBoundary>
+      )}
+    </div>
+  );
+};
+
 const NotFound: React.FC<{ id: string }> = ({ id }) => {
   const { t } = useTranslation();
   const localize = useLocalizedHref();
@@ -79,8 +133,7 @@ const NotFound: React.FC<{ id: string }> = ({ id }) => {
     noindex: true,
   });
   return (
-    <div className="exd-page">
-      <AppHeader />
+    <PageFrame>
       <div className="exd-missing">
         <div className="exd-missing-code">404</div>
         <p>{t('examples.notFound', { id })}</p>
@@ -88,13 +141,21 @@ const NotFound: React.FC<{ id: string }> = ({ id }) => {
           {t('examples.browseAll')}
         </Link>
       </div>
-    </div>
+    </PageFrame>
   );
 };
+
+/** A play triangle, for the buttons that start something. */
+const PlayIcon: React.FC = () => (
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+    <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" />
+  </svg>
+);
 
 const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
   const { t } = useTranslation();
   const localize = useLocalizedHref();
+  const { media: Media } = useExamplePageSlots();
 
   // The catalogue that names the parts arrives after the first render on a
   // direct link, and an overlay adds its own later; the build has both from
@@ -108,6 +169,15 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
       live = false;
     };
   }, []);
+
+  // A related example opens in the same page: from its top, not from where
+  // the reader was in the last one.
+  const shownId = useRef(example.id);
+  useEffect(() => {
+    if (shownId.current === example.id) return;
+    shownId.current = example.id;
+    window.scrollTo(0, 0);
+  }, [example.id]);
 
   const kinds = exampleBoardKinds(example);
   const board = exampleBoardLabel(example);
@@ -147,10 +217,21 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
     },
   ];
 
-  return (
-    <div className="exd-page">
-      <AppHeader />
+  // The first thing on the page and its largest picture: asked for at once.
+  const picture = (
+    <ExampleThumbnail
+      example={example}
+      width={1200}
+      height={720}
+      background="var(--wb-0)"
+      loading="eager"
+      priority
+      style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
+    />
+  );
 
+  return (
+    <PageFrame>
       <main className="exd-main">
         <nav className="exd-breadcrumb" aria-label="Breadcrumb">
           <Link to={localize('/')}>Velxio</Link>
@@ -163,15 +244,14 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
         {/* An overlay may put its own section right after the description: keep
             the <h1> and the <p> that follows it as direct children. */}
         <article className="exd-card">
-          <div className="exd-thumb">
-            <ExampleThumbnail
-              example={example}
-              width={760}
-              height={456}
-              background="var(--wb-0)"
-              loading="eager"
-              style={{ display: 'block', width: '100%', height: 'auto', aspectRatio: '5 / 3', objectFit: 'cover' }}
-            />
+          <div className="exd-media">
+            {Media ? (
+              <SlotBoundary key={example.id} fallback={picture}>
+                <Media example={example} picture={picture} />
+              </SlotBoundary>
+            ) : (
+              picture
+            )}
           </div>
 
           <div className="exd-badges">
@@ -187,6 +267,7 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
 
           <div className="exd-cta">
             <Link to={localize(`/example/${example.id}`)} className="exd-open">
+              <PlayIcon />
               {t('examples.detail.open')}
             </Link>
             <span className="exd-note">{t('examples.detail.noInstall')}</span>
@@ -195,10 +276,10 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
           {parts.length > 0 && (
             <section className="exd-section">
               <h2>{t('examples.detail.parts')}</h2>
-              <ul className="exd-parts">
-                {board && <li>{board}</li>}
+              <ul className="exd-chips exd-parts">
+                {board && <li className="exd-chip exd-chip--board">{board}</li>}
                 {parts.map((p) => (
-                  <li key={p.name}>
+                  <li key={p.name} className="exd-chip">
                     {p.name}
                     {p.count > 1 && <span className="exd-count"> x{p.count}</span>}
                   </li>
@@ -239,7 +320,7 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
             <section className="exd-section">
               <h2>{t('examples.detail.code')}</h2>
               {source.shown.map((f, i) => (
-                <React.Fragment key={i}>
+                <div key={i} className="exd-source">
                   <h3 className="exd-file">
                     {f.name}
                     {f.board && <span className="exd-count"> ({f.board})</span>}
@@ -247,7 +328,7 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
                   <pre className="exd-code">
                     <code>{f.content}</code>
                   </pre>
-                </React.Fragment>
+                </div>
               ))}
               {source.moreLines > 0 && (
                 <p className="exd-note">{t('examples.detail.moreLines', { count: source.moreLines })}</p>
@@ -263,7 +344,13 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
           {(example.libraries?.length ?? 0) > 0 && (
             <section className="exd-section">
               <h2>{t('examples.detail.libraries')}</h2>
-              <p className="exd-text">{example.libraries!.join(', ')}</p>
+              <ul className="exd-chips">
+                {example.libraries!.map((lib) => (
+                  <li key={lib} className="exd-chip exd-chip--mono">
+                    {lib}
+                  </li>
+                ))}
+              </ul>
               <p className="exd-note">{t('examples.detail.librariesNote')}</p>
             </section>
           )}
@@ -272,11 +359,27 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
             <section className="exd-section">
               <h2>{t('examples.detail.related')}</h2>
               <ul className="exd-related">
-                {related.map((e) => (
-                  <li key={e.id}>
-                    <ExampleLink id={e.id}>{exampleName(e)}</ExampleLink>
-                  </li>
-                ))}
+                {related.map((e) => {
+                  const relatedBoard = exampleBoardLabel(e);
+                  return (
+                    <li key={e.id}>
+                      <ExampleLink id={e.id} className="exd-related-card">
+                        <span className="exd-related-thumb">
+                          <ExampleThumbnail
+                            example={e}
+                            alt=""
+                            style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                        </span>
+                        <span className="exd-related-name">{exampleName(e)}</span>
+                        <span className="exd-related-meta">
+                          {relatedBoard && <span>{relatedBoard}</span>}
+                          <span>{t(`examples.filters.difficulty.${e.difficulty}`)}</span>
+                        </span>
+                      </ExampleLink>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
@@ -297,7 +400,7 @@ const Detail: React.FC<{ example: ExampleProject }> = ({ example }) => {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
         />
       </main>
-    </div>
+    </PageFrame>
   );
 };
 
@@ -313,8 +416,8 @@ export const ExampleDetailPage: React.FC = () => {
   // "Not in the gallery" and "not in the gallery yet" are different answers
   // while the overlay is still loading (ExampleEditorPage does the same).
   return (
-    <div className="exd-page">
-      <AppHeader />
-    </div>
+    <PageFrame>
+      <main className="exd-main" />
+    </PageFrame>
   );
 };

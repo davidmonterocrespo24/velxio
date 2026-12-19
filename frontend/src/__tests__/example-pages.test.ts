@@ -21,6 +21,7 @@ import '../i18n';
 import { exampleProjects, type ExampleProject } from '../data/examples';
 import registry from '../services/ComponentRegistry';
 import { installBoardPages } from '../lib/boardPages';
+import { installExamplePageSlots, type ExampleMediaProps } from '../lib/examplePageSlots';
 import { ExampleDetailPage } from '../pages/ExampleDetailPage';
 import { ExamplesStaticIndex } from '../pages/ExamplesStaticIndex';
 import {
@@ -230,6 +231,83 @@ describe('the page', () => {
     } finally {
       installBoardPages(null);
     }
+  });
+});
+
+describe('the layout', () => {
+  it('is drawn on the dark ground whatever the theme, the picture first and big', () => {
+    const e = byId('esp32-oled-4pin-i2c');
+    const doc = pageOf(e.id);
+    expect(doc.querySelector('.exd-page')!.getAttribute('data-theme')).toBe('dark');
+    // A pinned-dark subtree: App.css hides the header's theme switch in it,
+    // which here would only change the scrollbar.
+    expect(doc.querySelector('.exd-page')!.classList.contains('velxio-dark-surface')).toBe(true);
+    expect(doc.querySelector('.velxio-dark-surface .header-theme-toggle'), 'the switch the rule hides').not.toBeNull();
+    // The frame is the article's first child, ahead of the title.
+    const article = doc.querySelector('main > article')!;
+    expect(article.firstElementChild!.className).toBe('exd-media');
+    const img = article.querySelector('.exd-media > img')!;
+    expect(img.getAttribute('alt')).toBe(e.title);
+    expect(img.getAttribute('src')).toMatch(new RegExp(`^/examples-thumbs/${e.id}\\.webp`));
+    expect(img.getAttribute('loading')).toBe('eager');
+    expect(img.getAttribute('fetchpriority') ?? img.getAttribute('fetchPriority')).toBe('high');
+  });
+
+  it('lists the parts as chips, the board first', () => {
+    const e = byId('esp32-oled-4pin-i2c');
+    const chips = [...pageOf(e.id).querySelectorAll('ul.exd-parts > li')].map((li) => li.textContent);
+    expect(chips[0]).toBe(exampleBoardLabel(e));
+    expect(chips.length).toBe(exampleParts(e).length + 1);
+  });
+
+  it('shows the examples to look at next as cards with their picture', () => {
+    const e = byId('esp32-oled-4pin-i2c');
+    const cards = [...pageOf(e.id).querySelectorAll('.exd-related a')];
+    const related = relatedExamples(e, exampleProjects);
+    expect(cards.length).toBe(related.length);
+    cards.forEach((card, i) => {
+      expect(card.getAttribute('href')).toBe(`/examples/${related[i].id}/`);
+      expect(card.textContent).toContain(exampleName(related[i]));
+      // The card's text names it: the picture is not read out twice.
+      const img = card.querySelector('img')!;
+      expect(img.getAttribute('alt')).toBe('');
+      expect(img.getAttribute('loading')).toBe('lazy');
+    });
+  });
+});
+
+describe('what an extension adds to the page', () => {
+  const Media = ({ example, picture }: ExampleMediaProps) =>
+    h('div', { className: 'ext-media', 'data-for': example.id }, picture, h('button', { type: 'button' }, 'Run it here'));
+  const Footer = () => h('footer', { className: 'ext-footer' }, 'The site footer');
+
+  it('shows only the picture and ends after its links when nothing is installed', () => {
+    const doc = pageOf('blink-led');
+    expect(doc.querySelector('.exd-media > img') !== null).toBe(true);
+    expect(doc.querySelector('footer') === null).toBe(true);
+  });
+
+  it('puts the media in the frame and the footer under the page, in the static page too', () => {
+    installExamplePageSlots({ media: Media, footer: Footer });
+    try {
+      const doc = pageOf('blink-led');
+      const media = doc.querySelector('.exd-media > .ext-media')!;
+      expect(media.getAttribute('data-for')).toBe('blink-led');
+      // It was given the page's own picture to keep.
+      expect(media.querySelector('img')!.getAttribute('alt')).toBe(byId('blink-led').title);
+      expect(media.textContent).toBe('Run it here');
+      // The footer closes the page, after the main content.
+      const footer = doc.querySelector('.exd-page > footer.ext-footer')!;
+      expect(footer.textContent).toBe('The site footer');
+      expect(footer.previousElementSibling!.tagName).toBe('MAIN');
+      // Everything else is where it was: an overlay still finds the description.
+      expect(doc.querySelector('main > article > h1 + p')!.textContent).toBe(byId('blink-led').description);
+      // A page that does not exist (yet) ends the same way.
+      expect(pageOf('no-such-example').querySelector('.exd-page > footer.ext-footer') !== null).toBe(true);
+    } finally {
+      installExamplePageSlots(null);
+    }
+    expect(pageOf('blink-led').querySelector('.ext-media') === null).toBe(true);
   });
 });
 
