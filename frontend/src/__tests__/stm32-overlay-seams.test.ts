@@ -54,9 +54,9 @@ function pads() {
 
 describe('C1: an overlay board declares its on-board LEDs', () => {
   const LEDS: readonly OnboardLed[] = [
-    { id: 'ld2', kind: 'gpio', pin: 5, activeLow: false },
-    { id: 'd2', kind: 'gpio', pin: 6, activeLow: true },
-    { id: 'rgb', kind: 'ws2812', pin: 32 },
+    { id: 'status', kind: 'gpio', pin: 19, activeLow: false },
+    { id: 'fault', kind: 'gpio', pin: 20, activeLow: true },
+    { id: 'rgb', kind: 'ws2812', pin: 21 },
   ];
   registerProBoards([def('stm32-seam-leds', { onboardLeds: LEDS }), def('seam-plain')]);
 
@@ -71,12 +71,12 @@ describe('C1: an overlay board declares its on-board LEDs', () => {
     const { src, drive } = pads();
     const setLed = vi.fn();
     attachOnboardLeds('stm32-seam-leds', src, setLed);
-    drive(5, true);
-    drive(6, false);
-    expect(setLed).toHaveBeenCalledWith('ld2', true);
-    expect(setLed).toHaveBeenCalledWith('d2', true);
-    drive(6, true);
-    expect(setLed).toHaveBeenLastCalledWith('d2', false);
+    drive(19, true);
+    drive(20, false);
+    expect(setLed).toHaveBeenCalledWith('status', true);
+    expect(setLed).toHaveBeenCalledWith('fault', true);
+    drive(20, true);
+    expect(setLed).toHaveBeenLastCalledWith('fault', false);
   });
 });
 

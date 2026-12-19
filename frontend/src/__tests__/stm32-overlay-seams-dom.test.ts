@@ -78,7 +78,7 @@ describe('C2: a pro board renderer receives the LEDs', () => {
       createElement(BoardOnCanvas, {
         board: board('stm32-seam-render', true),
         running: true,
-        onboardLeds: { ld2: true, rgb: { r: 255, g: 0, b: 0 } },
+        onboardLeds: { status: true, rgb: { r: 255, g: 0, b: 0 } },
         onMouseDown: () => {},
         onPinClick: () => {},
       }),
@@ -88,18 +88,18 @@ describe('C2: a pro board renderer receives the LEDs', () => {
       x: 10,
       y: 20,
       running: true,
-      onboardLeds: { ld2: true, rgb: { r: 255, g: 0, b: 0 } },
+      onboardLeds: { status: true, rgb: { r: 255, g: 0, b: 0 } },
     });
   });
 
   it('LitBoardOnCanvas passes the store LEDs while the board runs, none when it stops', async () => {
-    useBoardLedStore.getState().light('b-stm32-seam-render', { ld2: 0.5 });
+    useBoardLedStore.getState().light('b-stm32-seam-render', { status: 0.5 });
     seen.length = 0;
     const props = { running: true, onMouseDown: () => {}, onPinClick: () => {} };
     await mountCanvas(
       createElement(LitBoardOnCanvas, { ...props, board: board('stm32-seam-render', true) }),
     );
-    expect(seen.at(-1)?.onboardLeds).toEqual({ ld2: 0.5 });
+    expect(seen.at(-1)?.onboardLeds).toEqual({ status: 0.5 });
     await act(async () =>
       root!.render(
         createElement(LitBoardOnCanvas, { ...props, board: board('stm32-seam-render', false) }),
@@ -116,17 +116,17 @@ describe('C3: one more STM32 board drawn by the shared element', () => {
     w: 120,
     h: 90,
     pins: [
-      { name: 'PA5', x: 10, y: 10, description: 'CN5 pin 6, D13' },
-      { name: 'PA5.1', x: 20, y: 10, description: 'CN10 pin 11' },
+      { name: 'PB3', x: 10, y: 10, description: 'H1 pin 6' },
+      { name: 'PB3.1', x: 20, y: 10, description: 'H2 pin 11' },
       { name: 'GND', x: 30, y: 10 },
     ],
     leds: {
-      ld2: { x: 40, y: 40, color: '#00e676' },
-      com: { x: 60, y: 8, color: '#ff3b30', powered: true },
+      status: { x: 40, y: 40, color: '#00e676' },
+      pwr: { x: 60, y: 8, color: '#ff3b30', powered: true },
     },
     buttons: [
-      { x: 50, y: 60, title: 'B1 USER (PC13)', gpio: 45, drawn: true },
-      { x: 80, y: 60, title: 'B2 RESET', drawn: true },
+      { x: 50, y: 60, title: 'USER (PB4)', gpio: 20, drawn: true },
+      { x: 80, y: 60, title: 'RESET', drawn: true },
     ],
   };
   const TAG = 'velxio-stm32-seam-element';
@@ -148,14 +148,14 @@ describe('C3: one more STM32 board drawn by the shared element', () => {
     expect(el.shadowRoot!.querySelector('img')!.getAttribute('src')).toBe(CONFIG.svgUrl);
     expect(el.shadowRoot!.querySelector('img')!.getAttribute('width')).toBe('120');
     // its LEDs, lit as the open boards' are
-    const ld2 = el.shadowRoot!.getElementById('led-ld2')!;
-    expect(ld2.style.opacity).toBe('0');
-    el.onboardLeds = { ld2: true };
-    expect(ld2.style.opacity).toBe('1');
-    const com = el.shadowRoot!.getElementById('led-com')!;
-    expect(com.style.opacity).toBe('0');
+    const status = el.shadowRoot!.getElementById('led-status')!;
+    expect(status.style.opacity).toBe('0');
+    el.onboardLeds = { status: true };
+    expect(status.style.opacity).toBe('1');
+    const pwr = el.shadowRoot!.getElementById('led-pwr')!;
+    expect(pwr.style.opacity).toBe('0');
     el.powered = true;
-    expect(com.style.opacity).toBe('1');
+    expect(pwr.style.opacity).toBe('1');
     // its buttons tell their pin, and the reset asks for a reset
     const heard: Array<[string, unknown]> = [];
     for (const t of ['button-press', 'button-release', 'board-reset']) {
@@ -171,8 +171,8 @@ describe('C3: one more STM32 board drawn by the shared element', () => {
       b.dispatchEvent(pointer('pointerup'));
     }
     expect(heard).toEqual([
-      ['button-press', 45],
-      ['button-release', 45],
+      ['button-press', 20],
+      ['button-release', 20],
       ['board-reset', undefined],
     ]);
   });
@@ -196,15 +196,15 @@ describe('C3: one more STM32 board drawn by the shared element', () => {
     });
     const el = mount('velxio-stm32-seam-rgb');
     const rgb = el.shadowRoot!.getElementById('led-rgb')!;
-    const ld2 = el.shadowRoot!.getElementById('led-ld2')!;
+    const status = el.shadowRoot!.getElementById('led-status')!;
     // the first pixel of a WS2812 frame at the core's brightness 64: lit in its own hue
-    el.onboardLeds = { rgb: { r: 0, g: 64, b: 0 }, ld2: true };
+    el.onboardLeds = { rgb: { r: 0, g: 64, b: 0 }, status: true };
     expect(rgb.style.opacity).toBe('1');
     expect(rgb.style.backgroundColor).toBe('rgb(0, 255, 0)');
     expect(rgb.style.boxShadow).toContain('rgb(0, 255, 0)');
-    el.onboardLeds = { rgb: { r: 255, g: 0, b: 64 }, ld2: true };
+    el.onboardLeds = { rgb: { r: 255, g: 0, b: 64 }, status: true };
     expect(rgb.style.backgroundColor).toBe('rgb(255, 0, 64)');
-    expect(ld2.style.backgroundColor).toBe('rgb(0, 230, 118)');
+    expect(status.style.backgroundColor).toBe('rgb(0, 230, 118)');
     // all zero is dark
     el.onboardLeds = { rgb: { r: 0, g: 0, b: 0 } };
     expect(rgb.style.opacity).toBe('0');
