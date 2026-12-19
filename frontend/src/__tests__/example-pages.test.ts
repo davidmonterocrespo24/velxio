@@ -239,6 +239,10 @@ describe('the layout', () => {
     const e = byId('esp32-oled-4pin-i2c');
     const doc = pageOf(e.id);
     expect(doc.querySelector('.exd-page')!.getAttribute('data-theme')).toBe('dark');
+    // A pinned-dark subtree: App.css hides the header's theme switch in it,
+    // which here would only change the scrollbar.
+    expect(doc.querySelector('.exd-page')!.classList.contains('velxio-dark-surface')).toBe(true);
+    expect(doc.querySelector('.velxio-dark-surface .header-theme-toggle'), 'the switch the rule hides').not.toBeNull();
     // The frame is the article's first child, ahead of the title.
     const article = doc.querySelector('main > article')!;
     expect(article.firstElementChild!.className).toBe('exd-media');

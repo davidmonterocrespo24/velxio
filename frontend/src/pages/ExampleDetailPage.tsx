@@ -102,11 +102,15 @@ class SlotBoundary extends React.Component<
  * The page's frame: the dark ground (whatever the reader's theme, as on the
  * site's landing pages), the colour behind the top, the header, and what an
  * extension puts at the end.
+ *
+ * `velxio-dark-surface` is the class of a pinned-dark subtree (App.css): it
+ * hides the header's theme switch, which here would set a preference the
+ * page does not show.
  */
 const PageFrame: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   const { footer: Footer } = useExamplePageSlots();
   return (
-    <div className="exd-page" data-theme="dark">
+    <div className="exd-page velxio-dark-surface" data-theme="dark">
       <div className="exd-wash" aria-hidden="true" />
       <AppHeader />
       {children}
