@@ -274,6 +274,19 @@ describe('the on-board LEDs', () => {
     el.powered = true;
     expect(led(el, 'power').style.opacity).toBe('1');
   });
+
+  it("the Discovery's LD1 COM is red while the board runs, on its drawn LED", () => {
+    const el = mount('stm32-f4-discovery');
+    const com = led(el, 'com');
+    expect(com.style.opacity).toBe('0');
+    el.onboardLeds = { ld3: true };
+    expect(com.style.opacity).toBe('0');
+    el.powered = true;
+    expect(com.style.opacity).toBe('1');
+    expect(com.style.backgroundColor).toBe('rgb(255, 59, 48)');
+    // the lens of LD1 in the picture, at (16.35, 9.08) mm: the dot is 8 px
+    expect([parseFloat(com.style.left) + 4, parseFloat(com.style.top) + 4]).toEqual([81.75, 45.4]);
+  });
 });
 
 describe('the on-board buttons', () => {

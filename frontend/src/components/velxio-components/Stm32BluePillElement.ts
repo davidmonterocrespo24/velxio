@@ -41,6 +41,8 @@ interface LedDef {
   x: number;
   y: number;
   color: string;
+  /** No pin drives it: it is lit while the board has power, as 'power' is. */
+  powered?: boolean;
 }
 
 /** A button of the board: a GPIO's (linear pin number) or the reset. */
@@ -303,6 +305,9 @@ const DISCOVERY: BoardConfig = {
     ld5: { x: px(37.65), y: px(67.57), color: LED_RED },
     ld6: { x: px(33.53), y: px(71.76), color: LED_BLUE },
     power: { x: px(41.54), y: px(14.01), color: LED_RED },
+    // LD1 COM, the ST-LINK's: red while the board is on the PC's USB, green
+    // only while the PC talks to the ST-LINK (UM1472 7.5).
+    com: { x: px(16.35), y: px(9.08), color: LED_RED, powered: true },
     ld7: { x: px(29.2), y: px(96.33), color: LED_GREEN },
     ld8: { x: px(44.39), y: px(96.33), color: LED_RED },
   },
@@ -575,7 +580,7 @@ class Stm32BoardElement extends HTMLElementCtor {
     return this._leds;
   }
 
-  /** Whether the board has power, which is while it runs: its power LED. */
+  /** Whether the board has power, which is while it runs: its power LED, and the LEDs lit by power alone. */
   set powered(on: boolean) {
     if (this._powered === on) return;
     this._powered = on;
@@ -589,7 +594,7 @@ class Stm32BoardElement extends HTMLElementCtor {
     for (const [id, led] of Object.entries(this.config.leds)) {
       const el = this.shadowRoot?.getElementById(`led-${id}`);
       if (!el) continue;
-      const visual = id === 'power' ? this._powered : this._leds[id];
+      const visual = id === 'power' || led.powered ? this._powered : this._leds[id];
       const color = ledVisualColor(visual, led.color);
       el.style.opacity = color ? String(ledVisualOpacity(visual)) : '0';
     }
