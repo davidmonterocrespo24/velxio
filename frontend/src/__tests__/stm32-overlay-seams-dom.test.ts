@@ -189,6 +189,27 @@ describe('C3: one more STM32 board drawn by the shared element', () => {
     expect(mount('velxio-stm32-bluepill', 'stm32-seam-element').pinInfo).toBe(CONFIG.pins);
   });
 
+  it("an RGB LED shows the colour it is driven with, a single-colour LED its own", () => {
+    registerStm32BoardConfig('stm32-seam-rgb', {
+      ...CONFIG,
+      leds: { ...CONFIG.leds, rgb: { x: 70, y: 70, color: '#ffffff' } },
+    });
+    const el = mount('velxio-stm32-seam-rgb');
+    const rgb = el.shadowRoot!.getElementById('led-rgb')!;
+    const ld2 = el.shadowRoot!.getElementById('led-ld2')!;
+    // the first pixel of a WS2812 frame at the core's brightness 64: lit in its own hue
+    el.onboardLeds = { rgb: { r: 0, g: 64, b: 0 }, ld2: true };
+    expect(rgb.style.opacity).toBe('1');
+    expect(rgb.style.backgroundColor).toBe('rgb(0, 255, 0)');
+    expect(rgb.style.boxShadow).toContain('rgb(0, 255, 0)');
+    el.onboardLeds = { rgb: { r: 255, g: 0, b: 64 }, ld2: true };
+    expect(rgb.style.backgroundColor).toBe('rgb(255, 0, 64)');
+    expect(ld2.style.backgroundColor).toBe('rgb(0, 230, 118)');
+    // all zero is dark
+    el.onboardLeds = { rgb: { r: 0, g: 0, b: 0 } };
+    expect(rgb.style.opacity).toBe('0');
+  });
+
   it('a kind nobody registered still falls back to the Blue Pill', () => {
     const bluepill = mount('velxio-stm32-bluepill').pinInfo;
     expect(mount('velxio-stm32-bluepill', 'stm32-seam-never-registered').pinInfo).toBe(bluepill);

@@ -41,6 +41,7 @@ interface PinDef {
 interface LedDef {
   x: number;
   y: number;
+  /** Its light; an RGB LED (a WS2812) shows the colour it is driven with instead. */
   color: string;
   /** No pin drives it: it is lit while the board has power, as 'power' is. */
   powered?: boolean;
@@ -605,6 +606,12 @@ class Stm32BoardElement extends HTMLElementCtor {
       const visual = id === 'power' || led.powered ? this._powered : this._leds[id];
       const color = ledVisualColor(visual, led.color);
       el.style.opacity = color ? String(ledVisualOpacity(visual)) : '0';
+      // An addressable LED (a WS2812's first pixel) shows the colour it is
+      // driven with; a single-colour LED keeps its own (the same colour).
+      if (color) {
+        el.style.backgroundColor = color;
+        el.style.boxShadow = `0 0 6px 2px ${color}`;
+      }
     }
   }
 
