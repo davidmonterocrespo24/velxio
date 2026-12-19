@@ -27,6 +27,10 @@ interface Props {
   style?: CSSProperties;
   /** 'eager' where it is the first thing on the page; a grid of cards waits. */
   loading?: 'eager' | 'lazy';
+  /** The page's largest picture: fetched before the others. */
+  priority?: boolean;
+  /** Its description; '' where the text next to it already names the example (a card). */
+  alt?: string;
 }
 
 export const ExampleThumbnail = ({
@@ -36,18 +40,23 @@ export const ExampleThumbnail = ({
   background = '#0a0a0c',
   style,
   loading = 'lazy',
+  priority = false,
+  alt,
 }: Props) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const description = alt ?? example.title;
+  const fetchPriority = priority ? 'high' : undefined;
 
   // Explicit thumbnail wins over convention-based.
   if (example.thumbnail) {
     return (
       <img
         src={example.thumbnail}
-        alt={example.title}
+        alt={description}
         className="example-preview-image"
         style={style}
         loading={loading}
+        fetchPriority={fetchPriority}
       />
     );
   }
@@ -67,10 +76,11 @@ export const ExampleThumbnail = ({
   return (
     <img
       src={exampleThumbUrl(example.id)}
-      alt={example.title}
+      alt={description}
       className="example-preview-image"
       style={style}
       loading={loading}
+      fetchPriority={fetchPriority}
       onError={() => setImgFailed(true)}
     />
   );
