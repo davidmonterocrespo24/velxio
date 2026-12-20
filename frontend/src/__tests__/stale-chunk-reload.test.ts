@@ -281,8 +281,16 @@ describe('a person at work in the app', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it('gets it on a slow line too', async () => {
+    const answer = serverThinks();
+    await chunkFails();
+    await vi.advanceTimersByTimeAsync(8_000);
+    await answer();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('is on to something else when the server comes back', async () => {
-    ask.mockRejectedValueOnce(NO_CONNECTION);
+    ask.mockRejectedValueOnce(NO_CONNECTION).mockRejectedValueOnce(NO_CONNECTION);
     await chunkFails();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reload).not.toHaveBeenCalled();

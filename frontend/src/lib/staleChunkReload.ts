@@ -83,12 +83,12 @@ export function reloadOnStaleChunk(path: string, inUse: (failedAt: number) => bo
 /**
  * `inUse` for the app. It is loaded again only for something the person has just
  * opened. Not while they write: the editor fetches its help for each module as
- * they go, and works without it. Nor a moment later, when they are on to
+ * they go, and works without it. Nor ten seconds later, when they are on to
  * something else: what they open next asks for its chunk again.
  */
 export function workingInTheApp(): (failedAt: number) => boolean {
   let writing = false;
   window.addEventListener('keydown', () => void (writing = true), true);
   window.addEventListener('click', () => void (writing = false), true);
-  return (failedAt) => writing || performance.now() - failedAt > 3_000;
+  return (failedAt) => writing || performance.now() - failedAt > 10_000;
 }
