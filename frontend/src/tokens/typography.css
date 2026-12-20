@@ -76,6 +76,18 @@
   line-gap-override: 0%;
 }
 
+/* The same for a page's big title (--font-title): from 32 px on Inter has a
+ * drawing of its own, tighter still. */
+@font-face {
+  font-family: 'Inter title fallback';
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('Roboto Bold');
+  font-weight: 600 900;
+  size-adjust: 94.5%;
+  ascent-override: 102.51%;
+  descent-override: 25.52%;
+  line-gap-override: 0%;
+}
+
 @font-face {
   font-family: 'JetBrains Mono';
   src: url('/fonts/JetBrainsMono.var.woff2') format('woff2-variations'),
@@ -88,6 +100,7 @@
 :root {
   --font-sans: 'Inter', 'Inter fallback', -apple-system, BlinkMacSystemFont, 'SF Pro Text',
                'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-title: 'Inter', 'Inter title fallback', var(--font-sans);
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', Consolas,
                'Liberation Mono', monospace;
 
