@@ -8,6 +8,12 @@
  * or split with separate properties if needed.
  */
 
+/* Inter in three files, so that a page downloads the letters it prints and not
+ * the 2,800 the font has: the whole font only for text outside the other two
+ * (a Vietnamese or a Polish name), the Cyrillic for Russian, and the Latin one,
+ * which is the one index.html preloads, for everything the interface prints in
+ * the other languages. Japanese and Chinese come from the system's own fonts.
+ * scripts/split-inter.py cuts the two files to the ranges written here. */
 @font-face {
   font-family: 'Inter';
   src: url('/fonts/Inter.var.woff2') format('woff2-variations'),
@@ -15,6 +21,59 @@
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+100-3DD, U+3F0-52F, U+E3F, U+1D00-1FFF, U+2000-22FF, U+2303-232B,
+                 U+2380-238B, U+23CE-23CF, U+2423, U+2460-24EA, U+25A0-2606, U+263C-266B,
+                 U+26A0, U+2713-2717, U+2756-2788, U+27EF-27FA, U+2913, U+2A38, U+2B06-2B24,
+                 U+2C7C-2C7F, U+2DFF-2E18, U+A69F, U+A7FF, U+A92E;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter.cyrillic.var.woff2') format('woff2-variations'),
+       url('/fonts/Inter.cyrillic.var.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+301, U+400-45F, U+490-491, U+4B0-4B1, U+2116;
+}
+
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter.latin.var.woff2') format('woff2-variations'),
+       url('/fonts/Inter.latin.var.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0-FF, U+107, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+3A9, U+3B2,
+                 U+3BC, U+3C0, U+2002-200B, U+2010-2015, U+2018-201E, U+2020-2022, U+2026, U+202F,
+                 U+2030, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2126, U+2190-2199,
+                 U+21BB, U+2212, U+221A, U+221E, U+222B, U+2248, U+2260, U+2264-2265, U+2295, U+25A0,
+                 U+25AA, U+25B2, U+25B6, U+25BC, U+25C6, U+25CF, U+26A0, U+2713, U+2717, U+2B24;
+}
+
+/* What the text is drawn with while Inter is on its way: the Arial every system
+ * has (Roboto on Android, as wide), taken to the width and the line height of
+ * Inter so that no line moves when it arrives. The two sizes are the average
+ * width of the interface's own copy in one font over the other: text in the
+ * first weights, headings, which Inter draws tighter, in the last ones. */
+@font-face {
+  font-family: 'Inter fallback';
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('Roboto');
+  font-weight: 100 500;
+  size-adjust: 106%;
+  ascent-override: 91.39%;
+  descent-override: 22.75%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Inter fallback';
+  src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('Roboto Bold');
+  font-weight: 600 900;
+  size-adjust: 97.5%;
+  ascent-override: 99.36%;
+  descent-override: 24.74%;
+  line-gap-override: 0%;
 }
 
 @font-face {
@@ -27,7 +86,7 @@
 }
 
 :root {
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text',
+  --font-sans: 'Inter', 'Inter fallback', -apple-system, BlinkMacSystemFont, 'SF Pro Text',
                'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', Consolas,
                'Liberation Mono', monospace;
