@@ -26,7 +26,12 @@
         var s = document.createElement('script');
         s.async = true;
         s.src = 'https://www.googletagmanager.com/gtag/js?id=G-HPD8HTV3TG';
-        document.head.appendChild(s);
+        var add = function () { document.head.appendChild(s); };
+        /* A page that is on show before any script (ownEntryPage in
+           scripts/seo-html.mjs) gets its pictures first. What is measured until
+           then waits in dataLayer. */
+        if (document.documentElement.hasAttribute('data-own-entry')) window.addEventListener('load', add);
+        else add();
         window.dataLayer = window.dataLayer || [];
         function gtag(){dataLayer.push(arguments);}
         window.gtag = gtag;

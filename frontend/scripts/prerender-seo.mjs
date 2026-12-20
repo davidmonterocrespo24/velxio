@@ -19,7 +19,7 @@
  * Run after `vite build`: node scripts/prerender-seo.mjs
  */
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { createServer } from 'vite';
@@ -28,6 +28,8 @@ import {
   addToHead,
   escapeHtml,
   jsonLdTag,
+  linkToPages,
+  ownEntryPage,
   replaceRootSeo,
   setPageHead,
   withSlash,
@@ -41,6 +43,13 @@ if (!existsSync(join(distDir, 'index.html'))) {
   console.error('dist/index.html not found. Run `vite build` first.');
   process.exit(1);
 }
+
+// Which files each chunk of the app needs (build.manifest in vite.config.ts).
+// For this script only: no build ships it.
+const manifestDir = join(distDir, '.vite');
+const manifestFile = join(manifestDir, 'manifest.json');
+const manifest = existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf-8')) : {};
+rmSync(manifestDir, { recursive: true, force: true });
 
 // The desktop app opens this build from disk: nobody crawls it, and a static
 // copy of every page would only make its installer bigger.
@@ -78,6 +87,7 @@ if (typeof globalThis.matchMedia === 'undefined') {
 // Plain Node modules an overlay may ship next to its sources (the same seam as
 // generate-sitemap.mjs). `prerender.mjs`: partAndBoardNames(), the parts and
 // boards it adds; exampleShareImage(id), the picture of a shared link.
+// pageEntries(build), the pages that come with an entry of their own (below).
 // `sitemap.mjs`: sitemapExampleIds(ids), which examples a sitemap lists.
 async function overlayModule(name) {
   if (!process.env.VITE_PRO_BUILD || !process.env.PRO_OVERLAY_PATH) return {};
@@ -162,6 +172,44 @@ try {
     'utf-8',
   );
 
+  // A page the app draws is a hidden copy of its text until the whole app has
+  // been loaded and draws it: nobody sees anything before. An overlay can give
+  // its own pages an entry of their own instead: what the build wrote is on
+  // show from the first paint, and a small program makes it live in place.
+  // pageEntries() gets this build's tools and folders and the app's manifest,
+  // builds those entries into dist/, and answers for one page at a time, given
+  // its texts and what an example's page was drawn from: what ownEntryPage()
+  // (seo-html.mjs) writes, or null for a page the app draws.
+  const pageEntry =
+    (await overlay.pageEntries?.({ vite, frontendDir: join(__dirname, '..'), distDir, manifest })) ??
+    (() => null);
+  let withOwnEntry = 0;
+  // A page with no component has its title and its description for a body.
+  const putBody = (html, body, page, { title, description }, entryOf = pageEntry) => {
+    const own = body ? entryOf(page) : null;
+    if (own) withOwnEntry++;
+    return own
+      ? ownEntryPage(html, body, own)
+      : replaceRootSeo(
+          html,
+          body || `<h1>${escapeHtml(title.split(' | ')[0])}</h1><p>${escapeHtml(description)}</p>`,
+        );
+  };
+
+  // A page whose canonical is another one (/v2 -> /) has no versions: no
+  // alternates, and no static file but its own.
+  const ownCanonical = (route) => withSlash(route.seoMeta.url) === withSlash(`${DOMAIN}${route.path}`);
+  const writtenIn = (route, locale) => locale === DEFAULT_LOCALE || (ownCanonical(route) && !route.noindex);
+  const pages = new Set([
+    ...routes.flatMap((r) => LOCALES.filter((l) => writtenIn(r, l)).map((l) => localizedPath(r.path, l))),
+    ...exampleRoutes.map((r) => r.path),
+  ]);
+  const writePage = (path, html) => {
+    const dir = join(distDir, path);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'index.html'), linkToPages(html, (to) => pages.has(to)), 'utf-8');
+  };
+
   // The template with no page in it, for a server that fills in a head and a
   // body per request: index.html becomes the home page below.
   writeFileSync(join(distDir, 'app-shell.html'), replaceRootSeo(baseHtml, ''), 'utf-8');
@@ -177,33 +225,24 @@ try {
     await setRenderLocale(locale);
     let count = 0;
     for (const route of routes) {
-      // A page whose canonical is another one (/v2 -> /) has no versions: no
-      // alternates, and no static file but its own.
-      const ownCanonical = withSlash(route.seoMeta.url) === withSlash(`${DOMAIN}${route.path}`);
-      if (locale !== DEFAULT_LOCALE && (!ownCanonical || route.noindex)) continue;
+      if (!writtenIn(route, locale)) continue;
 
       const text = seoTextOf(route.path, locale);
-      const { html: body, data } = render(route.path, locale);
+      const { html: body, data, texts } = render(route.path, locale);
       const meta = LOCALE_META[locale];
       let html = setPageHead(baseHtml, {
         title: text.title,
         description: text.description,
-        url: ownCanonical ? `${DOMAIN}${localizedPath(route.path, locale)}` : route.seoMeta.url,
+        url: ownCanonical(route) ? `${DOMAIN}${localizedPath(route.path, locale)}` : route.seoMeta.url,
         noindex: route.noindex,
         lang: meta.htmlLang,
         ogLocale: meta.ogLocale,
       });
-      if (ownCanonical) html = withHreflang(html, route.path);
+      if (ownCanonical(route)) html = withHreflang(html, route.path);
       if (data.length > 0) html = addToHead(html, jsonLdTag(data));
-      // The page itself, or its title and description when it has no component.
-      html = replaceRootSeo(
-        html,
-        body || `<h1>${escapeHtml(text.title.split(' | ')[0])}</h1><p>${escapeHtml(text.description)}</p>`,
-      );
+      html = putBody(html, body, { path: route.path, locale, texts }, text);
 
-      const dir = join(distDir, localizedPath(route.path, locale));
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, 'index.html'), html, 'utf-8');
+      writePage(localizedPath(route.path, locale), html);
       count++;
       if (!body) console.log(`  (meta only) ${localizedPath(route.path, locale)}`);
     }
@@ -217,21 +256,25 @@ try {
 
   for (const exRoute of exampleRoutes) {
     const exampleId = exRoute.path.split('/').pop();
-    const bodyHtml = renderExample(exampleId);
-    const seoBody =
-      bodyHtml || `<h1>${escapeHtml(exRoute.title.split(' | ')[0])}</h1><p>${escapeHtml(exRoute.description)}</p>`;
+    const { html: body, data, texts, view } = renderExample(exampleId);
+    const thumb = `/examples-thumbs/${exampleId}.webp`;
+    const hasThumb = existsSync(join(distDir, thumb));
     // Its own circuit in a shared link, when there is a picture of it.
-    const image = existsSync(join(distDir, 'examples-thumbs', `${exampleId}.webp`))
+    const image = hasThumb
       ? (overlay.exampleShareImage?.(exampleId) ?? { url: exRoute.image, type: 'image/webp' })
       : undefined;
-    const html = replaceRootSeo(setPageHead(baseHtml, { ...exRoute, image }), seoBody);
+    // Nobody has taken its picture yet: the app draws its circuit there
+    // (pages/ExampleDetailPage.tsx), so until then the page is the app's.
+    const byTheApp = !hasThumb && view?.picture.startsWith(thumb);
+    let html = setPageHead(baseHtml, { ...exRoute, image });
+    if (data.length > 0) html = addToHead(html, jsonLdTag(data));
+    const page = { path: exRoute.path, locale: DEFAULT_LOCALE, texts, view };
+    html = putBody(html, body, page, exRoute, byTheApp ? () => null : pageEntry);
 
-    const dir = join(distDir, 'examples', exampleId);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'index.html'), html, 'utf-8');
+    writePage(exRoute.path, html);
 
     examplesGenerated++;
-    const ssrStatus = bodyHtml ? 'ok' : '(meta only)';
+    const ssrStatus = body ? 'ok' : '(meta only)';
     if (examplesGenerated <= 5 || examplesGenerated % 20 === 0) {
       console.log(`  ${ssrStatus} /examples/${exampleId}`);
     }
@@ -240,6 +283,7 @@ try {
     console.log(`  ... (${examplesGenerated} total)`);
   }
   generated += examplesGenerated;
+  if (withOwnEntry > 0) console.log(`  ${withOwnEntry} of all these pages live on an entry of their own`);
 
   // The examples an overlay's gallery hides keep their page and are not listed.
   const sitemapPath = join(distDir, 'sitemap.xml');

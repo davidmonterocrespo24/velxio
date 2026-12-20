@@ -82,22 +82,70 @@ export function jsonLdTag(data) {
 }
 
 /**
- * Swap the whole static #root-seo block (the template's fallback body) for
- * this page's rendered body. Located by string search, not by a regex
- * anchored on a following <script>: Vite hoists the module script into
+ * Where the static #root-seo block is. Located by string search, not by a
+ * regex anchored on a following <script>: Vite hoists the module script into
  * <head>, so in the BUILT index.html the block is followed by </body>, and
  * the old regex never matched: every prerendered page shipped the homepage's
  * fallback body (same <h1>, same nav) under its own <head>.
  */
-export function replaceRootSeo(html, seoBody) {
-  const block = `<div id="root-seo" aria-hidden="true">${seoBody}</div>`;
+function rootSeoBlock(html) {
   const start = html.indexOf('<div id="root-seo"');
-  // No fallback block in this template: add ours before </body>.
-  if (start === -1) return put(html, '</body>', `${block}\n  </body>`);
+  if (start === -1) return null;
   const bodyEnd = html.indexOf('</body>', start);
   const end = html.lastIndexOf('</div>', bodyEnd === -1 ? html.length : bodyEnd);
-  if (end === -1 || end < start) return html;
-  return html.slice(0, start) + block + html.slice(end + '</div>'.length);
+  return end < start ? null : { start, end: end + '</div>'.length };
+}
+
+/** Swap the whole static #root-seo block (the template's fallback body) for this page's rendered body. */
+export function replaceRootSeo(html, seoBody) {
+  const block = `<div id="root-seo" aria-hidden="true">${seoBody}</div>`;
+  // No fallback block in this template: add ours before </body>.
+  if (!html.includes('<div id="root-seo"')) return put(html, '</body>', `${block}\n  </body>`);
+  const at = rootSeoBlock(html);
+  return at ? html.slice(0, at.start) + block + html.slice(at.end) : html;
+}
+
+/**
+ * What the built index.html loads for the app: its entry, the chunks that come
+ * with it, its stylesheets and the fonts it asks for early.
+ */
+const APP_LOADS = [
+  /\s*<script type="module"[^>]*><\/script>/g,
+  /\s*<link rel="modulepreload"[^>]*>/g,
+  /\s*<link rel="stylesheet"[^>]*>/g,
+  /\s*<link rel="preload" as="font"[^>]*>/g,
+];
+const EMPTY_ROOT = '<div id="root"></div>';
+
+/**
+ * A page that comes with an entry of its own (an overlay's: pageEntries() in
+ * prerender-seo.mjs). Its body goes into #root itself, on show from the first
+ * paint, and that entry makes it live right there; nothing of the app is
+ * loaded. `head` is what the page loads, `foot` goes after its body.
+ */
+export function ownEntryPage(html, body, { head, foot = '' }) {
+  let out = html;
+  for (const tag of APP_LOADS) out = out.replace(tag, '');
+  const at = rootSeoBlock(out);
+  if (at) out = out.slice(0, at.start) + out.slice(at.end);
+  // Its text would otherwise be nowhere, and the page empty for everybody.
+  if (!out.includes(EMPTY_ROOT)) throw new Error('index.html has no empty #root to put the page in');
+  out = put(out, EMPTY_ROOT, `<div id="root">${body}</div>${foot}`);
+  // For what in the template waits on such a page (the analytics tag).
+  out = out.replace(/<html\b[^>]*/, (tag) => `${tag} data-own-entry`);
+  return addToHead(out, head);
+}
+
+/**
+ * The links of a page to other pages of this build, at the address the server
+ * has them: with the last slash. Without it each is a redirect first, for a
+ * crawler and for a reader whose click asks the server for the page.
+ * `isPage(path)` says which paths are pages; the rest stay as they are.
+ */
+export function linkToPages(html, isPage) {
+  return html.replace(/(<a\b[^>]*?\shref=")(\/[^"?#]*[^"?#/])(?=["?#])/g, (link, start, path) =>
+    isPage(path) ? `${start}${path}/` : link,
+  );
 }
 
 /**

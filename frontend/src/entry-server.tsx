@@ -13,6 +13,7 @@ import { renderToString } from 'react-dom/server';
 // KEY ("landing.hero.titleLine1"), which is what the prerendered bodies
 // shipped once they were actually injected.
 import { i18n, loadLocale } from './i18n';
+import { recordTexts, type Texts } from './i18n/usedTexts';
 import { DEFAULT_LOCALE, type Locale } from './i18n/config';
 import { localizedPath } from './i18n/path';
 import { useTranslation } from 'react-i18next';
@@ -32,7 +33,8 @@ import { BOARD_KIND_LABELS } from './types/board';
 import type { ComponentMetadata } from './types/component-metadata';
 import { exampleBoardKinds } from './utils/exampleFacts';
 import { exampleSeoDescription, exampleSeoTitle } from './utils/exampleSeo';
-import { exampleThumbUrl } from './utils/exampleThumbUrl';
+import { examplePicture } from './utils/exampleThumbUrl';
+import { exampleView, type ExampleView } from './utils/exampleView';
 
 // Map route paths to their React component. The OSS build prerenders only
 // what it ships (the examples gallery); the marketing surface lives in the
@@ -79,6 +81,7 @@ export async function loadRouteComponents(): Promise<Record<string, React.FC>> {
       // Pages the overlay mounts into a slot of their route in the browser.
       ...(await m.slotPagesForPrerender?.()),
     };
+    liveTextsOf = m.liveTextsOf ?? liveTextsOf;
     // The overlay's own namespace ("pro": landing sections, pricing...),
     // else its t() calls render as keys too.
     let reg: { registerProI18n?: () => void; loadProLocale?: (locale: string) => Promise<void> } | undefined;
@@ -101,6 +104,14 @@ export async function loadRouteComponents(): Promise<Record<string, React.FC>> {
 }
 
 let loadOverlayLocale: ((locale: string) => Promise<void>) | undefined;
+
+/**
+ * Texts a page with an entry of its own shows once it is live and not before
+ * ("namespace:key"), by the page's path: what the overlay puts in its header,
+ * the other label of a button. They go with the page like the ones it was
+ * rendered with.
+ */
+let liveTextsOf: (path: string) => readonly string[] = () => [];
 
 /** Render in `locale` from here on. Its texts are the ones the app loads for it. */
 export async function setRenderLocale(locale: Locale): Promise<void> {
@@ -134,27 +145,36 @@ export function seoTextOf(path: string, locale: Locale = DEFAULT_LOCALE) {
   return (locale === DEFAULT_LOCALE ? null : seoTextFor(path, locale)) ?? english;
 }
 
-/**
- * Render a route's page component: its HTML, and the structured data it gave
- * useSEO. The language is the one setRenderLocale() left; `locale` is the
- * address the page has, for the links in it.
- */
-export function render(path: string, locale: Locale = DEFAULT_LOCALE): { html: string; data: object[] } {
-  const Component = routeComponents[path];
-  if (!Component) return { html: '', data: [] };
+/** A page as it was rendered: its HTML, the structured data it gave useSEO and the texts it used (i18n/usedTexts.ts). */
+interface RenderedPage {
+  html: string;
+  data: object[];
+  texts: Texts;
+}
 
+const NOTHING: RenderedPage = { html: '', data: [], texts: {} };
+
+/** `locale` is the address the page has, for the links in it. */
+function renderPage(path: string, locale: Locale, page: React.ReactElement): RenderedPage {
   takeRenderedPageData();
+  const usedTexts = recordTexts();
   try {
     const html = renderToString(
-      <MemoryRouter initialEntries={[localizedPath(path, locale)]}>
-        <Component />
-      </MemoryRouter>,
+      <MemoryRouter initialEntries={[localizedPath(path, locale)]}>{page}</MemoryRouter>,
     );
-    return { html, data: takeRenderedPageData() };
+    for (const key of liveTextsOf(path)) i18n.t(key);
+    return { html, data: takeRenderedPageData(), texts: usedTexts() };
   } catch (err) {
+    usedTexts();
     console.warn(`  warning: SSR render failed for ${path} (${locale}):`, (err as Error).message);
-    return { html: '', data: [] };
+    return NOTHING;
   }
+}
+
+/** Render a route's page component, in the language setRenderLocale() left. */
+export function render(path: string, locale: Locale = DEFAULT_LOCALE): RenderedPage {
+  const Component = routeComponents[path];
+  return Component ? renderPage(path, locale, <Component />) : NOTHING;
 }
 
 /**
@@ -166,26 +186,22 @@ export function getPrerenderedExampleRoutes() {
     title: exampleSeoTitle(e),
     description: exampleSeoDescription(e, !exampleBoardKinds(e).some(isProBoardKind)),
     url: `https://velxio.dev/examples/${e.id}`,
-    image: e.thumbnail ?? exampleThumbUrl(e.id),
+    image: examplePicture(e),
   }));
 }
 
-/**
- * Render an example detail page to an HTML string.
- */
-export function renderExample(exampleId: string): string {
-  try {
-    // Mounted under its real route so useParams() sees exampleId; rendered
-    // bare it had no params and every example page SSR'd as "not found".
-    return renderToString(
-      <MemoryRouter initialEntries={[`/examples/${exampleId}`]}>
-        <Routes>
-          <Route path="/examples/:exampleId" element={<ExampleDetailPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-  } catch (err) {
-    console.warn(`  warning: SSR render failed for /examples/${exampleId}:`, (err as Error).message);
-    return '';
-  }
+/** Render an example's page, with what it was drawn from (utils/exampleView.ts). */
+export function renderExample(exampleId: string): RenderedPage & { view?: ExampleView } {
+  const example = exampleProjects.find((e) => e.id === exampleId);
+  if (!example) return NOTHING;
+  // Mounted under its real route so useParams() sees exampleId; rendered
+  // bare it had no params and every example page SSR'd as "not found".
+  const page = renderPage(
+    `/examples/${exampleId}`,
+    DEFAULT_LOCALE,
+    <Routes>
+      <Route path="/examples/:exampleId" element={<ExampleDetailPage />} />
+    </Routes>,
+  );
+  return { ...page, view: exampleView(example) };
 }

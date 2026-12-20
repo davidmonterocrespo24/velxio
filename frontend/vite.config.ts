@@ -82,6 +82,9 @@ export default defineConfig(({ command }) => ({
     include: ['avr8js', 'rp2040js', '@wokwi/elements', 'littlefs'],
   },
   build: {
+    // Which files each chunk needs, for scripts/prerender-seo.mjs, which takes
+    // it out of dist/ again: it names the sources and is not part of the site.
+    manifest: true,
     // Phase 1d #4 — split heavy long-lived chunks so cache-hits stay
     // meaningful and the cold-load entry stays small.  The previous
     // bundle landed the whole app + Monaco + every MCU sim in one

@@ -12,6 +12,8 @@ import {
   addToHead,
   escapeHtml,
   jsonLdTag,
+  linkToPages,
+  ownEntryPage,
   replaceRootSeo,
   setPageHead,
   withSlash,
@@ -116,5 +118,61 @@ describe('the body and the rest', () => {
     ]);
     expect(out.xml.match(/<\/urlset>/g)?.length).toBe(1);
     expect(addExamplesToSitemap(out.xml, ['blink-led', 'xiao-dice', 'mega-blink'])).toEqual({ xml: out.xml, added: 0 });
+  });
+});
+
+describe('a page that comes with an entry of its own', () => {
+  // The template as the build leaves it: its own loads, in the head.
+  const BUILT = TEMPLATE.replace(/\s*<script type="module"[^>]*><\/script>/g, '').replace(
+    '</head>',
+    `  <script type="module" crossorigin src="/assets/index-a1.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/react-b2.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-c3.css">
+  </head>`,
+  );
+  const own = {
+    head: '<script type="module" crossorigin src="/assets/site-d4.js"></script>',
+    foot: '<script type="application/json" id="velxio-page">{"texts":"$1"}</script>',
+  };
+
+  it('is on show where the app would be, and loads its own entry and nothing of the app', () => {
+    const doc = docOf(ownEntryPage(BUILT, '<main><h1>A page for $5</h1></main>', own));
+    expect(doc.querySelector('#root > main > h1')!.textContent).toBe('A page for $5');
+    expect(doc.getElementById('root-seo')).toBeNull();
+    expect([...doc.querySelectorAll('script[type="module"]')].map((s) => s.getAttribute('src'))).toEqual(['/assets/site-d4.js']);
+    expect(doc.querySelectorAll('link[rel="modulepreload"], link[rel="stylesheet"], link[rel="preload"][as="font"]').length).toBe(0);
+    expect(doc.getElementById('velxio-page')!.textContent).toBe('{"texts":"$1"}');
+    // What in the template waits on such a page looks for this (the analytics tag).
+    expect(doc.documentElement.hasAttribute('data-own-entry')).toBe(true);
+    expect(doc.documentElement.lang).toBe('en');
+  });
+
+  it('stops the build when there is no place for it: the page would be empty for everybody', () => {
+    expect(() => ownEntryPage(BUILT.replace('<div id="root"></div>', ''), '<main></main>', own)).toThrow(/no empty #root/);
+  });
+});
+
+describe('links between the pages of the build', () => {
+  const pages = new Set(['/', '/pricing', '/es/pricing', '/examples/blink-led']);
+  const link = (tag: string) => linkToPages(tag, (path: string) => pages.has(path));
+
+  it('go straight to the address the server has the page at', () => {
+    expect(link('<a class="x" href="/pricing">')).toBe('<a class="x" href="/pricing/">');
+    expect(link('<a href="/es/pricing?from=home">')).toBe('<a href="/es/pricing/?from=home">');
+    expect(link('<a href="/examples/blink-led#code">')).toBe('<a href="/examples/blink-led/#code">');
+  });
+
+  it('stay as they are when they do already, or lead somewhere else', () => {
+    for (const tag of [
+      '<a href="/pricing/">',
+      '<a href="/">',
+      '<a href="/login">',
+      '<a href="/docs/pricing">',
+      '<a href="https://velxio.dev/pricing">',
+      '<link rel="canonical" href="/pricing">',
+      '<img src="/pricing">',
+    ]) {
+      expect(link(tag), tag).toBe(tag);
+    }
   });
 });
