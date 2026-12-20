@@ -47,10 +47,14 @@ export function localizedPath(path: string, locale: Locale): string {
   return `/${locale}${cleanPath === "/" ? "" : cleanPath}`;
 }
 
-/** Convenience: rebuild the current path under a different locale. */
+/**
+ * Convenience: rebuild the current path under a different locale. A trailing
+ * slash stays: it is how the server has its pages, and without it the first
+ * thing the other language does is a redirect.
+ */
 export function switchLocale(currentPathname: string, target: Locale): string {
-  const stripped = stripLocaleFromPath(currentPathname);
-  return localizedPath(stripped, target);
+  const path = localizedPath(stripLocaleFromPath(currentPathname), target);
+  return currentPathname.endsWith('/') && !path.endsWith('/') ? `${path}/` : path;
 }
 
 /** Comma-listed regex pattern of non-default locales for React Router. */
