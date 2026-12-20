@@ -97,6 +97,20 @@
     <link rel="preload" as="font" type="font/woff2" href="/fonts/JetBrainsMono.var.woff2" crossorigin />
   </head>
   <script>
+    /* When the person set off for another page, for src/lib/staleChunkReload.ts.
+       Here, because they can do it before any of the code is in. Safari on a phone
+       has no beforeunload, and a link that the app opens itself stops the click. */
+    (function () {
+      var leaves = function () {
+        window.velxioLeftAt = performance.now();
+      };
+      window.addEventListener('beforeunload', leaves);
+      window.addEventListener('click', function (e) {
+        if (!e.defaultPrevented && e.target.closest && e.target.closest('a[href]')) leaves();
+      });
+    })();
+  </script>
+  <script>
     /* Theme bootstrap — runs before the first paint so a light-mode reader
        never gets a black flash (and a dark-mode reader never gets a white
        one). Deliberately duplicated from src/lib/theme.ts rather than
