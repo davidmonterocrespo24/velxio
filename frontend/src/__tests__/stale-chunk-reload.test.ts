@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * lib/staleChunkReload.ts: a chunk that a deploy took away loads the page again,
- * once. One that did not come for another reason does not: that would stop
- * somebody on the way to another page.
+ * once. One that did not come for another reason does it too, but only after a
+ * while: at once, it would stop somebody on the way to another page.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reloadOnStaleChunk } from '../lib/staleChunkReload';
@@ -30,14 +30,14 @@ beforeEach(() => {
   ask = vi.fn();
   vi.stubGlobal('fetch', ask);
   document.head.innerHTML = '<script type="module" crossorigin src="/assets/index-old.js"></script>';
-  Object.defineProperty(window, 'location', { configurable: true, value: { pathname: '/editor', reload } });
+  Object.defineProperty(window, 'location', { configurable: true, value: { pathname: '/a/page/inside/the/app', reload } });
   const add = window.addEventListener.bind(window);
   listeners = [];
   vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
     listeners.push([type as string, listener as EventListener]);
     add(type as string, listener as EventListener, options);
   });
-  reloadOnStaleChunk();
+  reloadOnStaleChunk('/editor/');
 });
 
 afterEach(() => {
@@ -53,7 +53,7 @@ describe('a chunk that a deploy took away', () => {
   it('loads the page again: the server has another build', async () => {
     serverHas(shell('/assets/index-new.js'));
     await chunkFails();
-    expect(ask).toHaveBeenCalledWith('/editor', { cache: 'no-store' });
+    expect(ask.mock.calls).toEqual([['/editor/', { cache: 'no-store' }]]);
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
@@ -85,28 +85,47 @@ describe('a chunk that a deploy took away', () => {
 });
 
 describe('a chunk that did not come for another reason', () => {
-  it('leaves the page alone: the build is the same, the person may have clicked a link', async () => {
+  it('leaves the page time to be left: the build is the same, the person may have clicked a link', async () => {
     serverHas(shell('/assets/index-old.js'));
     await chunkFails();
+    await vi.advanceTimersByTimeAsync(4_900);
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('leaves it alone when what is not in the build is a script of the browser\'s extensions', async () => {
+  it('loads it again if it is still there: it was the connection, and what the chunk brings is missing', async () => {
+    serverHas(shell('/assets/index-old.js'));
+    await chunkFails();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('is no other build when all the server lacks is a script of a browser extension', async () => {
     document.head.insertAdjacentHTML('beforeend', '<script type="module" src="chrome-extension://abc/x.js"></script>');
     serverHas(shell('/assets/index-old.js'));
     await chunkFails();
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('leaves it alone with no connection', async () => {
+  it('loads it again when the connection is back by then', async () => {
+    ask.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    ask.mockImplementation(async () => new Response(shell('/assets/index-old.js')));
+    await chunkFails();
+    expect(reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the page alone with no connection, where a reload shows the error of the browser', async () => {
     ask.mockRejectedValue(new TypeError('Failed to fetch'));
     await chunkFails();
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('leaves it alone while the server is down, and tries again later', async () => {
+  it('leaves it alone while the server is down, and tries again with the next chunk', async () => {
     serverHas('<h1>502 Bad Gateway</h1>', 502);
     await chunkFails();
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(reload).not.toHaveBeenCalled();
     serverHas(shell('/assets/index-new.js'));
     await chunkFails();

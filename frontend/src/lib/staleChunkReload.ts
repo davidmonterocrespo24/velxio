@@ -6,12 +6,15 @@
  * `vite:preloadError`. Loading the page again picks up the new index and its
  * chunk names.
  *
- * An import fails for other reasons too: the connection, and, in Safari and
- * Firefox, a click on a link while the import is on its way. A reload would then
- * take the place of the page the person asked for. So the server is asked first
- * whether it has another build.
+ * An import fails for two other reasons. The connection went for a moment: what
+ * the chunk brings is missing until the page is loaded again. Or, in Safari and
+ * Firefox, the person clicked on a link while the import was on its way: loading
+ * this page again would take the place of the one they asked for. So the server is
+ * asked first whether it has another build. If not, the page waits: one that was
+ * being left is gone by then.
  */
 const RELOADED_AT = 'velxio-chunk-reload-at';
+const TIME_TO_LEAVE_MS = 5_000;
 
 /** Whether the page was reloaded for this a moment ago. Once is enough: a chunk can be missing for good. */
 function justReloaded(): boolean {
@@ -22,32 +25,40 @@ function justReloaded(): boolean {
   }
 }
 
+/** The files a page starts from, which each build names anew. Not a script some extension of the browser put there. */
+const startFiles = (page: Document): Array<string | null> =>
+  Array.from(page.querySelectorAll('script[type="module"][src^="/"]'), (s) => s.getAttribute('src'));
+
 /**
- * Whether the server has another build than this page's: the file the page
- * starts from has another name there. Whatever the status is (a project nobody
- * else may see comes as a 404 with the app in it); an answer with no such file,
- * as while the server restarts, says nothing.
+ * The same for the page the server has at `path`, whatever its status is (a
+ * project nobody else may see comes as a 404 with the app in it). None when the
+ * server does not answer, or is restarting and answers something else.
  */
-async function hasNewerBuild(): Promise<boolean> {
-  const here = Array.from(document.querySelectorAll('script[type="module"][src^="/"]'), (s) => s.getAttribute('src'));
+async function startFilesAt(path: string): Promise<Array<string | null>> {
   try {
-    const answer = await fetch(window.location.pathname, { cache: 'no-store' });
-    const page = new DOMParser().parseFromString(await answer.text(), 'text/html');
-    const there = Array.from(page.querySelectorAll('script[type="module"][src^="/"]'), (s) => s.getAttribute('src'));
-    return there.length > 0 && here.some((src) => !there.includes(src));
+    const answer = await fetch(path, { cache: 'no-store' });
+    return startFiles(new DOMParser().parseFromString(await answer.text(), 'text/html'));
   } catch {
-    return false;
+    return [];
   }
 }
 
-export function reloadOnStaleChunk(): void {
+/** `path`: a page that starts from the same files as this one. */
+export function reloadOnStaleChunk(path: string): void {
   let asking = false;
   window.addEventListener('vite:preloadError', async () => {
     if (asking || justReloaded()) return;
     asking = true;
-    const newer = await hasNewerBuild();
+    const here = startFiles(document);
+    let there = await startFilesAt(path);
+    const newer = there.length > 0 && here.some((src) => !there.includes(src));
+    if (!newer) {
+      await new Promise((done) => setTimeout(done, TIME_TO_LEAVE_MS));
+      there = await startFilesAt(path);
+    }
     asking = false;
-    if (!newer) return;
+    // With no answer the reload would put the browser's error in place of the page.
+    if (there.length === 0) return;
     try {
       sessionStorage.setItem(RELOADED_AT, String(Date.now()));
     } catch {

@@ -46,7 +46,8 @@ loader.config({ paths: { vs: monacoVsPath } });
 initTheme();
 
 // A tab opened before a deploy asks for chunks that are gone: it reloads once.
-reloadOnStaleChunk();
+// The editor is always a page of the app; what is at this address may not be one.
+reloadOnStaleChunk('/editor/');
 
 createRoot(document.getElementById('root')!).render(<App />);
 
