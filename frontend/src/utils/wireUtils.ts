@@ -244,6 +244,14 @@ export function fuseMicroJogs(pts: Point[], eps: number = MICRO_JOG_EPS): Point[
   return out;
 }
 
+/** The radius the bend at `corner` is drawn with, 0 for a hard corner. */
+export function bendRadius(prev: Point, corner: Point, next: Point, radius = WIRE_BEND_RADIUS): number {
+  const inLen = Math.hypot(corner.x - prev.x, corner.y - prev.y);
+  const outLen = Math.hypot(next.x - corner.x, next.y - corner.y);
+  const r = Math.min(radius, inLen / 2, outLen / 2);
+  return r < 0.75 ? 0 : r;
+}
+
 /**
  * Build an SVG path through an orthogonal polyline with rounded bends.
  * Every interior corner is shortened by the bend radius on both sides and
@@ -262,8 +270,8 @@ export function roundedPathFromPoints(pts: Point[], radius: number = WIRE_BEND_R
     const next = pts[i + 1];
     const inLen = Math.hypot(corner.x - prev.x, corner.y - prev.y);
     const outLen = Math.hypot(next.x - corner.x, next.y - corner.y);
-    const r = Math.min(radius, inLen / 2, outLen / 2);
-    if (r < 0.75 || inLen === 0 || outLen === 0) {
+    const r = bendRadius(prev, corner, next, radius);
+    if (r === 0) {
       d += ` L ${corner.x} ${corner.y}`;
       continue;
     }
@@ -290,10 +298,13 @@ export function generateOrthogonalPath(
   waypoints: Point[] | undefined,
   end: Point,
 ): string {
-  const points: Point[] = [start, ...(waypoints ?? []), end];
-  if (points.length < 2) return '';
-  return roundedPathFromPoints(
-    simplifyOrthogonalPath(fuseMicroJogs(expandOrthogonalPoints(points))),
+  return roundedPathFromPoints(drawnPoints(start, waypoints, end));
+}
+
+/** The corners of a wire as it is drawn, ends included. */
+export function drawnPoints(start: Point, waypoints: Point[] | undefined, end: Point): Point[] {
+  return simplifyOrthogonalPath(
+    fuseMicroJogs(expandOrthogonalPoints([start, ...(waypoints ?? []), end])),
   );
 }
 
@@ -338,8 +349,7 @@ export function generatePreviewPath(
  * commits) — not with stale/unresolved pins.
  */
 export function normalizeWireWaypoints(start: Point, waypoints: Point[], end: Point): Point[] {
-  const simplified = simplifyOrthogonalPath(
-    fuseMicroJogs(expandOrthogonalPoints([start, ...waypoints, end])),
-  );
-  return simplified.slice(1, -1).map((p) => ({ x: p.x, y: p.y }));
+  return drawnPoints(start, waypoints, end)
+    .slice(1, -1)
+    .map((p) => ({ x: p.x, y: p.y }));
 }

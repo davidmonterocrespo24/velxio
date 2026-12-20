@@ -197,9 +197,9 @@
   --color-symbol-label: #d0d0d0;
   --color-symbol-body:  #7a7a7a;
 
-  /* Wire chrome. The wire's own colour is the user's; these two are the
-   * contrast outline that keeps crossings readable and the marker used for
-   * hover and selection, and both have to flip with the bed they sit on. */
+  /* Wire chrome. The wire's own colour is the user's and its border a shade of
+   * it (utils/wireEdge.ts); the outline is only for a colour that cannot be
+   * read. The marker is hover and selection. Both flip with the canvas. */
   --color-wire-outline: #1a1a1a;
   --color-wire-marker:  #ffffff;
 

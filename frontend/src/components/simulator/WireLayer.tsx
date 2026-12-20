@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { WireRenderer } from './WireRenderer';
 import { useResolvedTheme } from '../../hooks/useTheme';
+import { wireGaps } from '../../utils/wireCrossings';
 import { WireInProgressRenderer } from './WireInProgressRenderer';
 import { useIsCoarsePointer } from '../../utils/useTouchDevice';
 
@@ -65,6 +66,8 @@ export const WireLayer: React.FC<WireLayerProps> = ({
   // a child of this component, so re-rendering here repaints all of them when
   // the theme flips. Subscribing per wire would add a listener per wire.
   useResolvedTheme();
+  const draggedId = segmentDragPreview?.wireId;
+  const gaps = useMemo(() => wireGaps(wires, draggedId), [wires, draggedId]);
 
   return (
     <svg
@@ -86,6 +89,7 @@ export const WireLayer: React.FC<WireLayerProps> = ({
           wire={wire}
           isSelected={wire.id === selectedWireId}
           isHovered={wire.id === hoveredWireId}
+          gaps={gaps.get(wire.id)}
           overridePath={
             segmentDragPreview?.wireId === wire.id ? segmentDragPreview.overridePath : undefined
           }

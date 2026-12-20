@@ -7,6 +7,7 @@ import React from 'react';
 import type { WireInProgress } from '../../types/wire';
 import { generatePreviewPath, generateOrthogonalPath } from '../../utils/wireUtils';
 import { cssVar } from '../../lib/theme';
+import { wireEdge } from '../../utils/wireEdge';
 
 interface Props {
   wireInProgress: WireInProgress;
@@ -36,11 +37,14 @@ export const WireInProgressRenderer: React.FC<Props> = ({ wireInProgress }) => {
 
   return (
     <g className="wire-in-progress" style={{ pointerEvents: 'none' }}>
-      {/* Dark outline */}
-      <path d={path} stroke={cssVar('--color-wire-outline')} strokeWidth="5" fill="none" />
-
-      {/* Colored wire */}
-      <path d={path} stroke={color} strokeWidth="2" fill="none" />
+      {/* Border and wire, as WireRenderer draws the finished one */}
+      <path
+        d={path}
+        stroke={wireEdge(color, cssVar('--color-canvas-bg'), cssVar('--color-wire-outline'))}
+        strokeWidth="5"
+        fill="none"
+      />
+      <path d={path} stroke={color} strokeWidth="3" fill="none" />
 
       {/* Dashed overlay to indicate "in progress" */}
       <path
