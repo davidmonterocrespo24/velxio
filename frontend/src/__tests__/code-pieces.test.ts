@@ -39,6 +39,12 @@ describe('C++', () => {
     expect(of('a.ino', code, 'constant')).toEqual(['LED', 'LED_BUILTIN', 'HIGH']);
   });
 
+  it('takes a name with a capital for a function where it is called, and for a type elsewhere', () => {
+    const code = 'void Forward() { pixel.Color(uint8_t(9)); }\nAdafruit_SSD1306 display(128);';
+    expect(of('a.ino', code, 'function')).toEqual(['Forward', 'Color', 'display']);
+    expect(of('a.ino', code, 'type')).toEqual(['uint8_t', 'Adafruit_SSD1306']);
+  });
+
   it('keeps a page of HTML inside its raw string', () => {
     const page = 'const char p[] = R"rawliteral(<a href="x">// no )" yet</a>)rawliteral"; int n = 1;';
     expect(of('a.ino', page, 'string')).toEqual(['R"rawliteral(<a href="x">// no )" yet</a>)rawliteral"']);
@@ -74,6 +80,7 @@ describe('Python', () => {
     expect(of('main.py', code, 'function')).toEqual(['blink', 'print']);
     expect(of('main.py', code, 'type')).toEqual(['Pin']);
     expect(of('main.py', code, 'number')).toEqual(['0x1F', '1_000']);
+    expect(of('main.py', 'led = Pin(2)\nadc_t = led', 'type')).toEqual(['Pin']);
   });
 });
 

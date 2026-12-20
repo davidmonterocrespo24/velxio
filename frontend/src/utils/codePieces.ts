@@ -91,8 +91,10 @@ const languageOf = (file: string): Language => (/\.py$/i.test(file) ? PYTHON : /
 function kindOfWord(word: string, language: Language, isCalled: boolean): CodeKind | undefined {
   if (language.keywords.has(word)) return 'keyword';
   if (language === ASSEMBLY) return undefined;
-  if (/_t$|^[A-Z]\w*[a-z]/.test(word) || word === 'byte' || word === 'boolean') return 'type';
-  if (isCalled) return 'function';
+  if (language === CPP && /_t$|^byte$|^boolean$/.test(word)) return 'type';
+  // In Python a capital that is called makes an object: Pin(2). In C++ it is a function: pixels.Color(0, 0, 9).
+  if (isCalled && !(language === PYTHON && /^[A-Z]\w*[a-z]/.test(word))) return 'function';
+  if (/^[A-Z]\w*[a-z]/.test(word)) return 'type';
   return /^[A-Z][A-Z\d_]+$/.test(word) ? 'constant' : undefined;
 }
 
