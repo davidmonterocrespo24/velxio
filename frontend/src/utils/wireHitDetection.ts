@@ -7,13 +7,13 @@ import type { Wire } from '../types/wire';
 import {
   expandOrthogonalPoints,
   simplifyOrthogonalPath,
-  fuseMicroJogs,
   roundedPathFromPoints,
 } from './wireUtils';
 
 // Re-exported for existing consumers (SimulatorCanvas) — the implementation
 // moved to wireUtils so the renderer can share it without an import cycle.
 export { simplifyOrthogonalPath };
+export { renderedToWaypoints } from './wireUtils';
 
 export interface RenderedSegment {
   x1: number;
@@ -311,21 +311,6 @@ export function moveSegment(
   }
 
   return pts;
-}
-
-/**
- * Convert a list of rendered (expanded) points back to wire waypoints.
- * Waypoints are the interior corner/bend points (excludes start and end).
- * The path is first simplified to drop collinear runs and U-turn bumps;
- * what remains is exactly the set of corners, so everything between the
- * first and last point becomes a waypoint.
- */
-export function renderedToWaypoints(
-  renderedPts: { x: number; y: number }[],
-): { x: number; y: number }[] {
-  const simplified = simplifyOrthogonalPath(fuseMicroJogs(renderedPts));
-  if (simplified.length <= 2) return [];
-  return simplified.slice(1, -1).map((p) => ({ x: p.x, y: p.y }));
 }
 
 /**

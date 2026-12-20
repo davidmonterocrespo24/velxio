@@ -30,7 +30,8 @@ export const WireRenderer: React.FC<WireRendererProps> = ({
   if (wire.bb) return null;
 
   const waypoints = previewWaypoints ?? wire.waypoints;
-  const path = overridePath ?? generateOrthogonalPath(wire.start, waypoints, wire.end);
+  const path =
+    overridePath ?? generateOrthogonalPath(wire.start, waypoints, wire.end, wire.autoRouted === false);
 
   if (!path) return null;
 

@@ -188,11 +188,15 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
           wrapperOffsetY,
           pivotBox ? scale : 1,
         );
+        const worldX = componentX + wrapperOffsetX + pinX;
+        const worldY = componentY + wrapperOffsetY + pinY;
 
         return (
           <div
             key={`${pin.name}-${index}`}
             data-pin-overlay="true"
+            data-pin-x={worldX}
+            data-pin-y={worldY}
             onMouseDown={(e) => {
               // Without this, press-and-drag on a pin square bubbles to the
               // canvas and pans it — a pin press must never move the canvas.
@@ -200,22 +204,12 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
             }}
             onClick={(e) => {
               e.stopPropagation();
-              onPinClick(
-                componentId,
-                pin.name,
-                componentX + wrapperOffsetX + pinX,
-                componentY + wrapperOffsetY + pinY,
-              );
+              onPinClick(componentId, pin.name, worldX, worldY);
             }}
             onTouchEnd={(e) => {
               e.stopPropagation();
               e.preventDefault();
-              onPinClick(
-                componentId,
-                pin.name,
-                componentX + wrapperOffsetX + pinX,
-                componentY + wrapperOffsetY + pinY,
-              );
+              onPinClick(componentId, pin.name, worldX, worldY);
             }}
             style={{
               position: 'absolute',
