@@ -9,6 +9,7 @@ import './i18n';
 // this only subscribes to the OS preference and to sibling velxio.dev tabs.
 import { initTheme } from './lib/theme';
 import { reloadOnStaleChunk, workingInTheApp } from './lib/staleChunkReload';
+import { expectInstantEngine } from './lib/instantEngine';
 import { markProExamplesSettled } from './data/examples';
 import { markProRoutesSettled } from './lib/proRoutes';
 import { markProBoardsSettled } from './lib/proBoardRegistry';
@@ -87,10 +88,14 @@ if (import.meta.env.VITE_PRO_BUILD) {
       .catch((err) => console.warn('[pro-desktop] failed to load slim overlay:', err))
       .finally(markProOverlaySettled);
   } else {
-    import('@pro/index')
-      .then((m) => m.mountPro?.())
-      .catch((err) => console.warn('[pro] failed to load overlay:', err))
-      .finally(markProOverlaySettled);
+    // The editor can be on show a second before the overlay is here. It brings
+    // the browser's engine for the Pi boards: a Run pressed meanwhile waits.
+    expectInstantEngine(
+      import('@pro/index')
+        .then((m) => m.mountPro?.())
+        .catch((err) => console.warn('[pro] failed to load overlay:', err))
+        .finally(markProOverlaySettled),
+    );
   }
 } else {
   // No overlay is coming: what the registries have now is all there will be.

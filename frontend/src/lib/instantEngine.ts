@@ -65,15 +65,41 @@ export function subscribeInstantEngine(cb: () => void): () => void {
  * for it. Nothing is announced in the OSS build, so nothing ever waits.
  */
 let loading: Promise<unknown> | null = null;
+/** The load announced last, kept after `loading` is cleared. */
+let lastLoad: Promise<unknown> | null = null;
+const announced = new Set<() => void>();
 const waiting = new Set<string>();
 
 /** Longest a start waits for an announced engine before it goes on without. */
 export const INSTANT_ENGINE_WAIT_MS = 20_000;
 
-/** The overlay is loading an engine; `load` settles once it has registered
- *  it (or failed to). */
+/**
+ * An engine is being loaded; `load` settles once it has registered (or failed
+ * to). main.tsx announces the overlay itself, which takes a second to come and
+ * could not say it before; the overlay then announces the engine's own load,
+ * and whoever was waiting waits for that one instead.
+ */
 export function expectInstantEngine(load: Promise<unknown>): void {
   loading = load;
+  lastLoad = load;
+  for (const follow of [...announced]) follow();
+}
+
+/** Settles with the load announced last, however many are announced meanwhile. */
+function lastLoadSettled(): Promise<void> {
+  return new Promise((resolve) => {
+    const follow = () => {
+      const load = lastLoad;
+      const done = () => {
+        if (lastLoad !== load) return;
+        announced.delete(follow);
+        resolve();
+      };
+      load?.then(done, done);
+    };
+    announced.add(follow);
+    follow();
+  });
 }
 
 /**
@@ -90,7 +116,7 @@ export function deferUntilInstantEngine(boardId: string, start: () => void): boo
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, INSTANT_ENGINE_WAIT_MS);
   });
-  void Promise.race([loading.then(() => undefined, () => undefined), timeout]).then(() => {
+  void Promise.race([lastLoadSettled(), timeout]).then(() => {
     clearTimeout(timer);
     // Loaded, failed or late: either way the next start does not wait again.
     loading = null;

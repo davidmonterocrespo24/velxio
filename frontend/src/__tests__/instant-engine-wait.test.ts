@@ -8,6 +8,8 @@
  * in two). The deploy gate's Pi smoke, which presses Run as soon as the
  * button exists, caught it on 2026-12-08.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const opened: string[] = [];
@@ -120,6 +122,56 @@ describe('deferUntilInstantEngine', () => {
     expect(start).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('an engine announced by what is itself still loading', () => {
+  it('waits for the second load, and not for the end of the first', async () => {
+    const { seam } = await fresh();
+    const overlay = deferred();
+    const engine = deferred();
+    seam.expectInstantEngine(overlay.promise);
+    const start = vi.fn();
+    expect(seam.deferUntilInstantEngine('b', start)).toBe(true);
+
+    seam.expectInstantEngine(engine.promise);
+    overlay.resolve();
+    await flush();
+    expect(start, 'the overlay is here, its engine is not').not.toHaveBeenCalled();
+
+    seam.registerInstantEngine(fakeEngine());
+    engine.resolve();
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts with the engine though the first load never ends', async () => {
+    const { seam } = await fresh();
+    seam.expectInstantEngine(new Promise(() => {}));
+    const start = vi.fn();
+    seam.deferUntilInstantEngine('b', start);
+    const engine = deferred();
+    seam.expectInstantEngine(engine.promise);
+    engine.resolve();
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on without an engine when the overlay ends and announced none', async () => {
+    const { seam } = await fresh();
+    const overlay = deferred();
+    seam.expectInstantEngine(overlay.promise);
+    const start = vi.fn();
+    seam.deferUntilInstantEngine('b', start);
+    overlay.resolve();
+    await flush();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(seam.deferUntilInstantEngine('b', start)).toBe(false);
+  });
+
+  it('main.tsx announces the overlay before it has come', () => {
+    const main = readFileSync(join(__dirname, '../main.tsx'), 'utf8');
+    expect(main).toMatch(/expectInstantEngine\(\s*import\('@pro\/index'\)/);
   });
 });
 
