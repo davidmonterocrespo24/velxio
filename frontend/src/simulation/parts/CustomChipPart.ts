@@ -28,6 +28,7 @@ import { requestElectricalResolve } from '../spice/electricalResolveHook';
 import { runChipAttachExtensions } from '../customChips/chipAttachExtensions';
 import { chipUartOwner } from '../customChips/ChipRuntime';
 import { padVoltsFor, samePadVolts } from '../customChips/padVolts';
+import { seedRailPads } from '../customChips/chipRailPads';
 import { readChipUartPads } from '../customChips/chipUartPads';
 import { setAdcVoltage, analogRailVolts } from './partUtils';
 import { attachUartEndpoint } from '../buses';
@@ -753,6 +754,17 @@ export function attachChipHost(
       arduinoPin !== null && arduinoPin >= 0 ? arduinoPin : syntheticChipPin(componentId, pad),
     );
   }
+  // A pad wired straight to a board's 5 V, 3.3 V or GND is at that rail from
+  // power-on. Its synthetic pin is set here, before the chip starts, so the
+  // chip's setup reads the rail. Otherwise it would read the 0 that a wiped
+  // synthetic pin holds until the run's first solve, which lands after the
+  // firmware's setup() has already talked to the chip (chipRailPads).
+  seedRailPads(
+    sim.pinManager,
+    componentId,
+    pins.filter(Boolean).map((name): [string, string] => [name, padOf(name)]),
+    wires,
+  );
   // The pads the chip names apart from its pins: the fabric resolves a bus
   // pin by the pad, and padVolts / vx_pin_wired read the pad's net.
   const busPads = Object.keys(model.pads).length > 0 ? { ...model.pads } : null;

@@ -700,3 +700,22 @@ export function traceBoardGpio(
   if (boardId !== undefined && hit.boardId !== undefined && hit.boardId !== boardId) return null;
   return hit.arduinoPin;
 }
+
+/**
+ * The board pads on the node of (componentId, pinName) itself: the ones a
+ * wire, a breadboard strip or a socket joins it to, without crossing any
+ * part. `gpio` are board signal pins; `rails` are the other pads, supply,
+ * ground or reset (arduinoPin -1, each with its railName).
+ *
+ * traceDetailed answers one pad and crosses resistors to find it, so there a
+ * rail behind a pull-up and a rail on the wire look alike. A caller that
+ * needs to know the level a supply holds this very node at asks this.
+ */
+export function boardPadsOnNode(
+  state: TraceState,
+  componentId: string,
+  pinName: string,
+): { gpio: TraceResult[]; rails: TraceResult[] } {
+  const node = collectNode(state, componentId, pinName, new Map(), 0, undefined, true);
+  return { gpio: node.drivenAll, rails: node.boardHits };
+}
