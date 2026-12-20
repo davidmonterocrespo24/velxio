@@ -28,7 +28,6 @@ import { ExamplesStaticIndex } from '../pages/ExamplesStaticIndex';
 import {
   exampleBoardKinds,
   exampleBoardLabel,
-  exampleConnections,
   exampleFiles,
   exampleParts,
   relatedExamples,
@@ -78,13 +77,6 @@ describe('what an example is made of', () => {
     expect(exampleParts(sample)).toEqual([
       { name: 'LED', count: 2 },
       { name: 'Pushbutton', count: 1 },
-    ]);
-  });
-
-  it('names both ends of every wire, numbering parts that are alike', () => {
-    expect(exampleConnections(sample)).toEqual([
-      { from: { part: 'Arduino Uno', pin: '13' }, to: { part: 'LED 1', pin: 'A' } },
-      { from: { part: 'Pushbutton', pin: '1.l' }, to: { part: 'LED 2', pin: 'A' } },
     ]);
   });
 
@@ -164,7 +156,7 @@ describe('where to go next', () => {
 });
 
 describe('the page', () => {
-  it('shows the example, its parts, its wiring and its code', () => {
+  it('shows the example, its parts and its code, and lists no wires', () => {
     const e = byId('esp32-oled-4pin-i2c');
     const doc = pageOf(e.id);
     expect(doc.querySelectorAll('h1').length).toBe(1);
@@ -173,8 +165,11 @@ describe('the page', () => {
     expect(doc.querySelector('main > article > h1 + p')!.textContent).toBe(e.description);
     const text = doc.querySelector('article')!.textContent!;
     for (const part of exampleParts(e)) expect(text).toContain(part.name);
-    expect(doc.querySelectorAll('tbody tr').length).toBe(e.wires.length);
+    expect(e.wires.length).toBeGreaterThan(0);
+    expect(doc.querySelectorAll('table').length).toBe(0);
     expect(doc.querySelector('pre')!.textContent).toBe(exampleFiles(e)[0].content.trimEnd());
+    for (const kind of ['comment', 'keyword', 'string', 'number', 'directive'])
+      expect(doc.querySelector(`pre .exd-${kind}`), kind).not.toBeNull();
     const links = [...doc.querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(links).toContain(`/example/${e.id}`);
     expect(links).toContain('/examples/');

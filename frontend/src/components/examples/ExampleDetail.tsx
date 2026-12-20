@@ -17,6 +17,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useLocalizedHref } from '../../i18n/useLocalizedNavigate';
 import { useExamplePageSlots } from '../../lib/examplePageSlots';
+import { codePieces } from '../../utils/codePieces';
 import type { ExampleCard, ExampleView } from '../../utils/exampleView';
 import { AppHeader } from '../layout/AppHeader';
 import { ExampleLink } from './ExampleLink';
@@ -90,7 +91,7 @@ export const ExampleDetail: React.FC<Props> = ({ view, drawing }) => {
   const { t } = useTranslation();
   const localize = useLocalizedHref();
   const { media: Media, about: About } = useExamplePageSlots();
-  const { board, parts, wires, source, libraries, related, boardPages } = view;
+  const { board, parts, source, libraries, related, boardPages } = view;
   const drawingOf = (card: ExampleCard, width: number) => drawing && (() => drawing(card.id, width));
 
   // The first thing on the page and its largest picture: asked for at once.
@@ -167,34 +168,6 @@ export const ExampleDetail: React.FC<Props> = ({ view, drawing }) => {
             </section>
           )}
 
-          {wires.length > 0 && (
-            <section className="exd-section">
-              <h2>{t('examples.detail.wiring')}</h2>
-              <div className="exd-table-wrap">
-                <table className="exd-wires">
-                  <thead>
-                    <tr>
-                      <th>{t('examples.detail.from')}</th>
-                      <th>{t('examples.detail.to')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {wires.map((w, i) => (
-                      <tr key={i}>
-                        <td>
-                          {w.from.part} <code>{w.from.pin}</code>
-                        </td>
-                        <td>
-                          {w.to.part} <code>{w.to.pin}</code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-
           {source.shown.length > 0 && (
             <section className="exd-section">
               <h2>{t('examples.detail.code')}</h2>
@@ -205,7 +178,17 @@ export const ExampleDetail: React.FC<Props> = ({ view, drawing }) => {
                     {f.board && <span className="exd-count"> ({f.board})</span>}
                   </h3>
                   <pre className="exd-code">
-                    <code>{f.content}</code>
+                    <code>
+                      {codePieces(f.name, f.content).map((p, n) =>
+                        p.kind ? (
+                          <span key={n} className={`exd-${p.kind}`}>
+                            {p.text}
+                          </span>
+                        ) : (
+                          p.text
+                        ),
+                      )}
+                    </code>
                   </pre>
                 </div>
               ))}

@@ -71,49 +71,6 @@ export function exampleParts(example: ExampleProject): ExamplePart[] {
   return [...counts].map(([name, count]) => ({ name, count }));
 }
 
-export interface ExampleWireEnd {
-  part: string;
-  pin: string;
-}
-
-export interface ExampleConnection {
-  from: ExampleWireEnd;
-  to: ExampleWireEnd;
-}
-
-/**
- * Every wire as "this pin to that pin", the parts by name and numbered when
- * there are several alike ("LED 2"), which is how a person wires it up.
- */
-export function exampleConnections(example: ExampleProject): ExampleConnection[] {
-  const names = new Map<string, string>();
-  const parts = canvasParts(example);
-  const totals = new Map<string, number>();
-  for (const c of parts) totals.set(partName(c), (totals.get(partName(c)) ?? 0) + 1);
-  const seen = new Map<string, number>();
-  for (const c of parts) {
-    const name = partName(c);
-    const n = (seen.get(name) ?? 0) + 1;
-    seen.set(name, n);
-    names.set(c.id, (totals.get(name) ?? 0) > 1 ? `${name} ${n}` : name);
-  }
-  // Board ids as the loader assigns them: the kind, then kind-2, kind-3.
-  const kindCount = new Map<string, number>();
-  for (const b of example.boards ?? []) {
-    const n = (kindCount.get(b.boardKind) ?? 0) + 1;
-    kindCount.set(b.boardKind, n);
-    names.set(n === 1 ? b.boardKind : `${b.boardKind}-${n}`, boardKindLabel(b.boardKind) + (n === 1 ? '' : ` ${n}`));
-  }
-  const board = exampleBoardLabel(example);
-  // A single-board example may call its board by any board id (the loader puts
-  // the live one in its place), so an id that is no part is the board.
-  const end = (e: { componentId: string; pinName: string }): ExampleWireEnd => ({
-    part: names.get(e.componentId) ?? (board || readable(e.componentId)),
-    pin: e.pinName,
-  });
-  return (example.wires ?? []).map((w) => ({ from: end(w.start), to: end(w.end) }));
-}
-
 export interface ExampleFile {
   name: string;
   content: string;

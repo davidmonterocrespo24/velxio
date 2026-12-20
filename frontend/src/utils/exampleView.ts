@@ -12,11 +12,9 @@ import { galleryExamples } from '../lib/galleryExampleFilter';
 import {
   exampleBoardKinds,
   exampleBoardLabel,
-  exampleConnections,
   exampleFiles,
   exampleParts,
   relatedExamples,
-  type ExampleConnection,
   type ExampleFile,
   type ExamplePart,
 } from './exampleFacts';
@@ -39,7 +37,6 @@ export interface ExampleView extends ExampleCard {
   description: string;
   category: ExampleProject['category'];
   parts: ExamplePart[];
-  wires: ExampleConnection[];
   source: ExampleSource;
   libraries: string[];
   related: ExampleCard[];
@@ -96,7 +93,6 @@ export function exampleView(example: ExampleProject): ExampleView {
     description: example.description,
     category: example.category,
     parts: exampleParts(example),
-    wires: exampleConnections(example),
     source: shownSource(exampleFiles(example)),
     libraries: example.libraries ?? [],
     related: relatedExamples(example, galleryExamples(exampleProjects)).map(cardOf),

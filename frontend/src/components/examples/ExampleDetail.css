@@ -8,8 +8,8 @@
  *   .exd-wash     the colour behind the top of the page, fading into black
  *   .exd-media    the picture (or what an extension puts in its place)
  *   .exd-card     the badges, the title, the description and the button, then
- *                 the parts, the wiring, the code, the libraries and the
- *                 examples to look at next
+ *                 the parts, the code, the libraries and the examples to
+ *                 look at next
  */
 
 .exd-page {
@@ -317,58 +317,6 @@
   font-weight: 400;
 }
 
-.exd-table-wrap {
-  max-height: 440px;
-  overflow: auto;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.exd-wires {
-  width: 100%;
-  border-collapse: collapse;
-  color: rgba(245, 245, 247, 0.86);
-  font-size: 14px;
-}
-
-.exd-wires th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: #111114;
-  color: rgba(245, 245, 247, 0.55);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-align: left;
-  text-transform: uppercase;
-}
-
-.exd-wires th,
-.exd-wires td {
-  width: 50%;
-  padding: 10px 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.exd-wires tr:last-child td {
-  border-bottom: none;
-}
-
-.exd-wires tbody tr:hover td {
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.exd-wires code {
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgba(0, 113, 227, 0.14);
-  color: #9fd0ff;
-  font-family: var(--font-mono, monospace);
-  font-size: 12.5px;
-}
-
 /* A file as an editor shows it: its name on a tab over the code. */
 .exd-source {
   margin: 0 0 16px;
@@ -400,6 +348,40 @@
   font-size: 13px;
   line-height: 1.65;
   tab-size: 2;
+}
+
+/* The editor's colours (Monaco's dark theme), and VS Code's for what that one
+   leaves white: types, calls and constants. The pieces: utils/codePieces.ts. */
+.exd-comment {
+  color: #6a9955;
+}
+
+.exd-string {
+  color: #ce9178;
+}
+
+.exd-number {
+  color: #b5cea8;
+}
+
+.exd-keyword {
+  color: #569cd6;
+}
+
+.exd-directive {
+  color: #c586c0;
+}
+
+.exd-type {
+  color: #4ec9b0;
+}
+
+.exd-function {
+  color: #dcdcaa;
+}
+
+.exd-constant {
+  color: #4fc1ff;
 }
 
 /* ── Where to go next ─────────────────────────────────── */
@@ -582,11 +564,6 @@
   .exd-section {
     margin-top: 40px;
     padding-top: 32px;
-  }
-
-  .exd-wires th,
-  .exd-wires td {
-    padding: 8px 12px;
   }
 
   .exd-code {
