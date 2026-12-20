@@ -1,7 +1,7 @@
 /**
- * The <title> and meta description of an example's page, written once for the
- * page itself (pages/ExampleDetailPage.tsx) and the static file the build
- * makes of it (entry-server.tsx).
+ * The <title>, the meta description and the structured data of an example's
+ * page, written once for the page itself (pages/ExampleDetailPage.tsx) and the
+ * static file the build makes of it (entry-server.tsx).
  *
  * A title says what the example is and the board it runs on, in the words
  * people search with ("OLED display ... simulator"). What is repeated across
@@ -10,7 +10,9 @@
  */
 import type { ExampleProject } from '../data/examples';
 import { boardKindLabel, exampleBoardKinds, exampleBoardLabel } from './exampleFacts';
+import type { ExampleCard } from './exampleView';
 
+const DOMAIN = 'https://velxio.dev';
 const SITE = ' | Velxio';
 /** What fits in a result before it is cut, the site's name aside. */
 const TITLE_MAX = 60;
@@ -78,4 +80,33 @@ export function exampleSeoDescription(example: ExampleProject, free = true): str
   if (alone) return alone;
   const head = s.slice(0, DESCRIPTION_MAX - 3);
   return `${head.slice(0, head.lastIndexOf(' ')).replace(/[,;:(]+$/, '')}...`;
+}
+
+/** The structured data of an example's page, which says what `description` says. */
+export function exampleJsonLd({ id, name, board, difficulty, picture }: ExampleCard, description: string): object[] {
+  const url = `${DOMAIN}/examples/${id}/`;
+  return [
+    {
+      '@context': 'https://schema.org',
+      '@type': 'LearningResource',
+      name,
+      description,
+      url,
+      image: `${DOMAIN}${picture}`,
+      educationalLevel: difficulty,
+      learningResourceType: 'Simulation',
+      inLanguage: 'en',
+      provider: { '@type': 'Organization', name: 'Velxio', url: `${DOMAIN}/` },
+      ...(board ? { about: { '@type': 'Thing', name: board } } : {}),
+    },
+    {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Velxio', item: `${DOMAIN}/` },
+        { '@type': 'ListItem', position: 2, name: 'Examples', item: `${DOMAIN}/examples/` },
+        { '@type': 'ListItem', position: 3, name, item: url },
+      ],
+    },
+  ];
 }

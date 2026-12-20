@@ -5,7 +5,7 @@
  * component. Rendered here to a string, as the prerender does.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { createElement as h } from 'react';
+import { createElement as h, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -21,7 +21,8 @@ import '../i18n';
 import { exampleProjects, type ExampleProject } from '../data/examples';
 import registry from '../services/ComponentRegistry';
 import { installBoardPages } from '../lib/boardPages';
-import { installExamplePageSlots, type ExampleMediaProps } from '../lib/examplePageSlots';
+import { ExampleDetail } from '../components/examples/ExampleDetail';
+import { installExamplePageSlots, type ExampleMediaProps, type ExamplePlaceProps } from '../lib/examplePageSlots';
 import { ExampleDetailPage } from '../pages/ExampleDetailPage';
 import { ExamplesStaticIndex } from '../pages/ExamplesStaticIndex';
 import {
@@ -32,7 +33,8 @@ import {
   exampleParts,
   relatedExamples,
 } from '../utils/exampleFacts';
-import { exampleName, exampleSeoDescription, exampleSeoTitle } from '../utils/exampleSeo';
+import { exampleJsonLd, exampleName, exampleSeoDescription, exampleSeoTitle } from '../utils/exampleSeo';
+import { exampleView } from '../utils/exampleView';
 
 await registry.loadPromise;
 
@@ -42,16 +44,13 @@ const byId = (id: string): ExampleProject => {
   return e;
 };
 
-function pageOf(id: string): Document {
-  const html = renderToString(
-    h(
-      MemoryRouter,
-      { initialEntries: [`/examples/${id}`] },
-      h(Routes, null, h(Route, { path: '/examples/:exampleId', element: h(ExampleDetailPage) })),
-    ),
-  );
-  return new JSDOM(html).window.document;
-}
+const at = (id: string, ...page: ReactNode[]): string =>
+  renderToString(h(MemoryRouter, { initialEntries: [`/examples/${id}`] }, ...page));
+
+const htmlOf = (id: string): string =>
+  at(id, h(Routes, null, h(Route, { path: '/examples/:exampleId', element: h(ExampleDetailPage) })));
+
+const pageOf = (id: string): Document => new JSDOM(htmlOf(id)).window.document;
 
 const sample: ExampleProject = {
   id: 'sample',
@@ -215,11 +214,30 @@ describe('the page', () => {
     }
   });
 
-  it('carries structured data that names the page and its path', () => {
-    const doc = pageOf('blink-led');
-    const data = JSON.parse(doc.querySelector('script[type="application/ld+json"]')!.textContent!);
-    expect(data.map((d: { '@type': string }) => d['@type'])).toEqual(['LearningResource', 'BreadcrumbList']);
-    expect(data[0].url).toBe('https://velxio.dev/examples/blink-led/');
+  it('has structured data that names the page, its picture and its path', () => {
+    const [resource, path] = exampleJsonLd(exampleView(byId('blink-led')), 'What it does.') as Array<Record<string, any>>;
+    expect(resource).toMatchObject({
+      '@type': 'LearningResource',
+      name: 'Blink LED on Arduino Uno',
+      description: 'What it does.',
+      url: 'https://velxio.dev/examples/blink-led/',
+      about: { name: 'Arduino Uno' },
+    });
+    expect(resource.image).toMatch(/^https:\/\/velxio\.dev\/examples-thumbs\/blink-led\.webp/);
+    expect(path['@type']).toBe('BreadcrumbList');
+    expect(path.itemListElement.map((i: { item: string }) => i.item)).toEqual([
+      'https://velxio.dev/',
+      'https://velxio.dev/examples/',
+      'https://velxio.dev/examples/blink-led/',
+    ]);
+  });
+
+  it('is drawn from plain data alone: what the build writes next to a page brings the same page', () => {
+    for (const { id } of exampleProjects) {
+      const view = JSON.parse(JSON.stringify(exampleView(byId(id))));
+      // Not toBe(): the two pages printed whole would hide which example it is.
+      expect(at(id, h(ExampleDetail, { view })) === htmlOf(id), id).toBe(true);
+    }
   });
 
   it('links to the page about its board when the build has one', () => {
@@ -279,6 +297,8 @@ describe('the layout', () => {
 describe('what an extension adds to the page', () => {
   const Media = ({ example, picture }: ExampleMediaProps) =>
     h('div', { className: 'ext-media', 'data-for': example.id }, picture, h('button', { type: 'button' }, 'Run it here'));
+  const About = ({ example }: ExamplePlaceProps) =>
+    h('section', { className: 'ext-about' }, (example.extension as { video: string }).video);
   const Footer = () => h('footer', { className: 'ext-footer' }, 'The site footer');
 
   it('shows only the picture and ends after its links when nothing is installed', () => {
@@ -308,6 +328,40 @@ describe('what an extension adds to the page', () => {
       installExamplePageSlots(null);
     }
     expect(pageOf('blink-led').querySelector('.ext-media') === null).toBe(true);
+  });
+
+  it('puts what it has to say between the description and the button, and knows the project for it', () => {
+    installExamplePageSlots({
+      describe: (example) => ({ video: `A video of ${example.id}, ${example.components.length} parts` }),
+      about: About,
+    });
+    try {
+      const about = pageOf('blink-led').querySelector('.ext-about')!;
+      expect(about.textContent).toBe(`A video of blink-led, ${byId('blink-led').components.length} parts`);
+      expect(about.previousElementSibling!.className).toBe('exd-description');
+      expect(about.nextElementSibling!.className).toBe('exd-cta');
+    } finally {
+      installExamplePageSlots(null);
+    }
+  });
+
+  it('keeps the page when it cannot say anything about the example', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    installExamplePageSlots({
+      describe: () => {
+        throw new Error('no such thing');
+      },
+      media: Media,
+    });
+    try {
+      const doc = pageOf('blink-led');
+      expect(doc.querySelector('h1')!.textContent).toBe(byId('blink-led').title);
+      expect(doc.querySelector('.ext-media') !== null).toBe(true);
+      expect(error).toHaveBeenCalled();
+    } finally {
+      installExamplePageSlots(null);
+      error.mockRestore();
+    }
   });
 });
 

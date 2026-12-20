@@ -16,3 +16,7 @@ export function exampleThumbUrl(exampleId: string): string {
   const base = `/examples-thumbs/${exampleId}.webp`;
   return VERSION ? `${base}?v=${VERSION}` : base;
 }
+
+/** The picture of an example: the one it names itself, or its capture. */
+export const examplePicture = (example: { id: string; thumbnail?: string }): string =>
+  example.thumbnail ?? exampleThumbUrl(example.id);
