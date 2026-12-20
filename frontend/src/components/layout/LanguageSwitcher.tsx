@@ -50,7 +50,9 @@ export const LanguageSwitcher: React.FC = () => {
     setOpen(false);
     if (target === current) return;
     const nextPath = switchLocale(location.pathname, target);
-    navigate(nextPath + location.search + location.hash);
+    // The query of now and not the router's: a page takes out of the address what
+    // it has used (PricingPage, a payment), and the router does not see it.
+    navigate(nextPath + window.location.search + window.location.hash);
   };
 
   return (
