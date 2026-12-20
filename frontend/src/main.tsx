@@ -8,7 +8,7 @@ import './i18n';
 // Side-effect-free on the DOM (index.html already painted the theme) —
 // this only subscribes to the OS preference and to sibling velxio.dev tabs.
 import { initTheme } from './lib/theme';
-import { reloadOnStaleChunk } from './lib/staleChunkReload';
+import { reloadOnStaleChunk, workingInTheApp } from './lib/staleChunkReload';
 import { markProExamplesSettled } from './data/examples';
 import { markProRoutesSettled } from './lib/proRoutes';
 import { markProBoardsSettled } from './lib/proBoardRegistry';
@@ -47,7 +47,7 @@ initTheme();
 
 // A tab opened before a deploy asks for chunks that are gone: it reloads once.
 // The editor is always a page of the app; what is at this address may not be one.
-reloadOnStaleChunk('/editor/');
+reloadOnStaleChunk('/editor/', workingInTheApp());
 
 createRoot(document.getElementById('root')!).render(<App />);
 

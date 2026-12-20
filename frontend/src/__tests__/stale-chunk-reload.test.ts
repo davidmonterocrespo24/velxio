@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { reloadOnStaleChunk } from '../lib/staleChunkReload';
+import { leaveFor, reloadOnStaleChunk, workingInTheApp } from '../lib/staleChunkReload';
 
 /** The script of the page that says when the person left. */
 const LEAVES = [...readFileSync(`${process.cwd()}/index.html`, 'utf-8').matchAll(/<script>([\s\S]*?)<\/script>/g)]
@@ -14,9 +14,10 @@ const LEAVES = [...readFileSync(`${process.cwd()}/index.html`, 'utf-8').matchAll
   .find((code) => code.includes('velxioLeftAt'))!;
 
 const reload = vi.fn();
+const assign = vi.fn();
 const here = window.location;
 let ask = vi.fn();
-let inUse = false;
+let inUse: (failedAt: number) => boolean = () => false;
 let listeners: Array<[string, EventListener]> = [];
 const stopListening = (only?: string) => {
   for (const [type, listener] of listeners) if (!only || type === only) window.removeEventListener(type, listener);
@@ -31,18 +32,30 @@ async function chunkFails(): Promise<void> {
 const serverIs = (status: number): void => {
   ask.mockImplementation(async () => new Response('', { status }));
 };
+/** A server that answers when the function this returns is called. */
+const serverThinks = (): (() => Promise<void>) => {
+  let done = (_: Response) => {};
+  ask.mockImplementationOnce(() => new Promise<Response>((resolve) => (done = resolve)));
+  return async () => {
+    done(new Response(''));
+    await vi.advanceTimersByTimeAsync(0);
+  };
+};
 const NO_CONNECTION = new TypeError('Failed to fetch');
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-20T12:00:00Z') });
   sessionStorage.clear();
   reload.mockClear();
-  inUse = false;
+  assign.mockClear();
+  inUse = () => false;
   ask = vi.fn();
   serverIs(200);
   vi.stubGlobal('fetch', ask);
-  document.body.innerHTML = '<a href="/docs/"><b>Docs</b></a><button>Flash</button>';
-  Object.defineProperty(window, 'location', { configurable: true, value: { pathname: '/a/page/inside/the/app', reload } });
+  // What links are read against.
+  window.history.replaceState(null, '', '/a/page/');
+  document.body.innerHTML = '<a href="/docs/"><b>Docs</b></a><a href="#part">A part</a><button>Flash</button>';
+  Object.defineProperty(window, 'location', { configurable: true, value: { href: here.href, reload, assign } });
   const add = window.addEventListener.bind(window);
   listeners = [];
   vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
@@ -50,7 +63,7 @@ beforeEach(() => {
     add(type as string, listener as EventListener, options);
   });
   new Function(LEAVES)();
-  reloadOnStaleChunk('/editor/', () => inUse);
+  reloadOnStaleChunk('/editor/', (failedAt) => inUse(failedAt));
 });
 
 afterEach(() => {
@@ -141,9 +154,9 @@ describe('a server that does not answer', () => {
 });
 
 describe('a person on the way to another page', () => {
-  const click = (selector: string) => {
+  const click = (selector: string, keys: MouseEventInit = {}) => {
     // The browser would go; here the click only passes through every listener.
-    document.querySelector(selector)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    document.querySelector(selector)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
   };
 
   it('gets there: the browser stopped the chunk because they are leaving', async () => {
@@ -163,13 +176,13 @@ describe('a person on the way to another page', () => {
   it('gets there when they left before any of the code was in', async () => {
     stopListening('vite:preloadError');
     click('a b');
-    reloadOnStaleChunk('/editor/');
+    reloadOnStaleChunk('/editor/', () => false);
     await chunkFails();
     await vi.advanceTimersByTimeAsync(25_000);
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('gets there when they leave while the server is asked', async () => {
+  it('gets there when they leave before the server is asked again', async () => {
     ask.mockRejectedValueOnce(NO_CONNECTION);
     await chunkFails();
     await vi.advanceTimersByTimeAsync(4_000);
@@ -178,37 +191,103 @@ describe('a person on the way to another page', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('is none for a click that stays here: a button, or a link the app opens itself', async () => {
-    click('button');
-    document.querySelector('a')!.addEventListener('click', (e) => e.preventDefault());
-    click('a b');
+  it('gets there when they leave while the server answers', async () => {
+    const answer = serverThinks();
+    await chunkFails();
+    window.dispatchEvent(new Event('beforeunload'));
+    await answer();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('gets there too when the code opens it', async () => {
+    leaveFor('/login');
+    expect(assign).toHaveBeenCalledWith('/login');
+    await chunkFails();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a button', () => click('button')],
+    ['a link the app opens itself', () => {
+      document.querySelector('a')!.addEventListener('click', (e) => e.preventDefault());
+      click('a b');
+    }],
+    ['a part of this page', () => click('a[href="#part"]')],
+    ['a link that opens beside it', () => {
+      document.querySelector('a')!.target = '_blank';
+      click('a b');
+    }],
+    ['a link opened in another tab', () => click('a b', { ctrlKey: true })],
+  ])('is not one who clicked %s', async (_, stay) => {
+    stay();
     await chunkFails();
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('stayed, if half a minute later they are still here: "Leave site?" has a Cancel', async () => {
     window.dispatchEvent(new Event('beforeunload'));
-    await vi.advanceTimersByTimeAsync(31_000);
     await chunkFails();
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(40_000);
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('a person with something in this page', () => {
   it('keeps it: the chunk matters less', async () => {
-    inUse = true;
+    inUse = () => true;
     await chunkFails();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('keeps it when it comes while the server is asked', async () => {
-    let answer = (_: Response) => {};
-    ask.mockImplementation(() => new Promise<Response>((done) => (answer = done)));
+  it('keeps it for good: what they have now can be the answer they waited for', async () => {
+    inUse = () => true;
     await chunkFails();
-    inUse = true;
-    answer(new Response(''));
+    inUse = () => false;
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('keeps it when it comes while the server answers', async () => {
+    const answer = serverThinks();
+    await chunkFails();
+    inUse = () => true;
+    await answer();
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('a person at work in the app', () => {
+  const press = (type: 'keydown' | 'click') => document.body.dispatchEvent(new Event(type, { bubbles: true }));
+
+  beforeEach(() => void (inUse = workingInTheApp()));
+
+  it('gets what they opened: the page is loaded again for it', async () => {
+    press('keydown');
+    press('click');
+    await chunkFails();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on writing: the help for what they write can be missing', async () => {
+    press('click');
+    press('keydown');
+    for (const _ of 'import time') await chunkFails();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(ask).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('is on to something else when the server comes back', async () => {
+    ask.mockRejectedValueOnce(NO_CONNECTION);
+    await chunkFails();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reload).not.toHaveBeenCalled();
+    // What they open next asks for its chunk again.
+    await chunkFails();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

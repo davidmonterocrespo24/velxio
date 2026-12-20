@@ -35,24 +35,39 @@ const answers = (path: string): Promise<boolean> =>
     () => false,
   );
 
+declare global {
+  interface Window {
+    /** When the person set off for another page. A script of index.html writes it too, before any code is in. */
+    velxioLeftAt?: number;
+  }
+}
+
+const onTheWay = (): boolean => performance.now() - (window.velxioLeftAt ?? -Infinity) < ON_THE_WAY_MS;
+
+/** Opens another page from the code: Safari on a phone tells nobody when it leaves. */
+export function leaveFor(url: string): void {
+  window.velxioLeftAt = performance.now();
+  window.location.assign(url);
+}
+
 /**
  * `path`: a page of this build that everybody may see.
- * `inUse`: whether the person has something in this page that a reload takes away.
+ * `inUse`: whether a reload would take something from the person by now.
+ * `failedAt` is when the chunk did not come, as performance.now() has it.
  */
-export function reloadOnStaleChunk(path: string, inUse: () => boolean = () => false): void {
-  // Written by a script of index.html, which is there before this code.
-  const leftAt = () => (window as { velxioLeftAt?: number }).velxioLeftAt ?? -Infinity;
-  const stays = () => performance.now() - leftAt() > ON_THE_WAY_MS && !inUse();
-
+export function reloadOnStaleChunk(path: string, inUse: (failedAt: number) => boolean): void {
   let asking = false;
   window.addEventListener('vite:preloadError', async () => {
     if (asking || justReloaded()) return;
     asking = true;
+    const failedAt = performance.now();
     for (const wait of ASK_AFTER_MS) {
       await new Promise((done) => setTimeout(done, wait));
-      if (!stays()) break;
-      if (!(await answers(path))) continue;
-      if (!stays()) break;
+      if (inUse(failedAt)) break;
+      // On the way to another page they may be here still, the next time.
+      const ready = !onTheWay() && (await answers(path)) && !onTheWay();
+      if (!ready) continue;
+      if (inUse(failedAt)) break;
       try {
         sessionStorage.setItem(RELOADED_AT, String(Date.now()));
       } catch {
@@ -63,4 +78,17 @@ export function reloadOnStaleChunk(path: string, inUse: () => boolean = () => fa
     }
     asking = false;
   });
+}
+
+/**
+ * `inUse` for the app. It is loaded again only for something the person has just
+ * opened. Not while they write: the editor fetches its help for each module as
+ * they go, and works without it. Nor a moment later, when they are on to
+ * something else: what they open next asks for its chunk again.
+ */
+export function workingInTheApp(): (failedAt: number) => boolean {
+  let writing = false;
+  window.addEventListener('keydown', () => void (writing = true), true);
+  window.addEventListener('click', () => void (writing = false), true);
+  return (failedAt) => writing || performance.now() - failedAt > 3_000;
 }

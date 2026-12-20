@@ -106,7 +106,10 @@
       };
       window.addEventListener('beforeunload', leaves);
       window.addEventListener('click', function (e) {
-        if (!e.defaultPrevented && e.target.closest && e.target.closest('a[href]')) leaves();
+        var a = !e.defaultPrevented && e.target.closest && e.target.closest('a[href]');
+        /* Not for one that opens beside this page, or goes down in it. */
+        if (!a || a.target || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (a.href.split('#')[0] !== location.href.split('#')[0]) leaves();
       });
     })();
   </script>
