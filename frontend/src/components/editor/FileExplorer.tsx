@@ -779,10 +779,18 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
     (fileId: string, boardId: string, groupId: string) => {
       if (boardId !== activeBoardId) {
         switchToBoard(boardId, groupId);
+      } else if (groupId !== activeGroupId) {
+        // Opening a chip's file makes the chip's group active and leaves the
+        // board active (switchToChip). A click on that board's sketch then
+        // changed no board, kept the chip's group, and opened a file the
+        // editor could not find in it: the editor came up blank, and what was
+        // typed there was lost. The board is already the active one, so only
+        // its group comes back.
+        setActiveGroup(groupId);
       }
       openFile(fileId);
     },
-    [activeBoardId, switchToBoard, openFile],
+    [activeBoardId, activeGroupId, switchToBoard, setActiveGroup, openFile],
   );
 
   // Chip program groups aren't tied to a board — switching to one just makes
