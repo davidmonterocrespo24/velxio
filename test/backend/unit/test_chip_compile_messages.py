@@ -309,9 +309,11 @@ def test_the_browser_runtime_says_the_same_sentence_for_a_chip_without_chip_setu
     # The missing-imports sentence is pinned word for word in both hosts'
     # tests (here and chip-compile-messages.test.ts); this one is a constant.
     tab = (ROOT / 'frontend' / 'src' / 'simulation' / 'customChips' / 'ChipRuntime.ts').read_text(encoding='utf-8')
-    m = re.search(r"export const NO_CHIP_SETUP =((?:\s*\+?\s*'(?:[^'\\]|\\.)*')+);", tab)
-    assert m, 'ChipRuntime.ts exports NO_CHIP_SETUP as a concatenation of string literals'
-    assert ''.join(re.findall(r"'((?:[^'\\]|\\.)*)'", m.group(1))) == NO_CHIP_SETUP
+    # The constant runs from its name to the first quote-semicolon: the
+    # sentence's own semicolon follows a parenthesis, never a quote.
+    start = tab.index('export const NO_CHIP_SETUP =')
+    block = tab[start:tab.index("';", start) + 1]
+    assert ''.join(re.findall(r"'((?:[^'\\]|\\.)*)'", block)) == NO_CHIP_SETUP
 
 
 # ── The real compiler, where the machine has it ──────────────────────────────
