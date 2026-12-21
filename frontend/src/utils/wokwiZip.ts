@@ -212,6 +212,53 @@ function resolveBoardPin(boardKind: string, pinName: string): string {
   }
 }
 
+/**
+ * What a Wokwi part becomes in Velxio, when that is not simply the part of the
+ * same name without its `wokwi-` or `board-` prefix.
+ *
+ * Wokwi and Velxio do not name every part alike. Wokwi's DS18B20 is
+ * `wokwi-ds18b20` with a VCC pin; the part Velxio simulates is another one
+ * with VDD. Imported by its bare name, such a part arrives as an id no part
+ * answers to: drawn as nothing, its wires attached to nothing. Which Velxio
+ * part stands for which Wokwi one, and how their pins and attributes line up,
+ * is knowledge about parts this build may not have, so it is not this file's
+ * data: the consumer that has them registers the translation.
+ *
+ * The translator answers null for a part it leaves alone, which is every part
+ * when nothing is registered: the bare name and the attributes as written,
+ * as every import did before this seam existed.
+ */
+export interface WokwiPartTranslation {
+  /** The Velxio part (metadata id) the Wokwi part is imported as. */
+  metadataId: string;
+  /** The component's properties: the part's attrs, as the Velxio part names them. */
+  properties: Record<string, unknown>;
+  /** A Wokwi pin name of this part, as the Velxio part names it. */
+  pin?: (wokwiPin: string) => string;
+}
+
+export type WokwiPartTranslator = (
+  type: string,
+  attrs: Record<string, unknown>,
+) => WokwiPartTranslation | null;
+
+let partTranslator: WokwiPartTranslator | null = null;
+
+/** Register (or, with null, remove) the part translation. */
+export function registerWokwiPartTranslator(translator: WokwiPartTranslator | null): void {
+  partTranslator = translator;
+}
+
+function translatePart(type: string, attrs: Record<string, unknown>): WokwiPartTranslation | null {
+  if (!partTranslator) return null;
+  try {
+    const t = partTranslator(type, attrs);
+    return t && typeof t.metadataId === 'string' && t.metadataId ? t : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Color helpers ─────────────────────────────────────────────────────────────
 
 const COLOR_NAME_TO_HEX: Record<string, string> = {
@@ -598,6 +645,9 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
     chipFiles.set(m[1], slot);
   }
 
+  // A translated part's pins, by its id: its wires are renamed with them below.
+  const partPins = new Map<string, (wokwiPin: string) => string>();
+
   // Convert non-board parts to Velxio components.
   // Apply the same offset so components keep their relative position to the board.
   const components: VelxioComponent[] = diagram.parts
@@ -633,16 +683,18 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
           },
         };
       }
+      const translated = translatePart(p.type, { ...(p.attrs ?? {}) });
+      if (translated?.pin) partPins.set(p.id, translated.pin);
       return {
         id: p.id,
-        metadataId: wokwiTypeToMetadataId(p.type),
+        metadataId: translated?.metadataId ?? wokwiTypeToMetadataId(p.type),
         x: p.left + offsetX,
         y: p.top + offsetY,
         // Wokwi stores rotation as a top-level `rotate` (degrees), not an
         // attr — map it onto properties.rotation or every rotated part
         // imports lying flat.
         properties: {
-          ...p.attrs,
+          ...(translated ? translated.properties : p.attrs),
           ...(p.rotate ? { rotation: p.rotate } : {}),
         },
       };
@@ -683,15 +735,24 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
     const endMetadataId = components.find((c) => c.id === endId)?.metadataId ?? '';
     // A board's pads go through the registered translation instead (see
     // resolveBoardPin): the board is not a component, so it has no metadata
-    // id for the table above.
+    // id for the table above. So do a translated part's pins (translatePart).
+    const partPin = (id: string, metadataId: string, pin: string): string => {
+      const translate = partPins.get(id);
+      if (!translate) return normalizePinName(metadataId, pin);
+      try {
+        return translate(pin) || pin;
+      } catch {
+        return pin;
+      }
+    };
     const normalizedStartPin =
       startCompRaw === boardId && boardType
         ? resolveBoardPin(boardType, startPin)
-        : normalizePinName(startMetadataId, startPin);
+        : partPin(startId, startMetadataId, startPin);
     const normalizedEndPin =
       endCompRaw === boardId && boardType
         ? resolveBoardPin(boardType, endPin)
-        : normalizePinName(endMetadataId, endPin);
+        : partPin(endId, endMetadataId, endPin);
 
     return {
       id: `wire-${i}-${Date.now()}`,
