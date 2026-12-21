@@ -54,19 +54,19 @@ const run = (on: boolean) =>
 
 const OCR2A = 0xb3;
 const TCCR2B = 0xb1;
-const el = { playing: false };
+const el = { playing: false, hasSignal: false };
 let detach: (() => void) | undefined;
 
 /** An Uno with the buzzer's red lead on D8 and the black one on `other`, as the part attaches.
  *  `clock: false` is a board whose clock the tab cannot read (a backend QEMU);
  *  'run', one whose engine starts with Run and answers -1 before (an ESP32, an STM32). */
-function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true) {
+function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true, element: object = el) {
   const pm = new PinManager();
   const data = new Uint8Array(0x100);
   data[TCCR2B] = 0x04; // Arduino's init(): Timer2 runs, at a 64 prescaler
   useElectricalStore.setState({ pinNetMap: new Map([['bz:1', other === 'gnd' ? '0' : 'vcc_rail'], ['bz:2', 'n0']]) } as never);
   detach = PartSimulationRegistry.get('buzzer')!.attachEvents!(
-    el as never,
+    element as never,
     (clock === true
       ? { pinManager: pm, cpu: { data }, getCurrentCycles: () => sim * 16000, getClockHz: () => 16_000_000 }
       : clock === 'run'
@@ -109,6 +109,7 @@ beforeEach(() => {
   stopped = 0;
   sim = 1000;
   el.playing = false;
+  el.hasSignal = false;
   run(true);
 });
 afterEach(() => {
@@ -249,5 +250,96 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
     expect(el.playing).toBe(true);
     pass(500);
     expect(el.playing).toBe(false);
+  });
+});
+
+// The part told the element `playing`, a property the buzzer's drawing does not
+// have: with a board on the canvas the buzzer sounded and showed nothing. What
+// it draws its music note from is `hasSignal` (@wokwi/elements buzzer-element).
+describe('the music note on the drawing of a buzzer beside a board', () => {
+  it('is there while a tone() sounds, and gone after it', () => {
+    const uno = mount();
+    expect(el.hasSignal).toBe(false);
+    uno.tone(880, 400);
+    expect(el.hasSignal).toBe(true);
+    pass(60);
+    expect(el.hasSignal).toBe(false);
+  });
+
+  it('stays through a change of pitch', () => {
+    const uno = mount();
+    uno.tone(440, 300);
+    uno.tone(660, 300);
+    expect(started).toHaveLength(2);
+    expect(el.hasSignal).toBe(true);
+  });
+
+  it("follows an alarm's plain levels", () => {
+    const uno = mount();
+    uno.set(true);
+    expect(el.hasSignal).toBe(true);
+    pass(500);
+    expect(el.hasSignal).toBe(true);
+    uno.set(false);
+    pass(60);
+    expect(el.hasSignal).toBe(false);
+  });
+
+  it("follows the timer's PWM an STM32 or an ESP32 plays its tone() with", () => {
+    const stm32 = mount('gnd', 'run');
+    stm32.pwm(0.5, 1000);
+    expect(el.hasSignal).toBe(true);
+    stm32.pwm(0);
+    expect(el.hasSignal).toBe(false);
+    stm32.pwm(0.5, 2000);
+    expect(el.hasSignal).toBe(true);
+  });
+
+  it('goes with Stop, and with the part', () => {
+    const uno = mount();
+    uno.set(true);
+    run(false);
+    expect(el.hasSignal).toBe(false);
+    run(true);
+    uno.set(false);
+    uno.set(true);
+    expect(el.hasSignal).toBe(true);
+    detach!();
+    detach = undefined;
+    expect(el.hasSignal).toBe(false);
+  });
+
+  it('is not drawn before anything sounds, whatever the project saved', () => {
+    el.hasSignal = true;
+    const uno = mount();
+    expect(started).toEqual([]);
+    expect(el.hasSignal).toBe(false);
+    uno.set(true);
+    expect(el.hasSignal).toBe(true);
+  });
+
+  it('is what the real element shows', async () => {
+    await import('@wokwi/elements');
+    const real = document.createElement('wokwi-buzzer') as HTMLElement & { updateComplete: Promise<unknown> };
+    document.body.append(real);
+    const note = async () => {
+      await real.updateComplete;
+      return (real.shadowRoot!.querySelector('.music-note') as SVGElement).style.visibility !== 'hidden';
+    };
+    const uno = mount('gnd', true, real);
+    expect(await note()).toBe(false);
+    uno.set(true);
+    expect(await note()).toBe(true);
+    uno.set(false);
+    pass(60);
+    expect(await note()).toBe(false);
+    real.remove();
+  });
+
+  it('is not invented on an element that draws its sound another way', () => {
+    const other = { playing: false };
+    const uno = mount('gnd', true, other);
+    uno.set(true);
+    expect(other).toEqual({ playing: true });
   });
 });

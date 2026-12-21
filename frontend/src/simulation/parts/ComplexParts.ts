@@ -834,6 +834,13 @@ PartSimulationRegistry.register('buzzer', {
     let pwmActive = false;
     let pwmHz = 0; // what that PWM last played
     const el = element as any;
+    /** Whether it sounds, on its drawing: the buzzer element shows its music
+     *  note while `hasSignal`. An overlay's part that sounds through this logic
+     *  can draw it from `playing`. Each is written only where the element has it. */
+    const drawSounding = (on: boolean) => {
+      if (el.hasSignal !== undefined) el.hasSignal = on;
+      if (el.playing !== undefined) el.playing = on;
+    };
 
     // Timer2 register addresses
     const OCR2A = 0xb3;
@@ -988,7 +995,7 @@ PartSimulationRegistry.register('buzzer', {
       activeOsc = osc;
       activeGain = g;
       isSounding = true;
-      if (el.playing !== undefined) el.playing = true;
+      drawSounding(true);
     }
 
     function stopTone(timeMs?: number) {
@@ -1004,7 +1011,7 @@ PartSimulationRegistry.register('buzzer', {
         releaseActive(off);
       }
       isSounding = false;
-      if (el.playing !== undefined) el.playing = false;
+      drawSounding(false);
     }
 
     // Poll via PWM duty cycle on the buzzer pin
@@ -1211,11 +1218,10 @@ PartSimulationRegistry.register('buzzer', {
       const sound = amps !== undefined && amps >= BUZZER_SOUND_A;
       // The canvas re-applies the saved `hasSignal` (off) to the element when
       // a property of the buzzer is edited: the mark says what the circuit
-      // says. With a board it is the board's to set.
+      // says. With a board it is the note's to set (startTone, stopTone).
       if (bench && el.hasSignal !== undefined && !!el.hasSignal !== sound) el.hasSignal = sound;
       if (sound === benchSounding) return;
       benchSounding = sound;
-      if (el.hasSignal !== undefined) el.hasSignal = sound;
       if (sound) {
         dutyLevel = PEAK;
         startTone(BUZZER_TONE_HZ);
@@ -1238,11 +1244,12 @@ PartSimulationRegistry.register('buzzer', {
         if ((state.boards.length === 0) !== (prev.boards.length === 0)) benchUpdate();
       }),
     );
+    // Nothing sounds yet, whatever mark the project was saved with.
+    drawSounding(false);
     benchUpdate();
 
     return () => {
       disarmUnlock();
-      if (benchSounding && el.hasSignal !== undefined) el.hasSignal = false;
       benchSounding = false;
       if (activeOsc) {
         try {
@@ -1257,7 +1264,7 @@ PartSimulationRegistry.register('buzzer', {
       }
       isSounding = false;
       pwmActive = false;
-      if (el.playing !== undefined) el.playing = false;
+      drawSounding(false);
       playWhen = null;
       lastSimMs = null;
       onWhen = null;
