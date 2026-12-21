@@ -31,10 +31,11 @@ from app.services.chip_module_check import (  # noqa: E402
     HOST_WASI,
     NO_CHIP_INIT,
     NO_CHIP_SETUP,
+    NO_WOKWI_API,
     TWO_CHIP_SETUPS,
     check_chip_module,
     declared_functions,
-    explain_link_error,
+    explain_build_error,
     missing_imports_sentence,
     module_interface,
 )
@@ -171,9 +172,29 @@ def test_every_problem_is_reported_in_one_go():
 def test_a_link_without_chip_setup_is_explained():
     stderr = ('wasm-ld: error: symbol exported via --export not found: chip_setup\n'
               'clang: error: linker command failed with exit code 1 (use -v to see invocation)\n')
-    assert explain_link_error(stderr) == NO_CHIP_SETUP
-    assert explain_link_error('chip.c:3:1: error: expected identifier') is None
-    assert explain_link_error('') is None
+    assert explain_build_error(stderr) == NO_CHIP_SETUP
+    assert explain_build_error('chip.c:3:1: error: expected identifier') is None
+    assert explain_build_error('') is None
+
+
+# What clang says for a chip written for Wokwi on a server whose SDK is
+# velxio-chip.h alone (wasi-sdk 22 and 32 alike).
+WOKWI_HEADER_MISSING = (
+    "chip.c:1:10: fatal error: 'wokwi-api.h' file not found\n"
+    '    1 | #include "wokwi-api.h"\n'
+    "      |          ^~~~~~~~~~~~~\n"
+    "1 error generated.\n"
+)
+
+
+def test_a_chip_written_for_wokwi_on_a_server_without_its_api_is_explained():
+    assert explain_build_error(WOKWI_HEADER_MISSING) == NO_WOKWI_API
+    assert explain_build_error(WOKWI_HEADER_MISSING.replace("'wokwi-api.h'", "'wokwi/wokwi-api.h'")) == NO_WOKWI_API
+
+
+def test_another_missing_header_keeps_clangs_own_message():
+    for other in ('ow.h', 'my-wokwi-api.h', 'wokwi-api.hpp'):
+        assert explain_build_error(WOKWI_HEADER_MISSING.replace('wokwi-api.h', other)) is None, other
 
 
 # ── The API the check allows is the API both simulators define ──────────────
@@ -349,6 +370,17 @@ def test_real_a_function_declared_and_never_written():
                                  'void chip_setup(void) { vx_log(helper(1) ? "a" : "b"); }\n'))
     assert r['success'] is False
     assert r['error'].startswith('The chip calls helper(), which is defined neither')
+
+
+@needs_clang
+@pytest.mark.parametrize('include', ['"wokwi-api.h"', '<wokwi-api.h>'])
+def test_real_a_chip_written_for_wokwi_on_a_server_without_its_api(include):
+    if (REAL.sdk_include / 'wokwi-api.h').is_file():
+        pytest.skip('this SDK folder ships the Wokwi API')
+    r = asyncio.run(REAL.compile(f'#include {include}\nvoid chip_init(void) {{}}\n'))
+    assert r['success'] is False and r['error'] == NO_WOKWI_API, r
+    # clang's own line follows the sentence, and names the place in chip.c.
+    assert re.search(r"^chip\.c:1:10: fatal error: 'wokwi-api\.h' file not found", r['stderr'], re.M), r['stderr']
 
 
 @needs_clang

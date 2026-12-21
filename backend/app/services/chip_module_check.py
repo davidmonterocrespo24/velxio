@@ -7,8 +7,9 @@ about WebAssembly imports a student cannot act on. A C library call the
 simulators do not provide ends the same way (usleep needs WASI's
 poll_oneoff, fopen its path_open). check_chip_module() reads the module's
 imports and exports and says, in a sentence, what to change in the source;
-explain_link_error() does the same for the link error a chip without
-chip_setup meets.
+explain_build_error() does the same for the build errors whose cause clang
+names in its own terms: a chip without chip_setup, and a chip written for
+Wokwi on a server that does not ship the Wokwi API.
 
 The functions a chip may import are the ones the SDK headers declare extern:
 the browser runtime (ChipRuntime.ts) and the worker's (wasm_chip_runtime.py)
@@ -88,6 +89,15 @@ NO_CHIP_INIT = (
     "The chip has no chip_init function. A chip written for Wokwi (it includes "
     "wokwi-api.h) defines void chip_init(void), and the simulator calls it to start "
     'the chip. In C++ it goes inside extern "C" { }.'
+)
+
+# The open-source server's SDK is velxio-chip.h alone: the Wokwi API layer is
+# not part of it, so clang stops at the #include with "file not found".
+NO_WOKWI_API = (
+    "This server's chip SDK has no wokwi-api.h (the Wokwi chip API), so a chip "
+    "written for Wokwi does not compile here. Write the chip with velxio-chip.h: it "
+    "defines void chip_setup(void), and the Custom Chips C API Reference "
+    "(docs/wiki/custom-chips-api-reference.md) lists every call."
 )
 
 
@@ -239,9 +249,14 @@ def missing_imports_sentence(names: list[str]) -> str:
             "Compile the chip again: the compile log says what in its source to change.")
 
 
-def explain_link_error(stderr: str) -> str | None:
-    """A sentence for the link errors a chip's source causes, None for the
-    others (clang's own messages say those)."""
-    if re.search(r"symbol exported via --export not found: chip_setup\b", stderr or ""):
+def explain_build_error(stderr: str) -> str | None:
+    """A sentence for the build errors whose cause clang names in its own
+    terms, None for the others (clang's own messages say those)."""
+    stderr = stderr or ""
+    # clang: "chip.c:1:10: fatal error: 'wokwi-api.h' file not found", for
+    # #include "wokwi-api.h" and <wokwi-api.h> alike.
+    if re.search(r"fatal error: '(?:[^'\n]*/)?wokwi-api\.h' file not found", stderr):
+        return NO_WOKWI_API
+    if re.search(r"symbol exported via --export not found: chip_setup\b", stderr):
         return NO_CHIP_SETUP
     return None

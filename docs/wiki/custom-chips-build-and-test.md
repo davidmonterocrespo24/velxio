@@ -420,7 +420,9 @@ then clang's own lines. A line that names a place in `chip.c`
 A chip is linked with `--allow-undefined`, so some mistakes only show in the
 linked module. The compile reads its imports and exports
 (`backend/app/services/chip_module_check.py`) and refuses a chip no
-simulator could start:
+simulator could start. Two build errors whose cause clang names in its own
+terms get a sentence too: a chip without `chip_setup`, and a chip written
+for Wokwi on a server without the Wokwi API.
 
 | The compile says | What happened |
 |---|---|
@@ -428,6 +430,8 @@ simulator could start:
 | `The chip calls helper(), which is defined neither in the chip nor in the chip API.` | A function declared and never written, or a misspelt one. A chip may call only what `velxio-chip.h` declares `extern`. |
 | `The chip calls sleep(), usleep() or nanosleep(), which a chip cannot use` | A chip never waits: start a timer and do the work in its callback. |
 | `The chip calls fopen() or another file function, which a chip cannot use` | A chip has no files: keep the data in the source, the ROM or the chip's storage. |
+| `The chip exports two functions named chip_setup, so no simulator can load it.` | `export_name("chip_setup")` on a second function. wasm-ld links the two exports without a word. |
+| `This server's chip SDK has no wokwi-api.h (the Wokwi chip API), so a chip written for Wokwi does not compile here.` | The open-source server's SDK is `velxio-chip.h` alone. Write the chip with it: the [C API Reference](custom-chips-api-reference.md) lists every call. |
 
 The simulators provide a chip the functions `velxio-chip.h` declares and
 the WASI calls `printf`, `malloc`, `rand` and `time()` need;
