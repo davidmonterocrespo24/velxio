@@ -1441,6 +1441,7 @@ class WasmChipRuntime:
             if not (0 <= handle < len(self._pins)):
                 return
             p = self._pins[handle]
+            self._dac_forget(handle)
             v = 1 if value else 0
             p["value"] = v
             if p["gpio"] is not None and self._pin_writer is not None:
@@ -1478,19 +1479,20 @@ class WasmChipRuntime:
                      or p.get("net") is not None)
             return 1 if wired else 0
 
-        def vx_pin_dac_write(_handle: int, _voltage: float) -> None:
-            return
+        # The DAC, PWM, UART and ROM imports are thin: their bodies are the
+        # methods after this function (_dac_write, _pwm_write, _uart_attach,
+        # _uart_write, _rom_size, _rom_read).
+        def vx_pin_dac_write(handle: int, voltage: float) -> None:
+            self._dac_write(handle, voltage)
 
-        def vx_pin_pwm_write(_handle: int, _duty: float) -> None:
-            # The QEMU-hosted boards have no duty-cycle channel to report on,
-            # but the import has to exist: a chip that calls it would fail to
-            # instantiate here, taking the whole board down with it.
-            return
+        def vx_pin_pwm_write(handle: int, duty: float) -> None:
+            self._pwm_write(handle, duty)
 
         def vx_pin_set_mode(handle: int, mode: int) -> None:
             if not (0 <= handle < len(self._pins)):
                 return
             p = self._pins[handle]
+            self._dac_forget(handle)
             p["mode"] = mode
             # VX_OUTPUT_LOW / VX_OUTPUT_HIGH carry a level, at set_mode as at
             # registration: the open-drain idiom pulls a line with
@@ -1587,31 +1589,10 @@ class WasmChipRuntime:
 
         # ── UART ──
         def vx_uart_attach(cfg_ptr: int) -> int:
-            self.uart_config = self._read_uart_config(cfg_ptr)
-            return 0
+            return self._uart_attach(cfg_ptr)
 
-        def vx_uart_write(_handle: int, buf_ptr: int, count: int) -> int:
-            # An empty write puts nothing on the wire and still completes,
-            # as it does in the browser runtime: on_tx_done is the chip's
-            # pacing signal, and a host that skips it for zero bytes leaves a
-            # state machine waiting.
-            data = self._read_bytes(buf_ptr, count) if count > 0 else b""
-            if data and self._uart_writer is not None:
-                try:
-                    # The bytes only: the worker's bus table puts them in the
-                    # guest UART whose RX the chip's TX pad is wired to, as the
-                    # tab mapped it, or nowhere. Until board-buses F6 the chip
-                    # resolved a UART itself from a static table the tab sent,
-                    # and landed on Serial1 when nothing matched.
-                    self._uart_writer(data)
-                except Exception as e:
-                    self._emit({"type": "chip_error", "where": "uart_write", "error": str(e)})
-                    return 0
-            # Notify chip that the TX completed (synchronous in our model).
-            if self.uart_config and self.uart_config["on_tx_done"]:
-                self._call_indirect(self.uart_config["on_tx_done"], self.uart_config["user_data"],
-                                    where="uart_write_done")
-            return 1
+        def vx_uart_write(handle: int, buf_ptr: int, count: int) -> int:
+            return self._uart_write(handle, buf_ptr, count)
 
         # ── SPI ──
         def vx_spi_attach(cfg_ptr: int) -> int:
@@ -1764,14 +1745,12 @@ class WasmChipRuntime:
                 chunk = bytes(self._fb[offset:end])
             self._write_bytes(data, chunk)
 
-        # ── External ROM (no ROM delivery path on the ESP32 worker yet — a
-        #    chip calling these gets an empty ROM instead of failing to
-        #    instantiate, which is what happened before they were defined) ──
+        # ── External ROM ──
         def vx_rom_size() -> int:
-            return 0
+            return self._rom_size()
 
-        def vx_rom_read(_offset: int, _dst_ptr: int, _len: int) -> None:
-            return
+        def vx_rom_read(offset: int, dst_ptr: int, length: int) -> None:
+            self._rom_read(offset, dst_ptr, length)
 
         # ── Named blobs ──
         # velxio-chip.h writes out the contract; ChipRuntime.ts answers the same
@@ -1860,6 +1839,67 @@ class WasmChipRuntime:
         }
         for name, (sig, fn) in sigs.items():
             linker.define_func("env", name, sig, fn)
+
+    # ── The bodies of the DAC, PWM, UART and ROM imports ─────────────────────
+    # _define_velxio's imports of the same names call these. Each reaches the
+    # chip's memory only through _read_bytes, _write_bytes and
+    # _read_uart_config.
+
+    def _dac_write(self, handle: int, voltage: float) -> None:
+        """vx_pin_dac_write. This host has no DAC path yet."""
+        return
+
+    def _dac_forget(self, handle: int) -> None:
+        """vx_pin_write and vx_pin_set_mode take the pad back from a DAC
+        level, as the browser runtime does. No level is held yet."""
+        return
+
+    def _pwm_write(self, handle: int, duty: float) -> None:
+        """vx_pin_pwm_write. The QEMU-hosted boards have no duty-cycle
+        channel to report on, but the import has to exist: a chip that calls
+        it would fail to instantiate here, taking the whole board down with
+        it."""
+        return
+
+    def _uart_attach(self, cfg_ptr: int) -> int:
+        """vx_uart_attach."""
+        self.uart_config = self._read_uart_config(cfg_ptr)
+        return 0
+
+    def _uart_write(self, handle: int, buf_ptr: int, count: int) -> int:
+        """vx_uart_write."""
+        # An empty write puts nothing on the wire and still completes,
+        # as it does in the browser runtime: on_tx_done is the chip's
+        # pacing signal, and a host that skips it for zero bytes leaves a
+        # state machine waiting.
+        data = self._read_bytes(buf_ptr, count) if count > 0 else b""
+        if data and self._uart_writer is not None:
+            try:
+                # The bytes only: the worker's bus table puts them in the
+                # guest UART whose RX the chip's TX pad is wired to, as the
+                # tab mapped it, or nowhere. Until board-buses F6 the chip
+                # resolved a UART itself from a static table the tab sent,
+                # and landed on Serial1 when nothing matched.
+                self._uart_writer(data)
+            except Exception as e:
+                self._emit({"type": "chip_error", "where": "uart_write", "error": str(e)})
+                return 0
+        # Notify chip that the TX completed (synchronous in our model).
+        if self.uart_config and self.uart_config["on_tx_done"]:
+            self._call_indirect(self.uart_config["on_tx_done"], self.uart_config["user_data"],
+                                where="uart_write_done")
+        return 1
+
+    # External ROM. There is no ROM delivery path to this host yet: a chip
+    # calling these gets an empty ROM instead of failing to instantiate,
+    # which is what happened before they were defined.
+    def _rom_size(self) -> int:
+        """vx_rom_size."""
+        return 0
+
+    def _rom_read(self, offset: int, dst_ptr: int, length: int) -> None:
+        """vx_rom_read."""
+        return
 
     # ── Time + telemetry helpers ──────────────────────────────────────────────
 
