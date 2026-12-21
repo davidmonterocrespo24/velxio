@@ -165,6 +165,38 @@ def test_a_chip_sends_no_more_than_its_share_of_distinct_errors():
     assert _said(events, "chip_log")[-1]["text"] == "still here\n"
 
 
+def test_each_kind_of_callback_names_itself_when_it_traps():
+    # callbacks.wat: a UART on_rx_byte (1) and on_tx_done (2), an I2C
+    # on_connect (3) and on_stop (7), an SPI on_exchange (4), an SPI on_done
+    # (6) on a second handle and a pin watch (5), each trapping. The tab
+    # names the same kinds (chip-output.test.ts).
+    events: list[dict] = []
+    rt = WasmChipRuntime((TRAPS / "callbacks.wasm").read_bytes(), {}, events.append,
+                         component_id="chip-9")
+    rt.run_chip_setup()
+
+    def call(name: str) -> None:
+        rt._drop_mem_view()
+        rt._exports[name](rt._store)
+
+    rt.feed_uart_byte(0x41)
+    call("send")
+    rt.call_i2c_callback("on_connect", 0x40, 0, address=0x40)
+    rt.call_i2c_callback("on_stop")
+    assert rt.spi_transfer_byte(0x55, 0) == 0  # a trap answers 0, as before
+    call("spi_go")
+    rt.spi_transfer_byte(0x55, 1)
+    rt._fire_watches([{"last_value": 0, "edge": 1, "cb_idx": 5, "user_data": 0, "handle": 0}], 1)
+    assert [e["where"] for e in _said(events, "chip_error")] == [
+        "uart_rx", "uart_write_done", "i2c", "i2c", "spi_exchange", "spi_done", "pin_watch"]
+    assert {e["component_id"] for e in _said(events, "chip_error")} == {"chip-9"}
+
+
+def test_the_callbacks_module_is_its_source():
+    wat = (TRAPS / "callbacks.wat").read_text(encoding="utf-8")
+    assert wasmtime.wat2wasm(wat) == (TRAPS / "callbacks.wasm").read_bytes()
+
+
 # ── a chip the app compiles ─────────────────────────────────────────────────
 
 ASSERTS = r"""

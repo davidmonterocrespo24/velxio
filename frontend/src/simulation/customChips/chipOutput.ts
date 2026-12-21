@@ -239,17 +239,17 @@ export function chipStartFailureSentence(reason: string): string {
   return `The chip did not start: ${reason.replace(/\s+$/, '')}`;
 }
 
-/** The chip did not start: said under its group, and its part is marked. */
+/** The chip did not start: said under its group, and its part is marked.
+ *  It runs in the host's own error path, so it never throws: a test bench
+ *  may stand a window in that cannot dispatch. */
 export function reportChipStartFailure(componentId: string, reason: string): void {
   if (!chipTarget(componentId)) return;
   const message = chipStartFailureSentence(reason);
   reportChipOutput(componentId, 'error', message);
   flushChipOutput();
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(
-      new CustomEvent<ChipFaultDetail>(CHIP_FAULT_EVENT, { detail: { componentId, message } }),
-    );
-  }
+  const w = typeof window === 'undefined' ? undefined : window;
+  if (typeof w?.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
+  w.dispatchEvent(new CustomEvent<ChipFaultDetail>(CHIP_FAULT_EVENT, { detail: { componentId, message } }));
 }
 
 /** Where a chip's code ran when it failed, in a student's words. The tab's

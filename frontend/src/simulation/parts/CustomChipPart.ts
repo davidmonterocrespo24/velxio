@@ -382,7 +382,12 @@ function customChipModel(componentId: string): ChipHostModel | null {
  */
 export function markChipFaults(element: Element, componentId: string): () => void {
   const el = element as HTMLElement;
-  if (typeof window === 'undefined' || !el?.style || typeof el.setAttribute !== 'function') {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    !el?.style ||
+    typeof el.setAttribute !== 'function'
+  ) {
     return () => {};
   }
   const title = el.getAttribute('title');

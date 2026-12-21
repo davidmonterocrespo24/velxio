@@ -82,6 +82,12 @@ const WASMTIME_SAYS = JSON.parse(readFileSync(join(TRAPS_DIR, 'wasmtime-trap-tex
   string
 >;
 
+/** A chip each of whose callbacks traps (fixtures/chip-traps/callbacks.wat):
+ *  a UART on_rx_byte (1) and on_tx_done (2), an I2C on_connect (3) and
+ *  on_stop (7), an SPI on_exchange (4) and on_done (6), a pin watch (5), and
+ *  a set_key export. */
+const CALLBACKS_WASM = new Uint8Array(readFileSync(join(TRAPS_DIR, 'callbacks.wasm')));
+
 const BAD_POINTER = 'it called a function pointer that is not set, or not of its type';
 /** What the panel says for each trap of traps.wasm, from either engine. */
 const PANEL_SAYS: Record<string, string> = {
@@ -190,6 +196,34 @@ describe('the Output panel, for what a chip says', () => {
     ]);
   });
 
+  it('names each place a chip can fail in a student\'s words', () => {
+    const places: Record<string, string> = {
+      timer: 'a timer callback',
+      pin_watch: 'a pin watch callback',
+      i2c: 'an I2C callback',
+      uart_rx: 'its UART receive callback',
+      uart_write_done: 'its UART write-done callback',
+      spi_done: 'its SPI done callback',
+      spi_exchange: 'its SPI byte callback (on_exchange)',
+      set_key: 'its set_key export',
+      indirect_call: 'one of its callbacks',
+      pin_register_init: 'vx_pin_register',
+      pin_write: 'vx_pin_write',
+      net_write: 'vx_pin_write on a chip-to-chip net',
+      pin_release: 'releasing a pin',
+      uart_write: 'vx_uart_write',
+      timer_start: 'vx_timer_start',
+      spi_start: 'vx_spi_start',
+      some_new_place: 'some new place',
+      '': 'its code',
+    };
+    for (const [where, place] of Object.entries(places)) {
+      expect(chipRunErrorSentence(where, 'x'), where).toBe(
+        `The chip failed in ${place}: x. It goes on running, so what it does next may be wrong.`,
+      );
+    }
+  });
+
   it("ends a sentence once, whatever the error's own last character", () => {
     expect(chipRunErrorSentence('pin_write', 'the pin is not the chip’s.\n')).toBe(
       'The chip failed in vx_pin_write: the pin is not the chip’s. It goes on running, so what it does next may be wrong.',
@@ -291,6 +325,21 @@ describe('the Output panel, for what a chip says', () => {
     const message = 'The chip did not start: no memory';
     expect(runLines('out-chip').map((l) => [l.type, l.message])).toEqual([['error', message]]);
     expect(faults).toEqual([{ componentId: 'out-chip', message }]);
+  });
+});
+
+describe('a bench that stands a window in', () => {
+  it('that cannot dispatch still gets the line, and nothing throws', () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    const el = document.createElement('div');
+    vi.stubGlobal('window', {});
+    try {
+      expect(() => reportChipStartFailure('out-chip', 'x')).not.toThrow();
+      expect(() => markChipFaults(el, 'out-chip')()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(runLines('out-chip').map((l) => l.message)).toEqual(['The chip did not start: x']);
   });
 });
 
@@ -397,6 +446,35 @@ describe('a chip in the tab', () => {
     expect(heard).toHaveLength(2);
   });
 
+  it('lets its host hear of a trap in each kind of callback, by its kind', async () => {
+    const heard: string[] = [];
+    const pinManager = new PinManager();
+    const chip = await ChipInstance.create({
+      wasm: CALLBACKS_WASM,
+      componentId: 'callbacks',
+      pinManager,
+      wires: new Map(),
+      log: () => {},
+      onError: (where) => heard.push(where),
+    });
+    offs.push(() => chip.dispose());
+    chip.start();
+    chip.feedUart(0x41, 0);
+    (chip.exports.send as () => void)();
+    const inner = chip as unknown as {
+      pins: Array<{ arduinoPin: number | null }>;
+      _pin_watch: (handle: number, edge: number, cbIdx: number, userData: number) => void;
+      _spiExchange: (entry: { cfg: { on_exchange: number; user_data: number } }, mosi: number) => number | undefined;
+    };
+    expect(inner._spiExchange({ cfg: { on_exchange: 4, user_data: 0 } }, 0x55)).toBe(0xff); // the idle level
+    // A pin of the chip on board pin 5, watched for a rising edge.
+    inner.pins[0] = { arduinoPin: 5 };
+    inner._pin_watch(0, 1, 5, 0);
+    pinManager.triggerPinChange(5, true);
+    chip.setKey(1, true);
+    expect(heard).toEqual(['uart_rx', 'uart_write_done', 'spi_exchange', 'pin_watch', 'set_key']);
+  });
+
   it('is not stopped by a listener that throws', async () => {
     const chip = await ChipInstance.create({
       wasm: TRAP_CHIP,
@@ -446,6 +524,33 @@ describe('a chip in the tab', () => {
     expect(errors[0].message).toBe(chipRunErrorSentence('timer', `${PANEL_SAYS.unreachable}, in boom()`));
     expect(errors[0].target).toEqual({ id: 'tab-chip', label: 'trapper', kind: 'chip' });
     expect(el.dataset.chipFault).toBeUndefined(); // a chip that runs is not marked
+  });
+
+  it('says its trap again in its next run', async () => {
+    addPart('tab-chip', 'custom-chip', chipProps('trapper', TRAP_CHIP));
+    const boards = useSimulatorStore.getState().boards;
+    useSimulatorStore.setState({ boards: boards.map((b) => ({ ...b, running: true })) } as never);
+    offs.push(() => useSimulatorStore.setState({ boards } as never));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    offs.push(() => vi.restoreAllMocks());
+    const errors = () => runLines('tab-chip').filter((l) => l.type === 'error').length;
+    for (const run of [1, 2]) {
+      const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(
+        document.createElement('div'),
+        { pinManager: new PinManager() } as never,
+        () => null,
+        'tab-chip',
+      );
+      await vi.waitFor(
+        () => {
+          flushChipOutput();
+          expect(errors()).toBe(run);
+        },
+        { timeout: 5000, interval: 20 },
+      );
+      off?.();
+    }
   });
 
   it('that does not start is said, and its part is marked until it detaches', async () => {
