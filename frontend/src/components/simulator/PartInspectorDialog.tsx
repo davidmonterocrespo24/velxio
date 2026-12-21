@@ -298,6 +298,14 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
 
     let cancelled = false;
     let tries = 0;
+    // The pending retry and frame, so closing the dialog stops them: a retry
+    // that fired after the close called requestAnimationFrame on a page (or a
+    // test environment) that was already gone (2026-12-21).
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    const schedule = () => {
+      if (!cancelled) frame = requestAnimationFrame(measure);
+    };
     const measure = () => {
       if (cancelled) return;
       const w = pel.offsetWidth;
@@ -306,7 +314,10 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
         // Elements render in connectedCallback and settle a tick later —
         // same retry pattern as the canvas PinOverlay (issues #230/#232).
         tries++;
-        setTimeout(() => requestAnimationFrame(measure), tries < 4 ? 16 : 50);
+        retry = setTimeout(() => {
+          retry = undefined;
+          schedule();
+        }, tries < 4 ? 16 : 50);
         return;
       }
       if (w < 2 || h < 2) {
@@ -354,13 +365,15 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
       t.style.top = `${(box - h * s) / 2}px`;
       thumbHost.appendChild(t);
     };
-    requestAnimationFrame(measure);
+    schedule();
 
     // Some parts move their pins at runtime (LED flip, custom chip JSON).
-    const onPinsChange = () => requestAnimationFrame(measure);
+    const onPinsChange = () => schedule();
     pel.addEventListener('pininfo-change', onPinsChange);
     return () => {
       cancelled = true;
+      if (retry !== undefined) clearTimeout(retry);
+      cancelAnimationFrame(frame);
       pel.removeEventListener('pininfo-change', onPinsChange);
       host.textContent = '';
       if (thumbHost) thumbHost.textContent = '';
