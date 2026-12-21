@@ -479,8 +479,17 @@ function attach7seg(sim: AVRSimulator, id: string, common?: 'anode'): { values: 
   return el;
 }
 
-/** element.values is written at most every 8 ms; let the trailing write land. */
-const settle = () => new Promise((r) => setTimeout(r, 30));
+/**
+ * On a board with a guest clock the display shows what a window of 25 ms of
+ * guest time integrates (persistence of vision). A level that just changed
+ * shows alone once a whole window has passed after the one it changed in:
+ * run 60 ms of guest time, then let the display's wall-clock poll close the
+ * windows, and the write (at most one every 8 ms) land.
+ */
+async function persist(): Promise<void> {
+  for (let i = 0; i < 60; i++) frame();
+  await new Promise((r) => setTimeout(r, 60));
+}
 
 describe('a single-digit 7-segment display on the outputs, with the real pin resolver', () => {
   const cases: Array<{ name: string; com: string | null; common?: 'anode'; byte: string }> = [
@@ -501,26 +510,51 @@ describe('a single-digit 7-segment display on the outputs, with the real pin res
 
       con.cmd(`s 2 3 ${c.byte}`);
       latch(con, 4);
-      await settle();
+      await persist();
       expect({ case: c.name, values: seg.values }).toEqual({ case: c.name, values: [1, 0, 0, 0, 0, 0, 0, 0] });
     });
   }
 
-  it('a COM driven by a board pin still selects the digit (the multiplex wiring)', async () => {
+  it('a COM driven by a board pin selects a common cathode while it is LOW (the multiplex wiring)', async () => {
     sevenSegOn595('6');
     const { sim, con } = uno(CONSOLE_HEX);
     attach595(sim, 'sr');
     const seg = attach7seg(sim, 'seg');
     run(sim, con);
 
-    con.cmd('l 6');
+    con.cmd('h 6');
     con.cmd('s 2 3 01');
     latch(con, 4);
-    await settle();
+    await persist();
+    // A lit on its segment pin, but a cathode at 5 V sinks nothing.
+    expect(seg.values).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    con.cmd('l 6');
+    await persist();
+    expect(seg.values).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    con.cmd('h 6');
+    await persist();
+    expect(seg.values).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('a COM driven by a board pin selects a common anode while it is HIGH', async () => {
+    sevenSegOn595('6');
+    const { sim, con } = uno(CONSOLE_HEX);
+    attach595(sim, 'sr');
+    const seg = attach7seg(sim, 'seg', 'anode');
+    run(sim, con);
+
+    con.cmd('l 6');
+    con.cmd('s 2 3 FE');
+    latch(con, 4);
+    await persist();
+    // A sunk by Q0, but an anode at 0 V sources nothing.
     expect(seg.values).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
     con.cmd('h 6');
-    await settle();
+    await persist();
     expect(seg.values).toEqual([1, 0, 0, 0, 0, 0, 0, 0]);
+    con.cmd('l 6');
+    await persist();
+    expect(seg.values).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
 

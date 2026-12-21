@@ -593,9 +593,9 @@ describe('7segment — attachEvents', () => {
     logic.attachEvents!(el, sim as any, pins1);
     expect(subscribed).toEqual(expect.arrayContaining([10, 11, 12, 13])); // DIG1..4
 
-    // And the display actually lights: segment A high + DIG1 enabled.
-    callbacks.get(2)!(2, true);   // segment A high
-    callbacks.get(10)!(10, true); // DIG1 on → latches segments
+    // And the display actually lights: segment A high + DIG1 selected.
+    callbacks.get(2)!(2, true);    // segment A high
+    callbacks.get(10)!(10, false); // DIG1 LOW sinks the common cathode: selected, latches segments
     const values = (el as any).values as number[];
     expect(values.length).toBe(32); // 4 digits × 8 segments
     expect(values[0]).toBe(1); // digit 0, segment A lit
@@ -737,6 +737,144 @@ describe('7segment — common anode (lit on LOW)', () => {
     expect(common).toMatchObject({ control: 'select', defaultValue: 'cathode' });
     expect(common.options).toEqual(['cathode', 'anode']);
     expect(seg.defaultValues.common).toBe('cathode');
+  });
+});
+
+describe('7segment: a digit is selected through its common, on LOW for a cathode and on HIGH for an anode', () => {
+  // A segment conducts from anode to cathode: a common cathode's digit is
+  // selected while its pin sinks the current (LOW), a common anode's while it
+  // sources it (HIGH). These simulators have no bus binding, so no guest
+  // clock: every edge applies at once.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const settle = () => vi.advanceTimersByTime(20);
+  const values = (el: HTMLElement) => (el as any).values as number[];
+  const DARK = [0, 0, 0, 0, 0, 0, 0, 0];
+  const A_LIT = [1, 0, 0, 0, 0, 0, 0, 0];
+
+  /** A 4-digit display on the pinManager path: A and B on pins 2 and 3, DIG1 and DIG2 on 10 and 11. */
+  function attachDirect(el: HTMLElement) {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    const sim = makeSimulator();
+    const callbacks = new Map<number, (pin: number, state: boolean) => void>();
+    sim.pinManager.onPinChange.mockImplementation(
+      (pin: number, cb: (pin: number, state: boolean) => void) => {
+        callbacks.set(pin, cb);
+        return () => {};
+      },
+    );
+    logic.attachEvents!(el, sim as any, pinMap({ A: 2, B: 3, DIG1: 10, DIG2: 11 }), '7seg-select');
+    return (pin: number, state: boolean) => {
+      callbacks.get(pin)!(pin, state);
+      settle();
+    };
+  }
+
+  it('common cathode (the default): a digit is selected while its pin is LOW', () => {
+    const el = makeElement({ values: new Array(32).fill(0), digits: 4 });
+    const drive = attachDirect(el);
+    drive(2, true); // A lit on its pin, no digit selected yet
+    expect(values(el).slice(0, 8)).toEqual(DARK);
+    drive(10, false); // DIG1 sinks: digit 1 shows A
+    expect(values(el).slice(0, 8)).toEqual(A_LIT);
+    drive(10, true); // DIG1 at 5 V: deselected, it keeps what it showed
+    drive(3, true); // B lit with no digit selected: nobody takes it
+    expect(values(el).slice(0, 8)).toEqual(A_LIT);
+    drive(11, false); // DIG2 sinks: digit 2 shows A and B
+    expect(values(el).slice(8, 16)).toEqual([1, 1, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("common: 'anode': a digit is selected while its pin is HIGH", () => {
+    const el = makeElement({ values: new Array(32).fill(0), digits: 4, common: 'anode' });
+    const drive = attachDirect(el);
+    drive(2, false); // A sunk on its pin, no digit selected yet
+    drive(10, false); // DIG1 at 0 V sources nothing
+    expect(values(el).slice(0, 8)).toEqual(DARK);
+    drive(10, true); // DIG1 sources: digit 1 shows A
+    expect(values(el).slice(0, 8)).toEqual(A_LIT);
+    drive(10, false);
+    drive(3, false);
+    expect(values(el).slice(0, 8)).toEqual(A_LIT);
+    drive(11, true);
+    expect(values(el).slice(8, 16)).toEqual([1, 1, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('on the resolver path a select pin nothing drives (FLOATING) or two drive (CONFLICT) selects nothing', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    for (const common of ['cathode', 'anode'] as const) {
+      const lit = common === 'anode' ? 'LOW' : 'HIGH';
+      const dark = common === 'anode' ? 'HIGH' : 'LOW';
+      const selects = common === 'anode' ? 'HIGH' : 'LOW';
+      const el = makeElement({ values: new Array(32).fill(0), digits: 4, common });
+      const levels: Record<string, string> = { A: lit, DIG1: 'FLOATING' };
+      const listeners = new Map<string, (s: string) => void>();
+      const getPinResolver = (pin: string) =>
+        pin in levels
+          ? {
+              getCurrentState: () => levels[pin],
+              onChange: (cb: (s: string) => void) => {
+                listeners.set(pin, cb);
+                return () => {};
+              },
+            }
+          : null;
+      logic.attachEvents!(el, makeSimulator() as any, pinMap({ DIG1: 10 }), `7seg-float-${common}`, getPinResolver as any);
+      settle();
+      // Seeded: A lit on its pin, DIG1 floating, so digit 1 stays dark.
+      expect({ common, digit1: values(el).slice(0, 8) }).toEqual({ common, digit1: DARK });
+      listeners.get('DIG1')!(selects);
+      settle();
+      expect({ common, digit1: values(el).slice(0, 8) }).toEqual({ common, digit1: A_LIT });
+      // Two drivers fighting on DIG1: deselected, so A going dark on its pin
+      // does not reach digit 1, which keeps what it showed.
+      listeners.get('DIG1')!('CONFLICT');
+      listeners.get('A')!(dark);
+      settle();
+      expect({ common, digit1: values(el).slice(0, 8) }).toEqual({ common, digit1: A_LIT });
+    }
+  });
+
+  it('a board that reports pins by name (onPinStateChange) selects by the same rule: DIGn, COM.1 and COM.2', () => {
+    const logic = PartSimulationRegistry.get('7segment')!;
+    for (const [common, selects, lit] of [
+      ['cathode', false, true],
+      ['anode', true, false],
+    ] as const) {
+      // Four digits: A lit (the fallback puts it on digit 1), then DIG2.
+      const four = makeElement({ values: new Array(32).fill(0), digits: 4, common });
+      logic.onPinStateChange!('A', lit, four);
+      logic.onPinStateChange!('DIG2', !selects, four);
+      settle();
+      expect({ common, digit2: values(four).slice(8, 16) }).toEqual({ common, digit2: DARK });
+      logic.onPinStateChange!('DIG2', selects, four);
+      settle();
+      expect({ common, digit2: values(four).slice(8, 16) }).toEqual({ common, digit2: A_LIT });
+
+      // One digit: deselected by COM.1, the element blanked (the canvas puts
+      // the saved values back on a property edit), selected again by COM.2,
+      // which latches the live segments and writes them.
+      const one = makeElement({ values: new Array(8).fill(0), digits: 1, common });
+      logic.onPinStateChange!('A', lit, one);
+      logic.onPinStateChange!('COM.1', !selects, one);
+      settle();
+      (one as any).values = [...DARK];
+      logic.onPinStateChange!('COM.2', selects, one);
+      settle();
+      expect({ common, digit: values(one) }).toEqual({ common, digit: A_LIT });
+    }
+  });
+
+  it('the select levels are read at every edge, like the segments: a common changed mid-run takes effect at the next one', () => {
+    const el = makeElement({ values: new Array(32).fill(0), digits: 4 });
+    const drive = attachDirect(el);
+    drive(2, true);
+    drive(10, true); // cathode: HIGH deselects
+    expect(values(el).slice(0, 8)).toEqual(DARK);
+    (el as any).common = 'anode';
+    drive(2, false); // now lit on LOW
+    drive(10, false);
+    drive(10, true); // anode: HIGH selects
+    expect(values(el).slice(0, 8)).toEqual(A_LIT);
   });
 });
 
