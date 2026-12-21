@@ -61,6 +61,23 @@ describe("a chip's C stack after a call into the chip fails", () => {
     expect(heard).toEqual(['timer', 'timer', 'timer']);
   });
 
+  it('is back at its top in an instance made at once from a compiled module', () => {
+    const heard: string[] = [];
+    const chip = ChipInstance.createSync({
+      wasm: new WebAssembly.Module(assembleWat(source('stack'))),
+      componentId: 'stack',
+      pinManager: new PinManager(),
+      wires: new Map(),
+      log: () => {},
+      onError: (where) => heard.push(where),
+    });
+    offs.push(() => chip.dispose());
+    chip.start();
+    chip.tickTimers(1_500_000);
+    expect(heard).toEqual(['timer']);
+    expect(stackOf(chip)).toBe(TOP);
+  });
+
   it('goes back where a callback that failed inside the chip found it, not to its top', async () => {
     const heard: string[] = [];
     const chip = await chipOf(assembleWat(source('stack')), heard);
