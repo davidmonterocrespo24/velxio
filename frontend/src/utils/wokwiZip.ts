@@ -179,6 +179,39 @@ function normalizePinName(metadataId: string, pinName: string): string {
   return COMPONENT_PIN_ALIASES[metadataId]?.[pinName] ?? pinName;
 }
 
+/**
+ * The pad name a board's element draws for a pad a Wokwi diagram names.
+ *
+ * Wokwi spells a board's pads its own way: `A9` and `GND.2` on its Blue Pill,
+ * where the element Velxio draws says `PA9` and `GND`; `D21` on its ESP32
+ * DevKit V1, where ours says `21`. A wire naming a pad the element does not
+ * have is drawn from the board's corner and joins no net, so the circuit
+ * imports looking wired and runs unconnected. Which names each board's
+ * element draws is knowledge about elements this build may not even have
+ * (the overlay draws most of these boards), so it is not this file's data:
+ * the consumer that has it registers the translation.
+ *
+ * With nothing registered the name is kept as written, which is how every
+ * import behaved before this seam existed.
+ */
+export type WokwiBoardPinResolver = (boardKind: string, pinName: string) => string;
+
+let boardPinResolver: WokwiBoardPinResolver | null = null;
+
+/** Register (or, with null, remove) the board pad translation. */
+export function registerWokwiBoardPinResolver(resolver: WokwiBoardPinResolver | null): void {
+  boardPinResolver = resolver;
+}
+
+function resolveBoardPin(boardKind: string, pinName: string): string {
+  if (!boardPinResolver || !boardKind || !pinName) return pinName;
+  try {
+    return boardPinResolver(boardKind, pinName) || pinName;
+  } catch {
+    return pinName;
+  }
+}
+
 // ── Color helpers ─────────────────────────────────────────────────────────────
 
 const COLOR_NAME_TO_HEX: Record<string, string> = {
@@ -648,8 +681,17 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
     // wokwi-elements use physical/board pin names (DATA, CLK, VIN).
     const startMetadataId = components.find((c) => c.id === startId)?.metadataId ?? '';
     const endMetadataId = components.find((c) => c.id === endId)?.metadataId ?? '';
-    const normalizedStartPin = normalizePinName(startMetadataId, startPin);
-    const normalizedEndPin = normalizePinName(endMetadataId, endPin);
+    // A board's pads go through the registered translation instead (see
+    // resolveBoardPin): the board is not a component, so it has no metadata
+    // id for the table above.
+    const normalizedStartPin =
+      startCompRaw === boardId && boardType
+        ? resolveBoardPin(boardType, startPin)
+        : normalizePinName(startMetadataId, startPin);
+    const normalizedEndPin =
+      endCompRaw === boardId && boardType
+        ? resolveBoardPin(boardType, endPin)
+        : normalizePinName(endMetadataId, endPin);
 
     return {
       id: `wire-${i}-${Date.now()}`,
