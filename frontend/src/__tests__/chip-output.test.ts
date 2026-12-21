@@ -1,0 +1,581 @@
+// @vitest-environment jsdom
+/**
+ * What a custom chip says while it runs reaches the Output panel, under the
+ * chip's own group (velxio-prod #506).
+ *
+ * A chip's vx_log and printf lines, a chip that did not start and an error in
+ * one of its callbacks went only to the browser's developer console, which a
+ * student does not open. They now go to the Output panel (useCompileLogsStore)
+ * under the target the chip's compile lines use, from a chip in this tab and
+ * from a chip in the ESP32 worker alike. The worker's side, the component_id
+ * its events carry and the chip_error it sends for a chip that did not start,
+ * is test/backend/unit/test_chip_output_events.py.
+ */
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ChipInstance } from '../simulation/customChips/ChipRuntime';
+import { PinManager } from '../simulation/PinManager';
+import {
+  CHIP_FAULT_EVENT,
+  MAX_CHIP_ERRORS,
+  MAX_CHIP_LINES,
+  chipErrorText,
+  chipRunErrorSentence,
+  chipRunStarted,
+  flushChipOutput,
+  relayWorkerChipEvent,
+  reportChipOutput,
+  reportChipStartFailure,
+  type ChipFaultDetail,
+} from '../simulation/customChips/chipOutput';
+import { markChipFaults } from '../simulation/parts/CustomChipPart';
+import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+import '../simulation/parts';
+import { Esp32Bridge } from '../simulation/Esp32Bridge';
+import { useSimulatorStore } from '../store/useSimulatorStore';
+import { useCompileLogsStore } from '../store/useCompileLogsStore';
+import { compileErrorCount, type CompilationLog } from '../utils/compilationLogger';
+
+/**
+ * A chip whose setup logs "setup ran" and starts a 1 ms repeating timer whose
+ * callback traps. Assembled (wasmtime.wat2wasm) from:
+ *
+ *   (module
+ *     (import "env" "memory" (memory 1))
+ *     (import "env" "vx_timer_create" (func $tc (param i32 i32) (result i32)))
+ *     (import "env" "vx_timer_start" (func $ts (param i32 i64 i32)))
+ *     (import "env" "vx_log" (func $log (param i32)))
+ *     (table (export "__indirect_function_table") 2 funcref)
+ *     (elem (i32.const 1) $boom)
+ *     (data (i32.const 16) "setup ran\0a\00")
+ *     (func $boom (param i32) unreachable)
+ *     (func (export "chip_setup")
+ *       (call $log (i32.const 16))
+ *       (call $ts (call $tc (i32.const 1) (i32.const 0)) (i64.const 1000000) (i32.const 1))))
+ */
+const TRAP_CHIP = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 20, 4, 96, 2, 127, 127, 1,
+  127, 96, 3, 127, 126, 127, 0, 96, 1, 127, 0, 96, 0, 0, 2, 71,
+  4, 3, 101, 110, 118, 6, 109, 101, 109, 111, 114, 121, 2, 0, 1, 3,
+  101, 110, 118, 15, 118, 120, 95, 116, 105, 109, 101, 114, 95, 99, 114, 101,
+  97, 116, 101, 0, 0, 3, 101, 110, 118, 14, 118, 120, 95, 116, 105, 109,
+  101, 114, 95, 115, 116, 97, 114, 116, 0, 1, 3, 101, 110, 118, 6, 118,
+  120, 95, 108, 111, 103, 0, 2, 3, 3, 2, 2, 3, 4, 4, 1, 112,
+  0, 2, 7, 42, 2, 25, 95, 95, 105, 110, 100, 105, 114, 101, 99, 116,
+  95, 102, 117, 110, 99, 116, 105, 111, 110, 95, 116, 97, 98, 108, 101, 1,
+  0, 10, 99, 104, 105, 112, 95, 115, 101, 116, 117, 112, 0, 4, 9, 7,
+  1, 0, 65, 1, 11, 1, 3, 10, 26, 2, 3, 0, 0, 11, 20, 0,
+  65, 16, 16, 2, 65, 1, 65, 0, 16, 0, 66, 192, 132, 61, 65, 1,
+  16, 1, 11, 11, 17, 1, 0, 65, 16, 11, 11, 115, 101, 116, 117, 112,
+  32, 114, 97, 110, 10, 0, 0, 27, 4, 110, 97, 109, 101, 1, 20, 4,
+  0, 2, 116, 99, 1, 2, 116, 115, 2, 3, 108, 111, 103, 3, 4, 98,
+  111, 111, 109,
+]);
+
+/** One named function per kind of trap (fixtures/chip-traps/traps.wat), and
+ *  what wasmtime says for each, as the ESP32 worker sends it. */
+const TRAPS_DIR = join(__dirname, 'fixtures', 'chip-traps');
+const TRAPS_WASM = new Uint8Array(readFileSync(join(TRAPS_DIR, 'traps.wasm')));
+const WASMTIME_SAYS = JSON.parse(readFileSync(join(TRAPS_DIR, 'wasmtime-trap-texts.json'), 'utf8')).texts as Record<
+  string,
+  string
+>;
+
+const BAD_POINTER = 'it called a function pointer that is not set, or not of its type';
+/** What the panel says for each trap of traps.wasm, from either engine. */
+const PANEL_SAYS: Record<string, string> = {
+  unreachable:
+    'it reached an unreachable instruction (a failed assert, abort(), or a function that ended without returning its value)',
+  oob: 'it read or wrote outside its memory (a bad pointer, or an index past the end of an array)',
+  divzero: 'it divided an integer by zero',
+  remzero: 'it divided an integer by zero',
+  overflow: 'an integer division overflowed (the most negative int divided by -1)',
+  conv: 'it converted a float that is not a number, or too large, to an integer',
+  stack: 'it ran out of stack (a recursion that does not end, or a very large local array)',
+  nullcall: BAD_POINTER,
+  sigmismatch: BAD_POINTER,
+  tableoob: BAD_POINTER,
+};
+
+/** A module with nothing in it: no chip_setup, so the chip cannot start. */
+const EMPTY_MODULE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+
+const IDS = ['out-chip', 'other-chip', 'led-part', 'tab-chip', 'bad-chip', 'worker-chip'];
+
+function addPart(id: string, metadataId: string, properties: Record<string, unknown> = {}): void {
+  useSimulatorStore.setState(
+    (s) =>
+      ({
+        components: [...s.components.filter((c) => c.id !== id), { id, metadataId, x: 0, y: 0, properties }],
+      }) as never,
+  );
+}
+
+function chipProps(name: string, wasm: Uint8Array): Record<string, unknown> {
+  return {
+    chipName: name,
+    wasmBase64: Buffer.from(wasm).toString('base64'),
+    chipJson: JSON.stringify({ name, pins: [] }),
+  };
+}
+
+/** What the panel shows of one chip's run (its compile lines aside). */
+function runLines(id: string): CompilationLog[] {
+  return useCompileLogsStore.getState().logs.filter((l) => l.target?.id === id && l.run);
+}
+
+const offs: Array<() => void> = [];
+beforeEach(() => {
+  useCompileLogsStore.getState().setLogs([]);
+  for (const id of IDS) chipRunStarted(id);
+});
+afterEach(() => {
+  while (offs.length) offs.pop()?.();
+  flushChipOutput();
+  useCompileLogsStore.getState().setLogs([]);
+  useSimulatorStore.setState((s) => ({ components: s.components.filter((c) => !IDS.includes(c.id)) }) as never);
+  vi.unstubAllGlobals();
+});
+
+describe('the Output panel, for what a chip says', () => {
+  it("writes a chip's lines under its own group, the one its compile uses", () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    reportChipOutput('out-chip', 'log', 'one\r\ntwo\n\n');
+    expect(runLines('out-chip')).toEqual([]); // gathered, then written together
+    flushChipOutput();
+    const lines = runLines('out-chip');
+    expect(lines.map((l) => [l.type, l.message])).toEqual([
+      ['info', 'one'],
+      ['info', 'two'],
+    ]);
+    expect(lines[0].target).toEqual({ id: 'out-chip', label: 'blinker', kind: 'chip' });
+  });
+
+  it('writes them on its own, without a flush', async () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    reportChipOutput('out-chip', 'log', 'later');
+    await vi.waitFor(() => expect(runLines('out-chip').map((l) => l.message)).toEqual(['later']), {
+      timeout: 2000,
+      interval: 10,
+    });
+  });
+
+  it("adds a chip's lines to its own group, after its compile, apart from another chip's", () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    addPart('other-chip', 'custom-chip', { chipName: 'counter' });
+    const line = (id: string, label: string, message: string): CompilationLog => ({
+      timestamp: new Date(),
+      type: 'info',
+      message,
+      target: { id, label, kind: id === 'board' ? 'board' : 'chip' },
+    });
+    useCompileLogsStore
+      .getState()
+      .setLogs([line('out-chip', 'blinker', 'compiled blinker'), line('board', 'Uno', 'compiled the sketch')]);
+    for (let i = 0; i < 3; i++) {
+      reportChipOutput('out-chip', 'log', `a${i}`);
+      reportChipOutput('other-chip', 'log', `b${i}`);
+      flushChipOutput();
+    }
+    expect(useCompileLogsStore.getState().logs.map((l) => `${l.target?.id}:${l.message}`)).toEqual([
+      'out-chip:compiled blinker',
+      'out-chip:a0',
+      'out-chip:a1',
+      'out-chip:a2',
+      'board:compiled the sketch',
+      'other-chip:b0',
+      'other-chip:b1',
+      'other-chip:b2',
+    ]);
+  });
+
+  it("ends a sentence once, whatever the error's own last character", () => {
+    expect(chipRunErrorSentence('pin_write', 'the pin is not the chip’s.\n')).toBe(
+      'The chip failed in vx_pin_write: the pin is not the chip’s. It goes on running, so what it does next may be wrong.',
+    );
+  });
+
+  it('names a chip without a name "custom chip"', () => {
+    addPart('out-chip', 'custom-chip', {});
+    reportChipOutput('out-chip', 'log', 'x');
+    flushChipOutput();
+    expect(runLines('out-chip')[0].target?.label).toBe('custom chip');
+  });
+
+  it('says nothing for a part that is not a custom chip, or for no part', () => {
+    addPart('led-part', 'led');
+    reportChipOutput('led-part', 'log', 'x');
+    reportChipOutput('nobody', 'error', 'x');
+    reportChipStartFailure('led-part', 'x');
+    flushChipOutput();
+    expect(useCompileLogsStore.getState().logs).toEqual([]);
+  });
+
+  it('writes each error once per run, and again in the next run', () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    reportChipOutput('out-chip', 'error', 'boom');
+    reportChipOutput('out-chip', 'error', 'boom');
+    reportChipOutput('out-chip', 'error', 'other');
+    flushChipOutput();
+    expect(runLines('out-chip').map((l) => [l.type, l.message])).toEqual([
+      ['error', 'boom'],
+      ['error', 'other'],
+    ]);
+    chipRunStarted('out-chip');
+    reportChipOutput('out-chip', 'error', 'boom');
+    flushChipOutput();
+    expect(runLines('out-chip').filter((l) => l.message === 'boom')).toHaveLength(2);
+  });
+
+  it(`keeps the last ${MAX_CHIP_LINES} lines of each chip, every error, and the compile's lines`, () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    addPart('other-chip', 'custom-chip', { chipName: 'counter' });
+    const compileLine: CompilationLog = {
+      timestamp: new Date(),
+      type: 'error',
+      message: 'chip.c:3: error: expected ;',
+      target: { id: 'out-chip', label: 'blinker', kind: 'chip' },
+    };
+    useCompileLogsStore.getState().setLogs([compileLine]);
+    reportChipOutput('out-chip', 'error', 'trapped early');
+    reportChipOutput('other-chip', 'log', 'other says');
+    for (let i = 0; i < MAX_CHIP_LINES + 50; i++) reportChipOutput('out-chip', 'log', `line ${i}`);
+    flushChipOutput();
+    const logs = useCompileLogsStore.getState().logs;
+    expect(logs[0]).toBe(compileLine);
+    const said = runLines('out-chip').filter((l) => l.type !== 'error');
+    expect(said).toHaveLength(MAX_CHIP_LINES);
+    expect(said[0].message).toBe('line 50');
+    expect(said[said.length - 1].message).toBe(`line ${MAX_CHIP_LINES + 49}`);
+    expect(runLines('out-chip').filter((l) => l.type === 'error').map((l) => l.message)).toEqual(['trapped early']);
+    expect(runLines('other-chip').map((l) => l.message)).toEqual(['other says']);
+  });
+
+  it(`shows the first ${MAX_CHIP_ERRORS} distinct errors of a run, then says there are more, once`, () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    for (let i = 0; i < MAX_CHIP_ERRORS + 5; i++) reportChipOutput('out-chip', 'error', `fault ${i}`);
+    reportChipOutput('out-chip', 'error', 'fault 0');
+    flushChipOutput();
+    const lines = runLines('out-chip');
+    expect(lines.filter((l) => l.type === 'error').map((l) => l.message)).toEqual(
+      Array.from({ length: MAX_CHIP_ERRORS }, (_, i) => `fault ${i}`),
+    );
+    expect(lines.filter((l) => l.type === 'warning').map((l) => l.message)).toEqual([
+      `The chip has more errors than these ${MAX_CHIP_ERRORS}; the rest are not shown until it runs again.`,
+    ]);
+    chipRunStarted('out-chip');
+    reportChipOutput('out-chip', 'error', 'fault 99');
+    flushChipOutput();
+    expect(runLines('out-chip').filter((l) => l.message === 'fault 99')).toHaveLength(1);
+  });
+
+  it("does not count a running chip's errors as the compile's", () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    reportChipOutput('out-chip', 'error', 'trapped');
+    flushChipOutput();
+    expect(compileErrorCount(useCompileLogsStore.getState().logs)).toBe(0);
+    useCompileLogsStore.getState().appendLogs([
+      { timestamp: new Date(), type: 'error', message: 'x', target: { id: 'out-chip', label: 'blinker', kind: 'chip' } },
+    ]);
+    expect(compileErrorCount(useCompileLogsStore.getState().logs)).toBe(1);
+  });
+
+  it('says a chip that did not start, at once, and tells its part', () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    const faults: ChipFaultDetail[] = [];
+    const onFault = (e: Event) => faults.push((e as CustomEvent<ChipFaultDetail>).detail);
+    window.addEventListener(CHIP_FAULT_EVENT, onFault);
+    offs.push(() => window.removeEventListener(CHIP_FAULT_EVENT, onFault));
+    reportChipStartFailure('out-chip', 'no memory\n');
+    const message = 'The chip did not start: no memory';
+    expect(runLines('out-chip').map((l) => [l.type, l.message])).toEqual([['error', message]]);
+    expect(faults).toEqual([{ componentId: 'out-chip', message }]);
+  });
+});
+
+describe('the ESP32 worker, for its chips', () => {
+  it('has its lines, warnings and errors said as the tab says its own', () => {
+    addPart('worker-chip', 'custom-chip', { chipName: 'sensor' });
+    relayWorkerChipEvent('worker-chip', 'chip_log', { text: 'reading 42\n' });
+    relayWorkerChipEvent('worker-chip', 'chip_warning', { text: 'slow bus' });
+    relayWorkerChipEvent('worker-chip', 'chip_error', { where: 'timer', error: WASMTIME_SAYS.divzero });
+    relayWorkerChipEvent('worker-chip', 'chip_error', { where: 'pin_write', error: 'bad pin' });
+    relayWorkerChipEvent('worker-chip', 'something_else', { text: 'x' });
+    flushChipOutput();
+    const divided = 'it divided an integer by zero, in do_divzero()';
+    expect(runLines('worker-chip').map((l) => [l.type, l.message])).toEqual([
+      ['info', 'reading 42'],
+      ['warning', 'slow bus'],
+      ['error', chipRunErrorSentence('timer', divided)],
+      ['error', chipRunErrorSentence('pin_write', 'bad pin')],
+    ]);
+    expect(chipRunErrorSentence('timer', divided)).toBe(
+      'The chip failed in a timer callback: it divided an integer by zero, in do_divzero(). ' +
+        'It goes on running, so what it does next may be wrong.',
+    );
+    expect(chipRunErrorSentence('pin_write', 'bad pin')).toContain('in vx_pin_write: bad pin');
+  });
+
+  it('has a chip that did not start in the worker said and marked', () => {
+    addPart('worker-chip', 'custom-chip', { chipName: 'sensor' });
+    const faults: ChipFaultDetail[] = [];
+    const onFault = (e: Event) => faults.push((e as CustomEvent<ChipFaultDetail>).detail);
+    window.addEventListener(CHIP_FAULT_EVENT, onFault);
+    offs.push(() => window.removeEventListener(CHIP_FAULT_EVENT, onFault));
+    relayWorkerChipEvent('worker-chip', 'chip_error', { where: 'load', error: 'no chip_setup' });
+    expect(runLines('worker-chip').map((l) => l.message)).toEqual(['The chip did not start: no chip_setup']);
+    expect(faults.map((f) => f.componentId)).toEqual(['worker-chip']);
+  });
+
+  it("is relayed by the bridge to the chip the event names, the board's console kept", () => {
+    class MockWebSocket {
+      static OPEN = 1;
+      static CLOSED = 3;
+      static last: MockWebSocket | null = null;
+      readyState = MockWebSocket.OPEN;
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      constructor(public url: string) {
+        MockWebSocket.last = this;
+      }
+      send() {}
+      close() {
+        this.readyState = MockWebSocket.CLOSED;
+      }
+    }
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    offs.push(() => {
+      log.mockRestore();
+      warn.mockRestore();
+    });
+    addPart('worker-chip', 'custom-chip', { chipName: 'sensor' });
+    const bridge = new Esp32Bridge('relay-esp32', 'esp32');
+    bridge.connect();
+    offs.push(() => bridge.disconnect());
+    const ws = MockWebSocket.last!;
+    ws.onopen?.();
+    const receive = (payload: unknown) => ws.onmessage?.({ data: JSON.stringify(payload) });
+    receive({ type: 'chip_log', data: { text: 'hello\n', component_id: 'worker-chip' } });
+    receive({ type: 'chip_error', data: { where: 'load', error: 'no chip_setup', component_id: 'worker-chip' } });
+    // An event without the chip's name (an older worker) stays in the console.
+    receive({ type: 'chip_log', data: { text: 'anonymous' } });
+    flushChipOutput();
+    expect(runLines('worker-chip').map((l) => l.message)).toEqual([
+      'hello',
+      'The chip did not start: no chip_setup',
+    ]);
+    expect(log).toHaveBeenCalledWith('[chip:worker-chip] hello');
+    expect(log).toHaveBeenCalledWith('[chip:relay-esp32] anonymous');
+  });
+});
+
+describe('a chip in the tab', () => {
+  it('lets its host hear of a callback that trapped, and goes on running', async () => {
+    const heard: Array<[string, unknown]> = [];
+    const logged: string[] = [];
+    const chip = await ChipInstance.create({
+      wasm: TRAP_CHIP,
+      componentId: 'trap',
+      pinManager: new PinManager(),
+      wires: new Map(),
+      log: (s) => logged.push(s),
+      onError: (where, e) => heard.push([where, e]),
+    });
+    offs.push(() => chip.dispose());
+    chip.start();
+    expect(logged.join('')).toContain('setup ran\n');
+    chip.tickTimers(1_500_000);
+    expect(heard).toHaveLength(1);
+    expect(heard[0][0]).toBe('timer');
+    expect(heard[0][1]).toBeInstanceOf(WebAssembly.RuntimeError);
+    chip.tickTimers(2_500_000); // a repeating timer that trapped still fires
+    expect(heard).toHaveLength(2);
+  });
+
+  it('is not stopped by a listener that throws', async () => {
+    const chip = await ChipInstance.create({
+      wasm: TRAP_CHIP,
+      componentId: 'trap',
+      pinManager: new PinManager(),
+      wires: new Map(),
+      log: () => {},
+      onError: () => {
+        throw new Error('listener bug');
+      },
+    });
+    offs.push(() => chip.dispose());
+    chip.start();
+    expect(() => chip.tickTimers(1_500_000)).not.toThrow();
+  });
+
+  it('says its lines and its trap in the Output panel, the trap once', async () => {
+    addPart('tab-chip', 'custom-chip', chipProps('trapper', TRAP_CHIP));
+    const boards = useSimulatorStore.getState().boards;
+    useSimulatorStore.setState({ boards: boards.map((b) => ({ ...b, running: true })) } as never);
+    offs.push(() => useSimulatorStore.setState({ boards } as never));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    offs.push(() => vi.restoreAllMocks());
+    const el = document.createElement('div');
+    const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(
+      el,
+      { pinManager: new PinManager() } as never,
+      () => null,
+      'tab-chip',
+    );
+    if (off) offs.push(off);
+    await vi.waitFor(
+      () => {
+        flushChipOutput();
+        expect(runLines('tab-chip').some((l) => l.type === 'error')).toBe(true);
+      },
+      { timeout: 5000, interval: 20 },
+    );
+    // Several more frames, the timer trapping on each.
+    await new Promise((r) => setTimeout(r, 120));
+    flushChipOutput();
+    const lines = runLines('tab-chip');
+    expect(lines.filter((l) => l.type === 'info').map((l) => l.message)).toEqual(['setup ran']);
+    const errors = lines.filter((l) => l.type === 'error');
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe(chipRunErrorSentence('timer', `${PANEL_SAYS.unreachable}, in boom()`));
+    expect(errors[0].target).toEqual({ id: 'tab-chip', label: 'trapper', kind: 'chip' });
+    expect(el.dataset.chipFault).toBeUndefined(); // a chip that runs is not marked
+  });
+
+  it('that does not start is said, and its part is marked until it detaches', async () => {
+    addPart('bad-chip', 'custom-chip', chipProps('broken', EMPTY_MODULE));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    offs.push(() => vi.restoreAllMocks());
+    const el = document.createElement('div');
+    el.setAttribute('title', 'broken');
+    const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(
+      el,
+      { pinManager: new PinManager() } as never,
+      () => null,
+      'bad-chip',
+    );
+    await vi.waitFor(() => expect(runLines('bad-chip')).toHaveLength(1), { timeout: 5000, interval: 10 });
+    const message = runLines('bad-chip')[0].message;
+    expect(message).toMatch(/^The chip did not start: The chip has no chip_setup function/);
+    expect(el.dataset.chipFault).toBe(message);
+    expect(el.getAttribute('title')).toBe(message);
+    expect(el.style.outline).not.toBe('');
+    off?.();
+    expect(el.dataset.chipFault).toBeUndefined();
+    expect(el.getAttribute('title')).toBe('broken');
+    expect(el.style.outline).toBe('');
+  });
+});
+
+describe('a chip in the ESP32 worker that cannot be sent', () => {
+  it('is said under its group and marked', async () => {
+    addPart('worker-chip', 'custom-chip', chipProps('sensor', TRAP_CHIP));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    offs.push(() => vi.restoreAllMocks());
+    const el = document.createElement('div');
+    const workerSim = {
+      sendPinEvent: () => {},
+      registerSensor: () => {
+        throw new Error('the board is not running');
+      },
+      unregisterSensor: () => {},
+      hostsCustomChips: () => true,
+    };
+    const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(el, workerSim as never, () => null, 'worker-chip');
+    if (off) offs.push(off);
+    await vi.waitFor(() => expect(runLines('worker-chip')).toHaveLength(1), { timeout: 5000, interval: 10 });
+    expect(runLines('worker-chip')[0].message).toBe('The chip did not start: the board is not running');
+    expect(el.dataset.chipFault).toBe('The chip did not start: the board is not running');
+  });
+});
+
+describe("a trap, in the chip's C terms", () => {
+  it("reads the same from this tab's engine (V8) and from the worker's (wasmtime)", async () => {
+    const { instance } = await WebAssembly.instantiate(TRAPS_WASM);
+    for (const [kind, says] of Object.entries(PANEL_SAYS)) {
+      let thrown: unknown = null;
+      try {
+        (instance.exports[kind] as () => void)();
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, kind).not.toBeNull();
+      // A recursion's frames are all its own function.
+      const place = kind === 'stack' ? 'in do_stack(), called from do_stack()' : `in do_${kind}()`;
+      expect(chipErrorText(thrown), `V8, ${kind}`).toBe(`${says}, ${place}`);
+      expect(chipErrorText(WASMTIME_SAYS[kind]), `wasmtime, ${kind}`).toBe(`${says}, ${place}`);
+    }
+  });
+
+  it('gives any other error its own first words', () => {
+    expect(chipErrorText(new Error('the board is not running'))).toBe('the board is not running');
+    expect(chipErrorText('\n  unknown import: `env::foo` has not been defined\nmore')).toBe(
+      'unknown import: `env::foo` has not been defined',
+    );
+    // A trap it has no words for keeps wasmtime's, without the backtrace; a
+    // frame without a name names no function.
+    expect(
+      chipErrorText(
+        'error while executing at wasm backtrace:\n    0:     0x38 - <unknown>!<wasm function 3>\n\nCaused by:\n    wasm trap: interrupt\n',
+      ),
+    ).toBe('interrupt');
+  });
+
+  it("names no function for a frame that is not the chip's", () => {
+    const e = new Error('unreachable');
+    e.stack = 'RuntimeError: unreachable\n    at Object.vx_log (ChipRuntime.ts:10:5)\n    at tick (wasm://wasm/1:wasm-function[1]:0x1)';
+    expect(chipErrorText(e)).toBe(PANEL_SAYS.unreachable);
+    e.stack = 'RuntimeError: unreachable\n    at Chip::tick() (wasm://wasm/1:wasm-function[1]:0x1)';
+    expect(chipErrorText(e)).toBe(`${PANEL_SAYS.unreachable}, in Chip::tick()`);
+  });
+
+  it('names the function that asserted, not abort() or the library', () => {
+    // A chip compiled by the app (wasi-sdk 22) whose timer callback check()
+    // asserts: wasmtime's words in the worker, as test_chip_output_events.py
+    // records them, and V8's frames for the same calls in the tab.
+    const wasmtime =
+      'error while executing at wasm backtrace:\n    0:    0x22f - chip.wasm!abort\n' +
+      '    1:    0x278 - chip.wasm!__assert_fail\n    2:    0x224 - chip.wasm!check\n\n' +
+      'Caused by:\n    wasm trap: wasm `unreachable` instruction executed\n';
+    expect(chipErrorText(wasmtime)).toBe(`${PANEL_SAYS.unreachable}, in check()`);
+    const e = new WebAssembly.RuntimeError('unreachable');
+    e.stack = [
+      'RuntimeError: unreachable',
+      '    at abort (wasm://wasm/5e1f:wasm-function[9]:0x22f)',
+      '    at __assert_fail (wasm://wasm/5e1f:wasm-function[10]:0x278)',
+      '    at check (wasm://wasm/5e1f:wasm-function[3]:0x224)',
+      '    at sample (wasm://wasm/5e1f:wasm-function[4]:0x240)',
+      '    at ChipInstance._fireTimer (ChipRuntime.ts:650:17)',
+      '    at tick (wasm://wasm/5e1f:wasm-function[5]:0x260)',
+    ].join('\n');
+    expect(chipErrorText(e)).toBe(`${PANEL_SAYS.unreachable}, in check(), called from sample()`);
+  });
+});
+
+describe('markChipFaults', () => {
+  it('marks only its own chip, and leaves an element it never marked alone', () => {
+    const el = document.createElement('div');
+    el.setAttribute('title', 'mine');
+    el.style.outline = '1px dotted blue';
+    const off = markChipFaults(el, 'out-chip');
+    window.dispatchEvent(
+      new CustomEvent<ChipFaultDetail>(CHIP_FAULT_EVENT, { detail: { componentId: 'other-chip', message: 'no' } }),
+    );
+    expect(el.dataset.chipFault).toBeUndefined();
+    off();
+    expect(el.getAttribute('title')).toBe('mine');
+    expect(el.style.outline).toBe('1px dotted blue');
+  });
+
+  it('does nothing on an element that is not one', () => {
+    const off = markChipFaults({ id: 'x' } as unknown as Element, 'out-chip');
+    expect(() => off()).not.toThrow();
+  });
+});

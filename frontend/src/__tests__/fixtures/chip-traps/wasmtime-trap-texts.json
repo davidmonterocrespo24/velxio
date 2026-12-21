@@ -1,0 +1,15 @@
+{
+  "about": "str(e) of the wasmtime.Trap each export of traps.wasm raises, as the ESP32 worker sends it in a chip_error (velxio-prod #506). Recorded with wasmtime-py 44.0.0 and 51.0.0, which say the same; test_chip_output_events.py checks the installed one still does. The stack overflow's backtrace is cut to its head.",
+  "texts": {
+    "unreachable": "error while executing at wasm backtrace:\n    0:     0xa1 - <unknown>!do_unreachable\n\nCaused by:\n    wasm trap: wasm `unreachable` instruction executed\n",
+    "oob": "error while executing at wasm backtrace:\n    0:     0xaa - <unknown>!do_oob\n\nCaused by:\n    0: memory fault at wasm address 0x98967f in linear memory of size 0x10000\n    1: wasm trap: out of bounds memory access\n",
+    "divzero": "error while executing at wasm backtrace:\n    0:     0xb5 - <unknown>!do_divzero\n\nCaused by:\n    wasm trap: integer divide by zero\n",
+    "remzero": "error while executing at wasm backtrace:\n    0:     0xbe - <unknown>!do_remzero\n\nCaused by:\n    wasm trap: integer divide by zero\n",
+    "overflow": "error while executing at wasm backtrace:\n    0:     0xcb - <unknown>!do_overflow\n\nCaused by:\n    wasm trap: integer overflow\n",
+    "conv": "error while executing at wasm backtrace:\n    0:     0xd5 - <unknown>!do_conv\n\nCaused by:\n    wasm trap: invalid conversion to integer\n",
+    "stack": "error while executing at wasm backtrace:\n    0: <unknown>!do_stack\n    1:     0xda - <unknown>!do_stack\n    ...\n\nCaused by:\n    wasm trap: call stack exhausted\n",
+    "nullcall": "error while executing at wasm backtrace:\n    0:     0xe1 - <unknown>!do_nullcall\n\nCaused by:\n    wasm trap: uninitialized element\n",
+    "sigmismatch": "error while executing at wasm backtrace:\n    0:     0xe9 - <unknown>!do_sigmismatch\n\nCaused by:\n    wasm trap: indirect call type mismatch\n",
+    "tableoob": "error while executing at wasm backtrace:\n    0:     0xf2 - <unknown>!do_tableoob\n\nCaused by:\n    wasm trap: undefined element: out of bounds table access\n"
+  }
+}

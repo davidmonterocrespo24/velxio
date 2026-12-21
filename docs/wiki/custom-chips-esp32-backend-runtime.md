@@ -202,6 +202,16 @@ where the parent process reads them and forwards to the browser via the
 existing telemetry WS channel. Async is fine here because logs aren't on the
 firmware's critical path.
 
+Every `chip_log`, `chip_warning` and `chip_error` carries the chip's
+`component_id`, and the tab writes it in the Output panel under that chip's
+group, as it does for a chip it runs itself. A callback that traps sends a
+`chip_error` whose `where` names its kind (`timer`, `pin_watch`, `i2c`,
+`uart_rx`, `uart_write_done`, `spi_done`, `spi_exchange`), the names the
+tab's runtime uses; a chip that does not start sends one with `where:
+"load"`, and the tab outlines it on the canvas. Each distinct error goes once
+per run, at most 20 of them: a trap's text names the faulting address, and
+the same fault at another address counts as the same error.
+
 ---
 
 ## Files

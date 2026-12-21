@@ -40,6 +40,15 @@ import {
   type ChipBackedPartSpec,
 } from '../customChips/chipBackedParts';
 import { blobFromProperty, blobToProperty, type ChipBlobSpec } from '../customChips/chipBlobs';
+import {
+  CHIP_FAULT_EVENT,
+  chipRunErrorSentence,
+  chipRunStarted,
+  chipErrorText,
+  reportChipOutput,
+  reportChipStartFailure,
+  type ChipFaultDetail,
+} from '../customChips/chipOutput';
 
 /**
  * Compiled modules by their WASM, so a chip compiles once per page however
@@ -366,11 +375,49 @@ function customChipModel(componentId: string): ChipHostModel | null {
   };
 }
 
+/**
+ * Marks a custom chip that did not start (chipOutput's CHIP_FAULT_EVENT, from
+ * this tab or from the ESP32 worker): a red outline, and the sentence on
+ * hover. It goes when the part detaches, at the next run.
+ */
+export function markChipFaults(element: Element, componentId: string): () => void {
+  const el = element as HTMLElement;
+  if (typeof window === 'undefined' || !el?.style || typeof el.setAttribute !== 'function') {
+    return () => {};
+  }
+  const title = el.getAttribute('title');
+  let marked = false;
+  const onFault = (e: Event) => {
+    const detail = (e as CustomEvent<ChipFaultDetail>).detail;
+    if (!detail || detail.componentId !== componentId) return;
+    marked = true;
+    el.dataset.chipFault = detail.message;
+    el.setAttribute('title', detail.message);
+    el.style.outline = '2px solid #e53935';
+    el.style.outlineOffset = '2px';
+  };
+  window.addEventListener(CHIP_FAULT_EVENT, onFault);
+  return () => {
+    window.removeEventListener(CHIP_FAULT_EVENT, onFault);
+    if (!marked) return;
+    delete el.dataset.chipFault;
+    if (title === null) el.removeAttribute('title');
+    else el.setAttribute('title', title);
+    el.style.outline = '';
+    el.style.outlineOffset = '';
+  };
+}
+
 PartSimulationRegistry.register(CUSTOM_CHIP_ID, {
-  attachEvents: (_element, simulator, getArduinoPin, componentId) => {
+  attachEvents: (element, simulator, getArduinoPin, componentId) => {
     const model = customChipModel(componentId);
     if (!model) return () => {};
-    return attachChipHost(simulator, getArduinoPin, componentId, model);
+    const unmark = markChipFaults(element, componentId);
+    const detach = attachChipHost(simulator, getArduinoPin, componentId, model);
+    return () => {
+      detach();
+      unmark();
+    };
   },
 });
 
@@ -492,6 +539,8 @@ export function attachChipHost(
 ): () => void {
   const sim = simulator as any;
   const tag = model.metadataId;
+  // A new run: the chip's errors are written to the Output panel again.
+  chipRunStarted(componentId);
   const { wasmBase64, pins, pulls, display, romBytes } = model;
   const attrsObj = model.attrs;
   const strAttrsObj = model.strAttrs;
@@ -590,6 +639,7 @@ export function attachChipHost(
       );
     } catch (e) {
       console.error(`[${tag}:${componentId}] failed to register on ESP32 backend:`, e);
+      reportChipStartFailure(componentId, chipErrorText(e));
     }
 
     // The module's resistors (chip.json "pulls"). The chip runs in the
@@ -862,7 +912,17 @@ export function attachChipHost(
         display,
         romBytes,
         blobs: model.blobs ? new Map(model.blobs) : null,
-        log: (s: string) => console.log(`[chip:${componentId}] ${s.replace(/\n$/, '')}`),
+        log: (s: string) => {
+          console.log(`[chip:${componentId}] ${s.replace(/\n$/, '')}`);
+          // vx_log's lines carry the runtime's "[chip] " mark, for this
+          // console; in the panel the chip's group names the chip, and the
+          // worker's vx_log lines have no mark.
+          reportChipOutput(componentId, 'log', s.replace(/^\[chip\] /, ''));
+        },
+        onError: (where: string, e: unknown) => {
+          console.warn(`[${tag}:${componentId}] the chip failed in ${where}:`, e);
+          reportChipOutput(componentId, 'error', chipRunErrorSentence(where, chipErrorText(e)));
+        },
       };
       // A part that holds its module (registerChipBackedPart) is created at
       // once the first time too: its chip is on the pins before the
@@ -1046,6 +1106,7 @@ export function attachChipHost(
             instance.tickTimers(guestClock ? undefined : hostNanos, 6);
           } catch (e) {
             console.error(`[${tag}:${componentId}] tickTimers threw:`, e);
+            reportChipOutput(componentId, 'error', chipRunErrorSentence('timer', chipErrorText(e)));
           }
         } else {
           lastFrameMs = null;
@@ -1055,6 +1116,7 @@ export function attachChipHost(
       rafHandle = requestAnimationFrame(tick);
     } catch (e) {
       console.error(`[${tag}] ${componentId} failed to load:`, e);
+      reportChipStartFailure(componentId, chipErrorText(e));
     }
   })();
 

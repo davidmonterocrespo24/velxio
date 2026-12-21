@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 import json
+import re
 import struct
 import functools
 import threading
@@ -483,6 +484,10 @@ _MODULE_CACHE: "dict[str, _CompiledModule]" = {}
 _MODULE_CACHE_MAX = 16
 _MODULE_CACHE_LOCK = threading.Lock()
 
+# The distinct errors one chip sends in a run (velxio-prod #506): the Output
+# panel shows the first ones, and a chip past that many has its first to fix.
+_CHIP_ERRORS_PER_RUN = 20
+
 
 def _compiled_module(wasm_bytes: bytes) -> _CompiledModule:
     key = hashlib.sha256(wasm_bytes).hexdigest()
@@ -756,6 +761,30 @@ class WasmChipRuntime:
         # and shipping the rows they touched instead of the whole buffer is what
         # keeps a 480x320 panel from pushing 600 kB per frame down the WS.
         self.component_id = component_id
+        # What the chip says (chip_log, chip_warning, chip_error) names it, so
+        # the tab writes it under the chip's own group in the Output panel: a
+        # worker hosts every chip of its board. And each error goes once per
+        # run, as the tab writes it: a callback that traps on every fire of a
+        # fast timer sent an event per fire, each with its backtrace, and the
+        # manager logs every one (velxio-prod #506).
+        untagged = self._emit
+        errors_said: set[tuple[str, str]] = set()
+
+        def _emit_once(payload: dict) -> None:
+            kind = payload.get("type")
+            if kind == "chip_error":
+                # A trap's text names the faulting address and the code
+                # offset: the same fault at another address is the same error.
+                key = (str(payload.get("where", "")),
+                       re.sub(r"0x[0-9a-fA-F]+", "0x", str(payload.get("error", ""))))
+                if key in errors_said or len(errors_said) >= _CHIP_ERRORS_PER_RUN:
+                    return
+                errors_said.add(key)
+            if component_id is not None and kind in ("chip_log", "chip_warning", "chip_error"):
+                payload = {**payload, "component_id": component_id}
+            untagged(payload)
+
+        self._emit = _emit_once
         dw = dh = 0
         if isinstance(display, dict):
             try:
@@ -1009,7 +1038,7 @@ class WasmChipRuntime:
         gen = st.gen
         on_done = st.cfg.get("on_done", 0)
         if on_done:
-            self._call_indirect(on_done, st.cfg["user_data"], st.ptr, st.count)
+            self._call_indirect(on_done, st.cfg["user_data"], st.ptr, st.count, where="spi_done")
         elif st.cache is not None:
             self._spi_sync(st)
         self._flush_stdout()
@@ -1101,8 +1130,11 @@ class WasmChipRuntime:
             "on_done": on_done, "user_data": user_data, "on_exchange": on_exchange,
         }
 
-    def _call_indirect(self, idx: int, *args: int) -> int:
-        """Invoke a function from __indirect_function_table by index. Returns 0 if idx==0 or no result."""
+    def _call_indirect(self, idx: int, *args: int, where: str = "indirect_call") -> int:
+        """Invoke a function from __indirect_function_table by index. Returns 0 if idx==0 or no result.
+        `where` names the kind of callback in the chip_error a trap sends (timer,
+        pin_watch, i2c, uart_rx, uart_write_done, spi_done, spi_exchange): the
+        tab names them the same (ChipRuntime onError)."""
         if idx == 0:
             return 0
         table = self._exports.get("__indirect_function_table")
@@ -1128,7 +1160,7 @@ class WasmChipRuntime:
                 result = result[0] if result else 0
             return int(result or 0)
         except Exception as e:
-            self._emit({"type": "chip_error", "where": "indirect_call", "idx": idx, "error": str(e)})
+            self._emit({"type": "chip_error", "where": where, "idx": idx, "error": str(e)})
             return 0
 
     # ── WASI shim ─────────────────────────────────────────────────────────────
@@ -1446,7 +1478,8 @@ class WasmChipRuntime:
                     return 0
             # Notify chip that the TX completed (synchronous in our model).
             if self.uart_config and self.uart_config["on_tx_done"]:
-                self._call_indirect(self.uart_config["on_tx_done"], self.uart_config["user_data"])
+                self._call_indirect(self.uart_config["on_tx_done"], self.uart_config["user_data"],
+                                    where="uart_write_done")
             return 1
 
         # ── SPI ──
@@ -1488,7 +1521,7 @@ class WasmChipRuntime:
             st.clear()
             on_done = st.cfg.get("on_done", 0)
             if on_done:
-                self._call_indirect(on_done, st.cfg["user_data"], ptr, pos)
+                self._call_indirect(on_done, st.cfg["user_data"], ptr, pos, where="spi_done")
 
         # ── Time + timers ──
         def vx_sim_now_nanos() -> int:
@@ -1771,7 +1804,7 @@ class WasmChipRuntime:
             self._i2c_current = None
             result = 0
             for dev in touched:
-                result = self._call_indirect(dev.get("on_stop", 0), dev["user_data"])
+                result = self._call_indirect(dev.get("on_stop", 0), dev["user_data"], where="i2c")
             self._flush_stdout()
             return result
         if name == "on_connect":
@@ -1789,7 +1822,7 @@ class WasmChipRuntime:
                 self._i2c_touched.append(dev)
         else:
             dev = self._i2c_current or self._i2c_devices[-1]
-        result = self._call_indirect(dev.get(name, 0), dev["user_data"], *args)
+        result = self._call_indirect(dev.get(name, 0), dev["user_data"], *args, where="i2c")
         self._flush_stdout()
         return result
 
@@ -2064,6 +2097,7 @@ class WasmChipRuntime:
                     entry["user_data"],
                     entry["handle"],
                     new_state,
+                    where="pin_watch",
                 )
 
     @_under_entry_lock
@@ -2120,7 +2154,7 @@ class WasmChipRuntime:
         idx = self.uart_config.get("on_rx_byte", 0)
         if not idx:
             return
-        self._call_indirect(idx, self.uart_config["user_data"], byte & 0xFF)
+        self._call_indirect(idx, self.uart_config["user_data"], byte & 0xFF, where="uart_rx")
         self._flush_stdout()
 
     # ── Pins ────────────────────────────────────────────────────────────────
@@ -2256,7 +2290,8 @@ class WasmChipRuntime:
         # as well would run the chip's frame twice.
         on_exchange = cfg.get("on_exchange", 0)
         if on_exchange:
-            miso_byte = self._call_indirect(on_exchange, cfg["user_data"], mosi & 0xFF) & 0xFF
+            miso_byte = self._call_indirect(on_exchange, cfg["user_data"], mosi & 0xFF,
+                                            where="spi_exchange") & 0xFF
             self._flush_stdout()
             return miso_byte
         pos = st.pos
@@ -2324,7 +2359,7 @@ class WasmChipRuntime:
             prev_override = self._now_override_ns
             self._now_override_ns = int(t["next_fire_ns"])
             try:
-                self._call_indirect(t["cb_idx"], t["user_data"])
+                self._call_indirect(t["cb_idx"], t["user_data"], where="timer")
             finally:
                 self._now_override_ns = prev_override
             with self._timer_lock:
