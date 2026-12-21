@@ -312,6 +312,10 @@ def test_each_kind_of_callback_names_itself_when_it_traps(wheres, act):
     act(rt)
     errors = _said(events, "chip_error")
     assert [(e["where"], e["component_id"]) for e in errors] == [(w, "chip-9") for w in wheres]
+    # Each callback took 16 bytes of the C stack and failed: the stack is
+    # back at its top (velxio-prod #511; test_chip_stack_after_trap.py).
+    sp = rt._exports["__stack_pointer"]
+    assert isinstance(sp, wasmtime.Global) and sp.value(rt._store) == 65536
 
 
 # ── a chip the app compiles ─────────────────────────────────────────────────

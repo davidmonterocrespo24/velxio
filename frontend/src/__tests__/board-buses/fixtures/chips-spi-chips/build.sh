@@ -22,7 +22,7 @@ done
 build() { # <source.c> <out.wasm>
   "$clang" --target=wasm32-unknown-wasip1 -O2 -nostartfiles \
     -Wl,--import-memory -Wl,--export-table -Wl,--no-entry \
-    -Wl,--export=chip_setup -Wl,--allow-undefined \
+    -Wl,--export=chip_setup -Wl,--export=__stack_pointer -Wl,--allow-undefined \
     -I "$sdk_inc" "$1" -o "$2"
 }
 

@@ -16,7 +16,7 @@ done
 for name in spi-probe i2c-probe touch-probe free-probe block-probe uart-probe clock-probe pull-probe; do
   "$clang" --target=wasm32-unknown-wasip1 -O2 -nostartfiles \
     -Wl,--import-memory -Wl,--export-table -Wl,--no-entry \
-    -Wl,--export=chip_setup -Wl,--allow-undefined \
+    -Wl,--export=chip_setup -Wl,--export=__stack_pointer -Wl,--allow-undefined \
     -I "$sdk_inc" "$here/$name.c" -o "$here/$name.wasm"
 done
 echo "built: spi-probe.wasm i2c-probe.wasm touch-probe.wasm free-probe.wasm block-probe.wasm uart-probe.wasm clock-probe.wasm pull-probe.wasm"

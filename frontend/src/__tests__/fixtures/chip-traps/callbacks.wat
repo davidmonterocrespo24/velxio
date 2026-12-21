@@ -1,8 +1,9 @@
 ;; A chip each of whose callbacks traps, for the kind each host names when a
 ;; callback fails (velxio-prod #506): chip-output.test.ts in the tab,
 ;; test_chip_output_events.py in the ESP32 worker. Each callback has its C
-;; signature from velxio-chip.h. Each test assembles it (assembled-sha256.json
-;; has the bytes' hash).
+;; signature from velxio-chip.h, and takes a 16-byte frame on the C stack
+;; before it traps, which each host puts back (velxio-prod #511). Each test
+;; assembles it (assembled-sha256.json has the bytes' hash).
 (module
   (import "env" "memory" (memory 1))
   (import "env" "vx_uart_attach" (func $uart_attach (param i32) (result i32)))
@@ -13,22 +14,23 @@
   (import "env" "vx_spi_stop" (func $spi_stop (param i32)))
   (table (export "__indirect_function_table") 8 funcref)
   (elem (i32.const 1) $on_rx_byte $on_tx_done $on_connect $on_exchange $on_pin $on_done $on_stop)
+  (global $__stack_pointer (export "__stack_pointer") (mut i32) (i32.const 65536))
   ;; void on_rx_byte(void* user_data, uint8_t byte)
-  (func $on_rx_byte (param i32 i32) unreachable)
+  (func $on_rx_byte (param i32 i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; void on_tx_done(void* user_data)
-  (func $on_tx_done (param i32) unreachable)
+  (func $on_tx_done (param i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; bool on_connect(void* user_data, uint32_t address, bool read)
-  (func $on_connect (param i32 i32 i32) (result i32) unreachable)
+  (func $on_connect (param i32 i32 i32) (result i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; uint8_t on_exchange(void* user_data, uint8_t mosi)
-  (func $on_exchange (param i32 i32) (result i32) unreachable)
+  (func $on_exchange (param i32 i32) (result i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; void watch(void* user_data, vx_pin pin, uint32_t value)
-  (func $on_pin (param i32 i32 i32) unreachable)
+  (func $on_pin (param i32 i32 i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; void on_done(void* user_data, uint8_t* buffer, uint32_t count)
-  (func $on_done (param i32 i32 i32) unreachable)
+  (func $on_done (param i32 i32 i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; void on_stop(void* user_data)
-  (func $on_stop (param i32) unreachable)
+  (func $on_stop (param i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; a keyboard chip's set_key(offset, down)
-  (func (export "set_key") (param i32 i32) unreachable)
+  (func (export "set_key") (param i32 i32) (global.set $__stack_pointer (i32.sub (global.get $__stack_pointer) (i32.const 16))) unreachable)
   ;; one byte out of the UART: its on_tx_done runs
   (func (export "send")
     (drop (call $uart_write (i32.const 0) (i32.const 300) (i32.const 1))))

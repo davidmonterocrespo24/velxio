@@ -124,6 +124,29 @@ def _probe_raw_call():
 _RAW_CALL = _probe_raw_call()
 
 
+def _probe_global_get():
+    """wasmtime's read of a global, bound as a bare C function of addresses.
+
+    Every call into a chip that exports its stack pointer reads it first
+    (WasmChipRuntime._find_stack_pointer): about 0.4 us this way against
+    1.5 us through Global.value, measured with wasmtime-py on WSL, where a
+    callback costs 2 to 14 us. Probed once; without it, Global.value.
+    """
+    try:
+        from wasmtime import _bindings as _wt_bindings
+        vp = ctypes.c_void_p
+        get = ctypes.CFUNCTYPE(None, vp, vp, vp)(
+            ctypes.cast(_wt_bindings.dll.wasmtime_global_get, vp).value)
+        val_t = _wt_bindings.wasmtime_val_t
+        _ = ctypes.sizeof(val_t), val_t().of.i32
+        return get, val_t
+    except Exception:  # noqa: BLE001 - any shape change falls back
+        return None
+
+
+_GLOBAL_GET = _probe_global_get()
+
+
 class _PeekGuard:
     """Whether the chip is running ahead of the bus, and what it did then.
 
@@ -593,6 +616,10 @@ class WasmChipRuntime:
         # → wrap it in WasmChipI2CSlave and register in _i2c_slaves
     """
 
+    # The chip's C stack pointer and how to read it (_find_stack_pointer).
+    _stack_global: "wasmtime.Global | None" = None
+    _stack_read: "Callable[[], int] | None" = None
+
     # Pin mode constants (mirror velxio-chip.h)
     MODE_INPUT_PULLUP = 2
     MODE_OUTPUT_LOW = 16
@@ -887,6 +914,7 @@ class WasmChipRuntime:
             from app.services.chip_module_check import missing_imports_sentence
             raise RuntimeError(missing_imports_sentence(missing)) from e
         self._exports = self._instance.exports(self._store)
+        self._find_stack_pointer()
 
     @property
     def _now_override_ns(self) -> int | None:
@@ -912,9 +940,62 @@ class WasmChipRuntime:
             raise RuntimeError(NO_CHIP_SETUP)
         # chip_setup allocates, so the memory can grow under the view.
         self._drop_mem_view()
-        chip_setup(self._store)
+        mark = self._stack_read() if self._stack_read is not None else None
+        try:
+            chip_setup(self._store)
+        except Exception:
+            # As for a callback (_call_indirect): the timers setup started
+            # may still fire.
+            self._put_stack_back(mark)
+            raise
         self._drop_mem_view()
         self._flush_stdout()
+
+    def _find_stack_pointer(self) -> None:
+        """Find the chip's C stack pointer: the mutable i32 global the app's
+        compile exports from every chip as __stack_pointer (chip_compile.py,
+        -Wl,--export=__stack_pointer). A module that does not export one, such
+        as a chip compiled before or a built-in model, keeps None."""
+        try:
+            g = self._exports["__stack_pointer"]
+        except KeyError:  # wasmtime's exports raise rather than answer None
+            return
+        if not isinstance(g, wasmtime.Global):
+            return
+        ty = g.type(self._store)
+        if not ty.mutable or str(ty.content) != "i32":
+            return
+        self._stack_global = g
+        if _GLOBAL_GET is None:
+            store = self._store
+            self._stack_read = lambda: g.value(store)
+            return
+        get, val_t = _GLOBAL_GET
+        out = val_t()
+        ctx = ctypes.cast(self._store._context(), ctypes.c_void_p).value
+        at_global = ctypes.addressof(g._global)
+        at_out = ctypes.addressof(out)
+        # The value slot and the Global are what the addresses point into: the
+        # closure keeps them alive.
+        keep = (out, g)
+
+        def read() -> int:
+            _ = keep
+            get(ctx, at_global, at_out)
+            return out.of.i32
+
+        self._stack_read = read
+
+    def _put_stack_back(self, mark: int | None) -> None:
+        """A call into the chip failed: put its C stack back where the call
+        found it (`mark`, read just before the call). A trap unwinds the
+        chip's wasm frames but not the C stack they took, so the stack
+        pointer stays where the failure was. Left there, every failure would
+        lower it a little more, until the chip's stack ran into its own data,
+        some 4000 failures later (velxio-prod #511). The browser runtime does
+        the same (ChipRuntime.ts _putStackBack)."""
+        if mark is not None and self._stack_global is not None:
+            self._stack_global.set_value(self._store, mark)
 
     # ── What the chip declared ───────────────────────────────────────────────
 
@@ -1181,12 +1262,14 @@ class WasmChipRuntime:
         pin_watch, i2c, uart_rx, uart_write_done, spi_done, spi_exchange): the
         tab names them the same (ChipRuntime onError). `on_trap` is what a
         callback that traps answers: the level its line idles at, as the tab
-        answers (an SPI exchange's MISO reads 0xFF)."""
+        answers (an SPI exchange's MISO reads 0xFF). A callback that fails
+        leaves the chip's C stack where the call found it (_put_stack_back)."""
         if idx == 0:
             return 0
         table = self._exports.get("__indirect_function_table")
         if table is None:
             return 0
+        mark = self._stack_read() if self._stack_read is not None else None
         try:
             # The table lookup is stable for the life of the module, and it is
             # not free: it builds a Func object and its type. A responder calls
@@ -1207,6 +1290,7 @@ class WasmChipRuntime:
                 result = result[0] if result else 0
             return int(result or 0)
         except Exception as e:
+            self._put_stack_back(mark)
             self._emit({"type": "chip_error", "where": where, "idx": idx, "error": str(e)})
             return on_trap
 

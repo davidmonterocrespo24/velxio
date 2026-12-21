@@ -9,7 +9,8 @@ Toolchain layout:
 The compile command mirrors the sandbox script verbatim:
   clang --target=wasm32-unknown-wasip1 -O2 -nostartfiles
         -Wl,--import-memory -Wl,--export-table -Wl,--no-entry
-        -Wl,--export=chip_setup -Wl,--allow-undefined
+        -Wl,--export=chip_setup -Wl,--export=__stack_pointer
+        -Wl,--allow-undefined
         -I <sdk> chip.c -o chip.wasm
 """
 from __future__ import annotations
@@ -49,6 +50,11 @@ COMPILE_FLAGS = (
     "-Wl,--export-table",
     "-Wl,--no-entry",
     "-Wl,--export=chip_setup",
+    # The C stack pointer, for the simulator to put back after a call into
+    # the chip fails: a trap unwinds the chip's wasm frames but not the C
+    # stack they took (velxio-prod #511; wasm_chip_runtime.py and
+    # ChipRuntime.ts _put_stack_back / _putStackBack).
+    "-Wl,--export=__stack_pointer",
     "-Wl,--allow-undefined",
 )
 

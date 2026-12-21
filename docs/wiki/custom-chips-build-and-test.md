@@ -103,6 +103,7 @@ $WASI_SDK/bin/clang \
   -Wl,--export-table \
   -Wl,--no-entry \
   -Wl,--export=chip_setup \
+  -Wl,--export=__stack_pointer \
   -Wl,--allow-undefined \
   -I /path/to/sdk/include \
   mychip.c -o mychip.wasm
@@ -119,6 +120,7 @@ $WASI_SDK/bin/clang \
 | `-Wl,--export-table` | Exposes the function table so the host can invoke C function pointers (used for I2C / SPI / pin-watch callbacks) |
 | `-Wl,--no-entry` | No `_start` function, only exports |
 | `-Wl,--export=chip_setup` | Guarantees `chip_setup` survives DCE if linker is aggressive |
+| `-Wl,--export=__stack_pointer` | Lets the simulator put the chip's C stack back after a callback fails. A failure (a failed `assert`, a bad pointer) leaves the stack pointer where it happened; without this, a chip that fails thousands of times runs its stack into its own data |
 | `-Wl,--allow-undefined` | Treat unresolved `vx_*` symbols as WASM imports (the host provides them) |
 
 ### Convenience scripts

@@ -12,11 +12,13 @@
  * - a module, named or not;
  * - types;
  * - imports of functions and of a memory;
- * - functions with inline exports, params and results, with bodies in folded
- *   or flat form;
+ * - functions with inline exports, params, results and unnamed locals, with
+ *   bodies in folded or flat form;
  * - a table with inline exports, and a memory;
+ * - globals, mutable or not, with inline exports and a constant initializer;
  * - active element and data segments at an i32.const offset;
- * - the name section: the module's, the functions' and the types' names.
+ * - the name section: the module's, the functions', the types' and the
+ *   globals' names.
  *
  * Anything else throws: a form this file does not know must not become a
  * module that differs from its source.
@@ -32,9 +34,20 @@ const PLAIN: Record<string, number> = {
   unreachable: 0x00,
   nop: 0x01,
   drop: 0x1a,
+  'i32.add': 0x6a,
+  'i32.sub': 0x6b,
   'i32.div_s': 0x6d,
   'i32.rem_s': 0x6f,
   'i32.trunc_f32_s': 0xa8,
+};
+
+/** Instructions whose immediate is a local's or a global's index. */
+const VARIABLE: Record<string, number> = {
+  'local.get': 0x20,
+  'local.set': 0x21,
+  'local.tee': 0x22,
+  'global.get': 0x23,
+  'global.set': 0x24,
 };
 
 /** Memory instructions: opcode and natural alignment (log2 of bytes). */
@@ -247,11 +260,14 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
 
   const imports: number[][] = [];
   const exports: number[][] = [];
-  const funcs: Array<{ typeIdx: number; body: Node[] }> = [];
+  const funcs: Array<{ typeIdx: number; locals: number[]; body: Node[] }> = [];
   const funcIds = new Map<string, number>();
   const funcNames: Array<[number, string]> = [];
   const tables: number[][] = [];
   const memories: number[][] = [];
+  const globals: Array<{ type: number[]; init: Node[] }> = [];
+  const globalIds = new Map<string, number>();
+  const globalNames: Array<[number, string]> = [];
   const later: Node[][] = []; // elem and data segments, once every function has its index
   let importedFuncs = 0;
 
@@ -305,7 +321,16 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
         funcIds.set(fid, index);
         funcNames.push([index, fid]);
       }
-      funcs.push({ typeIdx: typeUse(type), body: rest.slice(used) });
+      rest = rest.slice(used);
+      const locals: number[] = [];
+      while (isList(rest[0], 'local')) {
+        for (const t of (rest.shift() as Node[]).slice(1)) {
+          const v = VALTYPES[atom(t, 'a local type')];
+          if (v === undefined) fail(`a local type not covered (named locals are not): ${String(t)}`);
+          locals.push(v);
+        }
+      }
+      funcs.push({ typeIdx: typeUse(type), locals, body: rest });
     } else if (head === 'table') {
       let rest = f.slice(1);
       if (id(rest[0]) !== null) fail('a named table');
@@ -317,6 +342,23 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
       if (id(rest[0]) !== null) fail('a named memory');
       rest = rest.slice(inlineExports(rest, 0x02, memories.length));
       memories.push(limits(rest));
+    } else if (head === 'global') {
+      const index = globals.length;
+      const gid = id(f[1]);
+      let rest = f.slice(gid === null ? 1 : 2);
+      rest = rest.slice(inlineExports(rest, 0x03, index));
+      if (rest.length !== 2) fail('a global without its type and its initializer');
+      const [ty, init] = rest;
+      const inner = isList(ty, 'mut') ? ty : null;
+      if (inner && inner.length !== 2) fail('a global type not covered');
+      const valtype = VALTYPES[atom(inner ? inner[1] : ty, 'a global type')];
+      if (valtype === undefined) fail('a global type not covered');
+      if (!isList(init)) fail('a global initializer that is not folded');
+      if (gid !== null) {
+        globalIds.set(gid, index);
+        globalNames.push([index, gid]);
+      }
+      globals.push({ type: [valtype, inner ? 0x01 : 0x00], init });
     } else if (head === 'elem' || head === 'data') {
       later.push(f);
     } else {
@@ -329,6 +371,11 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
     if (fid !== null) return funcIds.get(fid) ?? fail(`no function $${fid}`);
     return Number(intLiteral(atom(n, 'a function'), 32));
   };
+  const globalIndex = (n: Node | undefined): number => {
+    const gid = id(n);
+    if (gid !== null) return globalIds.get(gid) ?? fail(`no global $${gid}`);
+    return Number(intLiteral(atom(n, 'a global'), 32));
+  };
   const typeIndex = (n: Node | undefined): number => {
     const tid = id(n);
     if (tid !== null) return typeIds.get(tid) ?? fail(`no type $${tid}`);
@@ -339,6 +386,11 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
   const instruction = (op: string, next: Node[]): { bytes: number[]; used: number } => {
     if (op in PLAIN) return { bytes: [PLAIN[op]], used: 0 };
     if (op === 'call') return { bytes: [0x10, ...u32(funcIndex(next[0]))], used: 1 };
+    if (op in VARIABLE) {
+      if (op.startsWith('global.')) return { bytes: [VARIABLE[op], ...u32(globalIndex(next[0]))], used: 1 };
+      if (id(next[0]) !== null) fail(`a named local in ${op}`);
+      return { bytes: [VARIABLE[op], ...u32(Number(intLiteral(atom(next[0], 'a local'), 32)))], used: 1 };
+    }
     if (op === 'call_indirect') {
       const use = next[0];
       if (!isList(use, 'type')) fail('call_indirect without its (type ...)');
@@ -411,8 +463,15 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
     }
   }
 
-  const code = funcs.map(({ body }) => {
-    const b = [0x00, ...expression(body), 0x0b]; // no locals
+  const code = funcs.map(({ locals, body }) => {
+    // The locals in runs of one type: a count and the type each.
+    const runs: number[][] = [];
+    for (const v of locals) {
+      const last = runs[runs.length - 1];
+      if (last && last[1] === v) last[0]++;
+      else runs.push([1, v]);
+    }
+    const b = [...vec(runs.map(([n, v]) => [...u32(n), v])), ...expression(body), 0x0b];
     return [...u32(b.length), ...b];
   });
 
@@ -423,6 +482,7 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
     vec([...entries].sort((a, b) => a[0] - b[0]).map(([k, n]) => [...u32(k), ...name(n)]));
   if (funcNames.length) subsection(1, nameMap(funcNames));
   if (typeNames.length) subsection(4, nameMap(typeNames));
+  if (globalNames.length) subsection(7, nameMap(globalNames));
 
   const out: number[] = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
   if (types.length) out.push(...section(1, vec(types.map(encodeType))));
@@ -430,6 +490,7 @@ export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
   if (funcs.length) out.push(...section(3, vec(funcs.map((f) => u32(f.typeIdx)))));
   if (tables.length) out.push(...section(4, vec(tables)));
   if (memories.length) out.push(...section(5, vec(memories)));
+  if (globals.length) out.push(...section(6, vec(globals.map((g) => [...g.type, ...folded(g.init), 0x0b]))));
   if (exports.length) out.push(...section(7, vec(exports)));
   if (elems.length) out.push(...section(9, vec(elems)));
   if (code.length) out.push(...section(10, vec(code)));

@@ -602,6 +602,9 @@ describe('a chip in the tab', () => {
       'pin_watch',
       'set_key',
     ]);
+    // Each callback took 16 bytes of the C stack and failed: the stack is
+    // back at its top (velxio-prod #511; chip-stack.test.ts).
+    expect((chip.exports.__stack_pointer as WebAssembly.Global).value).toBe(65536);
   });
 
   it('is not stopped by a listener that throws', async () => {
@@ -1007,10 +1010,14 @@ describe('the test modules, assembled from their source', () => {
   });
 
   it('refuses a form it does not cover, rather than build another module', () => {
-    expect(() => assembleWat('(module (func (drop (i32.add (i32.const 1) (i32.const 2)))))')).toThrow(
-      'not covered: i32.add',
+    expect(() => assembleWat('(module (func (drop (i32.mul (i32.const 1) (i32.const 2)))))')).toThrow(
+      'not covered: i32.mul',
     );
-    expect(() => assembleWat('(module (global i32 (i32.const 0)))')).toThrow('not covered: global');
+    expect(() => assembleWat('(module (func $f) (start $f))')).toThrow('not covered: start');
     expect(() => assembleWat('(module (func (param $x i32)))')).toThrow('named params are not');
+    expect(() => assembleWat('(module (func (local $x i32)))')).toThrow('named locals are not');
+    expect(() => assembleWat('(module (func (local i32) (drop (local.get $x))))')).toThrow('a named local');
+    expect(() => assembleWat('(module (global (mut i32 i32) (i32.const 0)))')).toThrow('a global type not covered');
+    expect(() => assembleWat('(module (global v128 (i32.const 0)))')).toThrow('a global type not covered');
   });
 });
