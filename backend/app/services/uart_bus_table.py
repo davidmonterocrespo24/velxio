@@ -19,8 +19,10 @@ fabric.ts), on the worker's side of the wire:
     and it leaves by that identity;
   - a chip hears the controller whose TX its RX leg is wired to, and its
     replies land in the controller whose RX its TX leg is wired to. Both legs
-    of one chip are on one UART on any real wiring, so one unit is kept per
-    chip;
+    of one UART are on one controller on any real wiring, so one unit is kept
+    per registration, and a chip registers each UART handle it attached as
+    its own (add_chip_uarts), as the tab's fabric places each handle as an
+    endpoint of its own;
   - a chip whose legs the fabric placed on no controller (unwired, or on
     plain GPIOs the guest would have to bit-bang) hears nothing and is heard
     by nobody. The worker has no bit-timed pins, so there is no software UART
@@ -49,7 +51,9 @@ Which unit a chip is on comes from, in this order:
      none) is no longer asked.
 
 Owners link a map entry to a registration: a record's `owner` field, else its
-`component_id`, the same identity the tab's registry keys the endpoint by.
+`component_id`, the same identity the tab's registry keys the endpoint by. A
+chip's UART handle h past 0 is `<owner>:uart<h>` (chip_uart_owner), as the tab
+names it (chipUartOwner).
 
 Plain Python with no QEMU in it, so the ESP32 worker and the STM32 worker
 (pro/backend/app/pro_boards/stm32_worker.py) share it and it is tested on its
@@ -234,3 +238,61 @@ class UartBusTable:
         if p.rx_uart is not None:
             return p.rx_uart
         return p.tx_uart
+
+
+# ── a chip's UART handles ──────────────────────────────────────────────────
+#
+# A chip may attach several UARTs (vx_uart_attach returns 0, 1, 2, ...), and
+# the tab places each handle on the fabric as an endpoint of its own. The
+# worker registers each one the same way: handle 0 under the runtime itself,
+# as before handles had keys of their own, and every other handle under
+# (runtime, handle), through a ChipUartPort that carries the handle to the
+# runtime's feed_uart_byte.
+
+
+def chip_uart_owner(base: str, handle: int) -> str:
+    """The owner the tab's map names a chip's UART handle by: the chip's own
+    for handle 0, `<base>:uart<handle>` for the others. The twin of
+    chipUartOwner (frontend/src/simulation/customChips/ChipRuntime.ts)."""
+    return base if handle == 0 else f'{base}:uart{handle}'
+
+
+def chip_uart_key(runtime: Any, handle: int) -> Any:
+    """The table key of a chip's UART handle: the runtime for handle 0,
+    (runtime, handle) for the others."""
+    return runtime if handle == 0 else (runtime, handle)
+
+
+class ChipUartPort:
+    """What the table holds for a chip's UART handle past 0: a byte the
+    controller sends reaches that handle's on_rx_byte."""
+    __slots__ = ('runtime', 'handle')
+
+    def __init__(self, runtime: Any, handle: int) -> None:
+        self.runtime = runtime
+        self.handle = handle
+
+    def feed_uart_byte(self, byte: int) -> None:
+        self.runtime.feed_uart_byte(byte, handle=self.handle)
+
+
+def add_chip_uarts(table: UartBusTable, runtime: Any, base: Optional[str]) -> int:
+    """Register every UART handle `runtime` has attached (its uart_count()),
+    each under its own owner (chip_uart_owner of `base`, the record's
+    owner_of; none when it has none). Called when chip_setup returns: a
+    handle attached later is in neither this table nor the tab's map.
+    Returns how many handles were registered."""
+    count = int(runtime.uart_count())
+    for h in range(count):
+        table.add(chip_uart_key(runtime, h),
+                  runtime if h == 0 else ChipUartPort(runtime, h),
+                  owner=chip_uart_owner(base, h) if base else None)
+    return count
+
+
+def remove_chip_uarts(table: UartBusTable, runtime: Any) -> None:
+    """Take every UART handle of `runtime` off the table. Its handles only
+    grow, so uart_count() covers every one add_chip_uarts registered."""
+    table.remove(runtime)
+    for h in range(1, int(runtime.uart_count())):
+        table.remove(chip_uart_key(runtime, h))

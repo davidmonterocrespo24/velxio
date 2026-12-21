@@ -19,7 +19,9 @@
  *
  * Everything here is real: the uart-probe chip of the chips-other fixtures
  * (compiled from C with wasi-sdk; it logs every byte it hears as "rx HH" and
- * answers 'G' with a 96-byte burst), the real ChipRuntime, the real
+ * answers 'G' with a 96-byte burst), the io-probe of the cross-host io table
+ * for a chip with two UARTs (assembled here from its WAT), the real
+ * ChipRuntime, the real
  * CustomChipPart through PartSimulationRegistry, the store's own boards and
  * wires. The engine of the in-browser cases is a fake binding with one UART
  * port per controller, routed where the test says; the QEMU cases use the
@@ -72,6 +74,7 @@ class ScriptedSocket {
 vi.stubGlobal('WebSocket', ScriptedSocket);
 
 import { ChipInstance } from '../../simulation/customChips/ChipRuntime';
+import { assembleWat } from '../helpers/wat';
 import { hostsChipsInWorker } from '../../simulation/customChips/simulatorBridges';
 import { PartSimulationRegistry } from '../../simulation/parts/PartSimulationRegistry';
 import '../../simulation/parts';
@@ -91,6 +94,24 @@ const PROBE_WASM = readFileSync(join(FIXTURES, 'chips-other-chips/uart-probe.was
 const PROBE_B64 = PROBE_WASM.toString('base64');
 const PROBE_PINS = ['RX', 'TX', 'GND', 'VCC'];
 const G = 'G'.charCodeAt(0);
+
+/** A chip as the canvas holds one: its module and the pins its chip.json lists. */
+interface PlacedChip {
+  name: string;
+  wasmBase64: string;
+  pins: string[];
+}
+const UART_PROBE: PlacedChip = { name: 'uart-probe', wasmBase64: PROBE_B64, pins: PROBE_PINS };
+/** The cross-host io table's chip (board-buses-abi-parity-io.test.ts): two
+ *  UARTs in chip_setup, handle 0 on RX/TX and handle 1 on RX2/TX2, and a third
+ *  on RX3/TX3 only when called after chip_setup. */
+const IO_PROBE: PlacedChip = {
+  name: 'io-probe',
+  wasmBase64: Buffer.from(
+    assembleWat(readFileSync(join(FIXTURES, 'chips-abi-parity/io-probe.wat'), 'utf-8')),
+  ).toString('base64'),
+  pins: ['RX', 'TX', 'RX2', 'TX2', 'RX3', 'TX3'],
+};
 
 // ── Rig ─────────────────────────────────────────────────────────────────────
 
@@ -164,7 +185,7 @@ function wire(boardId: string, componentId: string, pads: Record<string, string>
 }
 
 /** Put a custom chip in the store, the way the canvas holds one. */
-function placeChip(id: string): void {
+function placeChip(id: string, chip: PlacedChip = UART_PROBE): void {
   useSimulatorStore.setState(
     (s) =>
       ({
@@ -175,7 +196,11 @@ function placeChip(id: string): void {
             metadataId: 'custom-chip',
             x: 0,
             y: 0,
-            properties: { wasmBase64: PROBE_B64, chipJson: JSON.stringify({ name: 'uart-probe', pins: PROBE_PINS }), attrs: {} },
+            properties: {
+              wasmBase64: chip.wasmBase64,
+              chipJson: JSON.stringify({ name: chip.name, pins: chip.pins }),
+              attrs: {},
+            },
           },
         ],
       }) as never,
@@ -183,8 +208,13 @@ function placeChip(id: string): void {
 }
 
 /** Attach through the real CustomChipPart, as DynamicComponent does on a hexEpoch change. */
-function attachPart(sim: unknown, id: string, pins: Record<string, number>): () => void {
-  placeChip(id);
+function attachPart(
+  sim: unknown,
+  id: string,
+  pins: Record<string, number>,
+  chip: PlacedChip = UART_PROBE,
+): () => void {
+  placeChip(id, chip);
   const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(
     { id } as unknown as HTMLElement,
     sim as never,
@@ -428,6 +458,30 @@ describe('CustomChipPart on a QEMU ESP32-S3: the chip is placed by the fabric, n
     expect(rec.component_id).toBe('chip1');
     expect(rec.pin_map).toEqual({ RX: 17, TX: 18 });
     expect('uart_map' in rec).toBe(false);
+  });
+
+  it("a chip with two UARTs is one map entry per handle, each under the owner the worker's table gives it", async () => {
+    // velxio-prod #497. The worker registers handle h of a chip under
+    // chip_uart_owner(id, h) (uart_bus_table.py): the id for handle 0,
+    // `<id>:uart<h>` for the others. This tab reads a worker chip's pads off
+    // an inert copy (chipUartPads.ts), so the map it sends must name each
+    // handle chip_setup attached in the same words, and no other: the third
+    // UART, attached only after chip_setup, is on no wire in the worker.
+    const id = useSimulatorStore.getState().addBoard('esp32-s3', 0, 0);
+    // Handle 0 on UART1's IO_MUX pads (U1TXD 17, U1RXD 18), handle 1 on the
+    // core's Serial2 pads (TX2 20, RX2 19).
+    wire(id, 'io', { RX: '17', TX: '18', RX2: '20', TX2: '19' });
+    attachPart(getBoardSimulator(id), 'io', { RX: 17, TX: 18, RX2: 20, TX2: 19 }, IO_PROBE);
+    await placed('io');
+    await placed('io:uart1');
+    const ws = connect(id);
+    expect(uartMapOf(ws)?.uart).toEqual([
+      { owner: 'io', rx_uart: 1, tx_uart: 1, rx_pin: 17, tx_pin: 18, baud: 9600, frame: '8N1' },
+      { owner: 'io:uart1', rx_uart: 2, tx_uart: 2, rx_pin: 20, tx_pin: 19, baud: 9600, frame: '8N1' },
+    ]);
+    const [rec] = chipRecords(ws);
+    expect(rec.component_id).toBe('io');
+    expect(rec.pin_map).toEqual({ RX: 17, TX: 18, RX2: 20, TX2: 19 });
   });
 
   it("a chip on the S3 core's Serial1 default pads (16/15) is UART1 by the controller's routing", async () => {

@@ -653,6 +653,13 @@ host bridges them automatically: every byte the sketch sends with
 `Serial.write()` triggers your `on_rx` callback. Your `vx_uart_write` calls
 land in `Serial.read()`'s buffer.
 
+A chip can attach more than one UART: each `vx_uart_attach` returns the next
+handle (0, 1, 2, ...), each handle is wired by its own `rx` and `tx` pins, and
+`vx_uart_write` sends on the handle it names (it returns false for a handle
+the chip was not given). Attach every UART in `chip_setup`: on the boards
+whose chips run in the simulator's server (ESP32 under QEMU), a UART attached
+later is on no wire, and the Output panel says so.
+
 ---
 
 ## Timers and time

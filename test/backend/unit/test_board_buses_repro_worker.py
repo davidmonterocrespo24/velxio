@@ -125,7 +125,11 @@ class Worker:
     """One esp32_worker.py child process with libqemu stubbed at ctypes."""
 
     def __init__(self, tmp_path: Path, sensors=(), bus_map=None,
-                 firmware: bytes = b'\x00' * 64) -> None:
+                 firmware: bytes = b'\x00' * 64, app_importable: bool = True) -> None:
+        """`app_importable=False` runs the worker as production starts it, a
+        script with no PYTHONPATH (esp32_lib_manager): `app` cannot be
+        imported, so every `from app.services ...` in it takes its fallback
+        import (fake_libqemu.child_main)."""
         cfg = {
             'lib_path': str(tmp_path / 'libqemu-xtensa.so'),
             'firmware_b64': base64.b64encode(firmware).decode('ascii'),
@@ -139,7 +143,7 @@ class Worker:
         env = {**os.environ, 'BB_CTL_IN': str(ctl_r), 'BB_CTL_OUT': str(rep_w),
                'TMPDIR': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1'}
         code = (f'import sys; sys.path.insert(0, {str(FIXTURES)!r}); import fake_libqemu; '
-                f'fake_libqemu.child_main({str(WORKER)!r}, {str(BACKEND)!r})')
+                f'fake_libqemu.child_main({str(WORKER)!r}, {str(BACKEND)!r}, {app_importable!r})')
         self.proc = subprocess.Popen(
             [sys.executable, '-c', code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, pass_fds=(ctl_r, rep_w), env=env, text=True, bufsize=1)

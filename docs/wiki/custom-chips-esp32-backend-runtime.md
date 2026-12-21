@@ -256,16 +256,30 @@ what it said in the last run leaves the panel.
 - `vx_i2c_attach` with the 4 callbacks: registers in the `I2cBusTable` by
   (controller, address), every address the chip attaches, on the controller
   its SDA is wired to
-- **`vx_uart_attach` / `vx_uart_write`**: the chip is on the guest UART the
-  worker's `uart_bus_table` resolves from the wiring (the live GPIO matrix
-  of the pad its RX leg is on, else the tab's `bus_map.uart`); a chip on no
-  controller hears nothing and is heard by nobody. There is no default unit,
-  neither UART0 (the serial monitor) nor Serial1. Firmware writes on that
-  UART trigger the chip's `on_rx_byte` synchronously via `_on_uart_tx`; the
-  chip's `vx_uart_write` injects bytes back via `qemu_picsimlab_uart_receive`
-  (acquiring the IO-thread lock). See
+- **`vx_uart_attach` / `vx_uart_write`**: each UART the chip attaches in
+  `chip_setup` (handles 0, 1, 2, ... in call order) is on the guest UART the
+  worker's `uart_bus_table` resolves from the wiring of that handle's pads
+  (the live GPIO matrix of the pad its RX leg is on, else the tab's
+  `bus_map.uart`, which names handle h past 0 `<id>:uart<h>`); a handle on
+  no controller hears nothing and is heard by nobody. There is no default
+  unit, neither UART0 (the serial monitor) nor Serial1. Firmware writes on
+  that UART trigger the handle's `on_rx_byte` synchronously via
+  `_on_uart_tx`; the chip's `vx_uart_write` injects bytes back via
+  `qemu_picsimlab_uart_receive` (acquiring the IO-thread lock). A UART
+  attached after `chip_setup` is on no wire here, because the tab places a
+  worker chip's UARTs from a setup-time copy (`chipUartPads.ts`); the chip
+  is told so once, with a `chip_warning`. See
   [custom-chips-chip-nets.md](./custom-chips-chip-nets.md#uart-binding) and
   [board-buses.md](./board-buses.md).
+- ✅ **`vx_rom_size` / `vx_rom_read`**: the part's `romBytes`, which the tab
+  sends as `rom_b64` (canonical base64) and the worker decodes strictly
+  (`rom_from_record`), in place before `chip_setup`. A ROM that does not
+  decode is a load error ("the chip's ROM image did not arrive whole"), and
+  a read whose destination is outside the chip's memory fails in the tab's
+  words. The worker starts a chip's memory at 2 pages (128 KB) and the tab
+  at 4, so a chip whose module asks for more (its static data and its C
+  stack) does not start here yet: the z80-cpu example asks for 3 and fails
+  to load with "incompatible import type for `env::memory`".
 - ✅ **Chip-to-chip nets** — a chip pin wired only to another chip's pin is
   carried by the worker's `ChipNetBus` (`nets` in the payload), and a net
   whose members live in two ESP32 workers is bridged through the frontend
@@ -322,7 +336,7 @@ thread. To add a new peripheral:
    QEMU callback (`_on_*_event`). If the dispatch can call back into picsimlab
    (e.g. `vx_pin_write`), make sure the IO-thread lock is held — either you're
    already inside a QEMU callback (lock held), or you must acquire it with
-   `_lock_iothread` (see `_chip_uart_writer` for the "only acquire if not
+   `_lock_iothread` (see `_chip_uart_port_writer` for the "only acquire if not
    already locked" pattern).
 3. **Tests** — add a runtime unit test in
    `test/backend/unit/` (or, in the velxio-prod checkout,

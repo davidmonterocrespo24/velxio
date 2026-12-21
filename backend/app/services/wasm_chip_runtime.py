@@ -19,7 +19,9 @@ Scope of this MVP:
 - vx_sim_now_nanos and the timers, on the clock the host hands over (the
   QEMU workers pass the guest's virtual clock; without one, host time)
 - SPI, one armed buffer per vx_spi_attach handle, behind the chip's own select
-- UART, pin watch, framebuffer
+- UART, every handle vx_uart_attach gives, each on its own wire
+- External ROM (vx_rom_size / vx_rom_read), from the record's rom_b64
+- Pin watch, framebuffer
 
 The contract every call follows is the header's (backend/sdk/velxio-chip.h),
 and the browser runtime (frontend/src/simulation/customChips/ChipRuntime.ts)
@@ -435,6 +437,55 @@ def decode_blobs(raw: dict | None) -> dict[str, bytes]:
     return out
 
 
+# What the worker reports when a record's ROM cannot be read (rom_from_record):
+# the chip does not start, and the tab says this under its group.
+ROM_INCOMPLETE = "the chip's ROM image did not arrive whole"
+
+
+def rom_from_record(record: dict) -> bytes:
+    """The chip's external ROM (vx_rom_size / vx_rom_read) from its record.
+
+    The tab sends it as `rom_b64`, the canonical base64 of the bytes its own
+    runtime reads (CustomChipPart.ts), and only when there is one: absent or
+    empty is no ROM. Decoded with validate=True, which refuses a character
+    outside the base64 alphabet (a line break, a space) and bad padding, such
+    as a record cut mid-character, so such text is not taken for some other
+    ROM; anything but a string is refused too. Each raises
+    ValueError(ROM_INCOMPLETE), which a worker reports as the chip's start
+    failure. It does not insist on the canonical spelling: excess padding or
+    nonzero trailing bits ("QR==") still decode, which the tab's btoa output
+    never has. One reader for every host that builds a runtime from a record,
+    like decode_blobs.
+    """
+    raw = record.get("rom_b64") if isinstance(record, dict) else None
+    if raw is None or raw == "":
+        return b""
+    try:
+        if not isinstance(raw, str):
+            raise TypeError(type(raw).__name__)
+        return base64.b64decode(raw, validate=True)
+    except (TypeError, ValueError):
+        raise ValueError(ROM_INCOMPLETE) from None
+
+
+def rom_read_outside_memory(count: int, dst: int) -> str:
+    """vx_rom_read's destination is not inside the chip's memory: the
+    sentence both hosts give (ChipRuntime.ts romReadOutsideMemory)."""
+    return f"vx_rom_read: the destination ({count} bytes at 0x{dst:x}) is outside the chip's memory"
+
+
+def _late_uart_attach_text(handle: int) -> str:
+    """What a chip is told when it attaches a UART after chip_setup in a host
+    that places a chip's UARTs when chip_setup returns (_uart_attach). The
+    handle is the chip's own (what vx_uart_attach returned), named so that it
+    is not read as the board's UART0, UART1 or UART2, which the same Output
+    panel names."""
+    return ("vx_uart_attach was called after chip_setup. This chip runs in the "
+            "simulator's server, which wires a chip's UARTs when chip_setup "
+            f"returns, so the UART this call attached (handle {handle}) is on no wire. "
+            "Attach every UART in chip_setup.")
+
+
 def hosted_model_identity(model: dict, cs=None, bus_id=None) -> str:
     """What makes a hosted bus model the SAME device across two bus maps.
 
@@ -646,6 +697,8 @@ class WasmChipRuntime:
         live_attrs: Optional[Callable[[str], "float | str | None"]] = None,
         share_module: bool = False,
         str_attrs: dict[str, str] | None = None,
+        uart_port_writer: Optional[Callable[[int, bytes], None]] = None,
+        rom: bytes | None = None,
     ):
         """
         Args:
@@ -663,11 +716,20 @@ class WasmChipRuntime:
                         Called by vx_pin_write when the chip's pin is mapped.
             pin_reader: (gpio) → 0/1 — reads current GPIO state from QEMU. If absent,
                         vx_pin_read returns the runtime's last-known cached value.
-            uart_writer: (bytes) -> void: what the chip transmits (vx_uart_write).
-                         Which guest UART the bytes land in is not the chip's
-                         to say: the worker's bus table answers per write from
-                         the tab's wiring map (uart_bus_table.py), and a chip
-                         the map puts on no controller writes into the air.
+            uart_writer: (bytes) -> void: what the chip transmits on UART
+                         handle 0 (vx_uart_write), for a host that gives a
+                         chip one UART. uart_port_writer, when given, takes
+                         every handle's bytes instead.
+            uart_port_writer: (handle, bytes) -> void: what the chip
+                         transmits, with the vx_uart_attach handle it wrote
+                         on. Which guest UART a handle's bytes land in is not
+                         the chip's to say: the worker's bus table answers
+                         per write from the tab's wiring map
+                         (uart_bus_table.add_chip_uarts), and a handle the
+                         map puts on no controller writes into the air. A
+                         host that passes it places a chip's handles when
+                         chip_setup returns, so the chip is told that a
+                         handle it attaches later is on no wire.
             timer_scheduler: callback invoked when the chip arms a timer; the worker
                              starts the actual scheduling thread.
             net_map:    {chip_pin_name: net_id} - chip pins that share a diagram net
@@ -684,6 +746,9 @@ class WasmChipRuntime:
             blobs:      named byte storage for vx_blob_* (the microSD card
                         image arrives as "card"). Raw bytes; decode_blobs()
                         turns the base64 that travels on the wire into them.
+            rom:        the chip's external ROM, what vx_rom_size and
+                        vx_rom_read answer. Raw bytes; rom_from_record() reads
+                        them off a record. None is no ROM.
             clock:      () -> ns, the guest's clock: what vx_sim_now_nanos
                         answers and what the timer deadlines are on. The QEMU
                         workers pass QEMU_CLOCK_VIRTUAL, the clock the guest's
@@ -758,6 +823,7 @@ class WasmChipRuntime:
         self._pin_reader = pin_reader
         self._pin_releaser = pin_releaser
         self._uart_writer = uart_writer
+        self._uart_port_writer = uart_port_writer
         self._timer_scheduler = timer_scheduler
         self._net_map = {str(k): str(v) for k, v in (net_map or {}).items()}
         self._net_bus = net_bus
@@ -783,6 +849,8 @@ class WasmChipRuntime:
         # framebuffer, so the same lock discipline applies: without it a drain
         # racing a write loses the part of the span the write had just added.
         self._blob_lock = threading.Lock()
+        # The external ROM (vx_rom_*), read-only to the chip.
+        self._rom = bytes(rom or b"")
 
         # I2C state populated by vx_i2c_attach: one entry per call, in call
         # order. A chip that attaches two addresses on one SDA/SCL is one chip
@@ -793,11 +861,16 @@ class WasmChipRuntime:
         self._i2c_current: dict | None = None     # the entry the last START addressed
         self._i2c_touched: list[dict] = []        # entries addressed since the last STOP
 
-        # UART state — at most one UART per chip in MVP
-        self.uart_config: dict | None = None      # {rx, tx, baud_rate, on_rx_byte, on_tx_done, user_data}
-        # Which of the board's UARTs the chip is on is not kept here: the
-        # worker's bus table decides per byte from the tab's wiring map
-        # (uart_bus_table.py), and a chip on no controller is silent.
+        # UART state: one config per vx_uart_attach, in call order. A handle
+        # is its config's index, as in the browser runtime, and uart_config
+        # is handle 0's. Which of the board's UARTs a handle is on is not kept
+        # here: the worker's bus table decides per byte from the tab's wiring
+        # map (uart_bus_table.py), and a handle on no controller is silent.
+        self._uarts: list[dict] = []          # [{rx, tx, baud_rate, on_rx_byte, on_tx_done, user_data}]
+        # Set when chip_setup returns (run_chip_setup): a UART attached after
+        # it is on no wire in a host that places them then (_uart_attach).
+        self._setup_done = False
+        self._late_uart_said = False
 
         # SPI state: one entry per vx_spi_attach (see _SpiHandle).
         self._spi_handles: list[_SpiHandle] = []
@@ -948,6 +1021,7 @@ class WasmChipRuntime:
             # may still fire.
             self._put_stack_back(mark)
             raise
+        self._setup_done = True
         self._drop_mem_view()
         self._flush_stdout()
 
@@ -1843,7 +1917,7 @@ class WasmChipRuntime:
     # ── The bodies of the DAC, PWM, UART and ROM imports ─────────────────────
     # _define_velxio's imports of the same names call these. Each reaches the
     # chip's memory only through _read_bytes, _write_bytes and
-    # _read_uart_config.
+    # _read_uart_config, and _rom_read asks _holds before it writes.
 
     def _dac_write(self, handle: int, voltage: float) -> None:
         """vx_pin_dac_write. This host has no DAC path yet."""
@@ -1862,44 +1936,81 @@ class WasmChipRuntime:
         return
 
     def _uart_attach(self, cfg_ptr: int) -> int:
-        """vx_uart_attach."""
-        self.uart_config = self._read_uart_config(cfg_ptr)
-        return 0
+        """vx_uart_attach: keeps the config and returns its handle, the
+        config's index (0, 1, 2, ... in call order), as the browser runtime
+        does."""
+        handle = len(self._uarts)
+        self._uarts.append(self._read_uart_config(cfg_ptr))
+        if self._setup_done and self._uart_port_writer is not None and not self._late_uart_said:
+            # The host placed the chip's handles on its bus table when
+            # chip_setup returned, and the tab mapped the ones its own copy
+            # of the chip attached in setup (chipUartPads.ts): this handle is
+            # in neither, so it hears nothing and what it sends goes nowhere,
+            # while the tab's runtime would have wired it. Said once: a chip
+            # that attaches from a timer would say it on every tick.
+            self._late_uart_said = True
+            self._emit({"type": "chip_warning", "text": _late_uart_attach_text(handle)})
+        return handle
 
     def _uart_write(self, handle: int, buf_ptr: int, count: int) -> int:
-        """vx_uart_write."""
+        """vx_uart_write: the bytes go on handle `handle`'s wire and no
+        other, then that handle's on_tx_done fires, and the call returns 1.
+        A handle the chip was not given returns 0: nothing is sent and
+        nothing fires."""
+        # Both bounds: a list takes -1 for its last entry.
+        if not 0 <= handle < len(self._uarts):
+            return 0
+        cfg = self._uarts[handle]
         # An empty write puts nothing on the wire and still completes,
         # as it does in the browser runtime: on_tx_done is the chip's
         # pacing signal, and a host that skips it for zero bytes leaves a
         # state machine waiting.
         data = self._read_bytes(buf_ptr, count) if count > 0 else b""
-        if data and self._uart_writer is not None:
+        if data:
             try:
-                # The bytes only: the worker's bus table puts them in the
-                # guest UART whose RX the chip's TX pad is wired to, as the
-                # tab mapped it, or nowhere. Until board-buses F6 the chip
-                # resolved a UART itself from a static table the tab sent,
-                # and landed on Serial1 when nothing matched.
-                self._uart_writer(data)
+                # The bytes and their handle only: the worker's bus table
+                # puts them in the guest UART whose RX that handle's TX pad
+                # is wired to, as the tab mapped it, or nowhere. A host with
+                # the one-UART writer hears handle 0.
+                if self._uart_port_writer is not None:
+                    self._uart_port_writer(handle, data)
+                elif handle == 0 and self._uart_writer is not None:
+                    self._uart_writer(data)
             except Exception as e:
                 self._emit({"type": "chip_error", "where": "uart_write", "error": str(e)})
                 return 0
         # Notify chip that the TX completed (synchronous in our model).
-        if self.uart_config and self.uart_config["on_tx_done"]:
-            self._call_indirect(self.uart_config["on_tx_done"], self.uart_config["user_data"],
-                                where="uart_write_done")
+        if cfg["on_tx_done"]:
+            self._call_indirect(cfg["on_tx_done"], cfg["user_data"], where="uart_write_done")
         return 1
 
-    # External ROM. There is no ROM delivery path to this host yet: a chip
-    # calling these gets an empty ROM instead of failing to instantiate,
-    # which is what happened before they were defined.
     def _rom_size(self) -> int:
-        """vx_rom_size."""
-        return 0
+        """vx_rom_size: the length of the ROM the host handed over, 0 with
+        none."""
+        return len(self._rom)
 
     def _rom_read(self, offset: int, dst_ptr: int, length: int) -> None:
-        """vx_rom_read."""
-        return
+        """vx_rom_read(offset, dst, len): copies min(len, size - offset)
+        bytes of the ROM to dst and leaves the rest of dst alone. With no
+        ROM, an offset at or past its end, or a len of 0 it does nothing, and
+        dst is not looked at. A destination the chip's memory does not hold
+        fails the call, in the browser runtime's words: from chip_setup the
+        chip does not start, from a callback it is that callback's error."""
+        # velxio-chip.h declares the three uint32_t, and an i32 arrives here
+        # signed: from 2^31 up they are negative until masked.
+        offset &= 0xFFFFFFFF
+        dst_ptr &= 0xFFFFFFFF
+        length &= 0xFFFFFFFF
+        rom = self._rom
+        if offset >= len(rom) or length == 0:
+            return
+        n = min(length, len(rom) - offset)
+        # Asked before anything is written, for the shared words: wasmtime's
+        # Memory.write refuses a span past the end in its own, and counts a
+        # negative start from the end.
+        if not self._holds(dst_ptr, n):
+            raise IndexError(rom_read_outside_memory(n, dst_ptr))
+        self._write_bytes(dst_ptr, rom[offset:offset + n])
 
     # ── Time + telemetry helpers ──────────────────────────────────────────────
 
@@ -2316,16 +2427,29 @@ class WasmChipRuntime:
         self._flush_stdout()
 
     # ── UART hook (chip ← firmware) ──────────────────────────────────────────
+    @property
+    def uart_config(self) -> dict | None:
+        """Handle 0's config (vx_uart_attach), or None while the chip has
+        attached no UART. Read-only: the chip's attaches are its only writer,
+        and uart_count() says how many there are."""
+        return self._uarts[0] if self._uarts else None
+
+    def uart_count(self) -> int:
+        """How many UARTs the chip attached: its handles are 0 to count - 1."""
+        return len(self._uarts)
+
     @_under_entry_lock
-    def feed_uart_byte(self, byte: int) -> None:
-        """Called by the worker when the firmware transmits a UART byte —
-        delivers it to the chip's vx_uart_attach `on_rx_byte` callback."""
-        if not self.uart_config:
+    def feed_uart_byte(self, byte: int, handle: int = 0) -> None:
+        """A byte the firmware transmitted, for UART handle `handle`
+        (uart_bus_table.ChipUartPort carries the others): delivered to that
+        handle's `on_rx_byte` callback. A handle the chip was not given, or
+        one with no on_rx_byte, drops it."""
+        if not 0 <= handle < len(self._uarts):
             return
-        idx = self.uart_config.get("on_rx_byte", 0)
-        if not idx:
+        cfg = self._uarts[handle]
+        if not cfg["on_rx_byte"]:
             return
-        self._call_indirect(idx, self.uart_config["user_data"], byte & 0xFF, where="uart_rx")
+        self._call_indirect(cfg["on_rx_byte"], cfg["user_data"], byte & 0xFF, where="uart_rx")
         self._flush_stdout()
 
     # ── Pins ────────────────────────────────────────────────────────────────

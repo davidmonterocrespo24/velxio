@@ -275,6 +275,14 @@ describe('vx_rom_size and vx_rom_read', () => {
     expect(Array.from(new Uint8Array(chip.memory!.buffer, size - 2, 2))).toEqual([0xae, 0xaf]);
   });
 
+  it('reads the end of the chip memory at each call: grown, it holds a destination it did not', async () => {
+    const { chip, x } = await started();
+    const old = chip.memory!.buffer.byteLength;
+    chip.memory!.grow(1);
+    x.rom_read(0, old, 4);
+    expect(Array.from(new Uint8Array(chip.memory!.buffer, old, 4))).toEqual(Array.from(ROM.subarray(0, 4)));
+  });
+
   it('does not look at the destination for a len of 0 or an offset past the end', async () => {
     const { x } = await started();
     expect(() => x.rom_read(0, 0xfffffff0, 0)).not.toThrow();

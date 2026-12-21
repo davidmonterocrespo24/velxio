@@ -130,12 +130,20 @@ decided from the wiring, in the worker's `uart_bus_table.py`
    heard by nobody. The worker has no bit-timed pins, so there is no
    software UART there, and Serial1 is not a place a wire leads.
 
-The worker dispatches `uart_tx` only to the chip on that unit, and a chip's
-`vx_uart_write` lands in that unit's RX. There is no `uart_map` in the
-sensor record, no `CHIP_UART` and no fallback to UART0 or Serial1: a chip
+The worker dispatches `uart_tx` only to the chip UARTs on that unit, and a
+chip UART's `vx_uart_write` lands in that unit's RX. There is no `uart_map`
+in the sensor record, no `CHIP_UART` and no fallback to UART0 or Serial1: a chip
 drawn to GPIO 1 and 3 on an ESP32 is on UART0, the console, because that is
 what the diagram says. The model, the diagnostics and the same rules for the
 in-browser engines are in [board-buses.md](./board-buses.md).
+
+A chip may attach several UARTs, and each handle is placed on its own. The
+tab names handle h past 0 `<id>:uart<h>` in the bus map (`chipUartOwner`),
+and the worker registers every handle the chip attached in `chip_setup`
+under that owner (`add_chip_uarts`), so each one hears and answers on the
+controller its own pads are wired to. A UART attached after `chip_setup` is
+on no wire in the worker, because the tab reads a worker chip's pads from its
+setup-time copy; the worker tells the chip so once, with a `chip_warning`.
 
 ## Two faults fixed on the way
 
