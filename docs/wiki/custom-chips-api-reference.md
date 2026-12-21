@@ -64,9 +64,11 @@ typedef int32_t vx_pin;          // Opaque handle returned by vx_pin_register
 ```
 
 Use `VX_OUTPUT_LOW` / `VX_OUTPUT_HIGH` instead of `VX_OUTPUT` when you want
-the pin to power up at a known level. This eliminates the brief window
-between `vx_pin_register` and your first `vx_pin_write` during which a plain
-`VX_OUTPUT` pin would default to LOW.
+the pin to power up at a known level: they drive it from `vx_pin_register`
+on. A plain `VX_OUTPUT` pin drives nothing until your first `vx_pin_write`:
+until then the line is left to the rest of the circuit, a pull resistor or
+another driver, in every host. This is what a bus output (a MISO, a TX)
+wants, and what a reset or enable line does not.
 
 ### `vx_pin_register`
 
@@ -158,7 +160,23 @@ says.
 void vx_pin_dac_write(vx_pin p, double voltage);
 ```
 
-Drive an analog voltage on a pin. Used by DAC chips.
+Drive an analog voltage on a pin. Used by DAC chips. On the boards whose
+chips run beside QEMU (an ESP32 on the QEMU path, an STM32) it does nothing
+yet.
+
+### `vx_pin_pwm_write`
+
+```c
+void vx_pin_pwm_write(vx_pin p, double duty);
+```
+
+Report a PWM duty cycle on a pin, from `0.0` to `1.0` (the host clamps it).
+A driver stage that chops its output says "half", not "high": the load on
+the other end of the wire reads the duty, as a motor's speed or an LED's
+brightness, where a bare digital level would make every speed look like
+full throttle. The pin's digital level stays as it was; `vx_pin_write`
+moves that. On a pin the diagram wires to nothing it does nothing, and on
+the boards whose chips run beside QEMU it does nothing yet.
 
 ### `vx_pin_set_mode`
 
@@ -705,7 +723,14 @@ typedef int32_t vx_buffer;
 
 vx_buffer vx_framebuffer_init(uint32_t* out_width, uint32_t* out_height);
 void      vx_buffer_write    (vx_buffer buf, uint32_t offset, const void* data, uint32_t data_len);
+void      vx_buffer_read     (vx_buffer buf, uint32_t offset, void* data, uint32_t data_len);
 ```
+
+`vx_buffer_read` copies bytes of the framebuffer back into the chip's
+memory, for a chip that keeps its picture only there and reads a pixel back
+to blend or scroll it. Both calls stop at the end of the buffer: the bytes
+past it are neither written nor read. A chip whose `chip.json` declares no
+`display` still gets a 128x64 buffer.
 
 ### Pixel format
 

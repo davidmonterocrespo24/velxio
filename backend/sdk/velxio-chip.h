@@ -28,9 +28,10 @@ typedef enum {
   VX_INPUT_PULLUP   = 2,
   VX_INPUT_PULLDOWN = 3,
   VX_ANALOG         = 4,
-  /* Output that initializes the pin to a specific level — eliminates the brief
-   * window between vx_pin_register() and the first vx_pin_write() during which
-   * a plain VX_OUTPUT pin would default to LOW. */
+  /* Output that drives its level from vx_pin_register() on. A plain VX_OUTPUT
+   * drives nothing until the first vx_pin_write(): until then the line is
+   * left to the rest of the circuit, a pull or another driver, in the browser
+   * and on the QEMU boards alike. */
   VX_OUTPUT_LOW     = 16,
   VX_OUTPUT_HIGH    = 17,
 } vx_pin_mode;
