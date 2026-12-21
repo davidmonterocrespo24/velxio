@@ -276,6 +276,9 @@ export interface ChipInstanceOptions {
   componentId?: string;
 }
 
+/** The encoding of every string between the runtime and a chip. */
+const UTF8 = new TextEncoder();
+
 export class ChipInstance {
   static MODE_INPUT = 0;
   static MODE_OUTPUT = 1;
@@ -677,7 +680,7 @@ export class ChipInstance {
       vx_attr_read:     (handle: number) => this._attr_read(handle),
       vx_attr_register_string: (namePtr: number, defaultPtr: number) =>
         this._attr_register_string(namePtr, defaultPtr),
-      vx_attr_string_len:  (handle: number) => this._attr_string_value(handle).length,
+      vx_attr_string_len:  (handle: number) => this._attr_string_len(handle),
       vx_attr_string_read: (handle: number, bufPtr: number, cap: number) =>
         this._attr_string_read(handle, bufPtr, cap),
 
@@ -1208,9 +1211,17 @@ export class ChipInstance {
     return this.strAttrs.get(a.name) ?? a.stringDefault;
   }
 
+  /** In UTF-8 bytes, what vx_attr_string_read writes and the worker counts:
+   *  a chip sizes its buffer as the length + 1. The JS string's length
+   *  counted UTF-16 units, so "°C" (3 bytes) said 2 and the chip lost the C
+   *  (velxio-prod #495). */
+  private _attr_string_len(handle: number): number {
+    return UTF8.encode(this._attr_string_value(handle)).length;
+  }
+
   private _attr_string_read(handle: number, bufPtr: number, cap: number): number {
     if (!this.memory || cap <= 0) return 0;
-    const bytes = new TextEncoder().encode(this._attr_string_value(handle));
+    const bytes = UTF8.encode(this._attr_string_value(handle));
     const n = Math.min(bytes.length, cap - 1 >= 0 ? cap - 1 : 0);
     const dst = new Uint8Array(this.memory.buffer, bufPtr, cap);
     dst.set(bytes.subarray(0, n));
