@@ -719,3 +719,20 @@ export function boardPadsOnNode(
   const node = collectNode(state, componentId, pinName, new Map(), 0, undefined, true);
   return { gpio: node.drivenAll, rails: node.boardHits };
 }
+
+/**
+ * The node of (componentId, pinName) itself, as boardPadsOnNode walks it: the
+ * part pins on it (the pin itself included, `metadataId` undefined for an id
+ * no component has) and whether a board pad is on it.
+ */
+export function partPinsOnNode(
+  state: TraceState,
+  componentId: string,
+  pinName: string,
+): { pins: Array<{ componentId: string; pinName: string; metadataId: string | undefined }>; boardPad: boolean } {
+  const node = collectNode(state, componentId, pinName, new Map(), 0, undefined, true);
+  return {
+    pins: node.pins.map((p) => ({ componentId: p.componentId, pinName: p.pinName, metadataId: p.comp?.metadataId })),
+    boardPad: node.drivenAll.length > 0 || node.boardHits.length > 0,
+  };
+}
