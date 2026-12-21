@@ -193,6 +193,9 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
   // path (dispatch 'input' → part sim → emitPropertyChange → store) would
   // otherwise echo forever.
   const appliedPropsRef = useRef<Record<string, unknown>>({});
+  // Every key the element was given, by the mount or by the sync below: a key
+  // that later leaves the properties is put back to the part's default.
+  const givenKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!elementRef.current) return;
@@ -221,6 +224,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         // the element as the number the simulation uses, not as the text
         // (velxio/velxio-prod#230); the change check below stays on the text.
         (elementRef.current as any)[key] = elementValueOf(metadata.id, key, coerced);
+        givenKeysRef.current.add(key);
         if (appliedPropsRef.current[key] !== coerced) {
           appliedPropsRef.current[key] = coerced;
           changed = true;
@@ -230,6 +234,27 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         console.warn(`Failed to set property ${key} on ${metadata.tagName}:`, error);
       }
     });
+
+    // A key that left the properties means the part's default again, as on a
+    // fresh mount: another project loaded over this part's id (parts are
+    // keyed by id), or Reset taking a live sensor value back out. The element
+    // used to keep the old value, so a custom chip loaded over one drawn as a
+    // breakout stayed a breakout while its project said classic. A key with
+    // no declared default keeps what it has.
+    for (const key of [...givenKeysRef.current]) {
+      if (Object.prototype.hasOwnProperty.call(properties, key)) continue;
+      givenKeysRef.current.delete(key);
+      delete appliedPropsRef.current[key];
+      const fallback = metadata.properties?.find((p) => p.name === key)?.defaultValue;
+      if (fallback === undefined) continue;
+      try {
+        (elementRef.current as any)[key] = elementValueOf(metadata.id, key, fallback);
+        changed = true;
+        if (typeof fallback === 'number') numericChanges[key] = fallback;
+      } catch (error) {
+        console.warn(`Failed to reset property ${key} on ${metadata.tagName}:`, error);
+      }
+    }
 
     // A bare property assignment is invisible to the part simulators: they
     // bind to DOM events ('input'/'change' — how the element's own knob
@@ -468,6 +493,8 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
 
     const element = document.createElement(metadata.tagName);
     element.id = id;
+    // A new element starts from its own defaults.
+    givenKeysRef.current = new Set();
 
     // Set initial properties
     Object.entries(properties).forEach(([key, value]) => {
@@ -477,6 +504,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         // (it crashes wokwi-elements' firstUpdated on mount).
         if (key === 'imageData' && !(value instanceof ImageData)) return;
         (element as any)[key] = elementValueOf(metadata.id, key, value);
+        givenKeysRef.current.add(key);
       } catch (error) {
         console.warn(`Failed to set initial property ${key}:`, error);
       }

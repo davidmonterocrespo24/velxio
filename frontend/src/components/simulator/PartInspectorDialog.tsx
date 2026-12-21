@@ -26,7 +26,7 @@ import { DropdownSelect } from '../ui/DropdownSelect';
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import type { ComponentMetadata } from '../../types/component-metadata';
+import type { ComponentMetadata, PropertyDescriptor } from '../../types/component-metadata';
 import {
   exampleProjects,
   subscribeProExamples,
@@ -506,6 +506,19 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
   const readOnlyProps = componentMetadata.properties.filter(
     (p: any) => !isEditable(p) && !HIDDEN_PROPS.has(p.name) && !sensorProps.has(p.name),
   );
+  // A read-only row shows what THIS part has, and the catalogue default only
+  // when the part sets nothing: a chip named "24C01 EEPROM" read "My Chip".
+  // An embedded picture (a data: URL) reads as its type, not as forty
+  // characters of base64.
+  const ownReadOnly = (p: PropertyDescriptor): PropertyDescriptor => {
+    const own = componentProperties[p.name];
+    if (own === undefined || own === null || own === '') return p;
+    if (typeof own === 'string' && own.startsWith('data:')) {
+      const end = own.search(/[;,]/);
+      return { ...p, defaultValue: end > 5 ? own.slice(5, end) : 'data' };
+    }
+    return { ...p, defaultValue: own as PropertyDescriptor['defaultValue'] };
+  };
 
   const pinTitle = (name: string, description?: string) => {
     const base = description ? `${name} (${description})` : name;
@@ -897,7 +910,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                   {readOnlyProps.slice(0, 8).map((p) => (
                     <div className="pid-row pid-row--dim" key={p.name}>
                       <span className="pid-row-label">{p.label ?? p.name}</span>
-                      <span className="pid-row-value">{formatValue(p)}</span>
+                      <span className="pid-row-value">{formatValue(ownReadOnly(p))}</span>
                     </div>
                   ))}
                 </div>
