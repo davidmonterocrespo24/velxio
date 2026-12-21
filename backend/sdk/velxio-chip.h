@@ -18,6 +18,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/* In C++ every declaration here has C linkage: a chip written in C++ then
+ * calls the host's functions by their names and exports chip_setup, which it
+ * defines as an ordinary function after including this header. Without it
+ * the names were mangled, and the chip linked into a module with no
+ * chip_setup and no calls at all. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* ─── Pins ──────────────────────────────────────────────────────────────── */
 
 typedef int32_t vx_pin;
@@ -371,5 +380,9 @@ extern uint32_t vx_blob_write(const char* name, uint32_t offset, const uint8_t* 
 
 /** Required: called once per chip instance after the simulator boots. */
 void chip_setup(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* VELXIO_CHIP_H */
