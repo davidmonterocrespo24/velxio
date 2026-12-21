@@ -18,7 +18,7 @@
  */
 import type React from 'react';
 import type { ESP32BoardOptions } from '../types/boardOptions';
-import type { PowerInputRange } from '../simulation/spice/boardPinGroups';
+import type { PinDrive, PowerInputRange } from '../simulation/spice/boardPinGroups';
 import type { ComponentRating } from '../simulation/verify/componentRatings';
 import {
   BOARD_KIND_LABELS,
@@ -197,6 +197,8 @@ export interface ProBoardDef {
      * those.
      */
     powerInputs?: Record<string, PowerInputRange>;
+    /** The output pins' driver and its limits (BoardPinGroup.pinDrive). Absent, a pin is an ideal source. */
+    pinDrive?: PinDrive;
     /** What a GPIO pad takes at most, its chip and its rule (BoardPinGroup.gpioMax). */
     gpioMax?: { volts: number; chip: string; rule: string };
   };

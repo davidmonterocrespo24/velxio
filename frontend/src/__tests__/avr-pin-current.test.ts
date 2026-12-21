@@ -14,8 +14,9 @@
  * The AVR boards' pins are now their source behind 25 Ohm, on a pin wired to
  * a rail as anywhere else, and the run checks each driven pin's current
  * against 20 mA (warning) and 40 mA (error), and the board's total each way
- * against 200 mA. The 3.3 V boards keep their ideal pins until their own
- * datasheets are taken in.
+ * against 200 mA. The STM32 boards' pins have theirs too
+ * (stm32-pin-current.test.ts); the other 3.3 V boards keep their ideal pins
+ * until their own datasheets are taken in.
  */
 import { describe, it, expect } from 'vitest';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';

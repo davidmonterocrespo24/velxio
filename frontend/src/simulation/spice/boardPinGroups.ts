@@ -70,10 +70,24 @@ export interface PinDrive {
   ohms: number;
   /** The current a pin's output levels are specified at, A: above it, a warning. */
   ratedA: number;
+  /**
+   * The current a pin may carry with those levels relaxed, A, where the
+   * datasheet gives one above `ratedA` (an STM32's 20 mA over its 8): up to
+   * it the warning says that the level sags, not that the pin is overloaded.
+   */
+  relaxedA?: number;
   /** Absolute maximum DC current of one I/O pin, A: above it, an error. */
   absMaxA: number;
-  /** Absolute maximum current through the chip's VCC and GND pins, A: the pins' total each way. */
+  /** Absolute maximum current through the chip's supply and ground pins, A: the pins' total each way. */
   supplyMaxA: number;
+  /**
+   * Absolute maximum of all the I/O pins together, A, each way, where the
+   * datasheet gives one below `supplyMaxA` (an STM32F411's 120 mA of 160):
+   * the pins' total is held to it instead.
+   */
+  ioMaxA?: number;
+  /** The pins that carry less than the rest: their GPIO numbers, their names and their limit, A. */
+  weakPins?: { gpios: readonly number[]; names: string; maxA: number };
   /** The chip, for the messages. */
   chip: string;
 }
@@ -97,6 +111,49 @@ const atmegaDrive = (chip: string): PinDrive => ({
   supplyMaxA: 0.2,
   chip,
 });
+
+/** PC13, PC14 and PC15 (port * 16 + pin) of an STM32: up to 3 mA. */
+const STM32_WEAK_PINS: PinDrive['weakPins'] = { gpios: [45, 46, 47], names: 'PC13, PC14 and PC15', maxA: 0.003 };
+
+/**
+ * An STM32's output pins at 3.3 V. The datasheets of these chips agree on a
+ * pin ("Output driving current" and "Output voltage characteristics"):
+ *   - 8 mA with VOL <= 0.4 V and VOH >= VDD - 0.4 V, so 50 ohms: the worst
+ *     they allow, with no curve to read a typical part from;
+ *   - 20 mA with those levels relaxed to 1.3 V;
+ *   - 25 mA absolute maximum;
+ *   - 3 mA on PC13, PC14 and PC15, which the chip feeds through its power
+ *     switch. Their output levels are not given: solved as the other pins.
+ * They differ in what the pins may carry together: `supplyMaxA` is the total
+ * through VDD or VSS and `ioMaxA` the sum of all the I/O pins, which only
+ * some give. The chip's own consumption counts towards the first; the check
+ * does not know it and leaves it out.
+ */
+const stm32Drive = (chip: string, supplyMaxA: number, ioMaxA?: number): PinDrive => ({
+  ohms: 50,
+  ratedA: 0.008,
+  relaxedA: 0.02,
+  absMaxA: 0.025,
+  supplyMaxA,
+  ...(ioMaxA === undefined ? {} : { ioMaxA }),
+  weakPins: STM32_WEAK_PINS,
+  chip,
+});
+
+/** The pin drive of each STM32 a board here or in an overlay carries ("Current characteristics" of its datasheet). */
+export const STM32_PIN_DRIVE = {
+  /** DS5319, table 7. */
+  F103: stm32Drive('STM32F103', 0.15),
+  /** DS6329, table 12. */
+  F205: stm32Drive('STM32F205', 0.12),
+  /** DS9716 (F401xB/xC) and DS10086 (F401xD/xE), table 12 of each. */
+  F401: stm32Drive('STM32F401', 0.16, 0.12),
+  /** DS8626, table 12, for both. */
+  F405: stm32Drive('STM32F405', 0.24),
+  F407: stm32Drive('STM32F407', 0.24),
+  /** DS10314, table 12. */
+  F411: stm32Drive('STM32F411', 0.16, 0.12),
+} as const satisfies Record<string, PinDrive>;
 
 /** A board's GPIO limit (BoardPinGroup.gpioMax). */
 export interface GpioPadMax {
@@ -135,7 +192,8 @@ export function isAuxRailNet(net: string): boolean {
 
 type AllBoardKinds = BoardKind | 'default';
 
-const STM32_GROUP: BoardPinGroup = {
+/** The STM32 boards' rails; the chip on each one gives its pins' driver. */
+const stm32Group = (pinDrive: PinDrive): BoardPinGroup => ({
   vcc: 3.3,
   // The Discovery's two headers have ten ground pads and five VDD ones; the
   // Olimex's EXT headers and JTAG box twelve grounds and four 3.3 V pads.
@@ -147,7 +205,8 @@ const STM32_GROUP: BoardPinGroup = {
   vcc_pins: ['3V3', '3V3.1', '3V3.2', '3V3.3', '3V3.4', 'VBAT', 'VB', 'VDDA', 'IOREF'],
   // The USB 5 V side, which the board's 3.3 V regulator is fed from.
   aux: { volts: 5, pins: ['5V', '5V.1'] },
-};
+  pinDrive,
+});
 
 export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   default: { vcc: 5, gnd: ['GND', 'GND.1', 'GND.2'], vcc_pins: ['5V', 'VCC'] },
@@ -201,14 +260,14 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   },
 
   // STM32 family — 3.3 V logic. Bluepill silkscreens repeat bare GND/3V3.
-  'stm32-bluepill': STM32_GROUP,
-  'stm32-bluepill-f103cb': STM32_GROUP,
-  'stm32-blackpill': STM32_GROUP,
-  'stm32-blackpill-f401': STM32_GROUP,
-  'stm32-f4-discovery': STM32_GROUP,
-  'stm32-olimex-h405': STM32_GROUP,
-  'stm32-netduino-plus2': STM32_GROUP,
-  'stm32-netduino2': STM32_GROUP,
+  'stm32-bluepill': stm32Group(STM32_PIN_DRIVE.F103),
+  'stm32-bluepill-f103cb': stm32Group(STM32_PIN_DRIVE.F103),
+  'stm32-blackpill': stm32Group(STM32_PIN_DRIVE.F411),
+  'stm32-blackpill-f401': stm32Group(STM32_PIN_DRIVE.F401),
+  'stm32-f4-discovery': stm32Group(STM32_PIN_DRIVE.F407),
+  'stm32-olimex-h405': stm32Group(STM32_PIN_DRIVE.F405),
+  'stm32-netduino-plus2': stm32Group(STM32_PIN_DRIVE.F405),
+  'stm32-netduino2': stm32Group(STM32_PIN_DRIVE.F205),
 
   // ADC_VREF is the ADC reference, the 3.3 V supply through a filter.
   // The RP2040's pins take IOVDD + 0.5 V at most (datasheet, absolute
