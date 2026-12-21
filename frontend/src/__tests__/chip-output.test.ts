@@ -602,6 +602,9 @@ describe('a chip in the tab', () => {
       'pin_watch',
       'set_key',
     ]);
+    // Each callback took 16 bytes of the C stack and failed: the stack is
+    // back at its top (velxio-prod #511; chip-stack.test.ts).
+    expect((chip.exports.__stack_pointer as WebAssembly.Global).value).toBe(65536);
   });
 
   it('is not stopped by a listener that throws', async () => {

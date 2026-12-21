@@ -2,7 +2,7 @@
   "about": "sha256 of each module here as wasmtime's wat2wasm assembles its .wat (velxio-prod #506, #511). test_chip_output_events.py checks it with wasmtime, chip-output.test.ts with the test's own assembler (helpers/wat.ts): both hosts run the same modules, and no compiled module is committed. After editing a .wat, write its new hash here; either test's message gives it.",
   "sha256": {
     "asserts.wat": "bbeb869764205fb6962c3c8b2e30b0e2c711f9f0538595f840991d36bd33e5b0",
-    "callbacks.wat": "1406d0f6ef258ca793e33c68fe7cca07a26cbf11392e5e66f819ea66189d574a",
+    "callbacks.wat": "a4f0de60aacf582a50468b8e277abc429e5e3b549da26e6271c55100a7cc406b",
     "stack.wat": "b8fc281a7ca1586e73a1101adf0d01eeb3c05802e2666abf0a69113f37f65178",
     "trap-chip.wat": "ad293843c9c9354070c91eb594d05e02cfe57768613733998832eece97e0f3e9",
     "traps.wat": "e7db7adfb29d09f77f5e8570afcc20daf3f3bd2ba7ac2c3bbd18d17c1c152b8f"
