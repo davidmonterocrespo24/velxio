@@ -1076,6 +1076,24 @@ export class ChipInstance {
     this.attrs.set(name, value);
   }
 
+  /**
+   * The default each numeric attribute was registered with
+   * (vx_attr_register(name, default)), by name: what the chip starts from
+   * when neither the project nor chip.json gives the attribute a value, which
+   * is where a chip ported from Wokwi keeps its defaults (attr_init in C).
+   * Empty before start(). String attributes are left out; an attribute
+   * registered twice keeps its first default, the one vx_attr_read falls
+   * back to through the first handle.
+   */
+  attrDefaults(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const a of this.attrHandles) {
+      if (a.stringDefault !== undefined || a.name in out) continue;
+      out[a.name] = a.default;
+    }
+    return out;
+  }
+
   private _pin_set_mode(handle: number, mode: number): void {
     const p = this.pins[handle];
     if (!p) return;
