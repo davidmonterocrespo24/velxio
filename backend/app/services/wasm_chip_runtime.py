@@ -506,7 +506,8 @@ def _chip_error_key(where: str, error: str) -> tuple[str, str, tuple[str, ...]]:
     trap's text also names the faulting address, the code offsets and every
     caller further out: the same fault reached another way is the same one
     to fix. abort() and the names C reserves for the library (a leading
-    "__") are never the chip's, as in the panel."""
+    "__") are never the chip's, and a frame without a name ("<wasm
+    function 3>") ends them, as in the panel."""
     lines = [line.strip() for line in error.splitlines()]
     frames: list[str] = []
     start = next((i for i, line in enumerate(lines) if line.endswith("wasm backtrace:")), None)
@@ -516,7 +517,9 @@ def _chip_error_key(where: str, error: str) -> tuple[str, str, tuple[str, ...]]:
             if m is None:
                 break
             name = m.group(1)
-            if name.startswith("<") or name == "abort" or name.startswith("__"):
+            if name.startswith("<"):
+                break
+            if name == "abort" or name.startswith("__"):
                 continue
             frames.append(name)
             if len(frames) == 2:

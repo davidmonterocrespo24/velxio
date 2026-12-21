@@ -57,13 +57,21 @@ def _head_and_cause(text: str) -> tuple[list[str], str]:
     return lines[:2], text[text.index("Caused by:"):]
 
 
+# Each kind of trap: an export of traps.wasm, as wasmtime-trap-texts.json has them.
+TRAP_KINDS = list(json.loads((TRAPS / "wasmtime-trap-texts.json").read_text(encoding="utf-8"))["texts"])
+
+
 def test_the_trap_module_is_its_source():
     wat = (TRAPS / "traps.wat").read_text(encoding="utf-8")
     assert wasmtime.wat2wasm(wat) == (TRAPS / "traps.wasm").read_bytes()
 
 
-@pytest.mark.parametrize("kind", ["unreachable", "oob", "divzero", "remzero", "overflow",
-                                  "conv", "stack", "nullcall", "sigmismatch", "tableoob"])
+def test_each_trap_of_the_module_has_its_words_recorded():
+    module = wasmtime.Module(wasmtime.Engine(), (TRAPS / "traps.wasm").read_bytes())
+    assert sorted(e.name for e in module.exports) == sorted(TRAP_KINDS)
+
+
+@pytest.mark.parametrize("kind", TRAP_KINDS)
 def test_wasmtime_says_what_the_tab_reads_for_each_trap(kind):
     recorded = json.loads((TRAPS / "wasmtime-trap-texts.json").read_text(encoding="utf-8"))["texts"][kind]
     said = _trap_text(kind)
@@ -205,8 +213,7 @@ def test_the_same_fault_from_another_caller_further_out_is_the_same_error():
     ]
 
 
-@pytest.mark.parametrize("kind", ["unreachable", "oob", "divzero", "remzero", "overflow",
-                                  "conv", "stack", "nullcall", "sigmismatch", "tableoob"])
+@pytest.mark.parametrize("kind", TRAP_KINDS)
 def test_the_key_reads_the_frames_the_tab_names(kind):
     # chip-output.test.ts names do_<kind>() for each of these texts, and
     # do_stack(), called from do_stack() for the recursion.
@@ -214,6 +221,18 @@ def test_the_key_reads_the_frames_the_tab_names(kind):
     _where, cause, frames = wcr._chip_error_key("timer", text)
     assert frames == (("do_stack", "do_stack") if kind == "stack" else (f"do_{kind}",))
     assert cause and wcr._HEX_NUMBER.search(cause) is None  # no address left in it
+
+
+@pytest.mark.parametrize("frames, own", [
+    (("<wasm function 3>", "draw"), ()),
+    (("draw", "<wasm function 3>", "line"), ("draw",)),
+    (("abort", "__assert_fail", "<wasm function 9>", "draw"), ()),
+    (("abort", "draw", "<wasm function 9>"), ("draw",)),
+])
+def test_a_frame_without_a_name_ends_the_frames_of_the_key(frames, own):
+    # The panel names no function past a frame without a name (chipErrorText):
+    # it could be any.
+    assert wcr._chip_error_key("timer", _backtrace(*frames))[2] == own
 
 
 def test_a_chip_sends_its_share_of_distinct_errors_and_one_more():
@@ -281,24 +300,9 @@ def test_the_callbacks_module_is_its_source():
 
 # ── a chip the app compiles ─────────────────────────────────────────────────
 
-ASSERTS = r"""
-#include "velxio-chip.h"
-#include <assert.h>
-#include <stdio.h>
-
-static int readings = 0;
-
-static void check(void* user_data) {
-  (void)user_data;
-  readings++;
-  assert(readings < 2);
-}
-
-void chip_setup(void) {
-  printf("ready\n");
-  vx_timer_start(vx_timer_create(check, NULL), 1000000, true);
-}
-"""
+# The chip in fixtures/chip-traps/asserts.c, which chip-output.test.ts runs in
+# the tab as the app compiles it (asserts.wasm).
+ASSERTS = (TRAPS / "asserts.c").read_text(encoding="utf-8")
 
 
 def test_a_failed_assert_says_its_condition_then_traps_in_its_function():
@@ -309,10 +313,13 @@ def test_a_failed_assert_says_its_condition_then_traps_in_its_function():
     from app.services.chip_compile import chip_compile_service
     result = asyncio.run(chip_compile_service.compile(ASSERTS))
     assert result["success"], result.get("stderr")
+    wasm = base64.b64decode(result["wasm_base64"])
+    assert wasm == (TRAPS / "asserts.wasm").read_bytes(), (
+        "fixtures/chip-traps/asserts.wasm is not what the app compiles from asserts.c: "
+        "write it again from this result, so the tab's test runs the same chip")
     events: list[dict] = []
     now = [0]
-    rt = WasmChipRuntime(base64.b64decode(result["wasm_base64"]), {}, events.append,
-                         clock=lambda: now[0], component_id="chip-8")
+    rt = WasmChipRuntime(wasm, {}, events.append, clock=lambda: now[0], component_id="chip-8")
     rt.run_chip_setup()
     for k in range(1, 4):
         now[0] = k * 1_000_000 + 500

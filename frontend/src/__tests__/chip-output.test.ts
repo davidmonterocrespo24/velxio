@@ -89,17 +89,36 @@ const WASMTIME_SAYS = JSON.parse(readFileSync(join(TRAPS_DIR, 'wasmtime-trap-tex
  *  a set_key export. */
 const CALLBACKS_WASM = new Uint8Array(readFileSync(join(TRAPS_DIR, 'callbacks.wasm')));
 
+/** A chip as the app compiles it (fixtures/chip-traps/asserts.c): its timer
+ *  callback check() asserts on its second reading. Its module is named
+ *  "chip.wasm", as every chip the app compiles. */
+const ASSERTS_WASM = new Uint8Array(readFileSync(join(TRAPS_DIR, 'asserts.wasm')));
+
+/** What the panel says for each trap. */
+const UNREACHABLE =
+  'it reached an unreachable instruction (a failed assert, abort(), or a function that ended without returning its value)';
+const OUTSIDE_MEMORY = 'it read or wrote outside its memory (a bad pointer, or an index past the end of an array)';
+const DIVIDE_BY_ZERO = 'it divided an integer by zero';
+const DIVISION_OVERFLOW = 'an integer division overflowed (the most negative int divided by -1)';
+const INTEGER_OVERFLOW =
+  'an integer overflowed (the most negative int divided by -1, or a float too large for the integer it was converted to)';
+const BAD_CONVERSION = 'it converted a float that is not a number, or too large, to an integer';
+const OUT_OF_STACK = 'it ran out of stack (a recursion that does not end, or a very large local array)';
 const BAD_POINTER = 'it called a function pointer that is not set, or not of its type';
-/** What the panel says for each trap of traps.wasm, from either engine. */
-const PANEL_SAYS: Record<string, string> = {
-  unreachable:
-    'it reached an unreachable instruction (a failed assert, abort(), or a function that ended without returning its value)',
-  oob: 'it read or wrote outside its memory (a bad pointer, or an index past the end of an array)',
-  divzero: 'it divided an integer by zero',
-  remzero: 'it divided an integer by zero',
-  overflow: 'an integer division overflowed (the most negative int divided by -1)',
-  conv: 'it converted a float that is not a number, or too large, to an integer',
-  stack: 'it ran out of stack (a recursion that does not end, or a very large local array)',
+const BAD_INDEX =
+  'it read or wrote outside its memory, or called a function pointer that points to no function (a bad pointer, or an index past the end of an array)';
+/** What the panel says for each trap of traps.wasm, from V8 and from
+ *  wasmtime: the same, but where wasmtime's words cover two traps. */
+const PANEL_SAYS: Record<string, string | { v8: string; wasmtime: string }> = {
+  unreachable: UNREACHABLE,
+  oob: OUTSIDE_MEMORY,
+  divzero: DIVIDE_BY_ZERO,
+  remzero: DIVIDE_BY_ZERO,
+  // wasmtime says "integer overflow" for both of these.
+  overflow: { v8: DIVISION_OVERFLOW, wasmtime: INTEGER_OVERFLOW },
+  conv: BAD_CONVERSION,
+  convbig: { v8: BAD_CONVERSION, wasmtime: INTEGER_OVERFLOW },
+  stack: OUT_OF_STACK,
   nullcall: BAD_POINTER,
   sigmismatch: BAD_POINTER,
   tableoob: BAD_POINTER,
@@ -133,6 +152,18 @@ function runLines(id: string): CompilationLog[] {
 }
 
 const offs: Array<() => void> = [];
+
+/** Lets V8 write its own stacks, as Chrome does, until the test ends: this
+ *  test runner writes its own (a line and column for a WebAssembly frame,
+ *  and no module name). */
+function v8WritesItsOwnStacks(): void {
+  const errorType = Error as { prepareStackTrace?: unknown };
+  const formatter = errorType.prepareStackTrace;
+  errorType.prepareStackTrace = undefined;
+  offs.push(() => {
+    errorType.prepareStackTrace = formatter;
+  });
+}
 beforeEach(() => {
   useCompileLogsStore.getState().setLogs([]);
   for (const id of IDS) chipRunStarted(id);
@@ -457,7 +488,9 @@ describe('the ESP32 worker, for its chips', () => {
       onmessage: ((e: { data: string }) => void) | null = null;
       onclose: ((e: unknown) => void) | null = null;
       onerror: ((e: unknown) => void) | null = null;
-      constructor(public url: string) {
+      url: string;
+      constructor(url: string) {
+        this.url = url;
         MockWebSocket.last = this;
       }
       send() {}
@@ -519,6 +552,30 @@ describe('a chip in the tab', () => {
     expect(heard[0][1]).toBeInstanceOf(WebAssembly.RuntimeError);
     chip.tickTimers(2_500_000); // a repeating timer that trapped still fires
     expect(heard).toHaveLength(2);
+  });
+
+  it("names the chip's own function that asserted, in a chip the app compiled", async () => {
+    const heard: unknown[] = [];
+    const logged: string[] = [];
+    const chip = await ChipInstance.create({
+      wasm: ASSERTS_WASM,
+      componentId: 'asserts',
+      pinManager: new PinManager(),
+      wires: new Map(),
+      log: (s) => logged.push(s),
+      onError: (_where, e) => heard.push(e),
+    });
+    offs.push(() => chip.dispose());
+    v8WritesItsOwnStacks();
+    chip.start();
+    chip.tickTimers(1_000_500); // check()'s first reading
+    expect(heard).toEqual([]);
+    chip.tickTimers(2_000_500); // its second, which asserts
+    expect(heard).toHaveLength(1);
+    expect(logged.join('')).toContain('Assertion failed: readings < 2');
+    // V8 writes the module's name before each of its functions' names.
+    expect(String((heard[0] as Error).stack)).toContain('at chip.wasm.check (wasm://wasm/chip.wasm-');
+    expect(chipErrorText(heard[0])).toBe(`${UNREACHABLE}, in check()`);
   });
 
   it('lets its host hear of a trap in each kind of callback, by its kind', async () => {
@@ -614,7 +671,7 @@ describe('a chip in the tab', () => {
     expect(lines.filter((l) => l.type === 'info').map((l) => l.message)).toEqual(['setup ran']);
     const errors = lines.filter((l) => l.type === 'error');
     expect(errors).toHaveLength(1);
-    expect(errors[0].message).toBe(chipRunErrorSentence('timer', `${PANEL_SAYS.unreachable}, in boom()`));
+    expect(errors[0].message).toBe(chipRunErrorSentence('timer', `${UNREACHABLE}, in boom()`));
     expect(errors[0].target).toEqual({ id: 'tab-chip', label: 'trapper', kind: 'chip' });
     expect(el.dataset.chipFault).toBeUndefined(); // a chip that runs is not marked
     // The console has the trap once too, not once per fire.
@@ -724,20 +781,63 @@ describe('a chip in the ESP32 worker that cannot be sent', () => {
 });
 
 describe("a trap, in the chip's C terms", () => {
-  it("reads the same from this tab's engine (V8) and from the worker's (wasmtime)", async () => {
+  it("reads each trap from this tab's engine (V8) and from the worker's (wasmtime)", async () => {
     const { instance } = await WebAssembly.instantiate(TRAPS_WASM);
-    for (const [kind, says] of Object.entries(PANEL_SAYS)) {
-      let thrown: unknown = null;
-      try {
-        (instance.exports[kind] as () => void)();
-      } catch (e) {
-        thrown = e;
+    expect(Object.keys(instance.exports).sort()).toEqual(Object.keys(PANEL_SAYS).sort()); // every trap has its sentence
+    // V8's own stack, as Chrome writes it, and this test runner's.
+    const errorType = Error as { prepareStackTrace?: unknown };
+    const formatter = errorType.prepareStackTrace;
+    offs.push(() => {
+      errorType.prepareStackTrace = formatter;
+    });
+    for (const own of [true, false]) {
+      errorType.prepareStackTrace = own ? undefined : formatter;
+      for (const [kind, says] of Object.entries(PANEL_SAYS)) {
+        const { v8, wasmtime } = typeof says === 'string' ? { v8: says, wasmtime: says } : says;
+        let thrown: unknown = null;
+        try {
+          (instance.exports[kind] as () => void)();
+        } catch (e) {
+          thrown = e;
+        }
+        expect(thrown, kind).not.toBeNull();
+        // A recursion's frames are all its own function.
+        const place = kind === 'stack' ? 'in do_stack(), called from do_stack()' : `in do_${kind}()`;
+        expect(chipErrorText(thrown), `V8${own ? '' : ', formatted by the test runner'}, ${kind}`).toBe(`${v8}, ${place}`);
+        expect(chipErrorText(WASMTIME_SAYS[kind]), `wasmtime, ${kind}`).toBe(`${wasmtime}, ${place}`);
       }
-      expect(thrown, kind).not.toBeNull();
-      // A recursion's frames are all its own function.
-      const place = kind === 'stack' ? 'in do_stack(), called from do_stack()' : `in do_${kind}()`;
-      expect(chipErrorText(thrown), `V8, ${kind}`).toBe(`${says}, ${place}`);
-      expect(chipErrorText(WASMTIME_SAYS[kind]), `wasmtime, ${kind}`).toBe(`${says}, ${place}`);
+    }
+  });
+
+  it("reads Firefox's and Safari's words for each trap, as their engines' source has them", () => {
+    const said: Array<[string, string]> = [
+      // SpiderMonkey (Firefox), js/public/friend/ErrorNumbers.msg.
+      ['unreachable executed', UNREACHABLE],
+      ['index out of bounds', BAD_INDEX], // a memory access, or a call past the table
+      ['integer divide by zero', DIVIDE_BY_ZERO],
+      ['integer overflow', INTEGER_OVERFLOW], // a division, or a float too large
+      ['invalid conversion to integer', BAD_CONVERSION],
+      ['too much recursion', OUT_OF_STACK],
+      ['indirect call to null', BAD_POINTER],
+      ['indirect call signature mismatch', BAD_POINTER],
+      ['table index out of bounds', BAD_POINTER],
+      // JavaScriptCore (Safari), Source/JavaScriptCore/wasm/WasmExceptionType.h,
+      // which ends a message with the JavaScript that called the module.
+      ["Unreachable code should not be executed (evaluating 'fire(userData)')", UNREACHABLE],
+      ["Out of bounds memory access (near '...fire(userData)...')", OUTSIDE_MEMORY],
+      ['Division by zero', DIVIDE_BY_ZERO],
+      ['Integer overflow', DIVISION_OVERFLOW],
+      ['Out of bounds Trunc operation', BAD_CONVERSION],
+      ['Maximum call stack size exceeded.', OUT_OF_STACK],
+      ['Out of bounds call_indirect', BAD_POINTER],
+      ['Out of bounds table access', BAD_POINTER],
+      ['call_indirect to a signature that does not match', BAD_POINTER],
+      ['call_indirect to a null table entry', BAD_POINTER],
+    ];
+    for (const [words, sentence] of said) {
+      const e = new WebAssembly.RuntimeError(words);
+      e.stack = '';
+      expect(chipErrorText(e), words).toBe(sentence);
     }
   });
 
@@ -758,31 +858,119 @@ describe("a trap, in the chip's C terms", () => {
   it("names no function for a frame that is not the chip's", () => {
     const e = new Error('unreachable');
     e.stack = 'RuntimeError: unreachable\n    at Object.vx_log (ChipRuntime.ts:10:5)\n    at tick (wasm://wasm/1:wasm-function[1]:0x1)';
-    expect(chipErrorText(e)).toBe(PANEL_SAYS.unreachable);
+    expect(chipErrorText(e)).toBe(UNREACHABLE);
     e.stack = 'RuntimeError: unreachable\n    at Chip::tick() (wasm://wasm/1:wasm-function[1]:0x1)';
-    expect(chipErrorText(e)).toBe(`${PANEL_SAYS.unreachable}, in Chip::tick()`);
+    expect(chipErrorText(e)).toBe(`${UNREACHABLE}, in Chip::tick()`);
   });
 
-  it('names the function that asserted, not abort() or the library', () => {
-    // A chip compiled by the app (wasi-sdk 22) whose timer callback check()
-    // asserts: wasmtime's words in the worker, as test_chip_output_events.py
-    // records them, and V8's frames for the same calls in the tab.
+  it("names the chip's function from each engine's stack, not abort(), the library or the module", () => {
+    // check() asserts, called from sample(), in a chip the app compiled (its
+    // module is "chip.wasm"): abort(), called from __assert_fail(), called
+    // from check(). V8's and wasmtime's lines are as they wrote them for
+    // fixtures/chip-traps/asserts.wasm; Firefox's and Safari's as their
+    // engines' source writes them.
+    const firefox = (name: string, index: number, at: string) =>
+      `${name}@http://localhost:5173/src/simulation/customChips/ChipRuntime.ts line 472 > WebAssembly.compile:wasm-function[${index}]:${at}`;
+    const js = '_fireTimer@http://localhost:5173/src/simulation/customChips/ChipRuntime.ts:650:17';
+    const stacks: Array<[string, string, string[]]> = [
+      [
+        'V8',
+        'unreachable',
+        [
+          'RuntimeError: unreachable',
+          '    at chip.wasm.abort (wasm://wasm/chip.wasm-00012e6a:wasm-function[9]:0x22f)',
+          '    at chip.wasm.__assert_fail (wasm://wasm/chip.wasm-00012e6a:wasm-function[10]:0x278)',
+          '    at chip.wasm.check (wasm://wasm/chip.wasm-00012e6a:wasm-function[8]:0x224)',
+          '    at chip.wasm.sample (wasm://wasm/chip.wasm-00012e6a:wasm-function[4]:0x240)',
+          '    at ChipInstance._fireTimer (http://localhost:5173/src/simulation/customChips/ChipRuntime.ts:650:17)',
+          '    at chip.wasm.tick (wasm://wasm/chip.wasm-00012e6a:wasm-function[5]:0x260)',
+        ],
+      ],
+      [
+        'Firefox',
+        'unreachable executed',
+        [
+          firefox('chip.wasm.abort', 9, '0x22f'),
+          firefox('chip.wasm.__assert_fail', 10, '0x278'),
+          firefox('chip.wasm.check', 8, '0x224'),
+          firefox('chip.wasm.sample', 4, '0x240'),
+          js,
+          firefox('chip.wasm.tick', 5, '0x260'),
+        ],
+      ],
+      [
+        'Safari 26.1',
+        "Unreachable code should not be executed (evaluating 'fire(userData)')",
+        [
+          'chip.wasm.wasm-function[abort]@[wasm code]',
+          'chip.wasm.wasm-function[__assert_fail]@[wasm code]',
+          'chip.wasm.wasm-function[check]@[wasm code]',
+          'chip.wasm.wasm-function[sample]@[wasm code]',
+          'wasm-stub@[wasm code]',
+          js,
+        ],
+      ],
+      [
+        'Safari 26.2',
+        "Unreachable code should not be executed (evaluating 'fire(userData)')",
+        [
+          'abort@chip.wasm:wasm-function[9]',
+          '__assert_fail@chip.wasm:wasm-function[10]',
+          'check@chip.wasm:wasm-function[8]',
+          'sample@chip.wasm:wasm-function[4]',
+          js,
+        ],
+      ],
+    ];
+    for (const [engine, message, lines] of stacks) {
+      const e = new WebAssembly.RuntimeError(message);
+      e.stack = lines.join('\n');
+      expect(chipErrorText(e), engine).toBe(`${UNREACHABLE}, in check(), called from sample()`);
+    }
     const wasmtime =
       'error while executing at wasm backtrace:\n    0:    0x22f - chip.wasm!abort\n' +
-      '    1:    0x278 - chip.wasm!__assert_fail\n    2:    0x224 - chip.wasm!check\n\n' +
+      '    1:    0x278 - chip.wasm!__assert_fail\n    2:    0x224 - chip.wasm!check\n' +
+      '    3:    0x240 - chip.wasm!sample\n\n' +
       'Caused by:\n    wasm trap: wasm `unreachable` instruction executed\n';
-    expect(chipErrorText(wasmtime)).toBe(`${PANEL_SAYS.unreachable}, in check()`);
+    expect(chipErrorText(wasmtime), 'wasmtime').toBe(`${UNREACHABLE}, in check(), called from sample()`);
+  });
+
+  it('names no function where the engine gives its frame no name, as it could be any', () => {
+    const firefox = (name: string, index: number) =>
+      `${name}@http://localhost:5173/src/simulation/customChips/ChipRuntime.ts line 472 > WebAssembly.compile:wasm-function[${index}]:0x38`;
+    // A function without a name, called from sample(): as V8 and wasmtime
+    // wrote it (fixtures recorded for velxio-prod #506), and as Firefox's and
+    // Safari's source writes it, in a module with a name and in one without.
+    const stacks: Array<[string, string, string[]]> = [
+      ['V8', 'unreachable', ['RuntimeError: unreachable', '    at wasm://wasm/e63b2416:wasm-function[0]:0x2a', '    at named (wasm://wasm/e63b2416:wasm-function[1]:0x2e)']],
+      ['V8, chip.wasm', 'unreachable', ['RuntimeError: unreachable', '    at chip.wasm (wasm://wasm/chip.wasm-105d1d62:wasm-function[1]:0x38)', '    at chip.wasm.sample (wasm://wasm/chip.wasm-105d1d62:wasm-function[2]:0x3c)']],
+      ['Firefox', 'unreachable executed', [firefox('', 1), firefox('sample', 2)]],
+      ['Firefox, chip.wasm', 'unreachable executed', [firefox('chip.wasm.', 1), firefox('chip.wasm.sample', 2)]],
+      ['Safari 26.1', 'Unreachable code should not be executed', ['<?>.wasm-function[1]@[wasm code]', '<?>.wasm-function[sample]@[wasm code]']],
+      ['Safari 26.1, chip.wasm', 'Unreachable code should not be executed', ['chip.wasm.wasm-function[]@[wasm code]', 'chip.wasm.wasm-function[sample]@[wasm code]']],
+      ['Safari 26.2', 'Unreachable code should not be executed', ['1@wasm-function[1]', 'sample@wasm-function[2]']],
+      ['Safari 26.2, chip.wasm', 'Unreachable code should not be executed', ['@chip.wasm:wasm-function[1]', 'sample@chip.wasm:wasm-function[2]']],
+    ];
+    for (const [engine, message, lines] of stacks) {
+      const e = new WebAssembly.RuntimeError(message);
+      e.stack = lines.join('\n');
+      expect(chipErrorText(e), engine).toBe(UNREACHABLE);
+    }
+    const wasmtime =
+      'error while executing at wasm backtrace:\n    0:     0x38 - chip.wasm!<wasm function 1>\n' +
+      '    1:     0x3c - chip.wasm!sample\n\nCaused by:\n    wasm trap: wasm `unreachable` instruction executed\n';
+    expect(chipErrorText(wasmtime), 'wasmtime').toBe(UNREACHABLE);
+    // A function of the chip's own, called from one without a name: only its own.
     const e = new WebAssembly.RuntimeError('unreachable');
     e.stack = [
       'RuntimeError: unreachable',
-      '    at abort (wasm://wasm/5e1f:wasm-function[9]:0x22f)',
-      '    at __assert_fail (wasm://wasm/5e1f:wasm-function[10]:0x278)',
-      '    at check (wasm://wasm/5e1f:wasm-function[3]:0x224)',
-      '    at sample (wasm://wasm/5e1f:wasm-function[4]:0x240)',
-      '    at ChipInstance._fireTimer (ChipRuntime.ts:650:17)',
-      '    at tick (wasm://wasm/5e1f:wasm-function[5]:0x260)',
+      '    at chip.wasm.check (wasm://wasm/chip.wasm-105d1d62:wasm-function[0]:0x34)',
+      '    at chip.wasm (wasm://wasm/chip.wasm-105d1d62:wasm-function[1]:0x38)',
     ].join('\n');
-    expect(chipErrorText(e)).toBe(`${PANEL_SAYS.unreachable}, in check(), called from sample()`);
+    expect(chipErrorText(e)).toBe(`${UNREACHABLE}, in check()`);
+    // Safari's own step between JavaScript and the module is none of the chip's.
+    e.stack = ['check@chip.wasm:wasm-function[0]', 'wasm-stub@chip.wasm:wasm-function[1]', 'sample@chip.wasm:wasm-function[2]'].join('\n');
+    expect(chipErrorText(e)).toBe(`${UNREACHABLE}, in check()`);
   });
 });
 

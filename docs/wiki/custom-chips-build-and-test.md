@@ -463,9 +463,15 @@ drops what the chip said before; its build lines stay.
 | `it read or wrote outside its memory` | A bad pointer, or an index past the end of an array. |
 | `it divided an integer by zero` | `x / 0` or `x % 0` on integers. |
 | `an integer division overflowed` | The most negative `int` divided by `-1`. |
-| `it converted a float that is not a number, or too large, to an integer` | `(int)` of a NaN or of a float out of the integer's range. |
+| `an integer overflowed` | On an ESP32 board, or in Firefox: the same division, or a float too large converted to an integer, which those engines word the same. |
+| `it converted a float that is not a number, or too large, to an integer` | Rare in C: a cast such as `(int)x` does not stop the chip, it gives a wrong value (`-2147483648` for a NaN or a float out of range, as Velxio compiles it). |
 | `it ran out of stack` | A recursion that does not end, or a very large local array. |
 | `it called a function pointer that is not set, or not of its type` | A call through a `NULL` function pointer, or through a function cast to another type. |
+| `it read or wrote outside its memory, or called a function pointer that points to no function` | In Firefox, which words both the same: a bad pointer, or an index past the end of an array. |
+
+The panel says the same in Chrome, Edge, Firefox and Safari, and for a chip
+on an ESP32 board, but where an engine words two errors the same: then its
+sentence names both.
 
 A chip that failed in a callback goes on running, as it did before, so what
 it does next may be wrong: fix the first error first. The browser's developer

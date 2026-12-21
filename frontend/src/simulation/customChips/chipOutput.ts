@@ -232,63 +232,146 @@ export function workerChipsStarted(records: ReadonlyArray<Record<string, unknown
   }
 }
 
-/**
- * A WebAssembly trap in the chip's C terms, from the words of the engine that
- * ran it: V8's for a chip in this tab, wasmtime's for a chip in the ESP32
- * worker. Each pair is what the two engines say for the same trap (Node 22's
- * V8 and wasmtime-py, run on the same module), so a chip says the same thing
- * on every board.
- */
-const TRAPS: ReadonlyArray<readonly [RegExp, string]> = [
-  [
-    /wasm `unreachable` instruction executed|^unreachable$/,
-    'it reached an unreachable instruction (a failed assert, abort(), or a function that ended without returning its value)',
-  ],
-  [
-    /out of bounds memory access|memory access out of bounds/,
-    'it read or wrote outside its memory (a bad pointer, or an index past the end of an array)',
-  ],
-  [/integer divide by zero|^divide by zero$|^remainder by zero$/, 'it divided an integer by zero'],
-  [
-    /integer overflow|^divide result unrepresentable$/,
-    'an integer division overflowed (the most negative int divided by -1)',
-  ],
-  [
-    /invalid conversion to integer|^float unrepresentable in integer range$/,
-    'it converted a float that is not a number, or too large, to an integer',
-  ],
-  [
-    /call stack exhausted|^Maximum call stack size exceeded$/,
-    'it ran out of stack (a recursion that does not end, or a very large local array)',
-  ],
-  [
-    /uninitialized element|indirect call type mismatch|out of bounds table access|^null function or function signature mismatch$|^table index is out of bounds$/,
-    'it called a function pointer that is not set, or not of its type',
-  ],
-];
+/** What the panel says for each trap, in the chip's C terms. */
+const UNREACHABLE =
+  'it reached an unreachable instruction (a failed assert, abort(), or a function that ended without returning its value)';
+const OUTSIDE_MEMORY = 'it read or wrote outside its memory (a bad pointer, or an index past the end of an array)';
+const DIVIDE_BY_ZERO = 'it divided an integer by zero';
+const DIVISION_OVERFLOW = 'an integer division overflowed (the most negative int divided by -1)';
+const INTEGER_OVERFLOW =
+  'an integer overflowed (the most negative int divided by -1, or a float too large for the integer it was converted to)';
+const BAD_CONVERSION = 'it converted a float that is not a number, or too large, to an integer';
+const OUT_OF_STACK = 'it ran out of stack (a recursion that does not end, or a very large local array)';
+const BAD_FUNCTION_POINTER = 'it called a function pointer that is not set, or not of its type';
+const BAD_INDEX =
+  'it read or wrote outside its memory, or called a function pointer that points to no function (a bad pointer, or an index past the end of an array)';
 
-/** The named WebAssembly frames of a trap, innermost first: V8's stack ("at
- *  tick (wasm://wasm/...)", up to the first frame that is not WebAssembly)
- *  or wasmtime's backtrace ("0: 0x38 - chip.wasm!tick"). A chip the app
- *  compiles keeps its function names; a frame without one is skipped. */
-function trapFrames(stack: string): string[] {
+/**
+ * A WebAssembly trap in the chip's C terms, by the words of the engine that
+ * ran it: a chip in this tab runs in the browser's engine, a chip in the
+ * ESP32 worker in wasmtime. Every engine words every trap its own way, and
+ * each of its words reads as the same sentence; where one engine's words
+ * cover two traps, its sentence names both (wasmtime's and Firefox's
+ * "integer overflow" is a division or a float conversion, Firefox's "index
+ * out of bounds" is a memory access or a function pointer).
+ *
+ * V8's and wasmtime's words were recorded running fixtures/chip-traps/traps.wasm
+ * (Node 22; wasmtime-py 44, 47 and 51). SpiderMonkey's and JavaScriptCore's
+ * were read from their source: js/public/friend/ErrorNumbers.msg (Firefox,
+ * the same since 2018) and Source/JavaScriptCore/wasm/WasmExceptionType.h
+ * (WebKit, 2026-12).
+ */
+const TRAPS: ReadonlyMap<string, string> = new Map([
+  // V8: Chrome and Edge, and this tab's tests under Node.
+  ['unreachable', UNREACHABLE],
+  ['memory access out of bounds', OUTSIDE_MEMORY],
+  ['divide by zero', DIVIDE_BY_ZERO],
+  ['remainder by zero', DIVIDE_BY_ZERO],
+  ['divide result unrepresentable', DIVISION_OVERFLOW],
+  ['float unrepresentable in integer range', BAD_CONVERSION],
+  ['Maximum call stack size exceeded', OUT_OF_STACK],
+  ['null function or function signature mismatch', BAD_FUNCTION_POINTER],
+  ['table index is out of bounds', BAD_FUNCTION_POINTER],
+  // wasmtime, the ESP32 worker: the cause after "wasm trap: ".
+  ['wasm `unreachable` instruction executed', UNREACHABLE],
+  ['out of bounds memory access', OUTSIDE_MEMORY],
+  ['integer divide by zero', DIVIDE_BY_ZERO], // and SpiderMonkey's
+  ['integer overflow', INTEGER_OVERFLOW], // and SpiderMonkey's
+  ['invalid conversion to integer', BAD_CONVERSION], // and SpiderMonkey's: a float that is not a number
+  ['call stack exhausted', OUT_OF_STACK],
+  ['uninitialized element', BAD_FUNCTION_POINTER],
+  ['indirect call type mismatch', BAD_FUNCTION_POINTER],
+  ['undefined element: out of bounds table access', BAD_FUNCTION_POINTER],
+  // SpiderMonkey: Firefox.
+  ['unreachable executed', UNREACHABLE],
+  ['index out of bounds', BAD_INDEX],
+  ['too much recursion', OUT_OF_STACK],
+  ['indirect call to null', BAD_FUNCTION_POINTER],
+  ['indirect call signature mismatch', BAD_FUNCTION_POINTER],
+  ['table index out of bounds', BAD_FUNCTION_POINTER],
+  // JavaScriptCore: Safari.
+  ['Unreachable code should not be executed', UNREACHABLE],
+  ['Out of bounds memory access', OUTSIDE_MEMORY],
+  ['Division by zero', DIVIDE_BY_ZERO],
+  ['Integer overflow', DIVISION_OVERFLOW],
+  ['Out of bounds Trunc operation', BAD_CONVERSION],
+  ['Maximum call stack size exceeded.', OUT_OF_STACK],
+  ['Out of bounds call_indirect', BAD_FUNCTION_POINTER],
+  ['Out of bounds table access', BAD_FUNCTION_POINTER],
+  ['call_indirect to a signature that does not match', BAD_FUNCTION_POINTER],
+  ['call_indirect to a null table entry', BAD_FUNCTION_POINTER], // before WebKit 2025-09
+]);
+
+/** JavaScriptCore ends a trap's message with the JavaScript that called the
+ *  module: " (evaluating 'fn(...args)')", or " (near '...code...')". */
+const JSC_CALLER = / \((?:evaluating '[\s\S]*'|near '\.\.\.[\s\S]*\.\.\.')\)$/;
+
+/** A WebAssembly frame of V8's stack: "at chip.wasm.tick
+ *  (wasm://wasm/chip.wasm-5e1f8a2c:wasm-function[3]:0x22f)". A module with a
+ *  name (the app's chips are "chip.wasm") has it in the location and before
+ *  each function's name; a function without a name has the module's name
+ *  alone, or no name and no parentheses. A stack formatter of the page's
+ *  own (a test runner's) may write the location as a line and column, and
+ *  the function's name alone. */
+const V8_FRAME = /^at (?:(.+) \()?wasm:\/\/wasm\/(?:([^:]*)-)?[0-9a-f]+:[^()]*\)?$/;
+/** SpiderMonkey's (Firefox): "chip.wasm.tick@<script> line 85 >
+ *  WebAssembly.compile:wasm-function[3]:0x22f", the module's name and a dot
+ *  before the function's, and "chip.wasm.@" for a function without a name.
+ *  Its location does not have the module's name: a name ending in ".wasm"
+ *  (wasm-ld names a module after the file it links) is taken off. */
+const SPIDERMONKEY_FRAME = /^(.*?)@.*:wasm-function\[\d+\]:0x[0-9a-f]+$/;
+const SPIDERMONKEY_MODULE = /^.*?\.wasm(?:\.|$)/;
+/** JavaScriptCore's (Safari): up to Safari 26.1,
+ *  "chip.wasm.wasm-function[tick]@[wasm code]", and from 26.2,
+ *  "tick@chip.wasm:wasm-function[3]"; for a function without a name,
+ *  nothing, or its index. "wasm-stub" is the engine's own step between
+ *  JavaScript and the module. */
+const JSC_FRAMES = [/^.*?\.wasm-function\[(.*)\]@\[wasm code\]$/, /^(.*)@(?:[^@]*:)?wasm-function\[\d+\]$/];
+/** One frame of wasmtime's backtrace: "0:   0x5c - chip.wasm!tick", and
+ *  "<wasm function 3>" for a function that has no name. */
+const WASMTIME_FRAME = /^\d+:\s+(?:0x[0-9a-f]+ - )?[^!]*!(.+)$/;
+
+/** The function a line of a browser's stack names: its name, null for a
+ *  frame of the module without one (an index is not a name: C names never
+ *  start with a digit), or undefined for a line that is not the module's. */
+function browserFrame(line: string): string | null | undefined {
+  let name: string | undefined;
+  const v8 = V8_FRAME.exec(line);
+  const spiderMonkey = v8 ? null : SPIDERMONKEY_FRAME.exec(line);
+  if (v8) {
+    const [, fn = '', module] = v8;
+    name = module && (fn === module || fn.startsWith(`${module}.`)) ? fn.slice(module.length + 1) : fn;
+  } else if (spiderMonkey) {
+    name = spiderMonkey[1].replace(SPIDERMONKEY_MODULE, '');
+  } else {
+    name = JSC_FRAMES.map((frame) => frame.exec(line)).find((m) => m !== null)?.[1];
+    if (name === 'wasm-stub') return undefined;
+  }
+  if (name === undefined) return undefined;
+  return name === '' || /^\d+$/.test(name) ? null : name;
+}
+
+/** The WebAssembly frames of a trap, innermost first: each its function's
+ *  name, or null where the engine gives none. wasmtime's backtrace has only
+ *  WebAssembly frames; a browser's stack runs to its first frame that is
+ *  not WebAssembly (V8's begins after the error's own line). */
+function trapFrames(stack: string): Array<string | null> {
   const lines = stack.split('\n').map((l) => l.trim());
-  const names: string[] = [];
-  const first = lines.findIndex((l) => l.startsWith('at '));
-  if (first >= 0) {
-    for (const l of lines.slice(first)) {
-      if (!l.startsWith('at ') || !l.includes('wasm://wasm/')) break;
-      const m = /^at (.+) \(wasm:\/\/wasm\/[^)]*\)$/.exec(l);
-      if (m) names.push(m[1]);
+  const names: Array<string | null> = [];
+  const backtrace = lines.findIndex((l) => l.endsWith('wasm backtrace:'));
+  if (backtrace >= 0) {
+    for (const l of lines.slice(backtrace + 1)) {
+      const m = WASMTIME_FRAME.exec(l);
+      if (!m) break;
+      names.push(m[1].startsWith('<') ? null : m[1]);
     }
     return names;
   }
-  const from = lines.findIndex((l) => l.endsWith('wasm backtrace:'));
-  if (from < 0) return names;
-  for (const l of lines.slice(from + 1)) {
-    const m = /^\d+:\s+(?:0x[0-9a-f]+ - )?[^!]*!(.+)$/.exec(l);
-    if (!m) break;
-    if (!m[1].startsWith('<')) names.push(m[1]);
+  const v8 = lines.findIndex((l) => l.startsWith('at '));
+  for (const l of lines.slice(Math.max(v8, 0))) {
+    const name = browserFrame(l);
+    if (name === undefined) break;
+    names.push(name);
   }
   return names;
 }
@@ -297,12 +380,14 @@ function trapFrames(stack: string): string[] {
  *  chip's own, and the one that called it. abort() and the names C reserves
  *  for the library (a leading "__", C11 7.1.3) are never the chip's: a
  *  failed assert stops in abort(), called from __assert_fail(), called from
- *  the function that asserted. */
+ *  the function that asserted. A frame without a name ends it, as it could
+ *  be any function (Safari leaves some names out). */
 function trapPlace(stack: string): string | null {
-  const own = trapFrames(stack).filter((n) => n !== 'abort' && !n.startsWith('__'));
-  if (own.length === 0) return null;
+  const own = trapFrames(stack).filter((n) => n === null || (n !== 'abort' && !n.startsWith('__')));
+  const [inner, caller] = own;
+  if (!inner) return null;
   const call = (n: string) => (n.includes('(') ? n : `${n}()`);
-  return own.length > 1 ? `in ${call(own[0])}, called from ${call(own[1])}` : `in ${call(own[0])}`;
+  return caller ? `in ${call(inner)}, called from ${call(caller)}` : `in ${call(inner)}`;
 }
 
 /**
@@ -313,14 +398,10 @@ function trapPlace(stack: string): string | null {
 export function chipErrorText(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e);
   const stack = e instanceof Error ? (e.stack ?? '') : message;
-  const meaning = TRAPS.find(([words]) => words.test(message.trim()))?.[1];
-  let what = meaning;
-  if (!what) {
-    const cause = /wasm trap: ([^\n]+)/.exec(message);
-    what = cause
-      ? cause[1].trim()
-      : (message.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? message);
-  }
+  const cause = /wasm trap: ([^\n]+)/.exec(message)?.[1].trim();
+  const words = cause ?? message.trim().replace(JSC_CALLER, '');
+  const what =
+    TRAPS.get(words) ?? words.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? words;
   const place = trapPlace(stack);
   return place ? `${what}, ${place}` : what;
 }

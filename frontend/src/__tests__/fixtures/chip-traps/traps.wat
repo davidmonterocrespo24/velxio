@@ -15,6 +15,7 @@
   (func $do_remzero (export "remzero") (drop (i32.rem_s (i32.const 1) (i32.const 0))))
   (func $do_overflow (export "overflow") (drop (i32.div_s (i32.const 0x80000000) (i32.const -1))))
   (func $do_conv (export "conv") (drop (i32.trunc_f32_s (f32.const nan))))
+  (func $do_convbig (export "convbig") (drop (i32.trunc_f32_s (f32.const 3e9))))
   (func $do_stack (export "stack") (call $do_stack))
   (func $do_nullcall (export "nullcall") (call_indirect (type $v) (i32.const 1)))
   (func $do_sigmismatch (export "sigmismatch") (drop (call_indirect (type $i) (i32.const 0))))
