@@ -146,6 +146,11 @@ export function ElectricalOverlay({
   );
   const badgeColor = analysisMode === 'tran' ? probe.ac : probe.dcDim;
 
+  // A deck with no part pin on a net is no reading yet (#270): the store keeps
+  // it unconverged so the meters stay dim, but it is no failed solve either.
+  // An empty canvas, or a project whose wires have not arrived, gets no pill
+  // at all rather than "did not converge" (velxio/velxio-prod#492).
+  const nothingToSolve = !error && pinNetMap.size === 0 && Object.keys(nodeVoltages).length === 0;
   const summaryLines: string[] = [];
   if (error) summaryLines.push(`Warning: ${error}`);
   else if (!converged) summaryLines.push('Warning: did not converge');
@@ -167,49 +172,51 @@ export function ElectricalOverlay({
       }}
     >
       {/* Summary pill with AC/DC badge */}
-      <g transform="translate(12, 12)">
-        <rect
-          x={0}
-          y={0}
-          rx={4}
-          ry={4}
-          width={250}
-          height={24}
-          fill={probe.labelBg}
-          stroke={error ? probe.errorDim : badgeColor}
-        />
-        <rect
-          x={4}
-          y={4}
-          rx={2}
-          ry={2}
-          width={22}
-          height={16}
-          fill={badgeColor}
-          opacity={0.2}
-          stroke={badgeColor}
-        />
-        <text
-          x={15}
-          y={16}
-          fontSize={10}
-          fill={badgeColor}
-          fontFamily="monospace"
-          textAnchor="middle"
-          fontWeight="bold"
-        >
-          {modeBadge}
-        </text>
-        <text
-          x={32}
-          y={17}
-          fontSize={11}
-          fill={error ? probe.error : probe.dcDim}
-          fontFamily="monospace"
-        >
-          SPICE {summaryLines.join(' ')}
-        </text>
-      </g>
+      {!nothingToSolve && (
+        <g transform="translate(12, 12)">
+          <rect
+            x={0}
+            y={0}
+            rx={4}
+            ry={4}
+            width={250}
+            height={24}
+            fill={probe.labelBg}
+            stroke={error ? probe.errorDim : badgeColor}
+          />
+          <rect
+            x={4}
+            y={4}
+            rx={2}
+            ry={2}
+            width={22}
+            height={16}
+            fill={badgeColor}
+            opacity={0.2}
+            stroke={badgeColor}
+          />
+          <text
+            x={15}
+            y={16}
+            fontSize={10}
+            fill={badgeColor}
+            fontFamily="monospace"
+            textAnchor="middle"
+            fontWeight="bold"
+          >
+            {modeBadge}
+          </text>
+          <text
+            x={32}
+            y={17}
+            fontSize={11}
+            fill={error ? probe.error : probe.dcDim}
+            fontFamily="monospace"
+          >
+            SPICE {summaryLines.join(' ')}
+          </text>
+        </g>
+      )}
 
       {/* Per-wire voltage labels — only for what the cursor is on */}
       {visibleLabels.map((l) => (
