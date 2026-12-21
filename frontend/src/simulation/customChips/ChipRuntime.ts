@@ -974,14 +974,26 @@ export class ChipInstance {
 
   private _pin_read(handle: number): number {
     const p = this.pins[handle];
-    if (!p || p.arduinoPin == null) return 0;
+    if (!p) return 0;
+    // A pin with no wire is a net with one member, resolved by the rule every
+    // net is (modeToDrive): an output reads its own last level, a pulled
+    // input its pull, and a floating input low. It used to read 0 whatever
+    // the mode, so a chip that leaves an enable or reset pin to its pull-up
+    // (a Wokwi chip's RST or ENA "left open") saw it asserted. The worker's
+    // runtime answers the same (wasm_chip_runtime.py pin_level).
+    if (p.arduinoPin == null) {
+      const own = modeToDrive(p.mode, p.value);
+      return own.strength === Strength.HIGHZ ? 0 : own.value;
+    }
     return this.pinManager.getPinState(p.arduinoPin) ? 1 : 0;
   }
 
   private _pin_write(handle: number, value: number): void {
     const p = this.pins[handle];
-    if (!p || p.arduinoPin == null) return;
+    if (!p) return;
+    // Kept on a pin with no wire too: the chip reads its own level back.
     p.value = value !== 0 ? 1 : 0;
+    if (p.arduinoPin == null) return;
     if (this._isBusPin(p)) {
       this._busDrive(p);
     } else if (this._isBoardPin(p)) {
