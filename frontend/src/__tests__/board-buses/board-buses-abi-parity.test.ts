@@ -120,7 +120,7 @@ function decodeRecord(kind: number, a: number, b: number, c: number): string {
     case 8: return `uart_rx ${h2(a)}`;
     case 9: return 'uart_tx_done';
     case 10: return `pin ${PIN_NAMES[a] ?? a}=${b}`;
-    case 11: return `timer now=${b * 4294967296 + a}`;
+    case 11: return `${c === 1 ? 'timer2' : 'timer'} now=${b * 4294967296 + a}`;
     default: return `kind${kind} ${a} ${b} ${c}`;
   }
 }

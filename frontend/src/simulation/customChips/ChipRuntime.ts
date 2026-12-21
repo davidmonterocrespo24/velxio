@@ -130,6 +130,9 @@ interface TimerEntry {
   repeat: boolean;
   /** Cancels the guest clock event armed for the deadline, when one is. */
   cancel: (() => void) | null;
+  /** Bumped by every start and stop, so _fireTimer can tell a callback that
+   *  re-armed or stopped its own timer. */
+  gen: number;
 }
 
 /** One vx_i2c_attach: an address and the callbacks that serve it. */
@@ -531,22 +534,27 @@ export class ChipInstance {
       now = this._nowNanos();
     }
     const startWall = budgetMs > 0 ? performance.now() : 0;
-    for (const t of this.timers) {
-      if (!t.active) continue;
-      while (t.active && now >= t.nextFire) {
-        this._fireTimer(t);
-        if (budgetMs > 0 && performance.now() - startWall > budgetMs) {
-          this.wasi.flush();
-          return;
-        }
+    // Earliest deadline first, creation order on a tie, as the guest's event
+    // queue fires them, and what is due is looked at again after every fire:
+    // a callback can stop another timer, move it, or re-arm its own.
+    for (;;) {
+      let next: TimerEntry | null = null;
+      for (const t of this.timers) {
+        if (t.active && now >= t.nextFire && (!next || t.nextFire < next.nextFire)) next = t;
       }
-      // On a guest clock every active timer holds a clock event for its
-      // deadline. The event lives on the CPU it was set on, and a rebuilt CPU
-      // (Stop then Run, a reload) drops it without a word, so it is re-armed
-      // here every tick; the engine's own events fire at the exact cycle in
-      // between, this is only the net under them.
-      if (t.active) this._armTimer(t);
+      if (!next) break;
+      this._fireTimer(next);
+      if (budgetMs > 0 && performance.now() - startWall > budgetMs) {
+        this.wasi.flush();
+        return;
+      }
     }
+    // On a guest clock every active timer holds a clock event for its
+    // deadline. The event lives on the CPU it was set on, and a rebuilt CPU
+    // (Stop then Run, a reload) drops it without a word, so it is re-armed
+    // here every tick; the engine's own events fire at the exact cycle in
+    // between, this is only the net under them.
+    for (const t of this.timers) if (t.active) this._armTimer(t);
     this.wasi.flush();
   }
 
@@ -615,6 +623,7 @@ export class ChipInstance {
     const table = this.exports?.__indirect_function_table as WebAssembly.Table | undefined;
     const fn = table?.get(t.cbIdx) as ((ud: number) => void) | null;
     const prev = this._timerNow;
+    const gen = t.gen;
     // The deadline is the callback's "now" on a guest clock only: a host
     // that ticks the chip itself answers its own instant there, as before.
     this._timerNow = this.clock ? t.nextFire : prev;
@@ -625,6 +634,11 @@ export class ChipInstance {
     } finally {
       this._timerNow = prev;
     }
+    // A callback that started or stopped its own timer has said what comes
+    // next (a one-shot re-armed from its callback is the usual way to chain
+    // events); otherwise a repeating timer moves on one period and a
+    // one-shot is done.
+    if (t.gen !== gen) return;
     if (t.repeat) {
       t.nextFire += t.period;
     } else {
@@ -1795,6 +1809,7 @@ export class ChipInstance {
       nextFire: 0n,
       repeat: false,
       cancel: null,
+      gen: 0,
     });
     return handle;
   }
@@ -1813,6 +1828,7 @@ export class ChipInstance {
     t.repeat = !!repeat;
     t.nextFire = this._nowNanos() + t.period;
     t.active = true;
+    t.gen++;
     this._armTimer(t);
   }
 
@@ -1820,6 +1836,7 @@ export class ChipInstance {
     const t = this.timers[handle];
     if (!t) return;
     t.active = false;
+    t.gen++;
     t.cancel?.();
     t.cancel = null;
   }
