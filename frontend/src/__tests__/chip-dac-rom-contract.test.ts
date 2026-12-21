@@ -267,6 +267,14 @@ describe('vx_rom_size and vx_rom_read', () => {
     expect(Array.from(new Uint8Array(chip.memory!.buffer, size - 4, 4))).toEqual(Array.from(ROM.subarray(0, 4)));
   });
 
+  it('checks only the bytes it copies: a read the ROM cuts short fits at the end of memory', async () => {
+    const { chip, x } = await started();
+    const size = chip.memory!.buffer.byteLength;
+    // 8 asked from offset 14 of a 16-byte ROM: 2 copied, into the last 2 bytes.
+    x.rom_read(14, size - 2, 8);
+    expect(Array.from(new Uint8Array(chip.memory!.buffer, size - 2, 2))).toEqual([0xae, 0xaf]);
+  });
+
   it('does not look at the destination for a len of 0 or an offset past the end', async () => {
     const { x } = await started();
     expect(() => x.rom_read(0, 0xfffffff0, 0)).not.toThrow();
