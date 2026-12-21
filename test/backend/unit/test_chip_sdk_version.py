@@ -108,6 +108,15 @@ def test_other_flags_change_it(tmp_path, monkeypatch):
     assert chip_compile.sdk_version(sdk, wasi) != before
 
 
+def test_a_new_rule_in_the_module_check_changes_it(tmp_path, monkeypatch):
+    # A module built before the compile refused it is compiled again, and
+    # refused with the rule's sentence (chip_module_check.MODULE_CHECK_VERSION).
+    sdk = make_sdk(tmp_path)
+    before = sdk_version(sdk, None)
+    monkeypatch.setattr(chip_compile, 'MODULE_CHECK_VERSION', chip_compile.MODULE_CHECK_VERSION + 1)
+    assert sdk_version(sdk, None) != before
+
+
 def test_no_sdk_folder_has_no_version(tmp_path):
     assert sdk_version(None, None) is None
     assert sdk_version(tmp_path / 'missing', make_wasi(tmp_path)) is None
@@ -120,6 +129,17 @@ def test_the_repos_own_sdk_has_one_and_status_reports_it():
     assert svc.sdk_version == sdk_version(svc.sdk_include, svc.wasi_sdk)
     assert svc.status()['sdk_version'] == svc.sdk_version
     assert len(svc.sdk_version) == 16
+
+
+# The smallest chip the compile's module check accepts: one function,
+# exported as chip_setup, that does nothing.
+MINIMAL_CHIP = bytes.fromhex(
+    '0061736d01000000'                      # magic, version
+    '010401600000'                          # type: () -> ()
+    '03020100'                              # one function of that type
+    '070e010a636869705f73657475700000'      # export "chip_setup" = function 0
+    '0a040102000b'                          # its body: no locals, end
+)
 
 
 def service_on(tmp_path) -> ChipCompileService:
@@ -137,13 +157,13 @@ def test_a_successful_compile_reports_the_version_and_uses_the_hashed_flags(tmp_
 
     def fake_run(cmd, **kw):
         seen['cmd'] = cmd
-        Path(cmd[cmd.index('-o') + 1]).write_bytes(b'\0asm\1\0\0\0')
+        Path(cmd[cmd.index('-o') + 1]).write_bytes(MINIMAL_CHIP)
         return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
 
     monkeypatch.setattr(chip_compile.subprocess, 'run', fake_run)
     r = asyncio.run(svc.compile('void chip_setup(void) {}\n'))
     assert r['success'] is True
-    assert base64.b64decode(r['wasm_base64']) == b'\0asm\1\0\0\0'
+    assert base64.b64decode(r['wasm_base64']) == MINIMAL_CHIP
     assert r['sdk_version'] == svc.sdk_version
     # The flags the hash covers are the flags clang gets, in order.
     cmd = seen['cmd']

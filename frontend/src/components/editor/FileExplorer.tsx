@@ -6,7 +6,7 @@ import type { AutoSaveState } from '../../hooks/useAutoSaveProject';
 import type { WorkspaceFile } from '../../store/useEditorStore';
 import { useSimulatorStore, keepWireShapes } from '../../store/useSimulatorStore';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
-import { installChipFileSync, ensureChipWasm, flushChipFileSync } from '../../services/chipFiles';
+import { installChipFileSync, ensureChipWasm, flushChipFileSync, chipCompileLogger } from '../../services/chipFiles';
 import { getChipActions, getChipActionsVersion, subscribeChipActions } from '../../lib/chipActions';
 import { fileIconFor, getFileIconsVersion, subscribeFileIcons } from '../../lib/fileIcons';
 import type { BoardKind } from '../../types/board';
@@ -652,9 +652,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
 
   const compileChipNow = useCallback(async (chipId: string) => {
     setChipCompileState((s) => ({ ...s, [chipId]: 'busy' }));
-    const r = await ensureChipWasm(chipId, (type, message) => {
-      if (type === 'error') console.warn(`[custom-chip] ${message}`);
-    });
+    // Into the compile console, under the chip's own section, as the
+    // toolbar's Compile writes it: the compiler's errors are what the student
+    // needs, and the console marks their lines in chip.c.
+    const r = await ensureChipWasm(chipId, chipCompileLogger(chipId));
     setChipCompileState((s) => ({ ...s, [chipId]: r.ok ? 'ok' : (r.error ?? 'error') }));
   }, []);
 
