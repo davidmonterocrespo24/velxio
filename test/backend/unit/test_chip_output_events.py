@@ -278,7 +278,8 @@ def _call(rt, name: str) -> None:
 
 
 def _exchange(rt) -> None:
-    assert rt.spi_transfer_byte(0x55, 0) == 0  # a trap answers 0, as before (#510)
+    # A trap leaves MISO at its idle level, as the tab answers (#510).
+    assert rt.spi_transfer_byte(0x55, 0) == 0xFF
 
 
 def _connect(rt) -> None:
