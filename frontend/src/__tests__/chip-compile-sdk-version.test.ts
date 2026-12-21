@@ -66,7 +66,7 @@ describe('chipSdkVersion', () => {
   it('a compile without a version leaves the asked one', async () => {
     fetchMock.mockResolvedValueOnce(json({ available: true, sdk_version: 'aaaaaaaaaaaaaaaa' }));
     await chipSdkVersion();
-    fetchMock.mockResolvedValueOnce(json({ success: false, wasm_base64: null, stdout: '', stderr: 'x', error: 'clang exited with a non-zero status', byte_size: 0 }));
+    fetchMock.mockResolvedValueOnce(json({ success: false, wasm_base64: null, stdout: '', stderr: 'x', error: "The chip did not compile: the compiler's messages give the line of each error.", byte_size: 0 }));
     await compileChip('nope');
     expect(await chipSdkVersion()).toBe('aaaaaaaaaaaaaaaa');
   });

@@ -787,7 +787,22 @@ class WasmChipRuntime:
         self._define_velxio(defs)  # type: ignore[arg-type]
         linker.define(self._store, "env", "memory", self._memory)
 
-        self._instance = linker.instantiate(self._store, self._module)
+        try:
+            self._instance = linker.instantiate(self._store, self._module)
+        except wasmtime.WasmtimeError as e:
+            # wasmtime names the first import no one defined; a module
+            # compiled before the compile checked its imports may lack
+            # several. Name them all, as the browser runtime does.
+            missing = []
+            for imp in self._module.imports:
+                try:
+                    linker.get(self._store, imp.module, imp.name or "")
+                except wasmtime.WasmtimeError:
+                    missing.append(f"{imp.module}.{imp.name}")
+            if not missing:
+                raise
+            from app.services.chip_module_check import missing_imports_sentence
+            raise RuntimeError(missing_imports_sentence(missing)) from e
         self._exports = self._instance.exports(self._store)
 
     @property
@@ -803,9 +818,15 @@ class WasmChipRuntime:
     @_under_entry_lock
     def run_chip_setup(self) -> None:
         """Invoke the chip's chip_setup export. Populates pins, attrs, I2C state."""
-        chip_setup = self._exports["chip_setup"]
+        try:
+            chip_setup = self._exports["chip_setup"]
+        except KeyError:  # wasmtime's exports raise rather than answer None
+            chip_setup = None
         if chip_setup is None:
-            raise RuntimeError("chip WASM does not export chip_setup")
+            # The sentence the compile gives (chip_module_check), for a module
+            # compiled before the compile checked it.
+            from app.services.chip_module_check import NO_CHIP_SETUP
+            raise RuntimeError(NO_CHIP_SETUP)
         # chip_setup allocates, so the memory can grow under the view.
         self._drop_mem_view()
         chip_setup(self._store)

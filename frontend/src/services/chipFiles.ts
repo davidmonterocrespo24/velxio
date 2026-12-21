@@ -17,6 +17,9 @@
  *   - both changed -> properties win (the agent just compiled that source).
  */
 import { useEditorStore, chipFileGroupId } from '../store/useEditorStore';
+import { compilerLocation, type BuildLocation } from '../lib/compileDiagnostics';
+import { useCompileLogsStore } from '../store/useCompileLogsStore';
+import type { CompileTarget } from '../utils/compilationLogger';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { chipSdkVersion, compileChip } from './chipCompileService';
 import {
@@ -352,14 +355,72 @@ export function __resetChipFileSyncForTests(): void {
   lastSynced.clear();
 }
 
+/** One line of a chip compile's report, as the compile console shows it. */
+export interface ChipCompileLine {
+  type: 'error' | 'warning' | 'info';
+  message: string;
+  /** Where in the chip's own files the line points (an editor marker). */
+  location?: BuildLocation;
+}
+
+export type ChipCompileLog = (
+  type: 'info' | 'success' | 'error' | 'warning',
+  message: string,
+  location?: BuildLocation,
+) => void;
+
+/**
+ * The compiler's output for a chip, line by line: clang's diagnostics
+ * ("chip.c:12:5: error: ...") as errors and warnings that point into the
+ * chip's file group, so the editor marks the line, and the rest (the source
+ * excerpt under a diagnostic, its caret, "1 error generated.") as info, so
+ * the console's error count is the compiler's.
+ */
+export function chipCompilerLines(output: string, chipId: string): ChipCompileLine[] {
+  const groupId = chipFileGroupId(chipId);
+  const files = useEditorStore.getState().fileGroups[groupId] ?? [];
+  const lines: ChipCompileLine[] = [];
+  for (const raw of output.split('\n')) {
+    const message = raw.replace(/\s+$/, '');
+    if (!message.trim()) continue;
+    const type = /:\s*(fatal error|error):/i.test(message)
+      ? 'error'
+      : /:\s*warning:/i.test(message)
+        ? 'warning'
+        : 'info';
+    const location = type === 'info' ? undefined : compilerLocation(message, groupId, files);
+    lines.push({ type, message, ...(location ? { location } : {}) });
+  }
+  return lines;
+}
+
+/**
+ * A ChipCompileLog that writes into the compile console under the chip's own
+ * section. The chip's lines from an earlier compile go first, so a fixed
+ * error loses its line in the console and its marker in the editor.
+ */
+export function chipCompileLogger(chipId: string): ChipCompileLog {
+  const chip = useSimulatorStore.getState().components.find((c: ChipComponent) => c.id === chipId);
+  const label = String(((chip?.properties ?? {}) as Record<string, unknown>).chipName ?? 'custom chip');
+  const target: CompileTarget = { id: chipId, label, kind: 'chip' };
+  useCompileLogsStore.getState().setLogs((prev) => prev.filter((l) => l.target?.id !== chipId));
+  return (type, message, location) => {
+    useCompileLogsStore.getState().appendLogs([
+      { timestamp: new Date(), type, message, target, ...(location ? { location } : {}) },
+    ]);
+  };
+}
+
 /**
  * Compile a chip's current C source to WASM and store it (with the source
  * hash) on the component. Shared by the toolbar's prepare step and the file
- * explorer's per-chip Compile button.
+ * explorer's per-chip Compile button. A failed compile logs why, in the
+ * chip's terms first (the server's sentences), then the compiler's own lines
+ * with the place each points to; `error` is the line a tooltip shows.
  */
 export async function ensureChipWasm(
   chipId: string,
-  log?: (type: 'info' | 'success' | 'error', message: string) => void,
+  log?: ChipCompileLog,
 ): Promise<{ ok: boolean; error?: string }> {
   // A compiled chip is current for its source AND for the SDK it was compiled
   // against (the server's headers, compiler and flags): a chip saved before
@@ -395,8 +456,14 @@ export async function ensureChipWasm(
 
     // What the run gets after a compile that failed; null: the source moved
     // during the compile, so compile the new one (the error was the old
-    // source's).
-    const afterFailure = (err: string, kind: 'failed' | 'error'): { ok: boolean; error?: string } | null => {
+    // source's). `details` are the lines after the headline; `summary` the
+    // one the caller shows when it has room for one.
+    const afterFailure = (
+      err: string,
+      kind: 'failed' | 'error',
+      details: readonly ChipCompileLine[] = [],
+      summary: string = err,
+    ): { ok: boolean; error?: string } | null => {
       flushChipFileSync();
       const now = useSimulatorStore.getState().components.find((c: ChipComponent) => c.id === chipId);
       const nowProps = (now?.properties ?? {}) as Record<string, unknown>;
@@ -416,7 +483,8 @@ export async function ensureChipWasm(
         return { ok: true };
       }
       log?.('error', `Chip "${label}" WASM compile ${kind}: ${err}`);
-      return { ok: false, error: err };
+      for (const d of details) log?.(d.type, d.message, d.location);
+      return { ok: false, error: summary };
     };
 
     log?.(
@@ -428,7 +496,18 @@ export async function ensureChipWasm(
     try {
       const r = await compileChip(sourceC, String(props.chipJson ?? '') || undefined);
       if (!r.success || !r.wasm_base64) {
-        const outcome = afterFailure(r.error || r.stderr || 'unknown error', 'failed');
+        // The server's sentences (one per problem), then the compiler's
+        // lines. The first compiler error that points into the chip is the
+        // summary: it names the line, where the headline cannot.
+        const sentences = String(r.error ?? '').split('\n').filter((s) => s.trim());
+        const compiler = chipCompilerLines(String(r.stderr ?? ''), chipId);
+        const headline = sentences[0] ?? compiler.find((l) => l.type === 'error')?.message ?? 'unknown error';
+        const details: ChipCompileLine[] = [
+          ...sentences.slice(1).map((message) => ({ type: 'error' as const, message })),
+          ...compiler,
+        ];
+        const located = compiler.find((l) => l.type === 'error' && l.location);
+        const outcome = afterFailure(headline, 'failed', details, located?.message ?? headline);
         if (outcome) return outcome;
         continue;
       }

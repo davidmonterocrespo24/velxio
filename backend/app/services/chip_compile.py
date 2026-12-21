@@ -22,6 +22,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from app.services.chip_module_check import (
+    MODULE_CHECK_VERSION,
+    check_chip_module,
+    declared_functions,
+    explain_link_error,
+)
+
 # Upper bound on one clang run. A chip is one C file against one header;
 # a real one compiles in well under a second.
 COMPILE_TIMEOUT_S = 60
@@ -49,11 +56,13 @@ COMPILE_FLAGS = (
 def sdk_version(sdk_include: Path | None, wasi_sdk: Path | None) -> str | None:
     """What a compiled chip is made of besides its own source, as a short hash:
     every file of the SDK folder (velxio-chip.h and whatever an image ships
-    beside it, such as a compatibility header), the wasi-sdk's VERSION file
-    and COMPILE_FLAGS. The browser keeps it on a compiled chip and compiles
-    the chip again when the server's differs (chipFiles.ts ensureChipWasm),
-    so a project saved before a header changed does not keep running the
-    module the old header built. None without an SDK folder."""
+    beside it, such as a compatibility header), the wasi-sdk's VERSION file,
+    COMPILE_FLAGS and the rules the compile checks a module against
+    (chip_module_check.MODULE_CHECK_VERSION). The browser keeps it on a
+    compiled chip and compiles the chip again when the server's differs
+    (chipFiles.ts ensureChipWasm), so a project saved before a header changed
+    does not keep running the module the old header built. None without an
+    SDK folder."""
     if sdk_include is None or not sdk_include.is_dir():
         return None
     h = hashlib.sha256()
@@ -69,6 +78,7 @@ def sdk_version(sdk_include: Path | None, wasi_sdk: Path | None) -> str | None:
     if version is not None and version.is_file():
         h.update(b"wasi-sdk\0" + version.read_bytes() + b"\0")
     h.update("\0".join(COMPILE_FLAGS).encode("utf-8"))
+    h.update(b"\0module-check\0" + str(MODULE_CHECK_VERSION).encode("ascii"))
     return h.hexdigest()[:16]
 
 
@@ -122,6 +132,8 @@ class ChipCompileService:
         # Read once: the SDK folder and the compiler change with an image, not
         # while the server runs.
         self.sdk_version = sdk_version(self.sdk_include, self.wasi_sdk)
+        # The host functions a chip may import (chip_module_check).
+        self.env_functions = declared_functions(self.sdk_include)
 
     def status(self) -> dict:
         return {
@@ -160,12 +172,15 @@ class ChipCompileService:
             wasm_path = tmp / "chip.wasm"
 
             clang = self.wasi_sdk / "bin" / ("clang.exe" if os.name == "nt" else "clang")
+            # chip.c by its own name (clang runs in the folder), so the
+            # compiler's messages say "chip.c:12:5: error: ..." and the editor
+            # can mark the line, and __FILE__ is the same on every build.
             cmd = [
                 str(clang),
                 *COMPILE_FLAGS,
                 "-I",
                 str(self.sdk_include),
-                str(tmp / "chip.c"),
+                "chip.c",
                 "-o",
                 str(wasm_path),
             ]
@@ -197,11 +212,26 @@ class ChipCompileService:
                     "wasm_base64": None,
                     "stdout": result.stdout,
                     "stderr": result.stderr,
-                    "error": "clang exited with a non-zero status",
+                    "error": explain_link_error(result.stderr) or (
+                        "The chip did not compile: the compiler's messages give the line of each error."
+                    ),
                     "byte_size": 0,
                 }
 
             wasm_bytes = wasm_path.read_bytes()
+            # Linked with --allow-undefined: a function nobody defines, or a
+            # C library call no simulator provides, is an import a simulator
+            # refuses when it starts the chip. Said here, in the chip's terms.
+            problems = check_chip_module(wasm_bytes, self.env_functions)
+            if problems:
+                return {
+                    "success": False,
+                    "wasm_base64": None,
+                    "stdout": result.stdout,
+                    "stderr": result.stderr,
+                    "error": "\n".join(problems),
+                    "byte_size": 0,
+                }
             return {
                 "success": True,
                 "wasm_base64": base64.b64encode(wasm_bytes).decode("ascii"),

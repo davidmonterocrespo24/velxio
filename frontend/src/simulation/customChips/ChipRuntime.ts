@@ -276,6 +276,14 @@ export interface ChipInstanceOptions {
   componentId?: string;
 }
 
+/** Why a module without chip_setup cannot start: the same sentence the compile
+ *  gives (backend chip_module_check.py NO_CHIP_SETUP). */
+export const NO_CHIP_SETUP =
+  'The chip has no chip_setup function, so the simulator cannot start it. ' +
+  'A Velxio chip defines void chip_setup(void); a chip written for Wokwi includes ' +
+  'wokwi-api.h and defines void chip_init(void). In C++ the function goes inside ' +
+  'extern "C" { }.';
+
 /** The encoding of every string between the runtime and a chip. */
 const UTF8 = new TextEncoder();
 
@@ -471,16 +479,20 @@ export class ChipInstance {
       }
     }
     if (missing.length) {
+      // A module compiled before the compile checked its imports
+      // (chip_module_check.py): compiling it again names the call in its
+      // source that needs each one.
       throw new Error(
-        `Chip WASM imports missing in host:\n  - ${missing.join('\n  - ')}\n` +
-          `Extend WasiShim or ChipRuntime to provide them.`,
+        `The chip needs ${missing.length === 1 ? 'a function' : 'functions'} the simulator does not provide ` +
+          `(${missing.join(', ')}). Compile the chip again: the compile log says what in its source to change.`,
       );
     }
   }
 
   start(): void {
     if (!this.exports?.chip_setup) {
-      throw new Error('Chip WASM does not export chip_setup');
+      // The sentence the compile gives (chip_module_check.py NO_CHIP_SETUP).
+      throw new Error(NO_CHIP_SETUP);
     }
     // The module's resistors are on the board before the chip runs a line of
     // setup, as they are on a powered PCB.

@@ -408,8 +408,10 @@ export const EditorToolbar = ({
         // Stamp every line for this chip with its target so the console groups
         // it under its own section (alongside the boards).
         const chipTarget: CompileTarget = { id: chip.id, label: chipLabel, kind: 'chip' };
-        const clog = (type: CompilationLog['type'], message: string) =>
-          addLog({ timestamp: new Date(), type, message, target: chipTarget });
+        // `location`: where a compiler line points in the chip's files, so
+        // the editor marks the line (chipFiles.ts chipCompilerLines).
+        const clog = (type: CompilationLog['type'], message: string, location?: CompilationLog['location']) =>
+          addLog({ timestamp: new Date(), type, message, target: chipTarget, ...(location ? { location } : {}) });
 
         // 1. C -> WASM. ensureChipWasm recompiles when the wasm is missing
         //    OR the source hash changed since the last build (chip.c edits
