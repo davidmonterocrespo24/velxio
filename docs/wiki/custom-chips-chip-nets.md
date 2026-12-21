@@ -137,6 +137,14 @@ drawn to GPIO 1 and 3 on an ESP32 is on UART0, the console, because that is
 what the diagram says. The model, the diagnostics and the same rules for the
 in-browser engines are in [board-buses.md](./board-buses.md).
 
+A chip may attach several UARTs, and each handle is placed on its own. The
+tab names handle h past 0 `<id>:uart<h>` in the bus map (`chipUartOwner`),
+and the worker registers every handle the chip attached in `chip_setup`
+under that owner (`add_chip_uarts`), so each one hears and answers on the
+controller its own pads are wired to. A UART attached after `chip_setup` is
+on no wire in the worker, because the tab reads a worker chip's pads from its
+setup-time copy; the worker tells the chip so once, with a `chip_warning`.
+
 ## Two faults fixed on the way
 
 **A custom chip on an ESP32 board was not taking the backend path at all.**

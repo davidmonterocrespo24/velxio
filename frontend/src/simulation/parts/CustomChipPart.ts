@@ -32,6 +32,7 @@ import { seedRailPads } from '../customChips/chipRailPads';
 import { readChipUartPads } from '../customChips/chipUartPads';
 import { setAdcVoltage, analogRailVolts } from './partUtils';
 import { attachUartEndpoint } from '../buses';
+import { bytesToBase64 } from '../buses/busChips';
 import { setBoardPinPull, type BoardPinHost } from '../customChips/busNets';
 import { isBusCapable, type GuestClock, type UartHandle } from '../buses/types';
 import {
@@ -647,6 +648,11 @@ export function attachChipHost(
         // (uart_bus_table.owner_of), see the UART registration below.
         component_id: componentId,
         display: display ?? undefined,
+        // The chip's external ROM (vx_rom_size / vx_rom_read), as the bytes
+        // this tab decoded, in canonical base64: the worker decodes strictly,
+        // and the saved property may be text only the browser's forgiving
+        // decoder takes (whitespace, no padding). Absent with no ROM.
+        ...(romBytes && romBytes.length > 0 ? { rom_b64: bytesToBase64(romBytes) } : {}),
       });
       console.info(
         `[${tag}:${componentId}] sent to backend ESP32 worker (chip runs synchronously inside QEMU process). pinMap=${JSON.stringify(pinMap)} nets=${JSON.stringify(nets)}`,
