@@ -18,6 +18,8 @@
  */
 import type React from 'react';
 import type { ESP32BoardOptions } from '../types/boardOptions';
+import type { PowerInputRange } from '../simulation/spice/boardPinGroups';
+import type { ComponentRating } from '../simulation/verify/componentRatings';
 import {
   BOARD_KIND_LABELS,
   BOARD_KIND_FQBN,
@@ -188,9 +190,23 @@ export interface ProBoardDef {
     gnd: string[];
     vcc_pins: string[];
     aux?: { volts: number; pins: string[] };
+    /**
+     * The pads where an outside supply powers the board, each with the range
+     * it takes (BoardPinGroup.powerInputs). Declare them when they are not
+     * the pads of `aux`: without this the circuit check sends a supply to
+     * those.
+     */
+    powerInputs?: Record<string, PowerInputRange>;
     /** What a GPIO pad takes at most, its chip and its rule (BoardPinGroup.gpioMax). */
     gpioMax?: { volts: number; chip: string; rule: string };
   };
+  /**
+   * What each supply pad takes at most, with the name the circuit check calls
+   * the board by: the overlay's version of its entry in COMPONENT_RATINGS
+   * (simulation/verify/componentRatings.ts), which can never name a pro board.
+   * Without it a supply above what a pad takes passes the check in silence.
+   */
+  ratings?: ComponentRating;
   /** In-browser simulator factory (e.g. the RP2350/Hazard3 emulator). The pm
    *  argument is the store's PinManager instance. */
   createSimulator?: (pm: unknown) => ProBoardSimulator;

@@ -35,7 +35,7 @@ import type { BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
 import { formatFieldValue, readValueField, unreadableValues } from '../spice/valueFields';
 import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
-import { COMPONENT_RATINGS } from './componentRatings';
+import { boardRatingFor, COMPONENT_RATINGS, ratedSupplyPin } from './componentRatings';
 import { chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
 import { hasChipLikePads } from '../customChips/chipLikePads';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
@@ -440,7 +440,7 @@ export async function verifyCircuit(
   const boardWarned = new Set<string>();
   for (const board of input.boards) {
     if (!board.boardKind) continue;
-    const rating = COMPONENT_RATINGS[board.boardKind];
+    const rating = boardRatingFor(board.boardKind);
     if (!rating) continue;
     for (const wire of input.wires) {
       if (boardWarned.has(board.id)) break;
@@ -449,7 +449,7 @@ export async function verifyCircuit(
         [wire.end, wire.start],
       ] as const) {
         if (boardEnd.componentId !== board.id) continue;
-        const sp = rating.supplyPins.find((p) => p.name === boardEnd.pinName);
+        const sp = ratedSupplyPin(rating, boardEnd.pinName);
         if (!sp) continue;
         const src = input.components.find((c) => c.id === srcEnd.componentId);
         if (!src) continue;
@@ -461,7 +461,8 @@ export async function verifyCircuit(
             severity: 'warning',
             code: 'over-voltage',
             componentId: board.id,
-            message: `${rating.label} ${board.id} has ${formatVolts(info.volts)} wired to its ${sp.name} pin — above its ${formatVolts(
+            message: `${rating.label} ${board.id} has ${formatVoltsAgainst(info.volts, sp.absMaxVoltage)} wired to its ${boardEnd.pinName} pin — above its ${formatVoltsAgainst(
+              sp.absMaxVoltage,
               sp.absMaxVoltage,
             )} maximum. Real hardware would likely be damaged. Use the correct supply voltage (a regulator or level shifter).`,
             metric: info.volts,
@@ -1997,6 +1998,30 @@ function boardRailsOf(netlist: string): BoardRails {
   return { fold: (net) => uf.find(net), rails };
 }
 
+/** The most a board's pad takes, V, or undefined where no rating names it. */
+function padMaximum(board: BuildNetlistInput['boards'][number], pinName: string): number | undefined {
+  const rating = boardRatingFor(board.boardKind);
+  return rating && ratedSupplyPin(rating, pinName)?.absMaxVoltage;
+}
+
+/**
+ * Where to wire a supply of `volts` so that it powers the board, as the end
+ * of a sentence that says what else to do with it, or '' where no pin takes
+ * it: the pins the board declares (BoardForSpice.powerInputs), each with its
+ * range, else the VIN / 5V side of a 3.3 V board, less the pins rated below
+ * `volts`.
+ */
+function powerInputHint(board: BuildNetlistInput['boards'][number], volts: number): string {
+  const v = (x: number) => formatQuantity(x, 'V');
+  let pins = Object.entries(board.powerInputs ?? {}).map(([pin, r]) => `${pin} (${v(r.min)} to ${v(r.max)})`);
+  if (pins.length === 0 && board.auxVolts !== undefined && board.auxVolts > board.vcc) {
+    pins = (board.auxPinNames ?? []).filter(
+      (p) => !/\.\d+$/.test(p) && volts <= (padMaximum(board, p) ?? Number.POSITIVE_INFINITY),
+    );
+  }
+  return pins.length ? `, or wire it to ${board.id}'s ${pins.join(' or ')} pin, where it powers the board` : '';
+}
+
 /**
  * The warning for a power supply that sits at its limit because a board's own
  * rail holds the pin it is wired to, or null when no rail does, or when the
@@ -2071,7 +2096,7 @@ function supplyOnRailWarning(
     const held =
       `the simulation runs ${board.id} from its own ${v(rail.volts)} and holds that pin there, so the supply ` +
       `sits at its ${amps} current limit and its own current reading means nothing`;
-    const absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
+    const absMax = padMaximum(board, pinName);
     const setIt = `Set it between ${v(runsFrom.min)} and ${v(runsFrom.max)}.`;
     let message: string;
     if (!onPos) {
@@ -2106,12 +2131,10 @@ function supplyOnRailWarning(
   let absMax: number | undefined;
   if (board && pinName !== undefined) {
     where = `the ${pinName} pin of ${board.id}, ${holder}`;
-    absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
-    // A 3.3 V board takes power in on its VIN / 5V side.
-    if (!rail.input && board.auxVolts !== undefined && board.auxVolts > board.vcc && board.auxPinNames?.length) {
-      const pins = board.auxPinNames.filter((p) => !/\.\d+$/.test(p));
-      inputHint = `, or wire it to ${board.id}'s ${pins.join(' or ')} pin, where it powers the board`;
-    }
+    absMax = padMaximum(board, pinName);
+    // On an input rail the pin is where the board takes power in, unless the
+    // board declares other pins for that.
+    if (!rail.input || board.powerInputs) inputHint = powerInputHint(board, set);
   }
 
   const reading =
@@ -2134,7 +2157,8 @@ function supplyOnRailWarning(
     message =
       `Power supply ${src.id} is set to ${v(set)} and wired to ${where} and holds the pin above that. ` +
       `A bench supply cannot sink current, so on hardware it would deliver nothing while the board has ` +
-      `USB power; ${reading}. Set it above ${v(rail.volts)} to power the board from it, or remove it.`;
+      `USB power; ${reading}. ` +
+      (inputHint ? `Remove it${inputHint}.` : `Set it above ${v(rail.volts)} to power the board from it, or remove it.`);
   } else {
     message =
       `Power supply ${src.id} is set to ${v(set)} and wired to ${where}, above its setting. A bench supply ` +
