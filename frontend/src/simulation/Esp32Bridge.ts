@@ -50,6 +50,7 @@ import { withHostClock } from './parts/hostClock';
 import type { LineSupport } from './line/LineHost';
 import { recordPartGap } from './line/requestLine';
 import { generateUUID } from '../utils/uuid';
+import { relayWorkerChipEvent, workerChipsStarted } from './customChips/chipOutput';
 
 /**
  * Map any ESP32-family board kind to the 3 base QEMU machine types understood
@@ -474,6 +475,9 @@ export class Esp32Bridge {
         `[Esp32Bridge:${this.boardId}] WebSocket connected → sending start_esp32 (firmware: ${this._pendingFirmware ? `${Math.round((this._pendingFirmware.length * 0.75) / 1024)}KB` : 'none'})`,
       );
       this.onConnected?.();
+      // Each chip of this start runs anew: what it said in the last run
+      // leaves the Output panel, and its part is no longer marked.
+      workerChipsStarted(this._pendingSensors);
       this._send({
         type: 'start_esp32',
         data: {
@@ -567,11 +571,15 @@ export class Esp32Bridge {
         case 'chip_warning':
         case 'chip_error': {
           // A worker-hosted custom chip's vx_log and runtime diagnostics, the
-          // same lines the browser runtime prints for its chips.
+          // same lines the browser runtime prints for its chips. The worker
+          // names the chip (component_id), so with several on one board each
+          // line goes to its own group in the Output panel (velxio-prod #506).
           const text = String(msg.data.text ?? msg.data.error ?? JSON.stringify(msg.data));
-          const line = `[chip:${this.boardId}] ${text.replace(/\n$/, '')}`;
+          const chipId = typeof msg.data.component_id === 'string' ? msg.data.component_id : null;
+          const line = `[chip:${chipId ?? this.boardId}] ${text.replace(/\n$/, '')}`;
           if (msg.type === 'chip_log') console.log(line);
           else console.warn(line);
+          if (chipId) relayWorkerChipEvent(chipId, msg.type, msg.data as Record<string, unknown>);
           break;
         }
         case 'gpio_dir': {

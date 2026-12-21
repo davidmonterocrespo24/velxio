@@ -146,10 +146,10 @@ def test_a_streamed_sector_costs_two_calls_into_the_model():
     calls = 0
     inner = host.rt._call_indirect
 
-    def counting(*args):
+    def counting(*args, **kw):
         nonlocal calls
         calls += 1
-        return inner(*args)
+        return inner(*args, **kw)
 
     host.rt._call_indirect = counting
     sectors = 8

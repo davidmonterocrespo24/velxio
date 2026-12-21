@@ -260,6 +260,14 @@ export interface ChipInstanceOptions {
   simNanos?: SimNanosFn;
   /** Callback for chip log/printf output (defaults to console.log). */
   log?: WriteStdoutFn;
+  /**
+   * An error in one of the chip's callbacks: a timer, a pin watch, an I2C,
+   * UART or SPI callback that trapped (an out-of-bounds access, a division
+   * by zero, `unreachable`). `where` names the kind (timer, pin_watch, i2c,
+   * uart_rx, uart_write_done, spi_done, spi_exchange, set_key). The chip goes on as before; this
+   * only says so, where the worker sends a chip_error (velxio-prod #506).
+   */
+  onError?: ((where: string, error: unknown) => void) | null;
   /** Optional display dimensions from chip.json's `display` field. */
   display?: { width: number; height: number } | null;
   /** Optional external ROM bytes (vx_rom_size / vx_rom_read).
@@ -304,6 +312,7 @@ export class ChipInstance {
   private attrs: Map<string, number>;
   private strAttrs: Map<string, string>;
   private liveAttrs: ((name: string) => number | string | undefined) | null;
+  private onError: ((where: string, error: unknown) => void) | null;
   private display: { width: number; height: number } | null;
   private componentId: string;
 
@@ -416,6 +425,7 @@ export class ChipInstance {
     this.attrs = opts.attrs ?? new Map();
     this.strAttrs = opts.strAttrs ?? new Map();
     this.liveAttrs = opts.liveAttrs ?? null;
+    this.onError = opts.onError ?? null;
     this.display = opts.display ?? null;
     this._romBytes = opts.romBytes ?? new Uint8Array(0);
     // Copy: the chip owns its blob from here on, and the same copy rule holds
@@ -626,6 +636,15 @@ export class ChipInstance {
     });
   }
 
+  /** A chip callback threw: the host goes on, and onError hears of it. */
+  private _callbackFailed(where: string, e: unknown): void {
+    try {
+      this.onError?.(where, e);
+    } catch {
+      /* the listener's own error is not the chip's */
+    }
+  }
+
   private _fireTimer(t: TimerEntry): void {
     const table = this.exports?.__indirect_function_table as WebAssembly.Table | undefined;
     const fn = table?.get(t.cbIdx) as ((ud: number) => void) | null;
@@ -635,8 +654,8 @@ export class ChipInstance {
     this._timerNow = this.clock ? t.nextFire : prev;
     try {
       if (fn) fn(t.userData);
-    } catch {
-      /* swallow chip errors */
+    } catch (e) {
+      this._callbackFailed('timer', e);
     } finally {
       this._timerNow = prev;
     }
@@ -1170,7 +1189,7 @@ export class ChipInstance {
           fn = table.get(cbIdx) as ((ud: number, pin: number, value: number) => void) | null;
         }
         if (fn) {
-          try { fn(userData, handle, newState); } catch { /* swallow */ }
+          try { fn(userData, handle, newState); } catch (e) { this._callbackFailed('pin_watch', e); }
         }
         this.wasi.flush();
       }
@@ -1263,7 +1282,7 @@ export class ChipInstance {
       if (!table) return 0;
       const fn = table.get(idx) as ((...a: any[]) => any) | null;
       if (!fn) return 0;
-      try { return fn(...args); } catch { return 0; }
+      try { return fn(...args); } catch (e) { this._callbackFailed('i2c', e); return 0; }
     };
 
     /* Which phase of a transaction the chip has been told about. A chip is
@@ -1486,7 +1505,7 @@ export class ChipInstance {
       const table = this.exports?.__indirect_function_table as WebAssembly.Table | undefined;
       const fn = table?.get(u.cfg.on_tx_done) as ((ud: number) => void) | null;
       if (fn) {
-        try { fn(u.cfg.user_data); } catch { /* swallow */ }
+        try { fn(u.cfg.user_data); } catch (e) { this._callbackFailed('uart_write_done', e); }
       }
     }
     this.wasi.flush();
@@ -1500,7 +1519,7 @@ export class ChipInstance {
     const table = this.exports?.__indirect_function_table as WebAssembly.Table | undefined;
     const fn = table?.get(u.cfg.on_rx_byte) as ((ud: number, byte: number) => void) | null;
     if (fn) {
-      try { fn(u.cfg.user_data, byte & 0xff); } catch { /* swallow */ }
+      try { fn(u.cfg.user_data, byte & 0xff); } catch (e) { this._callbackFailed('uart_rx', e); }
     }
     this.wasi.flush();
   }
@@ -1612,7 +1631,7 @@ export class ChipInstance {
         const table = this.exports?.__indirect_function_table as WebAssembly.Table | undefined;
         const fn = table?.get(cfg.on_done) as ((ud: number, buf: number, c: number) => void) | null;
         if (fn) {
-          try { fn(cfg.user_data, bufPtr, count); } catch { /* swallow */ }
+          try { fn(cfg.user_data, bufPtr, count); } catch (e) { this._callbackFailed('spi_done', e); }
         }
         this.wasi.flush();
       },
@@ -1734,8 +1753,9 @@ export class ChipInstance {
     let miso = 0xff;
     try {
       miso = fn(entry.cfg.user_data, mosi & 0xff) & 0xff;
-    } catch {
-      /* a chip that traps leaves the line at its idle level */
+    } catch (e) {
+      // A chip that traps leaves the line at its idle level.
+      this._callbackFailed('spi_exchange', e);
     }
     this.wasi.flush();
     return miso;
@@ -1831,8 +1851,8 @@ export class ChipInstance {
   setKey(offset: number, down: boolean): void {
     try {
       this.exports?.set_key?.(offset, down ? 1 : 0);
-    } catch {
-      /* swallow chip errors */
+    } catch (e) {
+      this._callbackFailed('set_key', e);
     }
   }
 

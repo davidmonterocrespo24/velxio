@@ -23,6 +23,9 @@ export interface CompilationLog {
   message: string;
   target?: CompileTarget;
   location?: BuildLocation;
+  /** Said by a chip while it ran (customChips/chipOutput.ts), not by the
+   *  compiler. */
+  run?: boolean;
 }
 
 /** The target of the console's "Circuit check" group: the pre-run findings
@@ -40,10 +43,10 @@ export const CIRCUIT_CHECK_TARGET: CompileTarget = {
 };
 
 /** The error lines a compile wrote: every error line but the Circuit check's
- *  (velxio/velxio-prod#222). A short or a burnt LED on a build that compiled
- *  is not a compile to diagnose. */
+ *  (velxio/velxio-prod#222) and a running chip's (#506). A short or a burnt
+ *  LED on a build that compiled is not a compile to diagnose. */
 export function compileErrorCount(logs: CompilationLog[]): number {
-  return logs.filter((l) => l.type === 'error' && l.target?.id !== CIRCUIT_CHECK_TARGET_ID).length;
+  return logs.filter((l) => l.type === 'error' && l.target?.id !== CIRCUIT_CHECK_TARGET_ID && !l.run).length;
 }
 
 /** Build-system chatter with no signal for the user: CMake configure status,

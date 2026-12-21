@@ -3074,6 +3074,11 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                 sensor_data['runtime'] = runtime
             except Exception as e:
                 _log(f"[custom-chip] failed to load: {e!r}")
+                # The tab says it under the chip's group and marks the chip
+                # (velxio-prod #506): the sentence a missing chip_setup or
+                # import gets (chip_module_check), or the trap itself.
+                _emit({'type': 'chip_error', 'where': 'load', 'error': str(e),
+                       'component_id': s.get('component_id') or None})
 
     def _detach_custom_chip_sensor(sensor_data: dict) -> None:
         """Undo _attach_custom_chip_sensor for a chip removed from the canvas.

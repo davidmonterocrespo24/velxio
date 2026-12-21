@@ -440,7 +440,49 @@ runtimes define exactly those.
 
 ### Runtime errors
 
-**Chip console: `The chip needs functions the simulator does not provide (env.foo_bar)`**
+What a chip says while it runs goes to the **Output** panel, under the
+chip's own group (its name, the group its compile lines use), whether the
+chip runs in the tab or, on an ESP32 board, in the backend worker:
+
+- its `vx_log` and `printf` lines (the panel keeps the last 200 of each chip);
+- a chip that did not start: the reason, and the chip is outlined in red on
+  the canvas with the same sentence on hover;
+- an error in one of its callbacks while it runs, in the terms of its C code,
+  with the function it stopped in and the one that called it
+  (`in check(), called from sample()`). Each error is shown once, however
+  often it happens, and up to 20 different ones; if you clear the panel and
+  the chip keeps failing, the error comes back.
+
+Each time the chip starts again (you press Run, move one of its wires, or
+build it again, and on an ESP32 board each new run of the board), the panel
+drops what the chip said before; its build lines stay.
+
+| The panel says | What happened |
+|---|---|
+| `it reached an unreachable instruction` | A failed `assert` (the line before it, `Assertion failed: ...`, names the condition and the line), `abort()`, or a function that ended without returning its value. |
+| `it read or wrote outside its memory` | A bad pointer, or an index past the end of an array. |
+| `it divided an integer by zero` | `x / 0` or `x % 0` on integers. |
+| `an integer division overflowed` | The most negative `int` divided by `-1`. |
+| `an integer overflowed` | On an ESP32 board, or in Firefox: the same division, or a float too large converted to an integer, which those engines word the same. |
+| `it converted a float that is not a number, or too large, to an integer` | Rare in C: a cast such as `(int)x` does not stop the chip, it gives a wrong value (`-2147483648` for a NaN or a float out of range, as Velxio compiles it). |
+| `it ran out of stack` | A recursion that does not end, or a very large local array. |
+| `it called a function pointer that is not set, or not of its type` | A call through a `NULL` function pointer, or through a function cast to another type. |
+| `it read or wrote outside its memory, or called a function pointer that points to no function` | In Firefox, which words both the same: a bad pointer, or an index past the end of an array. |
+
+The panel says the same in Chrome, Edge, Firefox and Safari, and for a chip
+on an ESP32 board, but where an engine words two errors the same: then its
+sentence names both.
+
+A chip that failed in a callback goes on running, as it did before, so what
+it does next may be wrong: fix the first error first. The browser's developer
+console keeps the same lines, as `[chip:<id>]`.
+
+**Output: `The chip's setup ran, but the simulator could not finish connecting it: ...`**
+The chip itself started; what failed is the simulator's own wiring of it,
+so its timers, display or outputs may not work. This is not a mistake in
+the chip's code: please report it, with the whole line.
+
+**Output: `The chip did not start: The chip needs functions the simulator does not provide (env.foo_bar)`**
 The chip was compiled before the compile checked its imports. Compile it
 again: the compile log then says which call in its source needs them.
 
@@ -448,8 +490,9 @@ again: the compile log then says which call in its source needs them.
 - Is the chip wired? Open the chip and check pins are connected to the
   Arduino.
 - Is the simulation running?
-- Did `chip_setup` complete? Look at `[chip:<id>]` lines in the browser
-  console — `vx_log` and `printf` output land there.
+- Did `chip_setup` complete? Look at the chip's group in the **Output**
+  panel: a chip that did not start says why there, and a `vx_log` at the end
+  of `chip_setup` shows it ran.
 
 **Chip works in the sandbox but not in the browser**
 - Did you click "Compile" + "Save & Place" after editing the C? The

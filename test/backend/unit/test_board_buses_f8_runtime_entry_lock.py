@@ -44,11 +44,11 @@ def test_a_timer_firing_on_another_thread_waits_for_the_pin_edge_inside_the_chip
     release = threading.Event()
     real = rt._call_indirect
 
-    def gated(idx, *args):
+    def gated(idx, *args, **kw):
         if threading.current_thread().name == "edge" and not inside.is_set():
             inside.set()
             release.wait(5)
-        return real(idx, *args)
+        return real(idx, *args, **kw)
 
     rt._call_indirect = gated
     edge = threading.Thread(target=lambda: rt.notify_pin_change(h.pins["IN"], 1), name="edge")

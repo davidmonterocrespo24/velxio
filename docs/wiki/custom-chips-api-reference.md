@@ -805,11 +805,13 @@ storage the device owns.
 void vx_log(const char* msg);
 ```
 
-Print a message to the host's chip log (browser dev console, prefixed with
-`[chip:<componentId>]`).
+Print a message to the chip's log: the **Output** panel, under the chip's
+own group, on every board (the browser's developer console gets it too,
+prefixed with `[chip:<componentId>]`). The panel keeps the last 200 lines of
+each chip.
 
 `printf` also works — it's routed through WASI's `fd_write` syscall to the
-same log.
+same log, a line at a time.
 
 ```c
 vx_log("EEPROM ready");
