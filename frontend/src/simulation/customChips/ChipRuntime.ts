@@ -100,6 +100,12 @@ function readSpiConfig(memory: WebAssembly.Memory, ptr: number): SpiConfig {
   };
 }
 
+/** vx_rom_read's destination is not inside the chip's memory: the sentence
+ *  both hosts give (wasm_chip_runtime.py _rom_read). */
+export function romReadOutsideMemory(bytes: number, dst: number): string {
+  return `vx_rom_read: the destination (${bytes} bytes at 0x${dst.toString(16)}) is outside the chip's memory`;
+}
+
 interface PinEntry {
   name: string;
   mode: number;
@@ -111,6 +117,11 @@ interface PinEntry {
    *  vx_uart_attach, the SDA/SCL of a vx_i2c_attach): the pin's mode is not
    *  a level on the wire, the bus's protocol is. See _busOwnsPin. */
   busOwned?: boolean;
+  /** The voltage the last vx_pin_dac_write put on the pad's net (a synthetic
+   *  pad, not a bus net). It holds there until vx_pin_write or
+   *  vx_pin_set_mode takes the pad back; a solve that re-publishes the
+   *  chip's outputs leaves it (_syncSpiceDrive). */
+  dacVolts?: number;
 }
 
 interface AttrEntry {
@@ -808,13 +819,26 @@ export class ChipInstance {
     };
   }
 
+  /**
+   * vx_rom_read(offset, dst, len): copies min(len, size - offset) bytes of the
+   * ROM to dst and leaves the rest of dst alone. With no ROM, an offset at or
+   * past its end, or a len of 0 it does nothing, and dst is not looked at. A
+   * destination the chip's memory does not hold fails the call, which fails
+   * the chip's start when it comes from chip_setup.
+   */
   private _rom_read(offset: number, dstPtr: number, len: number): void {
-    if (!this.memory || this._romBytes.length === 0) return;
-    const max = this._romBytes.length;
-    if (offset >= max) return;
-    const end = Math.min(offset + len, max);
-    const dst = new Uint8Array(this.memory.buffer, dstPtr, end - offset);
-    dst.set(this._romBytes.subarray(offset, end));
+    // velxio-chip.h declares the three uint32_t, and an i32 arrives here
+    // signed: from 2^31 up they are negative until `>>> 0`. An offset of
+    // 0xFFFFFFFE used to copy the ROM's last 2 bytes, and a len of
+    // 0xFFFFFFFF threw a RangeError instead of copying the ROM.
+    offset >>>= 0;
+    dstPtr >>>= 0;
+    len >>>= 0;
+    const rom = this._romBytes;
+    if (!this.memory || offset >= rom.length || len === 0) return;
+    const n = Math.min(len, rom.length - offset);
+    if (dstPtr + n > this.memory.buffer.byteLength) throw new Error(romReadOutsideMemory(n, dstPtr));
+    new Uint8Array(this.memory.buffer, dstPtr, n).set(rom.subarray(offset, offset + n));
   }
 
   // ── Named blobs ──────────────────────────────────────────────────────────
@@ -997,6 +1021,13 @@ export class ChipInstance {
     if (this._isBusPin(p)) return;
     if (!this.componentId || !p.name) return;
     if (p.arduinoPin == null || !isSyntheticChipPin(p.arduinoPin)) return;
+    // A DAC level holds the pad until vx_pin_write or vx_pin_set_mode takes
+    // it back. The solve that re-publishes the outputs (_watchSupply) used to
+    // drop it here as soon as any pin of the chip was an OUTPUT_LOW/HIGH.
+    if (p.dacVolts !== undefined) {
+      if (setChipPinDrive(this.componentId, p.name, p.dacVolts)) requestElectricalResolve();
+      return;
+    }
     const isOutput =
       p.mode === ChipInstance.MODE_OUTPUT_LOW || p.mode === ChipInstance.MODE_OUTPUT_HIGH;
     const supply = isOutput ? this._supplyVolts() : 0;
@@ -1079,6 +1110,8 @@ export class ChipInstance {
     if (!p) return;
     // Kept on a pin with no wire too: the chip reads its own level back.
     p.value = value !== 0 ? 1 : 0;
+    // A digital write takes the pad back from a DAC level.
+    p.dacVolts = undefined;
     if (p.arduinoPin == null) return;
     if (this._isBusPin(p)) {
       this._busDrive(p);
@@ -1131,10 +1164,16 @@ export class ChipInstance {
   private _pin_dac_write(handle: number, voltage: number): void {
     const p = this.pins[handle];
     if (!p || p.arduinoPin == null) return;
+    // NaN or an infinity is no voltage: it drives nothing, as in the worker.
+    // NaN used to reach the netlist as `DC NaN` and ask for a solve on every
+    // write.
+    if (!Number.isFinite(voltage)) return;
     this.pinManager.setAnalogVoltage(p.arduinoPin, voltage);
     // Electrical mode: the DAC level drives the pin's net at its REAL voltage
-    // (the digital _syncSpiceDrive path only knows rail-or-ground).
+    // (the digital _syncSpiceDrive path only knows rail-or-ground), and holds
+    // it until a digital write or a mode change (dacVolts).
     if (this.componentId && p.name && isSyntheticChipPin(p.arduinoPin) && !this._isBusPin(p)) {
+      p.dacVolts = voltage;
       if (setChipPinDrive(this.componentId, p.name, voltage)) requestElectricalResolve();
     }
     // Board ADC path: nothing subscribes to PinManager's analog listeners in
@@ -1196,6 +1235,8 @@ export class ChipInstance {
     const p = this.pins[handle];
     if (!p) return;
     p.mode = mode;
+    // A mode change takes the pad back from a DAC level.
+    p.dacVolts = undefined;
     // OUTPUT_LOW/HIGH carry an initial level; plain OUTPUT keeps the last value.
     if (mode === ChipInstance.MODE_OUTPUT_LOW) p.value = 0;
     if (mode === ChipInstance.MODE_OUTPUT_HIGH) p.value = 1;
