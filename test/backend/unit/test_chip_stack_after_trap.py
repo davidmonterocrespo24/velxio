@@ -102,12 +102,15 @@ def test_after_a_setup_that_failed_the_stack_is_back_at_its_top():
     assert _stack(rt) == TOP
 
 
-def test_a_stack_pointer_the_host_cannot_write_is_left_alone():
-    # trap-chip.wat's timer callback fails, beside a __stack_pointer that is
-    # not mutable: the host cannot put it back, and goes on as before.
-    text = _wat("trap-chip").replace(
-        "(func $boom", '(global (export "__stack_pointer") i32 (i32.const 65536))\n  (func $boom')
-    assert '(global (export "__stack_pointer") i32' in text
+@pytest.mark.parametrize("export", [
+    '(global (export "__stack_pointer") i32 (i32.const 65536))',
+    '(func (export "__stack_pointer"))',
+], ids=["not mutable", "not a global"])
+def test_a_stack_pointer_the_host_cannot_write_is_left_alone(export):
+    # trap-chip.wat's timer callback fails, beside a __stack_pointer the host
+    # cannot write: it leaves it alone, and goes on as before.
+    text = _wat("trap-chip").replace("(func $boom", f"{export}\n  (func $boom")
+    assert export in text
     rt, events, now = _runtime(wasmtime.wat2wasm(text))
     rt.run_chip_setup()
     _fire(rt, now, 1)

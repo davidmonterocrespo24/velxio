@@ -98,14 +98,14 @@ describe("a chip's C stack after a call into the chip fails", () => {
     expect(stackOf(chip)).toBe(TOP);
   });
 
-  it('is left alone when the module exports a stack pointer it cannot write', async () => {
-    // trap-chip.wat's timer callback fails, beside a __stack_pointer that is
-    // not mutable: the host cannot put it back, and goes on as before.
-    const text = source('trap-chip').replace(
-      '(func $boom',
-      '(global (export "__stack_pointer") i32 (i32.const 65536))\n  (func $boom',
-    );
-    expect(text).toContain('(global (export "__stack_pointer") i32');
+  it.each([
+    ['not mutable', '(global (export "__stack_pointer") i32 (i32.const 65536))'],
+    ['not a global', '(func (export "__stack_pointer"))'],
+  ])('is left alone when the module exports a stack pointer it cannot write (%s)', async (_, field) => {
+    // trap-chip.wat's timer callback fails, beside a __stack_pointer the host
+    // cannot write: it leaves it alone, and goes on as before.
+    const text = source('trap-chip').replace('(func $boom', `${field}\n  (func $boom`);
+    expect(text).toContain(field);
     const heard: string[] = [];
     const chip = await chipOf(assembleWat(text), heard);
     chip.start();
