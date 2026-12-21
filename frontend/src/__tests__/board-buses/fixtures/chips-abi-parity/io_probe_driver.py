@@ -14,7 +14,9 @@ the tab's bus map, and the chip's handles are put on it with add_chip_uarts
 once chip_setup returns; a byte a guest UART sends goes to every
 registration on that UART (runtimes_on, then feed_uart_byte), as
 _on_uart_tx sends it. A chip whose chip_setup fails is the worker's load
-error: the text of what run_chip_setup raised.
+error: the text of what run_chip_setup raised. What the worker says in the
+chip's console on its own (chip_warning, and chip_log, which the probe never
+writes itself) is the table's `warnings`.
 """
 from __future__ import annotations
 
@@ -111,9 +113,10 @@ class WorkerHost:
             component_id=CHIP,
             rom=rom,
         )
-        for name, v in zip(("setup_off", "setup_dst", "setup_len"),
-                           scenario.get("setup_rom_read") or ()):
-            self.rt._exports[name].set_value(self.rt._store, wasmtime.Val.i32(as_i32(v)))
+        for names, field in ((("setup_write_h", "setup_write_n"), "setup_uart_write"),
+                             (("setup_off", "setup_dst", "setup_len"), "setup_rom_read")):
+            for name, v in zip(names, scenario.get(field) or ()):
+                self.rt._exports[name].set_value(self.rt._store, wasmtime.Val.i32(as_i32(v)))
         # The worker's load error: what run_chip_setup raised, as text.
         self.start_error: str | None = None
         try:
@@ -125,8 +128,8 @@ class WorkerHost:
         add_chip_uarts(self.uart_table, self.rt, CHIP)
 
     def _emit(self, ev: dict) -> None:
-        if ev.get("type") == "chip_warning":
-            self.warnings.append(str(ev.get("text", "")))
+        if ev.get("type") in ("chip_warning", "chip_log"):
+            self.warnings.append(str(ev.get("text", "")).rstrip("\n"))
         elif ev.get("type") == "chip_error":
             self.errors.append([str(ev.get("where", "")), str(ev.get("error", ""))])
 

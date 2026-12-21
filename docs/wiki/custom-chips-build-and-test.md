@@ -519,9 +519,10 @@ peripheral callbacks fire **synchronously** in the QEMU thread:
 | `vx_pin_read` | Cached `_pin_state[gpio]` from `_on_pin_change` | Live |
 | `vx_pin_watch` | Dispatched from `_on_pin_change` (edge filtered) | Sync, lock held |
 | `vx_i2c_attach` | Registered in the `I2cBusTable` by (controller, address), every address of the chip | `_on_i2c_event` |
-| `vx_uart_attach` / `vx_uart_write` | `_on_uart_tx` ↔ `qemu_picsimlab_uart_receive` | the UART the wiring reaches (`uart_bus_table`); unwired means no UART, never Serial1 |
+| `vx_uart_attach` / `vx_uart_write` | `_on_uart_tx` ↔ `qemu_picsimlab_uart_receive` | each handle the chip attached in `chip_setup` is on the UART its own pads' wiring reaches (`uart_bus_table`); unwired means no UART, never Serial1; a UART attached after `chip_setup` is on no wire (the chip gets a `chip_warning`) |
 | `vx_spi_attach` | Dispatched from `_on_spi_event` (op = `data << 8`) | Re-arm pattern supported |
 | `vx_timer_*` | Dedicated scheduler thread that takes the IO-thread lock | Wakes on soonest deadline |
+| `vx_rom_size` / `vx_rom_read` | The part's `romBytes`, sent in the record as `rom_b64` | In place before `chip_setup` |
 
 `chip_log` and `chip_error` events flow back over the WebSocket as a
 telemetry channel. Stubs (`vx_pin_dac_write`, framebuffer) emit `chip_warning`

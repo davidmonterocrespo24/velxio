@@ -229,12 +229,34 @@ class FakeLibQemu:
         raise ValueError(f'unknown guest op {kind!r}')
 
 
-def child_main(worker_path: str, backend_dir: str) -> None:
-    """Entry point of the worker child: install the fake, then run the worker."""
+class _AppNotImportable:
+    """A finder that refuses `app` and every `app.*`: the worker as production
+    runs it, where they cannot be imported (child_main)."""
+
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name == 'app' or name.startswith('app.'):
+            raise ModuleNotFoundError(f'No module named {name!r}', name=name)
+        return None
+
+
+def child_main(worker_path: str, backend_dir: str, app_importable: bool = True) -> None:
+    """Entry point of the worker child: install the fake, then run the worker.
+
+    With `app_importable` the backend's folder is on sys.path, so the worker's
+    `from app.services ...` imports work. Production starts the worker as a
+    script with no PYTHONPATH (esp32_lib_manager.py): only the script's own
+    folder is on sys.path, `app` cannot be imported, and every such import
+    takes its fallback, which loads the sibling module from its file. False
+    runs it that way."""
     import importlib.util
     import sys
 
-    sys.path.insert(0, backend_dir)
+    if app_importable:
+        sys.path.insert(0, backend_dir)
+    else:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(worker_path)))
+        sys.meta_path.insert(0, _AppNotImportable())
     fake = FakeLibQemu(int(os.environ['BB_CTL_IN']), int(os.environ['BB_CTL_OUT']))
     ctypes.CDLL = lambda *_a, **_k: fake  # type: ignore[assignment]
     spec = importlib.util.spec_from_file_location('worker_under_test', worker_path)

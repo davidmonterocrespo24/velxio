@@ -1,6 +1,6 @@
 {
   "about": "sha256 of each module here as wasmtime's wat2wasm assembles its .wat (velxio-prod #497). test_wasm_chip_abi_parity_io.py checks it with wasmtime, board-buses-abi-parity-io.test.ts with the test's own assembler (helpers/wat.ts): both hosts run the same module, and no compiled module is committed. After editing a .wat, write its new hash here; either test's message gives it.",
   "sha256": {
-    "io-probe.wat": "b9bb02754ba300d312aae564736403a703c4efbf6613e05cd9e2e911ece261d8"
+    "io-probe.wat": "94fe75588e81a2ccd61a346381feb2c1cc5a21ad2d4c34a3a118675f5bf710bc"
   }
 }

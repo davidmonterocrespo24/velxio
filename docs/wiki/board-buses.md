@@ -961,17 +961,22 @@ reopened.
   (`bus-remote-responder-missing`). Write sinks (a display) are hosted as an
   echo: the worker ACKs and relays the writes, and the tab's copy draws from
   them.
-- **UART.** A chip the worker hosts is on the unit the `uart_bus_table`
-  resolves, in this order: the live routing of the pad its RX leg is on (the
-  ESP32 matrix), then the tab's `uart` map, then nothing. A chip on no unit
-  hears nothing and is heard by nobody. The worker has no bit-timed pins, so
-  there is no software UART there, and Serial1 is not a place a wire leads.
+- **UART.** Each UART a chip the worker hosts attached in `chip_setup` is on
+  the unit the `uart_bus_table` resolves for that handle's own pads, in this
+  order: the live routing of the pad its RX leg is on (the ESP32 matrix),
+  then the tab's `uart` map (which names handle h past 0 `<id>:uart<h>`),
+  then nothing. A handle on no unit hears nothing and is heard by nobody.
+  The worker has no bit-timed pins, so there is no software UART there, and
+  Serial1 is not a place a wire leads.
   On the Pi the host runs no UART chips: the Grove UART modules run in the
   tab and answer through `PiUartPort`.
 - What a remote host cannot do, said in the code: the STM32 bridge reports
   no hardware CS events (a chip there learns its select from a GPIO only);
   the Pi relay registers one I2C address per chip; the Pi host runs no chip
-  timers; QEMU (C) is not changed (custom-chips decision D6).
+  timers; the ESP32 worker places a chip's UARTs when `chip_setup` returns,
+  because the tab maps them from a copy it sets up, so a UART the chip
+  attaches later is on no wire (the chip is told, with a `chip_warning`);
+  QEMU (C) is not changed (custom-chips decision D6).
 
 ---
 

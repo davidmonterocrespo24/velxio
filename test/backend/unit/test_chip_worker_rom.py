@@ -124,6 +124,20 @@ def test_a_setup_that_reads_outside_its_memory_is_the_tabs_start_failure(worker)
     assert [(e["error"], e["component_id"]) for e in load_errors(w)] == [(OUTSIDE, "rom-chip")]
 
 
+def test_the_worker_as_production_starts_it_reads_the_rom(worker):
+    """Production starts the worker as a script, where `app` cannot be
+    imported (the other tests here put the backend on sys.path): the chip
+    attach then loads the runtime, and rom_from_record with it, through its
+    fallback import."""
+    w = worker(sensors=[record(ROM_LOGGER, "rom-chip",
+                               rom_b64=base64.b64encode(ROM_TEXT).decode("ascii"))],
+               app_importable=False)
+    assert w.wait_for(lambda: w.events("chip_log"))
+    assert [(e["component_id"], e["text"]) for e in w.events("chip_log")] \
+        == [("rom-chip", ROM_TEXT.decode())]
+    assert load_errors(w) == []
+
+
 def test_a_callback_that_reads_outside_its_memory_is_that_callbacks_error(worker):
     w = worker(sensors=[record(ROM_LOGGER, "rom-chip",
                                rom_b64=base64.b64encode(ROM_TEXT).decode("ascii"))],

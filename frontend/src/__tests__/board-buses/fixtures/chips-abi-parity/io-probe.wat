@@ -12,8 +12,11 @@
 ;; Each callback appends a record (kind, a, b) to the trace at 2048:
 ;; on_rx_byte (1, user_data, byte), and then it reads the ROM as cb_rom last
 ;; set it (nothing while that length is 0); on_tx_done (2, user_data, 0).
-;; chip_setup ends with a ROM read as the host set setup_off, setup_dst and
-;; setup_len before it ran (nothing while that length is 0).
+;; Once its two UARTs are attached, chip_setup writes the first
+;; setup_write_n bytes of "ABCDEFGH" on handle setup_write_h (handle -1, which
+;; no chip has, until the host sets them), and it ends with a ROM read as the
+;; host set setup_off, setup_dst and setup_len (nothing while that length is
+;; 0). The host sets these before chip_setup runs.
 (module
   (import "env" "memory" (memory 1))
   (import "env" "vx_pin_register" (func $pin_register (param i32 i32) (result i32)))
@@ -36,6 +39,8 @@
   (global $setup_off (export "setup_off") (mut i32) (i32.const 0))
   (global $setup_dst (export "setup_dst") (mut i32) (i32.const 0))
   (global $setup_len (export "setup_len") (mut i32) (i32.const 0))
+  (global $setup_write_h (export "setup_write_h") (mut i32) (i32.const -1))
+  (global $setup_write_n (export "setup_write_n") (mut i32) (i32.const 0))
   ;; one trace record: kind, a, b
   (func $record (param i32 i32 i32)
     (i32.store (global.get $tail) (local.get 0))
@@ -71,6 +76,7 @@
     (call $config (i32.const 256) (i32.const 4) (i32.const 5) (i32.const 0xA2))
     (global.set $h0 (call $uart_attach (i32.const 128)))
     (global.set $h1 (call $uart_attach (i32.const 192)))
+    (drop (call $uart_write (global.get $setup_write_h) (i32.const 512) (global.get $setup_write_n)))
     (call $rom_read (global.get $setup_off) (global.get $setup_dst) (global.get $setup_len)))
   (func (export "handle0") (result i32) (global.get $h0))
   (func (export "handle1") (result i32) (global.get $h1))

@@ -12,12 +12,15 @@ call _dac_forget for the pin: a digital write or a mode change takes the pad
 back from a DAC level, as the browser runtime does.
 
 What each method does is tested with the slice that changes it; this file
-checks that every import reaches its method.
+checks that every import reaches its method, and that no method behind the
+seam reaches the chip's memory through its address.
 
 Run from the repo root:
     python -m pytest test/backend/unit/test_wasm_chip_seam.py -v
 """
 from __future__ import annotations
+
+import inspect
 
 import pytest
 
@@ -154,3 +157,16 @@ def test_a_dac_or_pwm_write_forgets_nothing():
     chip.call("dac", A, 1.0)
     chip.call("pwm", A, 0.25)
     assert [name for name, _ in chip.calls] == ["_dac_write", "_pwm_write"]
+
+
+@pytest.mark.parametrize("name", [*ANSWERS, "feed_uart_byte"])
+def test_no_method_behind_the_seam_touches_the_chips_memory_by_its_address(name):
+    """The seam moved these import bodies out of _define_velxio, whose source
+    velxio-prod's overlay pins by hash, because an access outside a chip's
+    memory through its raw address ends the process. They, and
+    feed_uart_byte, reach the memory only through the checked helpers
+    (_read_bytes, _write_bytes, _read_uart_config, _holds): the raw view
+    (_mem_view, mem_address, ctypes) stays in the pinned functions, where a
+    change to it is reviewed."""
+    source = inspect.getsource(inspect.unwrap(getattr(WasmChipRuntime, name)))
+    assert [w for w in ("_mem_view", "mem_address", "ctypes") if w in source] == []

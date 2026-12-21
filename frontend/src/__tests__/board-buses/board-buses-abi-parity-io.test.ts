@@ -15,7 +15,9 @@
  * UART controllers on the pins the board's table names) and a real
  * PinManager. An error in a callback is what the chip's part hears
  * (onError) in the words the Output panel gives it (chipErrorText); a chip
- * that does not start, the error start() throws, in the same words.
+ * that does not start, the error start() throws, in the same words; and the
+ * table's warnings are the lines the runtime writes to the chip's log, as
+ * the probe prints nothing of its own.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -62,6 +64,8 @@ interface Scenario {
   name: string;
   /** null: the chip runs with no ROM; absent: with romHex. */
   rom?: null;
+  /** [handle, n]: the write chip_setup makes once its two UARTs are attached. */
+  setup_uart_write?: [number, number];
   /** [offset, dst, len]: the ROM read chip_setup ends with. */
   setup_rom_read?: [number, number, number];
   /** The chip must fail to start, for this reason. */
@@ -170,7 +174,9 @@ class BrowserHost {
     Object.entries(TABLE.controllers).map(([name, c]) => [name, new FakeUartPort(c.unit, name)]),
   );
   readonly errors: Array<[string, string]> = [];
-  /** The tab's runtime has no warning for a chip's UARTs: it wires every one. */
+  /** What the runtime wrote to the chip's log ('vx_uart_attach names no RX/TX
+   *  pin...'): the tab has no other channel to tell a chip something, and the
+   *  probe writes nothing there itself. */
   readonly warnings: string[] = [];
   startError: string | null = null;
   chip!: ChipInstance;
@@ -189,16 +195,20 @@ class BrowserHost {
       pinManager: this.pm,
       wires: new Map(Object.entries(TABLE.pins)),
       romBytes: scenario.rom === null ? null : bytes(TABLE.romHex),
-      log: () => {},
+      log: (s) => this.warnings.push(s.replace(/\n$/, '')),
       // What CustomChipPart's onError says in the Output panel, in its words.
       onError: (where, e) => this.errors.push([where, chipErrorText(e)]),
     });
-    const setup = scenario.setup_rom_read ?? [];
-    ['setup_off', 'setup_dst', 'setup_len'].forEach((name, i) => {
-      if (setup[i] !== undefined)
-        (this.chip.exports as unknown as Record<string, WebAssembly.Global>)[name].value =
-          setup[i] | 0;
-    });
+    const globals = this.chip.exports as unknown as Record<string, WebAssembly.Global>;
+    const setup: Array<[string[], number[]]> = [
+      [['setup_write_h', 'setup_write_n'], scenario.setup_uart_write ?? []],
+      [['setup_off', 'setup_dst', 'setup_len'], scenario.setup_rom_read ?? []],
+    ];
+    for (const [names, values] of setup) {
+      names.forEach((name, i) => {
+        if (values[i] !== undefined) globals[name].value = values[i] | 0;
+      });
+    }
     try {
       this.chip.start();
     } catch (e) {
@@ -384,10 +394,12 @@ describe('the UART handles and the ROM in the browser runtime', () => {
       expect(chipUartOwner(base, handle)).toBe(owner);
   });
 
-  it('places the handles chip_setup attached as the bus map the worker is sent says', async () => {
-    // What this registry places is what the tab sends a worker for the same
-    // chip, whose UART pads it reads off a setup-time copy (chipUartPads.ts):
-    // the worker suite applies this map.
+  it("places the handles chip_setup attached where the table's uart_map says", async () => {
+    // The browser-hosted chip's own placement (ChipRuntime's _joinUartBus).
+    // The worker suite applies this map. The map the tab sends for a
+    // worker-hosted chip, built by CustomChipPart from a setup-time copy
+    // (chipUartPads.ts), is checked for this probe in
+    // board-buses-f6-chip-uart-attach.test.ts.
     await makeHost({ name: 'map', steps: [] });
     expect(busRegistry.uartMap(BOARD)).toEqual(TABLE.uart_map);
   });

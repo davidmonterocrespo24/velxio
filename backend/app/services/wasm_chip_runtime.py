@@ -447,12 +447,15 @@ def rom_from_record(record: dict) -> bytes:
 
     The tab sends it as `rom_b64`, the canonical base64 of the bytes its own
     runtime reads (CustomChipPart.ts), and only when there is one: absent or
-    empty is no ROM. Decoded strictly (validate=True), so text that is not
-    canonical base64, such as a record cut mid-character or one with a
-    character outside the alphabet, is not taken for some other ROM: it
-    raises ValueError(ROM_INCOMPLETE), which a worker reports as the chip's
-    start failure. One reader for every host that builds a runtime from a
-    record, like decode_blobs.
+    empty is no ROM. Decoded with validate=True, which refuses a character
+    outside the base64 alphabet (a line break, a space) and bad padding, such
+    as a record cut mid-character, so such text is not taken for some other
+    ROM; anything but a string is refused too. Each raises
+    ValueError(ROM_INCOMPLETE), which a worker reports as the chip's start
+    failure. It does not insist on the canonical spelling: excess padding or
+    nonzero trailing bits ("QR==") still decode, which the tab's btoa output
+    never has. One reader for every host that builds a runtime from a record,
+    like decode_blobs.
     """
     raw = record.get("rom_b64") if isinstance(record, dict) else None
     if raw is None or raw == "":
@@ -473,10 +476,14 @@ def rom_read_outside_memory(count: int, dst: int) -> str:
 
 def _late_uart_attach_text(handle: int) -> str:
     """What a chip is told when it attaches a UART after chip_setup in a host
-    that places a chip's UARTs when chip_setup returns (_uart_attach)."""
+    that places a chip's UARTs when chip_setup returns (_uart_attach). The
+    handle is the chip's own (what vx_uart_attach returned), named so that it
+    is not read as the board's UART0, UART1 or UART2, which the same Output
+    panel names."""
     return ("vx_uart_attach was called after chip_setup. This chip runs in the "
             "simulator's server, which wires a chip's UARTs when chip_setup "
-            f"returns, so UART {handle} is on no wire. Attach every UART in chip_setup.")
+            f"returns, so the UART this call attached (handle {handle}) is on no wire. "
+            "Attach every UART in chip_setup.")
 
 
 def hosted_model_identity(model: dict, cs=None, bus_id=None) -> str:

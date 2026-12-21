@@ -540,6 +540,37 @@ TWO_UARTS = """(module
 # UART1's pads on the classic ESP32 (U1RXD 9, U1TXD 10).
 U1_TX_PAD, U1_RX_PAD = 10, 9
 
+# A chip with one UART in chip_setup, on RX/TX. Each byte it hears is
+# answered [0xA0, byte] on that UART, and then the chip attaches another UART
+# (on RX2/TX2), after chip_setup, and writes the same two bytes there.
+LATE_UART = """(module
+  (import "env" "memory" (memory 1))
+  (import "env" "vx_pin_register" (func $pin_register (param i32 i32) (result i32)))
+  (import "env" "vx_uart_attach" (func $uart_attach (param i32) (result i32)))
+  (import "env" "vx_uart_write" (func $uart_write (param i32 i32 i32) (result i32)))
+  (table (export "__indirect_function_table") 2 funcref)
+  (elem (i32.const 1) $on_rx_byte)
+  (data (i32.const 64) "RX\\00TX\\00RX2\\00TX2\\00")
+  (func $on_rx_byte (param i32 i32)
+    (i32.store8 (i32.const 600) (i32.add (i32.const 0xA0) (local.get 0)))
+    (i32.store8 (i32.const 601) (local.get 1))
+    (drop (call $uart_write (local.get 0) (i32.const 600) (i32.const 2)))
+    (drop (call $uart_write (call $uart_attach (i32.const 192)) (i32.const 600) (i32.const 2))))
+  (func $config (param i32 i32 i32 i32)
+    (i32.store (local.get 0) (local.get 1))
+    (i32.store offset=4 (local.get 0) (local.get 2))
+    (i32.store offset=8 (local.get 0) (i32.const 9600))
+    (i32.store offset=12 (local.get 0) (i32.const 1))
+    (i32.store offset=20 (local.get 0) (local.get 3)))
+  (func (export "chip_setup")
+    (drop (call $pin_register (i32.const 64) (i32.const 0)))
+    (drop (call $pin_register (i32.const 67) (i32.const 17)))
+    (drop (call $pin_register (i32.const 70) (i32.const 0)))
+    (drop (call $pin_register (i32.const 74) (i32.const 17)))
+    (call $config (i32.const 128) (i32.const 0) (i32.const 1) (i32.const 0))
+    (call $config (i32.const 192) (i32.const 2) (i32.const 3) (i32.const 1))
+    (drop (call $uart_attach (i32.const 128)))))"""
+
 
 class TestWorkerUartHandles:
     """velxio-prod #497: the worker kept one UART per chip, so a chip's
@@ -585,3 +616,48 @@ class TestWorkerUartHandles:
         say(w, 1, 0x42)
         say(w, 2, 0x43)
         assert replies(w) == [(1, [0xA1, 0x41])]
+
+    def test_the_worker_as_production_starts_it_places_and_removes_every_handle(self, worker):
+        """Production starts the worker as a script, where `app` cannot be
+        imported (every other test here puts the backend on sys.path): the
+        bus table's helpers then come from the fallback import at the top of
+        esp32_worker.py, and the runtime from the chip attach's."""
+        w = worker(sensors=[self.record()], bus_map=self.MAP, app_importable=False)
+        say(w, 2, 0x41)
+        say(w, 1, 0x42)
+        w.send({'cmd': 'sensor_detach', 'pin': 400})
+        w.sync()
+        say(w, 1, 0x43)
+        say(w, 2, 0x44)
+        assert replies(w) == [(2, [0xA0, 0x41]), (1, [0xA1, 0x42])]
+
+    def test_a_uart_attached_after_chip_setup_is_on_no_wire_and_the_chip_is_told_once(self, worker):
+        """The tab maps a worker chip's UARTs from a copy it sets up
+        (chipUartPads.ts), so a UART attached later is not in the map, and
+        the worker registers the handles chip_setup attached and no other.
+        Even a map that names the late handle's owner does not put it on a
+        wire. The chip's first UART goes on answering, and the chip is told
+        once, in a chip_warning tagged with its id, however many it attaches."""
+        wasmtime = pytest.importorskip('wasmtime')
+        record = {
+            'sensor_type': 'custom-chip', 'pin': 400, 'attrs': {}, 'component_id': 'late',
+            'wasm_b64': base64.b64encode(wasmtime.wat2wasm(LATE_UART)).decode('ascii'),
+            'pin_map': {'RX': U2_TX_PAD, 'TX': U2_RX_PAD, 'RX2': U1_TX_PAD, 'TX2': U1_RX_PAD},
+            'nets': [],
+        }
+        bus_map = {'spi': [], 'uart': [
+            {'owner': 'late', 'rx_uart': 2, 'tx_uart': 2, 'rx_pin': U2_TX_PAD, 'tx_pin': U2_RX_PAD,
+             'baud': 9600, 'frame': '8N1'},
+            {'owner': 'late:uart1', 'rx_uart': 1, 'tx_uart': 1, 'rx_pin': U1_TX_PAD, 'tx_pin': U1_RX_PAD,
+             'baud': 9600, 'frame': '8N1'},
+        ]}
+        w = worker(sensors=[record], bus_map=bus_map)
+        say(w, 2, 0x41)
+        say(w, 2, 0x42)
+        say(w, 1, 0x43)
+        # Every event the chip's callbacks sent is out before the pin's.
+        w.flush()
+        assert replies(w) == [(2, [0xA0, 0x41]), (2, [0xA0, 0x42])]
+        assert [(e['component_id'], '(handle 1) is on no wire' in e['text'])
+                for e in w.events('chip_warning')] == [('late', True)]
+        assert w.events('chip_error') == []

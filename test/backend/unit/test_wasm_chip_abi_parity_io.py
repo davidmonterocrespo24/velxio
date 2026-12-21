@@ -51,10 +51,12 @@ from io_probe_driver import (  # noqa: E402
 
 SCENARIOS = {s["name"]: s for s in TABLE["scenarios"]}
 
-# What the worker tells a chip that attaches a UART after chip_setup.
+# What the worker tells a chip that attaches a UART after chip_setup. The
+# handle is named as the chip's, not as "UART 2", which a student reads as the
+# board's UART2 in the same Output panel.
 LATE = ("vx_uart_attach was called after chip_setup. This chip runs in the simulator's server, "
-        "which wires a chip's UARTs when chip_setup returns, so UART {h} is on no wire. "
-        "Attach every UART in chip_setup.")
+        "which wires a chip's UARTs when chip_setup returns, so the UART this call attached "
+        "(handle {h}) is on no wire. Attach every UART in chip_setup.")
 
 
 def test_the_module_is_the_one_whose_hash_both_suites_check():
@@ -66,10 +68,16 @@ def test_the_module_is_the_one_whose_hash_both_suites_check():
         assert got == sha, f"{name} assembles to {got}: write that in assembled-sha256.json"
 
 
-@pytest.mark.parametrize("name", list(SCENARIOS),
-                         ids=lambda n: n.split(":")[0] + ":" + n.split(":")[1][:40].strip())
-def test_answers_every_row_of_the_io_table(name):
-    scenario = SCENARIOS[name]
+def test_every_scenario_has_a_name_of_its_own():
+    """The tests here find scenarios by name, and the browser suite names a
+    case after each one: two with one name would be one scenario too few."""
+    names = [s["name"] for s in TABLE["scenarios"]]
+    assert len(set(names)) == len(names), sorted(n for n in names if names.count(n) > 1)
+
+
+@pytest.mark.parametrize("scenario", TABLE["scenarios"],
+                         ids=[f"{i}:{s['name'].split(':')[0]}" for i, s in enumerate(TABLE["scenarios"])])
+def test_answers_every_row_of_the_io_table(scenario):
     bad = replay(WorkerHost(scenario), scenario)
     assert bad == [], "\n".join(bad)
 
@@ -92,6 +100,9 @@ def test_the_table_speaks_the_worker_s_own_words():
     """The sentences the table expects are the ones the worker builds."""
     assert SCENARIOS[next(n for n in SCENARIOS if "fails chip_setup" in n)]["start_error"] \
         == rom_read_outside_memory(4, 0xFFFFFFF0)
+    in_callback = [text for st in SCENARIOS[next(n for n in SCENARIOS if "fails the callback" in n)]["steps"]
+                   if st["op"] == "errors" for _, text in st["expect"]]
+    assert in_callback == [rom_read_outside_memory(4, 0xFFFFFFF0), rom_read_outside_memory(2, 0xFFFFFFF0)]
     late = next(st for st in SCENARIOS[next(n for n in SCENARIOS if n.startswith("uart late"))]["steps"]
                 if st["op"] == "warnings")
     assert late["hosts"]["worker"]["expect"] == [LATE.format(h=2)]
@@ -243,6 +254,28 @@ class TestRom:
         call(rt, "rom_read", 0, 1024, 2)
         assert rt._read_bytes(1024, 2) == self.ROM[:2]
 
+    def test_a_read_may_end_at_the_last_byte_of_memory(self):
+        """The destination is checked for the bytes the ROM gives, up to and
+        including the memory's last byte, as in the tab
+        (chip-dac-rom-contract.test.ts)."""
+        rt, _ = probe(rom=self.ROM)
+        rt.run_chip_setup()
+        size = rt._memory.data_len(rt._store)
+        call(rt, "rom_read", 0, size - 4, 4)
+        assert rt._read_bytes(size - 4, 4) == self.ROM[:4]
+        # 8 asked from offset 14 of a 16-byte ROM: 2 copied, into the last 2 bytes.
+        call(rt, "rom_read", 14, size - 2, 8)
+        assert rt._read_bytes(size - 2, 2) == self.ROM[14:16]
+
+    def test_the_end_of_memory_is_read_at_each_call(self):
+        """A memory the chip grew holds a destination it did not hold before."""
+        rt, _ = probe(rom=self.ROM)
+        rt.run_chip_setup()
+        old = rt._memory.data_len(rt._store)
+        rt._memory.grow(rt._store, 1)
+        call(rt, "rom_read", 0, old, 4)
+        assert rt._read_bytes(old, 4) == self.ROM[:4]
+
     def test_a_destination_outside_memory_fails_before_writing_anything(self):
         """The check is the runtime's: wasmtime's Memory.write counts a
         negative start from the end of the memory."""
@@ -276,6 +309,11 @@ class TestRom:
         "wMHCwé==",
         123,
         ["wMHCww=="],
+        # Values that are not text are not "no ROM", even the falsy ones.
+        0,
+        False,
+        [],
+        {},
     ])
     def test_rom_from_record_refuses_anything_else_in_the_workers_words(self, value):
         with pytest.raises(ValueError) as e:

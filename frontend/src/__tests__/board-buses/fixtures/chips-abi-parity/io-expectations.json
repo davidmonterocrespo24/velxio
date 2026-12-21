@@ -17,17 +17,20 @@
     "chip_uart_owner (uart_bus_table.py). `romHex` is the ROM a scenario runs with, unless it",
     "says `rom: null` (no ROM).",
     "",
-    "A scenario may set `setup_rom_read` ([offset, dst, len], read at the end of chip_setup)",
-    "and `start_error`: the chip must then fail to start with that text, the reason the",
-    "Output panel gives after 'The chip did not start: '.",
+    "A scenario may set `setup_uart_write` ([handle, n], written once chip_setup has attached its",
+    "two UARTs), `setup_rom_read` ([offset, dst, len], read at the end of chip_setup) and",
+    "`start_error`: the chip must then fail to start with that text, the reason the Output panel",
+    "gives after 'The chip did not start: '.",
     "",
     "Ops. call: a probe export with its args (uint32), with `ret` when it returns something,",
     "and `heard`: what each controller received from the chip since the last check (a",
     "controller not named heard nothing). uart_rx: controller `uart` transmits `bytes` to the",
     "chip. trace: the callbacks the chip recorded since the last trace step, then cleared.",
     "poke: bytes into the chip's scratch (1024). scratch: the bytes there now. warnings: what",
-    "the host told the chip's console as warnings since the last check. errors: [where, text]",
-    "for each error in the chip's callbacks since the last check, as the Output panel gets it."
+    "the host itself said in the chip's console since the last check (the probe prints nothing",
+    "of its own): the worker's chip_warning and chip_log events, each line the tab's runtime",
+    "wrote to the chip's log. errors: [where, text] for each error in the chip's callbacks since",
+    "the last check, as the Output panel gets it."
   ],
   "pins": {"RX": 1, "TX": 0, "RX2": 5, "TX2": 4, "RX3": 9, "TX3": 8},
   "controllers": {
@@ -57,6 +60,17 @@
       ]
     },
     {
+      "name": "uart setup write: what chip_setup writes reaches no wire in either host, and its on_tx_done still fires",
+      "setup_uart_write": [0, 3],
+      "steps": [
+        {"op": "call", "fn": "handle0", "ret": 0, "heard": {}, "why": "neither host puts a chip's UARTs on a wire before chip_setup returns, so the 3 bytes chip_setup wrote on handle 0 reached no controller"},
+        {"op": "trace", "expect": ["uart_tx_done ud=a0"], "why": "the write completed all the same"},
+        {"op": "call", "fn": "uart_write", "args": [0, 1], "ret": 1, "heard": {"U0": [65]}, "why": "once chip_setup has returned the same handle is on its wire"},
+        {"op": "trace", "expect": ["uart_tx_done ud=a0"]},
+        {"op": "warnings", "expect": []}
+      ]
+    },
+    {
       "name": "uart rx: a byte from U1 reaches handle 1 only, and one from U0 handle 0 only",
       "steps": [
         {"op": "uart_rx", "uart": "U1", "bytes": [49]},
@@ -79,7 +93,7 @@
       "name": "uart late attach: a UART attached after chip_setup is wired in the tab; in the worker it is on no wire, and the chip is told once",
       "steps": [
         {"op": "call", "fn": "late_attach", "ret": 2},
-        {"op": "warnings", "expect": [], "hosts": {"worker": {"expect": ["vx_uart_attach was called after chip_setup. This chip runs in the simulator's server, which wires a chip's UARTs when chip_setup returns, so UART 2 is on no wire. Attach every UART in chip_setup."], "why": "the worker places a chip's UARTs when chip_setup returns, and the tab maps only the ones its setup-time copy of the chip attached (chipUartPads.ts): this handle is on no wire, and the chip is told"}}},
+        {"op": "warnings", "expect": [], "hosts": {"worker": {"expect": ["vx_uart_attach was called after chip_setup. This chip runs in the simulator's server, which wires a chip's UARTs when chip_setup returns, so the UART this call attached (handle 2) is on no wire. Attach every UART in chip_setup."], "why": "the worker places a chip's UARTs when chip_setup returns, and the tab maps only the ones its setup-time copy of the chip attached (chipUartPads.ts): this handle is on no wire, and the chip is told"}}},
         {"op": "call", "fn": "uart_write", "args": [2, 1], "ret": 1, "heard": {"U2": [65]}, "hosts": {"worker": {"heard": {}, "why": "on no wire in the worker"}}},
         {"op": "trace", "expect": ["uart_tx_done ud=a2"], "why": "on_tx_done fires for a handle on no wire too"},
         {"op": "uart_rx", "uart": "U2", "bytes": [50]},
@@ -114,6 +128,7 @@
         {"op": "scratch", "hex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf", "why": "a len of 0xFFFFFFFF reads the whole ROM"},
         {"op": "call", "fn": "rom_read", "args": [0, 4294967280, 0], "why": "a len of 0: nothing is copied, and dst is not looked at"},
         {"op": "call", "fn": "rom_read", "args": [16, 4294967280, 4], "why": "an offset at the end: nothing is copied, and dst is not looked at"},
+        {"op": "call", "fn": "rom_read", "args": [4294967294, 4294967280, 200], "why": "0xFFFFFFFE is past the end too, so dst is not looked at; taken as the signed -2 it would be a read, and this dst would fail it"},
         {"op": "errors", "expect": []}
       ]
     },
@@ -147,7 +162,11 @@
         {"op": "uart_rx", "uart": "U0", "bytes": [52]},
         {"op": "trace", "expect": ["uart_rx ud=a0 34"]},
         {"op": "scratch", "hex": "cccdcecf555555555555555555555555", "why": "the next byte's read fits, and copies the ROM's last 4 bytes"},
-        {"op": "errors", "expect": []}
+        {"op": "errors", "expect": []},
+        {"op": "call", "fn": "cb_rom", "args": [14, 4294967280, 8]},
+        {"op": "uart_rx", "uart": "U0", "bytes": [53]},
+        {"op": "trace", "expect": ["uart_rx ud=a0 35"]},
+        {"op": "errors", "expect": [["uart_rx", "vx_rom_read: the destination (2 bytes at 0xfffffff0) is outside the chip's memory"]], "why": "the sentence counts the bytes the ROM gives from that offset, min(len, size - offset), not len"}
       ]
     }
   ]

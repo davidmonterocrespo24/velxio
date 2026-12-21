@@ -276,7 +276,10 @@ what it said in the last run leaves the panel.
   (`rom_from_record`), in place before `chip_setup`. A ROM that does not
   decode is a load error ("the chip's ROM image did not arrive whole"), and
   a read whose destination is outside the chip's memory fails in the tab's
-  words.
+  words. The worker starts a chip's memory at 2 pages (128 KB) and the tab
+  at 4, so a chip whose module asks for more (its static data and its C
+  stack) does not start here yet: the z80-cpu example asks for 3 and fails
+  to load with "incompatible import type for `env::memory`".
 - ✅ **Chip-to-chip nets** — a chip pin wired only to another chip's pin is
   carried by the worker's `ChipNetBus` (`nets` in the payload), and a net
   whose members live in two ESP32 workers is bridged through the frontend
