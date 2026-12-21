@@ -65,10 +65,10 @@ typedef int32_t vx_pin;          // Opaque handle returned by vx_pin_register
 
 Use `VX_OUTPUT_LOW` / `VX_OUTPUT_HIGH` instead of `VX_OUTPUT` when you want
 the pin to power up at a known level: they drive it from `vx_pin_register`
-on. A plain `VX_OUTPUT` pin drives nothing until your first `vx_pin_write`
-(or `vx_pin_set_mode`). Until then the line is left to the rest of the
-circuit, a pull resistor or another driver, in every host. This is what a
-bus output (a MISO, a TX) wants, and what a reset or enable line does not.
+on. A plain `VX_OUTPUT` pin drives nothing until your first `vx_pin_write`:
+until then the line is left to the rest of the circuit, a pull resistor or
+another driver, in every host. This is what a bus output (a MISO, a TX)
+wants, and what a reset or enable line does not.
 
 ### `vx_pin_register`
 
