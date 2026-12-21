@@ -2936,6 +2936,10 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
             try:
                 wasm_bytes = base64.b64decode(wasm_b64)
                 attrs      = s.get('attrs', {}) or {}
+                # The attributes' values as text, for the ones the chip
+                # registers as strings. Absent on older frontends, which
+                # sent no text at all.
+                str_attrs  = s.get('str_attrs', {}) or {}
                 pin_map    = s.get('pin_map', {}) or {}
                 # chip.json's display size and the canvas component id, so a
                 # framebuffer chip's rows can be routed to its element. Absent
@@ -3016,6 +3020,7 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
 
                 runtime = WasmChipRuntime(
                     wasm_bytes, attrs, _emit,
+                    str_attrs=str_attrs,
                     pin_map=pin_map,
                     pin_writer=_chip_pin_writer,
                     pin_reader=_chip_pin_reader,
