@@ -1174,11 +1174,14 @@ class WasmChipRuntime:
             "on_done": on_done, "user_data": user_data, "on_exchange": on_exchange,
         }
 
-    def _call_indirect(self, idx: int, *args: int, where: str = "indirect_call") -> int:
+    def _call_indirect(self, idx: int, *args: int, where: str = "indirect_call",
+                       on_trap: int = 0) -> int:
         """Invoke a function from __indirect_function_table by index. Returns 0 if idx==0 or no result.
         `where` names the kind of callback in the chip_error a trap sends (timer,
         pin_watch, i2c, uart_rx, uart_write_done, spi_done, spi_exchange): the
-        tab names them the same (ChipRuntime onError)."""
+        tab names them the same (ChipRuntime onError). `on_trap` is what a
+        callback that traps answers: the level its line idles at, as the tab
+        answers (an SPI exchange's MISO reads 0xFF)."""
         if idx == 0:
             return 0
         table = self._exports.get("__indirect_function_table")
@@ -1205,7 +1208,7 @@ class WasmChipRuntime:
             return int(result or 0)
         except Exception as e:
             self._emit({"type": "chip_error", "where": where, "idx": idx, "error": str(e)})
-            return 0
+            return on_trap
 
     # ── WASI shim ─────────────────────────────────────────────────────────────
 
@@ -2334,8 +2337,10 @@ class WasmChipRuntime:
         # as well would run the chip's frame twice.
         on_exchange = cfg.get("on_exchange", 0)
         if on_exchange:
+            # A chip that traps leaves MISO at its idle level, as in the tab
+            # (velxio-prod #510).
             miso_byte = self._call_indirect(on_exchange, cfg["user_data"], mosi & 0xFF,
-                                            where="spi_exchange") & 0xFF
+                                            where="spi_exchange", on_trap=0xFF) & 0xFF
             self._flush_stdout()
             return miso_byte
         pos = st.pos

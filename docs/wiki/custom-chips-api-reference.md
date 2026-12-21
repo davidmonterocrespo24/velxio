@@ -534,6 +534,11 @@ Keep a transfer armed as well: a bit-banged master reads MISO before its byte
 is in, and it reads the buffer. The field used to be reserved, so a chip that
 leaves it 0 keeps the buffer contract exactly as described above.
 
+If `on_exchange` fails (a failed `assert`, a bad pointer), the master reads
+`0xFF` for that byte, the level an undriven MISO line idles at, in the
+browser and on an ESP32 board alike. The Output panel says where the chip
+stopped.
+
 ### Re-arming
 
 The chip is **not** automatically armed for the next transfer. Call
