@@ -17,6 +17,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const compileChip = vi.fn();
 vi.mock('../services/chipCompileService', () => ({
   compileChip: (...a: unknown[]) => compileChip(...a),
+  // A server that does not report an SDK version: the source alone decides
+  // (chip-sdk-version-cache.test.ts covers the version).
+  chipSdkVersion: async () => null,
 }));
 
 import { useEditorStore, chipFileGroupId } from '../store/useEditorStore';
@@ -77,7 +80,7 @@ describe('ensureChipWasm vs concurrent edits', () => {
       .mockResolvedValueOnce({ success: true, wasm_base64: 'V2WASM', byte_size: 2 });
 
     const done = ensureChipWasm(CHIP_ID);
-    await Promise.resolve(); // let the first compile start
+    await vi.waitFor(() => expect(compileChip).toHaveBeenCalledTimes(1)); // the first compile started
 
     // User types in chip.c; the (flushed) sync commits it to properties.
     const gid = chipFileGroupId(CHIP_ID);

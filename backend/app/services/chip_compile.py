@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -29,6 +30,46 @@ COMPILE_TIMEOUT_S = 60
 # is under 40 KB; this leaves room for a big lookup table without letting a
 # client hand clang megabytes to chew on.
 MAX_SOURCE_BYTES = 512 * 1024
+
+# The flags every chip is compiled with (the include folder and the files are
+# added per compile). sdk_version hashes them: a chip compiled with others is
+# a different module.
+COMPILE_FLAGS = (
+    "--target=wasm32-unknown-wasip1",
+    "-O2",
+    "-nostartfiles",
+    "-Wl,--import-memory",
+    "-Wl,--export-table",
+    "-Wl,--no-entry",
+    "-Wl,--export=chip_setup",
+    "-Wl,--allow-undefined",
+)
+
+
+def sdk_version(sdk_include: Path | None, wasi_sdk: Path | None) -> str | None:
+    """What a compiled chip is made of besides its own source, as a short hash:
+    every file of the SDK folder (velxio-chip.h and whatever an image ships
+    beside it, such as a compatibility header), the wasi-sdk's VERSION file
+    and COMPILE_FLAGS. The browser keeps it on a compiled chip and compiles
+    the chip again when the server's differs (chipFiles.ts ensureChipWasm),
+    so a project saved before a header changed does not keep running the
+    module the old header built. None without an SDK folder."""
+    if sdk_include is None or not sdk_include.is_dir():
+        return None
+    h = hashlib.sha256()
+    files = sorted(
+        p for p in sdk_include.rglob("*")
+        if p.is_file() and not any(part.startswith(".") or part == "__pycache__"
+                                   for part in p.relative_to(sdk_include).parts)
+    )
+    for f in files:
+        h.update(f.relative_to(sdk_include).as_posix().encode("utf-8") + b"\0")
+        h.update(f.read_bytes() + b"\0")
+    version = wasi_sdk / "VERSION" if wasi_sdk is not None else None
+    if version is not None and version.is_file():
+        h.update(b"wasi-sdk\0" + version.read_bytes() + b"\0")
+    h.update("\0".join(COMPILE_FLAGS).encode("utf-8"))
+    return h.hexdigest()[:16]
 
 
 def _resolve_wasi_sdk() -> Path | None:
@@ -78,18 +119,28 @@ class ChipCompileService:
         self.wasi_sdk = _resolve_wasi_sdk()
         self.sdk_include = _resolve_sdk_include()
         self.available = self.wasi_sdk is not None and self.sdk_include is not None
+        # Read once: the SDK folder and the compiler change with an image, not
+        # while the server runs.
+        self.sdk_version = sdk_version(self.sdk_include, self.wasi_sdk)
 
     def status(self) -> dict:
         return {
             "available": self.available,
             "wasi_sdk": str(self.wasi_sdk) if self.wasi_sdk else None,
             "sdk_include": str(self.sdk_include) if self.sdk_include else None,
+            "sdk_version": self.sdk_version,
         }
 
     async def compile(self, source: str) -> dict:
         """Compile a single .c source into a .wasm. Returns:
-            { success, wasm_base64, stdout, stderr, error, byte_size }
+            { success, wasm_base64, stdout, stderr, error, byte_size,
+              sdk_version }
         """
+        result = await self._compile(source)
+        result["sdk_version"] = self.sdk_version
+        return result
+
+    async def _compile(self, source: str) -> dict:
         if not self.available or self.wasi_sdk is None or self.sdk_include is None:
             return {
                 "success": False,
@@ -111,14 +162,7 @@ class ChipCompileService:
             clang = self.wasi_sdk / "bin" / ("clang.exe" if os.name == "nt" else "clang")
             cmd = [
                 str(clang),
-                "--target=wasm32-unknown-wasip1",
-                "-O2",
-                "-nostartfiles",
-                "-Wl,--import-memory",
-                "-Wl,--export-table",
-                "-Wl,--no-entry",
-                "-Wl,--export=chip_setup",
-                "-Wl,--allow-undefined",
+                *COMPILE_FLAGS,
                 "-I",
                 str(self.sdk_include),
                 str(tmp / "chip.c"),

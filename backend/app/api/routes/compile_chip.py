@@ -4,7 +4,7 @@ The request body carries the C source. Optionally a chip.json string can be
 passed for future validation; today it's stored client-side.
 
 Response shape mirrors `compile.py`'s CompileResponse:
-  { success, wasm_base64, stdout, stderr, error, byte_size }
+  { success, wasm_base64, stdout, stderr, error, byte_size, sdk_version }
 """
 from __future__ import annotations
 
@@ -31,6 +31,9 @@ class ChipCompileResponse(BaseModel):
     stderr: str = ""
     error: str | None = None
     byte_size: int = 0
+    # The SDK the module was compiled against (chip_compile.sdk_version):
+    # the browser compiles a stored chip again when the server's differs.
+    sdk_version: str | None = None
 
 
 @router.post("/", response_model=ChipCompileResponse)

@@ -18,7 +18,7 @@
  */
 import { useEditorStore, chipFileGroupId } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
-import { compileChip } from './chipCompileService';
+import { chipSdkVersion, compileChip } from './chipCompileService';
 import {
   isProgrammableChip,
   targetForChip,
@@ -361,6 +361,14 @@ export async function ensureChipWasm(
   chipId: string,
   log?: (type: 'info' | 'success' | 'error', message: string) => void,
 ): Promise<{ ok: boolean; error?: string }> {
+  // A compiled chip is current for its source AND for the SDK it was compiled
+  // against (the server's headers, compiler and flags): a chip saved before
+  // a header changed is compiled again. Unknown (a server older than the
+  // version, or one that cannot be reached): the source alone decides, as
+  // before. Asked first, so the store is read after the last await before
+  // the compile.
+  const sdk = await chipSdkVersion();
+
   // Commit any edit still sitting in the debounce — otherwise a chip.c change
   // typed moments ago compiles the previous source and reports success.
   flushChipFileSync();
@@ -380,17 +388,49 @@ export async function ensureChipWasm(
     if (!sourceC.trim()) return { ok: false, error: 'chip has no C source' };
 
     const hash = chipSourceHash(sourceC);
-    if (String(props.wasmBase64 ?? '') && String(props.sourceHash ?? '') === hash) {
+    const builtFromSource = String(props.wasmBase64 ?? '') !== '' && String(props.sourceHash ?? '') === hash;
+    if (builtFromSource && (sdk === null || String(props.sdkVersion ?? '') === sdk)) {
       return { ok: true };
     }
 
-    log?.('info', `Compiling chip "${label}" to WASM...`);
+    // What the run gets after a compile that failed; null: the source moved
+    // during the compile, so compile the new one (the error was the old
+    // source's).
+    const afterFailure = (err: string, kind: 'failed' | 'error'): { ok: boolean; error?: string } | null => {
+      flushChipFileSync();
+      const now = useSimulatorStore.getState().components.find((c: ChipComponent) => c.id === chipId);
+      const nowProps = (now?.properties ?? {}) as Record<string, unknown>;
+      if (now && String(nowProps.sourceC ?? '') !== sourceC) {
+        log?.('info', `Chip "${label}" source changed during compile — recompiling.`);
+        return null;
+      }
+      // Only the SDK moved: the stored module is still this source's, so a
+      // rebuild that fails (a header the chip no longer compiles against, a
+      // hosted server that wants a login to compile) leaves the chip running
+      // it instead of failing the run.
+      if (builtFromSource && String(nowProps.wasmBase64 ?? '')) {
+        log?.(
+          'info',
+          `Chip "${label}" did not compile with the current chip SDK, so it runs the module from its last build. ${err}`,
+        );
+        return { ok: true };
+      }
+      log?.('error', `Chip "${label}" WASM compile ${kind}: ${err}`);
+      return { ok: false, error: err };
+    };
+
+    log?.(
+      'info',
+      builtFromSource
+        ? `Compiling chip "${label}" to WASM again: the chip SDK changed since its last build...`
+        : `Compiling chip "${label}" to WASM...`,
+    );
     try {
       const r = await compileChip(sourceC, String(props.chipJson ?? '') || undefined);
       if (!r.success || !r.wasm_base64) {
-        const err = r.error || r.stderr || 'unknown error';
-        log?.('error', `Chip "${label}" WASM compile failed: ${err}`);
-        return { ok: false, error: err };
+        const outcome = afterFailure(r.error || r.stderr || 'unknown error', 'failed');
+        if (outcome) return outcome;
+        continue;
       }
       flushChipFileSync();
       const fresh = useSimulatorStore.getState().components.find((c: ChipComponent) => c.id === chipId);
@@ -400,15 +440,17 @@ export async function ensureChipWasm(
         log?.('info', `Chip "${label}" source changed during compile — recompiling.`);
         continue;
       }
+      // The version the server compiled with wins over the one asked before
+      // the compile: they differ only across a server update in between.
+      const builtWith = typeof r.sdk_version === 'string' && r.sdk_version ? r.sdk_version : sdk;
       useSimulatorStore.getState().updateComponent(chipId, {
-        properties: { ...freshProps, wasmBase64: r.wasm_base64, sourceHash: hash },
+        properties: { ...freshProps, wasmBase64: r.wasm_base64, sourceHash: hash, sdkVersion: builtWith ?? '' },
       } as never);
       log?.('success', `Chip "${label}" compiled (${r.byte_size} B WASM).`);
       return { ok: true };
     } catch (e) {
-      const err = e instanceof Error ? e.message : String(e);
-      log?.('error', `Chip "${label}" WASM compile error: ${err}`);
-      return { ok: false, error: err };
+      const outcome = afterFailure(e instanceof Error ? e.message : String(e), 'error');
+      if (outcome) return outcome;
     }
   }
   return { ok: false, error: 'source kept changing during compile — try again' };
