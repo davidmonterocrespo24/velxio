@@ -592,6 +592,9 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
             sourceC: src?.c ?? '',
             chipJson: src?.json ?? JSON.stringify({ name, pins: [] }),
             wasmBase64: '',
+            // Placed now, so drawn as a chip placed now is: a breakout board,
+            // as Wokwi draws its chips too.
+            layout: 'breakout',
             ...(Object.keys(p.attrs ?? {}).length ? { attrs: { ...p.attrs } } : {}),
             ...(p.rotate ? { rotation: p.rotate } : {}),
           },
