@@ -549,6 +549,7 @@ class WasmChipRuntime:
     """
 
     # Pin mode constants (mirror velxio-chip.h)
+    MODE_INPUT_PULLUP = 2
     MODE_OUTPUT_LOW = 16
     MODE_OUTPUT_HIGH = 17
 
@@ -2134,6 +2135,13 @@ class WasmChipRuntime:
             level = self._net_bus.level(p["net"])
             if level is not None:
                 return level & 1
+        # A pin with no wire is a net with one member: an output read its own
+        # level above, a pulled-up input reads its pull and any other input
+        # floats low, as the browser's runtime answers (ChipRuntime.ts
+        # _pin_read). It used to read the registration default, 0, so a chip
+        # that leaves an enable or reset pin to its pull-up saw it asserted.
+        if p["gpio"] is None and p["net"] is None:
+            return 1 if mode == self.MODE_INPUT_PULLUP else 0
         return p["value"] & 1
 
     # ── SPI hook (chip ← firmware) ───────────────────────────────────────────
