@@ -284,6 +284,9 @@ export const NO_CHIP_SETUP =
   'wokwi-api.h and defines void chip_init(void). In C++ the function goes inside ' +
   'extern "C" { }.';
 
+/** The encoding of every string between the runtime and a chip. */
+const UTF8 = new TextEncoder();
+
 export class ChipInstance {
   static MODE_INPUT = 0;
   static MODE_OUTPUT = 1;
@@ -689,7 +692,7 @@ export class ChipInstance {
       vx_attr_read:     (handle: number) => this._attr_read(handle),
       vx_attr_register_string: (namePtr: number, defaultPtr: number) =>
         this._attr_register_string(namePtr, defaultPtr),
-      vx_attr_string_len:  (handle: number) => this._attr_string_value(handle).length,
+      vx_attr_string_len:  (handle: number) => this._attr_string_len(handle),
       vx_attr_string_read: (handle: number, bufPtr: number, cap: number) =>
         this._attr_string_read(handle, bufPtr, cap),
 
@@ -986,14 +989,26 @@ export class ChipInstance {
 
   private _pin_read(handle: number): number {
     const p = this.pins[handle];
-    if (!p || p.arduinoPin == null) return 0;
+    if (!p) return 0;
+    // A pin with no wire is a net with one member, resolved by the rule every
+    // net is (modeToDrive): an output reads its own last level, a pulled
+    // input its pull, and a floating input low. It used to read 0 whatever
+    // the mode, so a chip that leaves an enable or reset pin to its pull-up
+    // (a Wokwi chip's RST or ENA "left open") saw it asserted. The worker's
+    // runtime answers the same (wasm_chip_runtime.py pin_level).
+    if (p.arduinoPin == null) {
+      const own = modeToDrive(p.mode, p.value);
+      return own.strength === Strength.HIGHZ ? 0 : own.value;
+    }
     return this.pinManager.getPinState(p.arduinoPin) ? 1 : 0;
   }
 
   private _pin_write(handle: number, value: number): void {
     const p = this.pins[handle];
-    if (!p || p.arduinoPin == null) return;
+    if (!p) return;
+    // Kept on a pin with no wire too: the chip reads its own level back.
     p.value = value !== 0 ? 1 : 0;
+    if (p.arduinoPin == null) return;
     if (this._isBusPin(p)) {
       this._busDrive(p);
     } else if (this._isBoardPin(p)) {
@@ -1086,6 +1101,24 @@ export class ChipInstance {
    *  map on every call, so the running WASM sees the new value immediately. */
   setAttr(name: string, value: number): void {
     this.attrs.set(name, value);
+  }
+
+  /**
+   * The default each numeric attribute was registered with
+   * (vx_attr_register(name, default)), by name: what the chip starts from
+   * when neither the project nor chip.json gives the attribute a value, which
+   * is where a chip ported from Wokwi keeps its defaults (attr_init in C).
+   * Empty before start(). String attributes are left out; an attribute
+   * registered twice keeps its first default, the one vx_attr_read falls
+   * back to through the first handle.
+   */
+  attrDefaults(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const a of this.attrHandles) {
+      if (a.stringDefault !== undefined || a.name in out) continue;
+      out[a.name] = a.default;
+    }
+    return out;
   }
 
   private _pin_set_mode(handle: number, mode: number): void {
@@ -1190,9 +1223,17 @@ export class ChipInstance {
     return this.strAttrs.get(a.name) ?? a.stringDefault;
   }
 
+  /** In UTF-8 bytes, what vx_attr_string_read writes and the worker counts:
+   *  a chip sizes its buffer as the length + 1. The JS string's length
+   *  counted UTF-16 units, so "°C" (3 bytes) said 2 and the chip lost the C
+   *  (velxio-prod #495). */
+  private _attr_string_len(handle: number): number {
+    return UTF8.encode(this._attr_string_value(handle)).length;
+  }
+
   private _attr_string_read(handle: number, bufPtr: number, cap: number): number {
     if (!this.memory || cap <= 0) return 0;
-    const bytes = new TextEncoder().encode(this._attr_string_value(handle));
+    const bytes = UTF8.encode(this._attr_string_value(handle));
     const n = Math.min(bytes.length, cap - 1 >= 0 ? cap - 1 : 0);
     const dst = new Uint8Array(this.memory.buffer, bufPtr, cap);
     dst.set(bytes.subarray(0, n));

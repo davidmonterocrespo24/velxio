@@ -191,7 +191,7 @@ def _guarded(func, ty, guard: _PeekGuard):
 #   offset 24 : on_stop      (function index)
 #   offset 28 : user_data    (uint32_t)
 #   offset 32 : reserved[8]  (32 bytes — ignored)
-_I2C_CONFIG_FMT = "<B3xIIIIIII"   # 32 bytes (we ignore reserved trailer)
+_I2C_CONFIG_FMT = "<B3xiiIIIII"   # 32 bytes (we ignore reserved trailer); pins signed: vx_pin is int32_t
 
 # UART config struct layout (must match vx_uart_config — 56 bytes total)
 #   offset 0  : rx           (int32_t)
@@ -201,7 +201,7 @@ _I2C_CONFIG_FMT = "<B3xIIIIIII"   # 32 bytes (we ignore reserved trailer)
 #   offset 16 : on_tx_done   (function index)
 #   offset 20 : user_data    (uint32_t)
 #   offset 24 : reserved[8]  (32 bytes — ignored)
-_UART_CONFIG_FMT = "<IIIIII"      # 24 bytes (ignore reserved trailer)
+_UART_CONFIG_FMT = "<iiIIII"      # 24 bytes (ignore reserved trailer); pins signed
 
 # SPI config struct layout (must match vx_spi_config — 60 bytes total)
 #   offset 0  : sck          (int32_t)
@@ -213,7 +213,7 @@ _UART_CONFIG_FMT = "<IIIIII"      # 24 bytes (ignore reserved trailer)
 #   offset 24 : user_data    (uint32_t)
 #   offset 28 : on_exchange  (function index, 0 = none; was reserved[0])
 #   offset 32 : reserved[7]  (28 bytes, ignored)
-_SPI_CONFIG_FMT = "<IIIIIIII"     # 32 bytes (ignore reserved trailer)
+_SPI_CONFIG_FMT = "<iiiiIIII"     # 32 bytes (ignore reserved trailer); pins signed, so cs -1 is -1
 
 
 class _SpiHandle:
@@ -549,6 +549,7 @@ class WasmChipRuntime:
     """
 
     # Pin mode constants (mirror velxio-chip.h)
+    MODE_INPUT_PULLUP = 2
     MODE_OUTPUT_LOW = 16
     MODE_OUTPUT_HIGH = 17
 
@@ -2155,6 +2156,13 @@ class WasmChipRuntime:
             level = self._net_bus.level(p["net"])
             if level is not None:
                 return level & 1
+        # A pin with no wire is a net with one member: an output read its own
+        # level above, a pulled-up input reads its pull and any other input
+        # floats low, as the browser's runtime answers (ChipRuntime.ts
+        # _pin_read). It used to read the registration default, 0, so a chip
+        # that leaves an enable or reset pin to its pull-up saw it asserted.
+        if p["gpio"] is None and p["net"] is None:
+            return 1 if mode == self.MODE_INPUT_PULLUP else 0
         return p["value"] & 1
 
     # ── SPI hook (chip ← firmware) ───────────────────────────────────────────
@@ -2172,7 +2180,11 @@ class WasmChipRuntime:
         if not (0 <= handle < len(self._spi_handles)):
             return False
         pin = int(self._spi_handles[handle].cfg.get("cs", -1))
-        if pin < 0:
+        # No select line: -1, or a handle no pin was registered under (the
+        # tab's pinName answers undefined for both, and its bus keeps such a
+        # device selected). The config used to be read unsigned, so -1 came
+        # in as 4294967295 and indexed past the pins.
+        if not (0 <= pin < len(self._pins)):
             return True
         if self._pad_floats(pin):
             # A select nobody has driven is floating, and a floating select
