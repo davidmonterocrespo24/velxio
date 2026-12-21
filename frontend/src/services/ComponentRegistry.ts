@@ -192,7 +192,7 @@ export class ComponentRegistry {
         description:
           'Write your own chip in C and compile to WebAssembly. Includes a gallery of examples (EEPROM, RTC, shift register, ADC, UART, …).',
         thumbnail:
-          '<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg"><rect x="6" y="14" width="52" height="36" rx="3" fill="#1a1a1a" stroke="#888" stroke-width="2"/><rect x="2" y="20" width="6" height="3" fill="#c0c0c0"/><rect x="2" y="28" width="6" height="3" fill="#c0c0c0"/><rect x="2" y="36" width="6" height="3" fill="#c0c0c0"/><rect x="2" y="44" width="6" height="3" fill="#c0c0c0"/><rect x="56" y="20" width="6" height="3" fill="#c0c0c0"/><rect x="56" y="28" width="6" height="3" fill="#c0c0c0"/><rect x="56" y="36" width="6" height="3" fill="#c0c0c0"/><rect x="56" y="44" width="6" height="3" fill="#c0c0c0"/><text x="32" y="36" text-anchor="middle" font-family="monospace" font-size="9" font-weight="bold" fill="#e0e0e0">CHIP</text></svg>',
+          '<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg"><rect x="8" y="14" width="48" height="40" rx="3" fill="#0d7a45" stroke="#0a5a34"/><g fill="#d4ad4a" stroke="#8a6d20" stroke-width="0.7"><rect x="11.4" y="19.4" width="5.2" height="5.2" rx="0.5"/><circle cx="14" cy="30" r="2.6"/><circle cx="14" cy="38" r="2.6"/><circle cx="14" cy="46" r="2.6"/><circle cx="50" cy="22" r="2.6"/><circle cx="50" cy="30" r="2.6"/><circle cx="50" cy="38" r="2.6"/><circle cx="50" cy="46" r="2.6"/></g><g fill="#101418"><circle cx="14" cy="22" r="1.1"/><circle cx="14" cy="30" r="1.1"/><circle cx="14" cy="38" r="1.1"/><circle cx="14" cy="46" r="1.1"/><circle cx="50" cy="22" r="1.1"/><circle cx="50" cy="30" r="1.1"/><circle cx="50" cy="38" r="1.1"/><circle cx="50" cy="46" r="1.1"/></g><text x="32" y="37" text-anchor="middle" font-family="monospace" font-size="9" font-weight="bold" fill="#f2f5f9">CHIP</text></svg>',
         properties: [
           { name: 'chipName',   type: 'string', defaultValue: 'My Chip' },
           { name: 'sourceC',    type: 'string', defaultValue: '' },
@@ -207,6 +207,20 @@ export class ComponentRegistry {
           // Optional face image (a data: URL). Projected into the chip's
           // file section as chip.png / chip.jpg / chip.svg by chipFiles.ts.
           { name: 'image', type: 'string', defaultValue: '' },
+          // How the chip is drawn. A chip placed now is a breakout at the
+          // 0.1 in pitch of the boards (defaultValues); one saved before the
+          // breakout layout existed carries no layout and stays classic, so
+          // its pins, and the wires on them, stay where they were.
+          {
+            name: 'layout',
+            type: 'select',
+            control: 'select',
+            options: ['breakout', 'classic'],
+            defaultValue: 'classic',
+            label: 'Layout',
+            description:
+              'Breakout: a board with its pads 0.1 in apart, like the boards\' headers. Classic: the larger layout of chips saved before. Switching moves the pins; the wires follow them.',
+          },
         ],
         defaultValues: {
           chipName: 'My Chip',
@@ -217,6 +231,7 @@ export class ComponentRegistry {
           programFile: '',
           programTarget: '',
           image: '',
+          layout: 'breakout',
         },
         pinCount: 0,
         tags: ['custom', 'chip', 'wasm', 'c', 'wokwi', 'eeprom', 'rtc', 'logic', 'cpu', '8080', 'z80'],

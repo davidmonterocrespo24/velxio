@@ -24,6 +24,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ComponentPickerModal } from '../ComponentPickerModal';
 import { PartInspectorDialog, type InspectorAction } from './PartInspectorDialog';
+import { isLibraryChip, libraryChipDefaults } from '../../utils/savedPartDefaults';
 import { CustomChipDialog } from '../customChips/CustomChipDialog';
 import { seedChipFileGroups, isChipSourceFile } from '../../services/chipFiles';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
@@ -2000,12 +2001,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     // sources into a normal custom-chip component — projects stay
     // self-contained, and every custom-chip pipeline (files, controls,
     // compile) applies with no special-casing past this point.
-    const isUserChip = metadata.custom && metadata.tagName === 'velxio-custom-chip';
+    const isUserChip = isLibraryChip(metadata);
+    const customChip = isUserChip ? ComponentRegistry.getInstance().getById('custom-chip') : undefined;
     const effectiveMetadata = isUserChip
-      ? {
-          ...(ComponentRegistry.getInstance().getById('custom-chip') ?? metadata),
-          defaultValues: { ...metadata.defaultValues },
-        }
+      ? { ...(customChip ?? metadata), defaultValues: libraryChipDefaults(metadata, customChip) }
       : metadata;
     const component = createComponentFromMetadata(effectiveMetadata, x, y);
     trackAddComponent(metadata.id);

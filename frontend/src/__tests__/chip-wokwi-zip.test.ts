@@ -86,6 +86,8 @@ describe('importFromWokwiZip with custom chips', () => {
     expect(chip.properties.sourceC).toBe(CHIP_C);
     expect(chip.properties.chipJson).toBe(CHIP_JSON);
     expect(chip.properties.wasmBase64).toBe('');
+    // Placed now: drawn as a breakout, as a chip placed from the picker is.
+    expect(chip.properties.layout).toBe('breakout');
     expect((chip.properties.attrs as Record<string, number>).ppm).toBe(900);
     expect(result.files.map((f) => f.name)).toEqual(['sketch.ino']);
     // The chip's wire survived.

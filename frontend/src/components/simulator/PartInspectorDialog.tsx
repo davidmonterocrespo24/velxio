@@ -71,6 +71,7 @@ import { elementValueOf, fieldIsRead, valueFieldOf, readoutOf } from '../../simu
 import './ComponentPropertyDialog.css';
 import './PartInspectorDialog.css';
 import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
+import { savedPartDefaults } from '../../utils/savedPartDefaults';
 
 /** A label that ends in an electrical unit: "RL10 (kΩ)", "DO threshold (V)". */
 const MAGNITUDE_LABEL = /\((?:[pnuµmkM]|Meg)?(?:Ω|ohm|V|A|Hz|F|H)\)$/;
@@ -247,9 +248,10 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
         const made = document.createElement(tag) as PreviewEl;
         // Apply the instance's properties (an LED's color/flip changes both the
         // art and, for flip, the pinInfo itself), then the metadata defaults for
-        // whatever the instance does not carry.
+        // whatever the instance does not carry: a saved part's, not a new one's
+        // (a chip saved before the breakout layout is drawn classic).
         for (const [k, v] of Object.entries({
-          ...metaRef.current.defaultValues,
+          ...savedPartDefaults(metaRef.current),
           ...componentProperties,
         })) {
           try {

@@ -36,6 +36,7 @@ import type { BoardKind } from '../types/board';
 import { BOARD_KIND_LABELS } from '../types/board';
 import { isProBoardKind } from '../lib/proBoardGate';
 import { matchesSearch } from '../utils/searchMatch';
+import { isLibraryChip, libraryChipDefaults } from '../utils/savedPartDefaults';
 import { boardSearchKeywords } from '../data/componentSearchKeywords';
 import {
   SUBCATEGORIES,
@@ -1110,7 +1111,10 @@ const ComponentCard: React.FC<ComponentCardProps> = ({ component, onSelect, hove
     // or the M5Stack Chain matrix light/dark housing (mono). Same property
     // assignment DynamicComponent performs when the part is placed, so any
     // element that tolerates placement tolerates the preview.
-    for (const [key, val] of Object.entries(component.defaultValues ?? {})) {
+    const defaults = isLibraryChip(component)
+      ? libraryChipDefaults(component, ComponentRegistry.getInstance().getById('custom-chip'))
+      : (component.defaultValues ?? {});
+    for (const [key, val] of Object.entries(defaults)) {
       try {
         (element as any)[key] = val;
       } catch {
@@ -1134,6 +1138,19 @@ const ComponentCard: React.FC<ComponentCardProps> = ({ component, onSelect, hove
 
     thumbnailRef.current.innerHTML = '';
     thumbnailRef.current.appendChild(element);
+
+    // A custom chip's size follows its pins, two rows or thirty-two: a fixed
+    // factor shrank the four-pin breakout to a sliver and let a big saved chip
+    // overflow the card. It is fitted to the card instead, once drawn.
+    if (component.tagName === 'velxio-custom-chip') {
+      const box = thumbnailRef.current;
+      const w = parseFloat((element as HTMLElement).style.width);
+      const h = parseFloat((element as HTMLElement).style.height);
+      if (w > 0 && h > 0 && box.clientWidth > 0 && box.clientHeight > 0) {
+        const fit = Math.min(1.3, (box.clientWidth - 12) / w, (box.clientHeight - 8) / h);
+        (element as HTMLElement).style.transform = `scale(${fit})`;
+      }
+    }
 
     return () => {
       if (thumbnailRef.current) {
