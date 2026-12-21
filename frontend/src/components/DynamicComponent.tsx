@@ -143,13 +143,15 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
   // compiled WASM yet. Board-less circuits never load a hex, so without this
   // fingerprint a chip compiled AFTER being dropped (file-explorer hammer)
   // stayed inert forever — attachEvents had nothing to re-trigger it. Keyed
-  // on sourceHash + wasm length so the debounced properties.attrs mirror from
-  // live sliders does NOT churn the effect.
+  // on sourceHash + the SDK version + wasm length so the debounced
+  // properties.attrs mirror from live sliders does NOT churn the effect, and
+  // a chip compiled again for a new SDK re-attaches even when its module
+  // came out the same size.
   const chipWasmFingerprint = useSimulatorStore((s) => {
     if (metadata.id !== 'custom-chip') return '';
     const c = s.components.find((cc) => cc.id === id);
     const p = (c?.properties ?? {}) as Record<string, unknown>;
-    return `${String(p.sourceHash ?? '')}:${String(p.wasmBase64 ?? '').length}`;
+    return `${String(p.sourceHash ?? '')}:${String(p.sdkVersion ?? '')}:${String(p.wasmBase64 ?? '').length}`;
   });
 
   // Check if component is interactive (has simulation logic with attachEvents)

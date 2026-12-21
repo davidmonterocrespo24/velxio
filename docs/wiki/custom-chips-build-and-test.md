@@ -82,7 +82,7 @@ When the backend is running:
 
 ```bash
 curl http://localhost:8001/api/compile-chip/status
-# {"available":true,"wasi_sdk":"/opt/wasi-sdk","sdk_include":"/app/sdk"}
+# {"available":true,"wasi_sdk":"/opt/wasi-sdk","sdk_include":"/app/sdk","sdk_version":"3f9c0a1b2d4e5f60"}
 ```
 
 If `available: false`, set `WASI_SDK` and restart uvicorn, or rebuild the
@@ -162,13 +162,23 @@ Response:
   "stdout": "",
   "stderr": "",
   "error": null,
-  "byte_size": 63287
+  "byte_size": 63287,
+  "sdk_version": "3f9c0a1b2d4e5f60"
 }
 ```
 
 On compile errors `success` is `false` and `stderr` contains the clang
 output. The endpoint never returns 5xx — it surfaces compiler errors as
 data so the UI can show them.
+
+`sdk_version` names what the module is made of besides its source: a hash of
+every file in the SDK folder (`velxio-chip.h` and whatever the image ships
+beside it), the wasi-sdk's `VERSION` file and the compile flags. The editor
+stores it on the chip next to the compiled module and compiles the chip again
+when the server reports another one, so a header fix reaches projects saved
+before it. If that rebuild fails (a login-gated server, or a header the chip
+no longer compiles against), the chip keeps running the module from its last
+build and the compile log says why.
 
 You can also hit the endpoint manually:
 
