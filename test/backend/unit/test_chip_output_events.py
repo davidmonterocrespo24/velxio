@@ -174,7 +174,11 @@ def test_the_same_fault_at_another_address_is_the_same_error():
                   "error": f"0: memory fault at wasm address {addr:#x}\n1: wasm trap: out of bounds memory access"})
     rt._emit({"type": "chip_error", "where": "i2c",
               "error": "0: memory fault at wasm address 0x10\n1: wasm trap: out of bounds memory access"})
-    assert [e["where"] for e in _said(events, "chip_error")] == ["pin_watch", "i2c"]
+    # An error that is not a trap may name the address in its own words.
+    for addr in (0x1F0, 0x2A0):
+        rt._emit({"type": "chip_error", "where": "spi_start",
+                  "error": f"vx_spi_start: the buffer at {addr:#x} is not inside the chip's memory"})
+    assert [e["where"] for e in _said(events, "chip_error")] == ["pin_watch", "i2c", "spi_start"]
 
 
 def _backtrace(*frames: str, cause: str = "integer divide by zero") -> str:

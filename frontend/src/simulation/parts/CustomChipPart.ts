@@ -553,7 +553,7 @@ export function attachChipHost(
 ): () => void {
   const sim = simulator as any;
   const tag = model.metadataId;
-  // A new run: the chip's errors are written to the Output panel again.
+  // The chip starts again: what it said before leaves the Output panel.
   chipRunStarted(componentId);
   const { wasmBase64, pins, pulls, display, romBytes } = model;
   const attrsObj = model.attrs;
