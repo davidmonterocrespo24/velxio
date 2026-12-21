@@ -111,8 +111,9 @@ and instead of loading the WASM in the browser, calls:
 
 ```ts
 simulator.registerSensor('custom-chip', /* virtualPin */ 0xFF, {
-    wasm_b64: chipBase64,
-    attrs:    chipAttrs,
+    wasm_b64:  chipBase64,
+    attrs:     chipAttrs,      // the values as numbers, for vx_attr_read
+    str_attrs: chipStrAttrs,   // the same values as text, for vx_attr_string_read
 });
 ```
 
@@ -229,6 +230,8 @@ firmware's critical path.
 - ✅ **`vx_pin_read` → live QEMU GPIO state** via the worker's `_pin_state`
   cache (updated from every `_on_pin_change` event).
 - ✅ `vx_attr_register` / `vx_attr_read` (frontend pushes attrs into the sensor payload)
+- ✅ `vx_attr_register_string` / `vx_attr_string_len` / `vx_attr_string_read`
+  (the same values as text, in `str_attrs`)
 - `vx_i2c_attach` with the 4 callbacks: registers in the `I2cBusTable` by
   (controller, address), every address the chip attaches, on the controller
   its SDA is wired to
