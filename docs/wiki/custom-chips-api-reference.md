@@ -286,6 +286,43 @@ static void on_pulse(void* ud, vx_pin pin, int value) {
 }
 ```
 
+### Text attributes
+
+```c
+vx_attr  vx_attr_register_string(const char* name, const char* default_val);
+uint32_t vx_attr_string_len(vx_attr a);
+uint32_t vx_attr_string_read(vx_attr a, char* buf, uint32_t cap);
+```
+
+For a parameter that is text: a device id, a start time, a preset name.
+Register it from `chip_setup()`. The value comes from the part's `attrs` in
+`diagram.json` (a Wokwi project brings them with its import); `chip.json`'s
+`attributes` and the part inspector hold numbers only. When the diagram gives
+no value, the chip reads `default_val`.
+
+`vx_attr_string_len` is the value's length in UTF-8 bytes, without the NUL.
+`vx_attr_string_read` copies at most `cap - 1` bytes into `buf`, always ends
+them with a NUL, and returns how many bytes it copied. A buffer of
+`vx_attr_string_len(a) + 1` bytes holds the whole value; a shorter one cuts
+it at a byte, which can split a character that takes more than one.
+
+Each read takes the diagram's value its own way: `"3.3V"` is `3.3` to
+`vx_attr_read` and `"3.3V"` to `vx_attr_string_read`, and `42` is `"42"` to a
+text attribute. A number is read from the text as `parseFloat` reads it, so
+`"0x40"` is `0`. Both simulators, the browser and the ESP32 worker, read the
+same values.
+
+```c
+static vx_attr start;
+
+void chip_setup(void) {
+  start = vx_attr_register_string("start", "2024-01-01 00:00");
+  char when[32];
+  vx_attr_string_read(start, when, sizeof when);
+  vx_log(when);   // the diagram's "start", or the default
+}
+```
+
 ---
 
 ## I2C slave

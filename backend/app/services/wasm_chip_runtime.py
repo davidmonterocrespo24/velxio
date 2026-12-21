@@ -573,11 +573,18 @@ class WasmChipRuntime:
         pin_releaser: Optional[Callable[[int], None]] = None,
         live_attrs: Optional[Callable[[str], "float | str | None"]] = None,
         share_module: bool = False,
+        str_attrs: dict[str, str] | None = None,
     ):
         """
         Args:
             wasm_bytes: the compiled chip WASM
             attrs:      user-editable attribute values from chip.json
+            str_attrs:  the same attributes' values as text, for the ones the
+                        chip registers with vx_attr_register_string. Apart
+                        from attrs because one value is both: "25" is 25 to a
+                        numeric attribute and "25" to a text one, and only the
+                        chip's registration says which it is. Text found in
+                        attrs (older frontends) still counts; this wins.
             emit:       telemetry callback (receives chip_log / chip_warning dicts)
             pin_map:    {chip_pin_name: real_gpio_number} — resolved by frontend from wires
             pin_writer: (gpio, value) → void — drives a real GPIO pin in QEMU.
@@ -662,10 +669,13 @@ class WasmChipRuntime:
 
         self._attrs = {k: v for k, v in (attrs or {}).items()
                        if isinstance(v, (int, float))}
-        # String attribute values (vx_attr_register_string) ride the same
-        # attrs payload; split by type.
+        # String attribute values (vx_attr_register_string): the text in
+        # attrs (older frontends), then str_attrs, which carries every text
+        # value the diagram gives, digits first or not (velxio-prod #494).
         self._str_attrs = {k: v for k, v in (attrs or {}).items()
                            if isinstance(v, str)}
+        self._str_attrs.update({str(k): v for k, v in (str_attrs or {}).items()
+                                if isinstance(v, str)})
         self._live_attrs = live_attrs
         self._emit = emit or (lambda _payload: None)
         self._stdout_buf = ""

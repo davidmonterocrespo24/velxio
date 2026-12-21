@@ -258,8 +258,16 @@ function persistBlobs(
   store.updateComponent(componentId, { properties: { ...component.properties, ...patch } });
 }
 
-/** Numeric values feed vx_attr_read; strings feed vx_attr_string_read. */
-function splitAttrs(raw: Record<string, unknown>): {
+/**
+ * A chip's attribute values, read both ways: as numbers for vx_attr_read and
+ * as text for vx_attr_string_read. Which one an attribute is, only the chip
+ * says, when it registers it, so every value goes to both maps and each read
+ * takes its own: "3.3V" is 3.3 to a numeric attribute and "3.3V" to a text
+ * one, and 42 is "42" to a text one. Text that began with a digit used to
+ * reach only the numeric map, so a text attribute read its C default
+ * (velxio-prod #494). The numeric reading is parseFloat's, as it was.
+ */
+export function splitAttrs(raw: Record<string, unknown>): {
   attrs: Record<string, number>;
   strAttrs: Record<string, string>;
 } {
@@ -268,7 +276,8 @@ function splitAttrs(raw: Record<string, unknown>): {
   for (const [k, v] of Object.entries(raw)) {
     const n = typeof v === 'number' ? v : parseFloat(String(v));
     if (!Number.isNaN(n)) attrs[k] = n;
-    else if (typeof v === 'string') strAttrs[k] = v;
+    if (typeof v === 'string') strAttrs[k] = v;
+    else if (typeof v === 'number' && Number.isFinite(v)) strAttrs[k] = String(v);
   }
   return { attrs, strAttrs };
 }
@@ -563,6 +572,9 @@ export function attachChipHost(
       sim.registerSensor(CUSTOM_CHIP_ID, virtualPin, {
         wasm_b64: wasmBase64,
         attrs: attrsObj,
+        // The text values, for the attributes the chip registers as strings:
+        // without them a chip in the worker read every one at its C default.
+        str_attrs: strAttrsObj,
         pin_map: pinMap,
         pad_volts: lastPadVolts,
         nets,
