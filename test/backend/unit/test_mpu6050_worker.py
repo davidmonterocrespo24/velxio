@@ -283,6 +283,45 @@ class TestIntTimerCost:
         # floor, 522 and 225 with the floor alone, about 1,100 and 580 now.
         assert pulses >= 0.4 * takes, f'{pulses:.0f} pulses for {takes:.0f} lock takes a second'
 
+    def test_a_pulse_that_starts_before_the_floor_waits_for_it(self, worker, monkeypatch):
+        """velxio-prod #505. Only the end of the pulse on the pad is due at
+        once; a sample that pulses before the floor waits for it. The thread
+        looked at once at any pad that had moved since it last put one, so on
+        a host slow enough that the next 8 kHz sample began before it asked
+        again (the guest ran on while it put a pulse's end) it took the lock
+        at every edge: 2,400 to 7,900 times a second on CI, against the
+        2,200 the test above allows. Here the guest clock stands still and
+        moves by hand, as the slow host saw it."""
+        monkeypatch.setenv('BB_FAKE_GUEST_CLOCK', '1')
+        monkeypatch.setenv('BB_FAKE_BQL', '1')
+        w = worker(sensors=[record(int_pin=INT_GPIO)])
+        write_reg(w, INT_ENABLE, 0x01)     # DATA_RDY_EN; SMPLRT_DIV 0, DLPF off: 8 kHz
+        write_reg(w, PWR_MGMT_1, 0x00)     # awake at guest time 0: a sample every 125 us
+
+        def takes() -> int:
+            return w.guest('bql')['takes'].get(self.TAG, 0)
+
+        # The thread's first look is at attach, so the first sample it waits
+        # for is the one at 1 ms.
+        w.guest('clock', ns=1_010_000)     # that sample's pulse, under way
+        assert wait_levels(w, [0, 1]) == [0, 1]
+        w.guest('clock', ns=1_060_000)     # its end, at 1.05 ms
+        assert wait_levels(w, [0, 1, 0]) == [0, 1, 0]
+        before = takes()
+        # The samples at 1.125 and 1.25 ms pulse while the thread waits for
+        # the floor, 1 ms past its last look (2.06 ms).
+        w.guest('clock', ns=1_130_000)
+        time.sleep(0.1)
+        w.guest('clock', ns=1_260_000)
+        time.sleep(0.1)
+        assert takes() == before, 'the thread looked before the floor'
+        assert int_levels(w) == [0, 1, 0]
+        # Past the floor the sample at 2.125 ms is looked at, once.
+        w.guest('clock', ns=2_135_000)
+        assert wait_levels(w, [0, 1, 0, 1]) == [0, 1, 0, 1]
+        time.sleep(0.1)
+        assert takes() == before + 1
+
 
 class TestI2cTrace:
     def _traffic(self, w) -> None:
