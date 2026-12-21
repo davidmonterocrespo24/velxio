@@ -179,9 +179,33 @@ If the user drops two of your chips on the canvas, they each get their own
 }
 ```
 
-Empty strings in `pins` skip a slot (so your DIP layout matches a real chip).
+Pins given as names are laid out in two columns: the first half (the larger
+half for an odd count) down the left side, the rest down the right side,
+**both top to bottom**, so write the right column as you read it on the chip,
+top pin first. An empty string keeps its row empty, so the footprint can match
+a real chip's. A pin given with `x` and `y` goes exactly there.
 `attributes` show up as sliders/inputs in the chip's properties dialog.
 `display` enables the framebuffer API.
+
+> **Chips written for Wokwi.** Wokwi numbers a chip's pins counter-clockwise,
+> like a DIP: its right column runs bottom to top. The same `pins` list draws
+> that column top to bottom here, so the right-hand pins of a Wokwi chip appear
+> in the reverse order. The pins, their names and the wiring are the same.
+
+### How a chip is drawn
+
+A chip is drawn in one of two layouts, its `layout` property (**Layout** in
+the chip's inspector):
+
+| Layout | Drawn as | Who gets it |
+|---|---|---|
+| `breakout` | A green board with gold pads 0.1 in (2.54 mm) apart, the pitch of the boards' headers; pin 1's pad is square, the pin names sit beside the pads and the chip's name in the middle. | Every chip placed now, and the chips of an imported Wokwi project. |
+| `classic` | The larger layout chips were drawn with before: 20 px between pins, castellated pads on the board's edge. | A chip saved without a `layout`, so the wires laid to it stay where they were. |
+
+Switching a chip's layout moves its pins, and the wires follow them. A chip
+with a face image (`chip.png`, `chip.jpg` or `chip.svg`) keeps every pin where
+the layout puts it; the image covers the body and the printed name gives way
+to it.
 
 ---
 
