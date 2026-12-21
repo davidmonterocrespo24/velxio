@@ -1,8 +1,8 @@
 ;; A chip each of whose callbacks traps, for the kind each host names when a
 ;; callback fails (velxio-prod #506): chip-output.test.ts in the tab,
 ;; test_chip_output_events.py in the ESP32 worker. Each callback has its C
-;; signature from velxio-chip.h. callbacks.wasm is this file assembled
-;; (wasmtime.wat2wasm).
+;; signature from velxio-chip.h. Each test assembles it (assembled-sha256.json
+;; has the bytes' hash).
 (module
   (import "env" "memory" (memory 1))
   (import "env" "vx_uart_attach" (func $uart_attach (param i32) (result i32)))

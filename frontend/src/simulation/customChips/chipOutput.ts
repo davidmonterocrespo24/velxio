@@ -255,7 +255,7 @@ const BAD_INDEX =
  * "integer overflow" is a division or a float conversion, Firefox's "index
  * out of bounds" is a memory access or a function pointer).
  *
- * V8's and wasmtime's words were recorded running fixtures/chip-traps/traps.wasm
+ * V8's and wasmtime's words were recorded running fixtures/chip-traps/traps.wat
  * (Node 22; wasmtime-py 44, 47 and 51). SpiderMonkey's and JavaScriptCore's
  * were read from their source: js/public/friend/ErrorNumbers.msg (Firefox,
  * the same since 2018) and Source/JavaScriptCore/wasm/WasmExceptionType.h

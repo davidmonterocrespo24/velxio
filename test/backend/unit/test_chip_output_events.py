@@ -15,7 +15,9 @@ can say there are more. The tab's side is
 frontend/src/__tests__/chip-output.test.ts.
 
 Three levels:
-- wasmtime's words for each trap, against the fixture the tab's test reads;
+- wasmtime's words for each trap, against the fixture the tab's test reads
+  (the modules are fixtures/chip-traps/*.wat, assembled here by wasmtime and
+  in the tab's test by its own assembler, to the same recorded bytes);
 - WasmChipRuntime: the events a chip sends;
 - the ESP32 worker on the repro rig: a chip that does not start.
 
@@ -25,6 +27,7 @@ Run from the repo root:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from pathlib import Path
 
@@ -38,6 +41,16 @@ from app.services.wasm_chip_runtime import WasmChipRuntime  # noqa: E402
 
 TRAPS = (Path(__file__).resolve().parents[3]
          / "frontend" / "src" / "__tests__" / "fixtures" / "chip-traps")
+# sha256 of each fixtures/chip-traps/*.wat as wat2wasm assembles it. The tab's
+# test checks its own assembler (helpers/wat.ts) against the same hashes, so
+# both hosts run the same modules and no compiled module is committed.
+ASSEMBLED: dict[str, str] = json.loads(
+    (TRAPS / "assembled-sha256.json").read_text(encoding="utf-8"))["sha256"]
+
+
+def _module(name: str) -> bytes:
+    """fixtures/chip-traps/<name>.wat, assembled."""
+    return wasmtime.wat2wasm((TRAPS / f"{name}.wat").read_text(encoding="utf-8"))
 
 
 # ── wasmtime's words, as the tab reads them ─────────────────────────────────
@@ -45,7 +58,7 @@ TRAPS = (Path(__file__).resolve().parents[3]
 def _trap_text(kind: str) -> str:
     engine = wasmtime.Engine()
     store = wasmtime.Store(engine)
-    module = wasmtime.Module(engine, (TRAPS / "traps.wasm").read_bytes())
+    module = wasmtime.Module(engine, _module("traps"))
     instance = wasmtime.Instance(store, module, [])
     with pytest.raises(wasmtime.Trap) as caught:
         instance.exports(store)[kind](store)
@@ -57,17 +70,24 @@ def _head_and_cause(text: str) -> tuple[list[str], str]:
     return lines[:2], text[text.index("Caused by:"):]
 
 
-# Each kind of trap: an export of traps.wasm, as wasmtime-trap-texts.json has them.
+# Each kind of trap: an export of traps.wat, as wasmtime-trap-texts.json has them.
 TRAP_KINDS = list(json.loads((TRAPS / "wasmtime-trap-texts.json").read_text(encoding="utf-8"))["texts"])
 
 
-def test_the_trap_module_is_its_source():
-    wat = (TRAPS / "traps.wat").read_text(encoding="utf-8")
-    assert wasmtime.wat2wasm(wat) == (TRAPS / "traps.wasm").read_bytes()
+def test_the_recorded_hashes_are_of_the_fixtures_there_are():
+    assert sorted(ASSEMBLED) == sorted(p.name for p in TRAPS.glob("*.wat"))
+
+
+@pytest.mark.parametrize("wat", sorted(ASSEMBLED))
+def test_each_fixture_assembles_to_its_recorded_bytes(wat):
+    digest = hashlib.sha256(_module(wat.removesuffix(".wat"))).hexdigest()
+    assert ASSEMBLED[wat] == digest, (
+        f"{wat} changed: write {digest} for it in fixtures/chip-traps/assembled-sha256.json "
+        "(chip-output.test.ts then checks the tab's assembler gives the same)")
 
 
 def test_each_trap_of_the_module_has_its_words_recorded():
-    module = wasmtime.Module(wasmtime.Engine(), (TRAPS / "traps.wasm").read_bytes())
+    module = wasmtime.Module(wasmtime.Engine(), _module("traps"))
     assert sorted(e.name for e in module.exports) == sorted(TRAP_KINDS)
 
 
@@ -285,7 +305,7 @@ CALLBACK_TRAPS = [
     "spi_done_at_frame_end", "spi_done_at_spi_stop", "pin_watch"])
 def test_each_kind_of_callback_names_itself_when_it_traps(wheres, act):
     events: list[dict] = []
-    rt = WasmChipRuntime((TRAPS / "callbacks.wasm").read_bytes(), {}, events.append,
+    rt = WasmChipRuntime(_module("callbacks"), {}, events.append,
                          component_id="chip-9")
     rt.run_chip_setup()
     act(rt)
@@ -293,16 +313,29 @@ def test_each_kind_of_callback_names_itself_when_it_traps(wheres, act):
     assert [(e["where"], e["component_id"]) for e in errors] == [(w, "chip-9") for w in wheres]
 
 
-def test_the_callbacks_module_is_its_source():
-    wat = (TRAPS / "callbacks.wat").read_text(encoding="utf-8")
-    assert wasmtime.wat2wasm(wat) == (TRAPS / "callbacks.wasm").read_bytes()
-
-
 # ── a chip the app compiles ─────────────────────────────────────────────────
 
-# The chip in fixtures/chip-traps/asserts.c, which chip-output.test.ts runs in
-# the tab as the app compiles it (asserts.wasm).
+# The chip in fixtures/chip-traps/asserts.c. The tab's test runs asserts.wat,
+# which stands for it as the app compiles it: the same module name, the same
+# frames and the same line on stderr.
 ASSERTS = (TRAPS / "asserts.c").read_text(encoding="utf-8")
+
+
+def _timer_trap(wasm: bytes, fires: int) -> tuple[list[str], list[dict]]:
+    """What a chip logs and its errors after its 1 ms timer fires `fires` times."""
+    events: list[dict] = []
+    now = [0]
+    rt = WasmChipRuntime(wasm, {}, events.append, clock=lambda: now[0], component_id="chip-8")
+    rt.run_chip_setup()
+    for k in range(1, fires + 1):
+        now[0] = k * 1_000_000 + 500
+        rt.fire_due_timers()
+    return [e["text"].strip() for e in _said(events, "chip_log")], _said(events, "chip_error")
+
+
+def _frames(error: str) -> list[str]:
+    """The frames of wasmtime's backtrace, innermost first: "module!function"."""
+    return [line.split(" - ")[-1].strip() for line in error.split("\n") if "!" in line]
 
 
 def test_a_failed_assert_says_its_condition_then_traps_in_its_function():
@@ -314,30 +347,26 @@ def test_a_failed_assert_says_its_condition_then_traps_in_its_function():
     result = asyncio.run(chip_compile_service.compile(ASSERTS))
     assert result["success"], result.get("stderr")
     wasm = base64.b64decode(result["wasm_base64"])
-    assert wasm == (TRAPS / "asserts.wasm").read_bytes(), (
-        "fixtures/chip-traps/asserts.wasm is not what the app compiles from asserts.c: "
-        "write it again from this result, so the tab's test runs the same chip")
-    events: list[dict] = []
-    now = [0]
-    rt = WasmChipRuntime(wasm, {}, events.append, clock=lambda: now[0], component_id="chip-8")
-    rt.run_chip_setup()
-    for k in range(1, 4):
-        now[0] = k * 1_000_000 + 500
-        rt.fire_due_timers()
-    lines = [e["text"].strip() for e in _said(events, "chip_log")]
+    lines, errors = _timer_trap(wasm, 3)
     assert lines[0] == "ready"
     # wasi-libc's assert prints its condition to stderr, which is the chip's
     # log too, then aborts: an unreachable trap in the function that asserted.
-    assert any(line.startswith("Assertion failed: readings < 2") for line in lines), lines
-    errors = _said(events, "chip_error")
+    asserted = [line for line in lines if line.startswith("Assertion failed: ")]
+    # Its second and third readings fail; the error goes once (it repeats).
+    assert asserted == ["Assertion failed: readings < 2 (chip.c: check: 18)"] * 2, lines
     assert [e["where"] for e in errors] == ["timer"]
-    # abort(), called from __assert_fail(), called from the chip's check():
-    # the tab names check() (chip-output.test.ts reads these same words).
+    # abort(), called from __assert_fail(), called from the chip's check(), in
+    # the module the app names chip.wasm: the tab names check().
     error = errors[0]["error"]
     assert "wasm `unreachable` instruction executed" in error
-    frames = [line.split("!")[-1] for line in error.split("\n") if "!" in line]
-    assert frames == ["abort", "__assert_fail", "check"], error
+    frames = _frames(error)
+    assert frames == ["chip.wasm!abort", "chip.wasm!__assert_fail", "chip.wasm!check"], error
     assert wcr._chip_error_key("timer", error)[2] == ("check",)
+    # asserts.wat, which the tab's test runs, says and traps the same.
+    stand_in_lines, stand_in_errors = _timer_trap(_module("asserts"), 1)
+    assert stand_in_lines == asserted[:1]
+    assert [e["where"] for e in stand_in_errors] == ["timer"]
+    assert _frames(stand_in_errors[0]["error"]) == frames
 
 
 # ── the worker: a chip that does not start ──────────────────────────────────

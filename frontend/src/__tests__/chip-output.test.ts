@@ -12,8 +12,10 @@
  * is test/backend/unit/test_chip_output_events.py.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { assembleWat } from './helpers/wat';
 import { ChipInstance } from '../simulation/customChips/ChipRuntime';
 import { PinManager } from '../simulation/PinManager';
 import {
@@ -38,61 +40,40 @@ import { useSimulatorStore } from '../store/useSimulatorStore';
 import { useCompileLogsStore } from '../store/useCompileLogsStore';
 import { compileErrorCount, type CompilationLog } from '../utils/compilationLogger';
 
-/**
- * A chip whose setup logs "setup ran" and starts a 1 ms repeating timer whose
- * callback traps. Assembled (wasmtime.wat2wasm) from:
- *
- *   (module
- *     (import "env" "memory" (memory 1))
- *     (import "env" "vx_timer_create" (func $tc (param i32 i32) (result i32)))
- *     (import "env" "vx_timer_start" (func $ts (param i32 i64 i32)))
- *     (import "env" "vx_log" (func $log (param i32)))
- *     (table (export "__indirect_function_table") 2 funcref)
- *     (elem (i32.const 1) $boom)
- *     (data (i32.const 16) "setup ran\0a\00")
- *     (func $boom (param i32) unreachable)
- *     (func (export "chip_setup")
- *       (call $log (i32.const 16))
- *       (call $ts (call $tc (i32.const 1) (i32.const 0)) (i64.const 1000000) (i32.const 1))))
- */
-const TRAP_CHIP = new Uint8Array([
-  0, 97, 115, 109, 1, 0, 0, 0, 1, 20, 4, 96, 2, 127, 127, 1,
-  127, 96, 3, 127, 126, 127, 0, 96, 1, 127, 0, 96, 0, 0, 2, 71,
-  4, 3, 101, 110, 118, 6, 109, 101, 109, 111, 114, 121, 2, 0, 1, 3,
-  101, 110, 118, 15, 118, 120, 95, 116, 105, 109, 101, 114, 95, 99, 114, 101,
-  97, 116, 101, 0, 0, 3, 101, 110, 118, 14, 118, 120, 95, 116, 105, 109,
-  101, 114, 95, 115, 116, 97, 114, 116, 0, 1, 3, 101, 110, 118, 6, 118,
-  120, 95, 108, 111, 103, 0, 2, 3, 3, 2, 2, 3, 4, 4, 1, 112,
-  0, 2, 7, 42, 2, 25, 95, 95, 105, 110, 100, 105, 114, 101, 99, 116,
-  95, 102, 117, 110, 99, 116, 105, 111, 110, 95, 116, 97, 98, 108, 101, 1,
-  0, 10, 99, 104, 105, 112, 95, 115, 101, 116, 117, 112, 0, 4, 9, 7,
-  1, 0, 65, 1, 11, 1, 3, 10, 26, 2, 3, 0, 0, 11, 20, 0,
-  65, 16, 16, 2, 65, 1, 65, 0, 16, 0, 66, 192, 132, 61, 65, 1,
-  16, 1, 11, 11, 17, 1, 0, 65, 16, 11, 11, 115, 101, 116, 117, 112,
-  32, 114, 97, 110, 10, 0, 0, 27, 4, 110, 97, 109, 101, 1, 20, 4,
-  0, 2, 116, 99, 1, 2, 116, 115, 2, 3, 108, 111, 103, 3, 4, 98,
-  111, 111, 109,
-]);
-
-/** One named function per kind of trap (fixtures/chip-traps/traps.wat), and
- *  what wasmtime says for each, as the ESP32 worker sends it. */
+/** The modules of fixtures/chip-traps, assembled from their .wat source
+ *  (helpers/wat.ts) to the bytes wasmtime's wat2wasm writes for them: their
+ *  hashes are in assembled-sha256.json, which the worker's test checks too. */
 const TRAPS_DIR = join(__dirname, 'fixtures', 'chip-traps');
-const TRAPS_WASM = new Uint8Array(readFileSync(join(TRAPS_DIR, 'traps.wasm')));
+const ASSEMBLED = JSON.parse(readFileSync(join(TRAPS_DIR, 'assembled-sha256.json'), 'utf8')).sha256 as Record<
+  string,
+  string
+>;
+function fixture(name: string): Uint8Array {
+  return assembleWat(readFileSync(join(TRAPS_DIR, `${name}.wat`), 'utf8'));
+}
+
+/** A chip whose setup logs "setup ran" and starts a 1 ms repeating timer whose
+ *  callback traps (trap-chip.wat). */
+const TRAP_CHIP = fixture('trap-chip');
+
+/** One named function per kind of trap (traps.wat), and what wasmtime says for
+ *  each, as the ESP32 worker sends it. */
+const TRAPS_WASM = fixture('traps');
 const WASMTIME_SAYS = JSON.parse(readFileSync(join(TRAPS_DIR, 'wasmtime-trap-texts.json'), 'utf8')).texts as Record<
   string,
   string
 >;
 
-/** A chip each of whose callbacks traps (fixtures/chip-traps/callbacks.wat):
+/** A chip each of whose callbacks traps (callbacks.wat):
  *  a UART on_rx_byte (1) and on_tx_done (2), an I2C on_connect (3) and
  *  on_stop (7), an SPI on_exchange (4) and on_done (6), a pin watch (5), and
  *  a set_key export. */
-const CALLBACKS_WASM = new Uint8Array(readFileSync(join(TRAPS_DIR, 'callbacks.wasm')));
+const CALLBACKS_WASM = fixture('callbacks');
 
-/** A chip as the app compiles it (fixtures/chip-traps/asserts.c): its timer
- *  callback check() asserts on its second reading. Its module is named
- *  "chip.wasm", as every chip the app compiles. */
-const ASSERTS_WASM = new Uint8Array(readFileSync(join(TRAPS_DIR, 'asserts.wasm')));
+/** asserts.c as the app compiles it, in what the panel reads of it
+ *  (asserts.wat): its module is named "chip.wasm", as every chip the app
+ *  compiles is, and its timer callback check() fails an assert. */
+const ASSERTS_WASM = fixture('asserts');
 
 /** What the panel says for each trap. */
 const UNREACHABLE =
@@ -107,7 +88,7 @@ const OUT_OF_STACK = 'it ran out of stack (a recursion that does not end, or a v
 const BAD_POINTER = 'it called a function pointer that is not set, or not of its type';
 const BAD_INDEX =
   'it read or wrote outside its memory, or called a function pointer that points to no function (a bad pointer, or an index past the end of an array)';
-/** What the panel says for each trap of traps.wasm, from V8 and from
+/** What the panel says for each trap of traps.wat, from V8 and from
  *  wasmtime: the same, but where wasmtime's words cover two traps. */
 const PANEL_SAYS: Record<string, string | { v8: string; wasmtime: string }> = {
   unreachable: UNREACHABLE,
@@ -125,7 +106,7 @@ const PANEL_SAYS: Record<string, string | { v8: string; wasmtime: string }> = {
 };
 
 /** A module with nothing in it: no chip_setup, so the chip cannot start. */
-const EMPTY_MODULE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]);
+const EMPTY_MODULE = assembleWat('(module)');
 
 const IDS = ['out-chip', 'other-chip', 'led-part', 'tab-chip', 'bad-chip', 'worker-chip'];
 
@@ -554,7 +535,7 @@ describe('a chip in the tab', () => {
     expect(heard).toHaveLength(2);
   });
 
-  it("names the chip's own function that asserted, in a chip the app compiled", async () => {
+  it("names the chip's own function that asserted, in a chip as the app compiles it", async () => {
     const heard: unknown[] = [];
     const logged: string[] = [];
     const chip = await ChipInstance.create({
@@ -568,9 +549,7 @@ describe('a chip in the tab', () => {
     offs.push(() => chip.dispose());
     v8WritesItsOwnStacks();
     chip.start();
-    chip.tickTimers(1_000_500); // check()'s first reading
-    expect(heard).toEqual([]);
-    chip.tickTimers(2_000_500); // its second, which asserts
+    chip.tickTimers(1_000_500); // check()'s reading, which asserts
     expect(heard).toHaveLength(1);
     expect(logged.join('')).toContain('Assertion failed: readings < 2');
     // V8 writes the module's name before each of its functions' names.
@@ -1010,5 +989,28 @@ describe('markChipFaults', () => {
   it('does nothing on an element that is not one', () => {
     const off = markChipFaults({ id: 'x' } as unknown as Element, 'out-chip');
     expect(() => off()).not.toThrow();
+  });
+});
+
+describe('the test modules, assembled from their source', () => {
+  it('are the bytes wasmtime assembles from the same files', () => {
+    const files = readdirSync(TRAPS_DIR)
+      .filter((f) => f.endsWith('.wat'))
+      .sort();
+    expect(Object.keys(ASSEMBLED).sort()).toEqual(files);
+    for (const f of files) {
+      const digest = createHash('sha256')
+        .update(fixture(f.replace(/\.wat$/, '')))
+        .digest('hex');
+      expect(digest, `${f}: this test's assembler and wat2wasm differ`).toBe(ASSEMBLED[f]);
+    }
+  });
+
+  it('refuses a form it does not cover, rather than build another module', () => {
+    expect(() => assembleWat('(module (func (drop (i32.add (i32.const 1) (i32.const 2)))))')).toThrow(
+      'not covered: i32.add',
+    );
+    expect(() => assembleWat('(module (global i32 (i32.const 0)))')).toThrow('not covered: global');
+    expect(() => assembleWat('(module (func (param $x i32)))')).toThrow('named params are not');
   });
 });

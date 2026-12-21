@@ -1,8 +1,8 @@
 ;; One function per kind of WebAssembly trap, each named, for the words the
 ;; two engines that run chips say for them (velxio-prod #506): V8 in the
 ;; tab (chip-output.test.ts runs it) and wasmtime in the ESP32 worker
-;; (wasmtime-trap-texts.json, checked by test_chip_output_events.py).
-;; traps.wasm is this file assembled (wasmtime.wat2wasm).
+;; (wasmtime-trap-texts.json, checked by test_chip_output_events.py). Each
+;; test assembles it (assembled-sha256.json has the bytes' hash).
 (module
   (type $v (func))
   (type $i (func (result i32)))
