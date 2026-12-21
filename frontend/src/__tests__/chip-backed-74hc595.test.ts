@@ -482,12 +482,14 @@ function attach7seg(sim: AVRSimulator, id: string, common?: 'anode'): { values: 
 /**
  * On a board with a guest clock the display shows what a window of 25 ms of
  * guest time integrates (persistence of vision). A level that just changed
- * shows alone once a whole window has passed after the one it changed in:
- * run 60 ms of guest time, then let the display's wall-clock poll close the
- * windows, and the write (at most one every 8 ms) land.
+ * shows alone once a whole window has passed after the one it changed in,
+ * and a digit no longer selected holds through one window more and is dark
+ * once two have passed: run 90 ms of guest time, then let the display's
+ * wall-clock poll close the windows, and the write (at most one every 8 ms)
+ * land.
  */
 async function persist(): Promise<void> {
-  for (let i = 0; i < 60; i++) frame();
+  for (let i = 0; i < 90; i++) frame();
   await new Promise((r) => setTimeout(r, 60));
 }
 
