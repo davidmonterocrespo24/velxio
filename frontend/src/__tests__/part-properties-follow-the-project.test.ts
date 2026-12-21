@@ -22,6 +22,7 @@ import { DynamicComponent } from '../components/DynamicComponent';
 import { PartInspectorDialog } from '../components/simulator/PartInspectorDialog';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import type { ComponentMetadata } from '../types/component-metadata';
+import { registerSensorUpdate, unregisterSensorUpdate } from '../simulation/SensorUpdateRegistry';
 import '../velxio-elements/custom-chip-element';
 
 // The registry fetches its catalogue as its module is imported, and the
@@ -46,6 +47,7 @@ await vi.hoisted(async () => {
 
 const CATALOGUE = (metadata as { components: ComponentMetadata[] }).components;
 const resistor = CATALOGUE.find((c) => c.id === 'resistor')!;
+const generator = CATALOGUE.find((c) => c.id === 'signal-generator')!;
 
 let chip: ComponentMetadata;
 beforeAll(async () => {
@@ -95,6 +97,9 @@ describe('a key that leaves the properties puts the part default back', () => {
   });
 
   it('tells the part simulators, as an edit does', async () => {
+    // Past the first sync after the mount, which announces every value once:
+    // what is heard below is the layout going back, and nothing else.
+    await place(chip, { chipName: 'C', chipJson: EEPROM, layout: 'breakout' });
     await place(chip, { chipName: 'C', chipJson: EEPROM, layout: 'breakout' });
     const el = host.querySelector('velxio-custom-chip') as ChipEl;
     const heard: string[] = [];
@@ -102,6 +107,19 @@ describe('a key that leaves the properties puts the part default back', () => {
     el.addEventListener('change', () => heard.push('change'));
     await place(chip, { chipName: 'C', chipJson: EEPROM });
     expect(heard).toEqual(['input', 'change']);
+  });
+
+  it('hands a number that goes back to its default to the running part', async () => {
+    await place(generator, { frequency: 5000 });
+    await place(generator, { frequency: 5000 });
+    const heard: Array<Record<string, number | boolean>> = [];
+    registerSensorUpdate('p1', (values) => heard.push(values));
+    try {
+      await place(generator, {});
+      expect(heard).toEqual([{ frequency: 1000 }]);
+    } finally {
+      unregisterSensorUpdate('p1');
+    }
   });
 
   it('puts the declared default back on any part: a resistor whose value leaves', async () => {
@@ -167,6 +185,11 @@ describe("the inspector's read-only rows show the part's own values", () => {
     expect(row('image')).toBe('image/png');
     await openInspector({ chipName: 'Sensor', chipJson: EEPROM, image: 'data:image/svg+xml,%3Csvg%3E' });
     expect(row('image')).toBe('image/svg+xml');
+  });
+
+  it('reads a value the part has cleared as none, as the board prints none', async () => {
+    await openInspector({ chipName: '', chipJson: EEPROM });
+    expect(row('chipName')).toBe('—');
   });
 
   it('falls back to the catalogue default for a field the part does not set', async () => {

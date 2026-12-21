@@ -259,6 +259,18 @@ describe('breakout: pads on the 0.1 in pitch of the boards', () => {
     const el = mount(CHIPS.explicit.json, CHIPS.explicit.name, { layout: 'breakout' });
     expect(pins(el).filter(([n]) => n === 'A' || n === 'B')).toEqual([['A', 0, 20], ['B', 100, 40]]);
   });
+
+  it('grows the board to hold a pin chip.json places past its edge', () => {
+    const json = { pins: ['IN', 'GND', { name: 'FAR', x: 300, y: 20 }, { name: 'LOW', x: 20, y: 200 }] };
+    const el = mount(json, 'Far', { layout: 'breakout' });
+    const [w, h] = size(el);
+    expect(pins(el).filter(([n]) => n === 'FAR' || n === 'LOW')).toEqual([['FAR', 300, 20], ['LOW', 20, 200]]);
+    // The pad is drawn whole inside the board, which stays a whole number of
+    // 0.1 in across.
+    expect(w).toBeGreaterThanOrEqual(308);
+    expect(h).toBeGreaterThanOrEqual(208);
+    expect(Math.abs(w / 9.6 - Math.round(w / 9.6))).toBeLessThan(1e-6);
+  });
 });
 
 describe('switching the layout', () => {

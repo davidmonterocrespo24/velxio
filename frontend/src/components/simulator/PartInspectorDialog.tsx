@@ -508,11 +508,12 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
   );
   // A read-only row shows what THIS part has, and the catalogue default only
   // when the part sets nothing: a chip named "24C01 EEPROM" read "My Chip".
-  // An embedded picture (a data: URL) reads as its type, not as forty
-  // characters of base64.
+  // An empty value is the part's own too (a chip whose name was cleared
+  // prints none, and reads as none). An embedded picture (a data: URL) reads
+  // as its type, not as forty characters of base64.
   const ownReadOnly = (p: PropertyDescriptor): PropertyDescriptor => {
     const own = componentProperties[p.name];
-    if (own === undefined || own === null || own === '') return p;
+    if (own === undefined || own === null) return p;
     if (typeof own === 'string' && own.startsWith('data:')) {
       const end = own.search(/[;,]/);
       return { ...p, defaultValue: end > 5 ? own.slice(5, end) : 'data' };
