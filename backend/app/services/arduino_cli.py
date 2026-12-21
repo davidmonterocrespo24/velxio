@@ -433,6 +433,19 @@ def esp32_fqbn_with_options(
     return (base + ":" + ",".join(options) if options else base), added
 
 
+# The sketch.ino written when a project has none, because arduino-cli builds a
+# directory only around one. A project without one is code in .cpp or .c
+# files: Arduino code whose setup() and loop() live in main.cpp, or a program
+# with its own main(). The core's main() calls setup() and loop(), so the
+# stub provides them, weak: plain definitions collided with the project's own
+# ("multiple definition of `setup'") and such a project could not be built.
+NO_INO_SKETCH = (
+    "// Written by Velxio: the project has no .ino file.\n"
+    "__attribute__((weak)) void setup() {}\n"
+    "__attribute__((weak)) void loop() {}\n"
+)
+
+
 class ArduinoCLIService:
     # Board manager URLs for cores that aren't built-in
     CORE_URLS: dict[str, str] = {
@@ -871,7 +884,7 @@ class ArduinoCLIService:
 
             # Fallback: no .ino files provided at all
             if not any(f["name"].endswith(".ino") for f in files):
-                (sketch_dir / "sketch.ino").write_text("void setup(){}\nvoid loop(){}", encoding="utf-8")
+                (sketch_dir / "sketch.ino").write_text(NO_INO_SKETCH, encoding="utf-8")
 
             print(f"Sketch directory contents: {[p.name for p in sketch_dir.iterdir()]}")
 
