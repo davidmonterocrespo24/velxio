@@ -182,7 +182,7 @@ describe('the integrator, on a fake guest clock', () => {
     expect(rig.flat()).toEqual(bits(0));
   });
 
-  it('a digit the sketch stops refreshing goes dark within a window', () => {
+  it('a digit the sketch stops refreshing holds through one window and goes dark at the second', () => {
     const rig = new Rig();
     const refresh = (digits: number[], ms: number) => {
       for (let t = 0; t < ms; t += 2) {
@@ -193,13 +193,64 @@ describe('the integrator, on a fake guest clock', () => {
         rig.wait(2 * MS);
       }
     };
+    // Digit 3 (the fourth) is refreshed last at 62-64 ms, in the window that
+    // closes at 75 ms.
     refresh([0, 1, 2, 3], 64);
     rig.poll();
     expect(rig.flat()).toEqual(SHOWN_1234);
-    // Digit 3 (the fourth) is left out from here on.
-    refresh([0, 1, 2], 60);
-    rig.poll();
+    // The window from 75 to 100 ms does not refresh it: it holds.
+    refresh([0, 1, 2], 36);
+    expect(rig.poll()).toBe('closed');
+    expect(rig.flat()).toEqual(SHOWN_1234);
+    // The window from 100 to 125 ms does not either: dark.
+    refresh([0, 1, 2], 26);
+    expect(rig.poll()).toBe('closed');
     expect(rig.flat()).toEqual([...SHOWN_1234.slice(0, 24), ...bits(0)]);
+  });
+
+  it('a display that comes round slower than a window shows every digit in every window: 8 digits at 4 ms, a 32 ms refresh', () => {
+    // 0..7, as a sketch that waits 4 ms per digit shows them.
+    const EIGHT = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07];
+    const rig = new Rig(8);
+    for (let k = 0; k < 100; k++) {
+      const d = k % 8;
+      for (let o = 0; o < 8; o++) rig.select(o, false);
+      rig.pattern(EIGHT[d]);
+      rig.select(d, true);
+      rig.wait(4 * MS);
+    }
+    // A window sees about six of the eight digits; the first two windows
+    // have no window before them to hold from.
+    expect(rig.frames.length).toBeGreaterThan(10);
+    for (const frame of rig.frames.slice(2)) expect(frame).toEqual(EIGHT.flatMap(bits));
+  });
+
+  it('a display that comes round slower than that flickers: 4 digits at 25 ms, a 100 ms refresh, each dark for a window between its refreshes', () => {
+    const rig = new Rig();
+    rig.multiplex(4, 25 * MS, 1000 * MS);
+    for (let d = 0; d < 4; d++) {
+      const rows = rig.frames.map((f) => f.slice(d * 8, d * 8 + 8));
+      expect(rows.some((row) => row.every((b) => b === 0))).toBe(true);
+      expect(rows.some((row) => row.join() === bits(PATTERNS[d]).join())).toBe(true);
+    }
+  });
+
+  it('a digit refreshed blank shows blank: the hold is for digits the window did not refresh', () => {
+    const rig = new Rig();
+    rig.multiplex(4, 2 * MS, 64 * MS);
+    rig.poll();
+    expect(rig.flat()).toEqual(SHOWN_1234);
+    // Digit 0 keeps its turn in the refresh with every segment off, as a
+    // sketch blanks a leading zero.
+    for (let k = 0; k < 32; k++) {
+      const d = k % 4;
+      for (let o = 0; o < 4; o++) rig.select(o, false);
+      rig.pattern(d === 0 ? 0 : PATTERNS[d]);
+      rig.select(d, true);
+      rig.wait(2 * MS);
+    }
+    rig.poll();
+    expect(rig.flat()).toEqual([...bits(0), ...SHOWN_1234.slice(8)]);
   });
 
   it('a static display shows after one window, and not before', () => {

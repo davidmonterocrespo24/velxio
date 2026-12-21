@@ -24,6 +24,18 @@
  * lit for microseconds is a ghost nobody sees, while a display dimmed by a
  * short duty on every digit still shows: all its segments are equally dim).
  *
+ * A sketch that waits a few milliseconds per digit refreshes the display more
+ * slowly than the window: 8 digits at 4 ms each come round every 32 ms, so a
+ * window sees about six of them, and which ones changes every window. The eye
+ * still sees all eight, lit an eighth of the time and flickering a little at
+ * 30 Hz, never one dark at a time. So a digit the window did not refresh (it
+ * was selected for less than a segment needs to show) keeps what it showed
+ * the window before, for that one window: a display that comes round within
+ * two windows (50 ms, 20 Hz) shows every digit, and a digit the sketch stops
+ * refreshing goes dark at the second window without it. A digit that was
+ * refreshed shows what the window saw, a blank included, so a value that
+ * changes shows as it did without the hold.
+ *
  * The integration is only as good as the clock. One that stands still while
  * the pins keep moving across a whole poll is not the clock their edges
  * happen on (a page-side stand-in that keeps its count when the guest reboots
@@ -66,6 +78,13 @@ export class SevenSegPersistence {
   private readonly clock: PersistenceClock;
   /** Cycles each segment of each digit was lit in the window, at [digit * 8 + segment]. */
   private readonly lit: Float64Array;
+  /** Cycles each digit was selected in the window. */
+  private readonly selectedFor: Float64Array;
+  /**
+   * Per digit, 1 while what it shows came from a window that refreshed it:
+   * the next window may hold it, if that one does not refresh the digit.
+   */
+  private readonly holdable: Uint8Array;
   /** Cycles the window has accounted. */
   private total = 0;
   /** Cycles the window lasts; 0 while no window is open. */
@@ -83,6 +102,8 @@ export class SevenSegPersistence {
     this.digits = digits;
     this.clock = clock;
     this.lit = new Float64Array(digits * SEGMENTS);
+    this.selectedFor = new Float64Array(digits);
+    this.holdable = new Uint8Array(digits);
   }
 
   /** Cycles per second, or 0 when the clock has none to give. */
@@ -197,12 +218,16 @@ export class SevenSegPersistence {
     dt -= room;
     this.open(hz);
     if (dt >= this.span) {
-      // Whole windows these same levels filled all look alike: the last of
-      // them is what the display shows now.
-      this.accrue(this.span, segments, selected);
-      this.close(shown);
+      // Whole windows these same levels filled all look alike, but a digit
+      // they leave unrefreshed holds through the first of them and goes dark
+      // at the second: two of them are what the display shows now.
+      const whole = Math.min(Math.floor(dt / this.span), 2);
+      for (let k = 0; k < whole; k++) {
+        this.accrue(this.span, segments, selected);
+        this.close(shown);
+        this.open(hz);
+      }
       dt %= this.span;
-      this.open(hz);
     }
     this.accrue(dt, segments, selected);
     return 'closed';
@@ -213,11 +238,13 @@ export class SevenSegPersistence {
     this.span = hz * WINDOW_S;
     this.total = 0;
     this.lit.fill(0);
+    this.selectedFor.fill(0);
   }
 
-  /** Windows from `now` on, with nothing before it: no light, no edge, no poll. */
+  /** Windows from `now` on, with nothing before it: no light, no edge, no poll, nothing to hold. */
   private start(hz: number, now: number): void {
     this.open(hz);
+    this.holdable.fill(0);
     this.last = now;
     this.edges = 0;
     this.polledAt = NaN;
@@ -229,6 +256,7 @@ export class SevenSegPersistence {
     this.total += dt;
     for (let d = 0; d < this.digits; d++) {
       if (!selected[d]) continue;
+      this.selectedFor[d] += dt;
       const base = d * SEGMENTS;
       for (let i = 0; i < SEGMENTS; i++) {
         if (segments[i]) this.lit[base + i] += dt;
@@ -236,7 +264,12 @@ export class SevenSegPersistence {
     }
   }
 
-  /** Write what the window showed: a segment is lit when it clears both thresholds. */
+  /**
+   * Write what the window showed: a segment is lit when it clears both
+   * thresholds. A digit selected for less than that was not refreshed: it
+   * keeps what it showed if the window before refreshed it, and is dark if
+   * not.
+   */
   private close(shown: number[][]): void {
     let brightest = 0;
     for (let k = 0; k < this.lit.length; k++) {
@@ -245,7 +278,13 @@ export class SevenSegPersistence {
     // share >= LIT_FLOOR and share >= LIT_RELATIVE * brightest share, in cycles.
     const least = Math.max(LIT_FLOOR * this.total, LIT_RELATIVE * brightest);
     for (let d = 0; d < this.digits; d++) {
-      const row = shown[d] ?? (shown[d] = new Array<number>(SEGMENTS).fill(0));
+      const held = shown[d];
+      if (this.selectedFor[d] < least && held && this.holdable[d]) {
+        this.holdable[d] = 0;
+        continue;
+      }
+      this.holdable[d] = this.selectedFor[d] < least ? 0 : 1;
+      const row = held ?? (shown[d] = new Array<number>(SEGMENTS).fill(0));
       const base = d * SEGMENTS;
       for (let i = 0; i < SEGMENTS; i++) {
         row[i] = this.lit[base + i] >= least ? 1 : 0;
