@@ -376,7 +376,8 @@ export function connectAnalogInputsToMcu(): () => void {
       for (const { pinName, channel } of adcPins) {
         const netName = pinNetMap.get(`${board.id}:${pinName}`);
         if (!netName || !isSourced(netName)) continue;
-        const v = nodeVoltages[netName];
+        // Ground is the deck's reference: a solve has no voltage for it.
+        const v = netName === '0' ? 0 : nodeVoltages[netName];
         if (v == null) continue;
         // A number the solver could not produce is not a voltage. ngspice
         // answers a transient step it cannot take with NaN for every node at

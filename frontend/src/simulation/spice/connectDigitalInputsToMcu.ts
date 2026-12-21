@@ -132,7 +132,8 @@ export function connectDigitalInputsToMcu(): () => void {
         // and fight the part. This is what makes it safe to enable
         // spiceDrivenInputs on the AVR (which has many such part-driven pins).
         if (!sourcedNets.has(net)) continue;
-        const v = nodeVoltages[net];
+        // Ground is the deck's reference: a solve has no voltage for it.
+        const v = net === '0' ? 0 : nodeVoltages[net];
         if (v == null) continue;
         // A number the solver could not produce is not a level. ngspice hands
         // back NaN / Infinity for a node whose transient step never converged,
