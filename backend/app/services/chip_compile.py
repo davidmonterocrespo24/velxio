@@ -26,7 +26,7 @@ from app.services.chip_module_check import (
     MODULE_CHECK_VERSION,
     check_chip_module,
     declared_functions,
-    explain_link_error,
+    explain_build_error,
 )
 
 # Upper bound on one clang run. A chip is one C file against one header;
@@ -212,7 +212,7 @@ class ChipCompileService:
                     "wasm_base64": None,
                     "stdout": result.stdout,
                     "stderr": result.stderr,
-                    "error": explain_link_error(result.stderr) or (
+                    "error": explain_build_error(result.stderr) or (
                         "The chip did not compile: the compiler's messages give the line of each error."
                     ),
                     "byte_size": 0,
