@@ -78,6 +78,12 @@ NO_CHIP_SETUP = (
     'extern "C" { }.'
 )
 
+TWO_CHIP_SETUPS = (
+    "The chip exports two functions named chip_setup, so no simulator can load it. "
+    "In a chip written for Wokwi (it includes wokwi-api.h) the entry point is chip_init: "
+    'remove export_name("chip_setup") from it. A Velxio chip defines chip_setup once.'
+)
+
 NO_CHIP_INIT = (
     "The chip has no chip_init function. A chip written for Wokwi (it includes "
     "wokwi-api.h) defines void chip_init(void), and the simulator calls it to start "
@@ -183,6 +189,14 @@ def check_chip_module(wasm: bytes, env_functions: frozenset[str]) -> list[str]:
     problems: list[str] = []
     if ("chip_setup", 0) not in exports:
         problems.append(NO_CHIP_SETUP)
+    # wasm-ld links two exports of one name without a word (export_name on a
+    # second function), and every runtime refuses the module.
+    names = [name for name, _ in exports]
+    for name in dict.fromkeys(n for n in names if names.count(n) > 1):
+        problems.append(TWO_CHIP_SETUPS if name == "chip_setup" else (
+            f"The chip exports two things named {name}, so no simulator can load it: "
+            f'keep one export_name("{name}").'
+        ))
     unknown_env: list[str] = []
     # One sentence per cause: usleep and nanosleep, or two file calls, share
     # the advice, and a module may import a call from both WASI namespaces.

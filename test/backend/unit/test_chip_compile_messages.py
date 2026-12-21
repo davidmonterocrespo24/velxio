@@ -31,6 +31,7 @@ from app.services.chip_module_check import (  # noqa: E402
     HOST_WASI,
     NO_CHIP_INIT,
     NO_CHIP_SETUP,
+    TWO_CHIP_SETUPS,
     check_chip_module,
     declared_functions,
     explain_link_error,
@@ -92,6 +93,28 @@ def test_a_chip_that_imports_only_the_api_and_the_host_wasi_passes():
 
 def test_no_chip_setup():
     assert check_chip_module(chip(exports='(func (export "setup"))'), API) == [NO_CHIP_SETUP]
+
+
+def exporting_twice(name: str) -> bytes:
+    """One function exported twice under `name`: what wasm-ld writes for
+    export_name("chip_setup") on chip_init beside the compat's chip_setup.
+    wat2wasm refuses to build it, so it is written out by hand."""
+    entry = bytes([len(name)]) + name.encode() + b'\x00\x00'
+    exports = b'\x02' + entry * 2
+    return (b'\0asm\1\0\0\0' + bytes.fromhex('010401600000') + bytes.fromhex('03020100')
+            + b'\x07' + bytes([len(exports)]) + exports + bytes.fromhex('0a040102000b'))
+
+
+def test_two_exports_named_chip_setup():
+    assert module_interface(exporting_twice('chip_setup'))[1] == [('chip_setup', 0), ('chip_setup', 0)]
+    assert check_chip_module(exporting_twice('chip_setup'), API) == [TWO_CHIP_SETUPS]
+
+
+def test_two_exports_of_another_name():
+    assert check_chip_module(exporting_twice('helper') + b'', API) == [
+        NO_CHIP_SETUP,
+        'The chip exports two things named helper, so no simulator can load it: keep one export_name("helper").',
+    ]
 
 
 def test_a_wokwi_chip_without_chip_init():
@@ -324,6 +347,15 @@ def test_real_a_function_declared_and_never_written():
                                  'void chip_setup(void) { vx_log(helper(1) ? "a" : "b"); }\n'))
     assert r['success'] is False
     assert r['error'].startswith('The chip calls helper(), which is defined neither')
+
+
+@needs_clang
+def test_real_a_second_function_exported_as_chip_setup():
+    r = asyncio.run(REAL.compile('#include "velxio-chip.h"\n'
+                                 '__attribute__((export_name("chip_setup"))) void start(void) {}\n'
+                                 'void chip_setup(void) {}\n'))
+    # wasm-ld (wasi-sdk 22 and 32) links the two exports without a word.
+    assert r['success'] is False and r['error'] == TWO_CHIP_SETUPS, r
 
 
 @needs_clang
