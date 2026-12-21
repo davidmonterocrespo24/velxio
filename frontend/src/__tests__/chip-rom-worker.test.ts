@@ -92,9 +92,10 @@ describe('the record a chip in the ESP32 worker is sent', () => {
     expect(withRom.rom_b64).toBe(b64(ROM));
     expect(Buffer.from(String(withRom.rom_b64), 'base64')).toEqual(Buffer.from(ROM));
     expect(withRom.wasm_b64).toBe(b64(IDLE));
-    // No ROM to send: none, an empty one, or one the tab cannot decode
-    // either (it warns, and runs the chip with no ROM).
-    for (const props of [{}, { romBytes: '' }, { romBytes: 'not*base64' }]) {
+    // No ROM to send: none, an empty one, one of whitespace only (atob
+    // drops whitespace, so it decodes to zero bytes), or one the tab cannot
+    // decode either (it warns, and runs the chip with no ROM).
+    for (const props of [{}, { romBytes: '' }, { romBytes: ' \n' }, { romBytes: 'not*base64' }]) {
       const record = await workerRecord(props);
       expect(record, `romBytes ${JSON.stringify(props)}`).not.toHaveProperty('rom_b64');
       expect(record.wasm_b64).toBe(b64(IDLE));
