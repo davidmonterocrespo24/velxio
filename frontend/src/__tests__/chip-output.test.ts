@@ -48,7 +48,7 @@ const ASSEMBLED = JSON.parse(readFileSync(join(TRAPS_DIR, 'assembled-sha256.json
   string,
   string
 >;
-function fixture(name: string): Uint8Array {
+function fixture(name: string): Uint8Array<ArrayBuffer> {
   return assembleWat(readFileSync(join(TRAPS_DIR, `${name}.wat`), 'utf8'));
 }
 

@@ -213,7 +213,7 @@ function limits(items: Node[]): number[] {
 }
 
 /** Assembles `source`, one (module ...) of the covered forms. */
-export function assembleWat(source: string): Uint8Array {
+export function assembleWat(source: string): Uint8Array<ArrayBuffer> {
   const top = parse(source);
   if (top.length !== 1 || !isList(top[0], 'module')) fail('expected one (module ...)');
   const fields = top[0].slice(1);
@@ -277,7 +277,8 @@ export function assembleWat(source: string): Uint8Array {
       if (typeof mod !== 'object' || Array.isArray(mod) || typeof field !== 'object' || Array.isArray(field)) {
         fail('an import without its two names');
       }
-      if (isList(desc, 'func')) {
+      if (!isList(desc)) fail('an import without what it imports');
+      if (desc[0] === 'func') {
         const fid = id(desc[1]);
         const rest = desc.slice(fid === null ? 1 : 2);
         const { type, used } = signature(rest);
@@ -288,7 +289,7 @@ export function assembleWat(source: string): Uint8Array {
         }
         imports.push([...name(mod), ...name(field), 0x00, ...u32(typeUse(type))]);
         importedFuncs++;
-      } else if (isList(desc, 'memory')) {
+      } else if (desc[0] === 'memory') {
         imports.push([...name(mod), ...name(field), 0x02, ...limits(desc.slice(1))]);
       } else {
         fail('an import that is not a function or a memory');
