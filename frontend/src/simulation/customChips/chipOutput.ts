@@ -7,7 +7,8 @@
  * printf added to find out never showed. They now go to the Output panel,
  * under the chip's own group (the target its compile lines use, so a chip's
  * build and its run read together), from a chip in this tab and from a chip
- * in the ESP32 worker alike. The browser console keeps its lines.
+ * in a board's worker (ESP32, STM32) alike. The browser console keeps its
+ * lines.
  *
  * Lines are gathered and written at most every FLUSH_MS, each chip's after
  * its own last line (the panel groups consecutive lines by target), and the
@@ -223,8 +224,8 @@ export function chipRunStarted(componentId: string): void {
   dispatchChipFault({ componentId, message: null });
 }
 
-/** A worker run starts with these sensor records (Esp32Bridge's
- *  start_esp32): each custom chip among them starts again. */
+/** A worker run starts with these sensor records (the start_esp32 or
+ *  start_stm32 a bridge sends): each custom chip among them starts again. */
 export function workerChipsStarted(records: ReadonlyArray<Record<string, unknown>>): void {
   for (const r of records) {
     const id = r.component_id;
@@ -472,8 +473,8 @@ export function chipRunErrorSentence(where: string, error: string): string {
   return `The chip failed in ${place}: ${error.replace(/[\s.]+$/, '')}. It goes on running, so what it does next may be wrong.`;
 }
 
-/** An event the ESP32 worker sent about one of its chips (chip_log,
- *  chip_warning, chip_error), as the tab's own chips say it. */
+/** An event a board's worker (ESP32, STM32) sent about one of its chips
+ *  (chip_log, chip_warning, chip_error), as the tab's own chips say it. */
 export function relayWorkerChipEvent(componentId: string, type: string, data: Record<string, unknown>): void {
   if (type === 'chip_log') {
     reportChipOutput(componentId, 'log', String(data.text ?? ''));

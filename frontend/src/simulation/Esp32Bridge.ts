@@ -50,7 +50,11 @@ import { withHostClock } from './parts/hostClock';
 import type { LineSupport } from './line/LineHost';
 import { recordPartGap } from './line/requestLine';
 import { generateUUID } from '../utils/uuid';
-import { relayWorkerChipEvent, workerChipsStarted } from './customChips/chipOutput';
+import { workerChipsStarted } from './customChips/chipOutput';
+import {
+  handleWorkerChipMessage,
+  type ChipFramebufferFrame,
+} from './customChips/workerChipMessages';
 
 /**
  * Map any ESP32-family board kind to the 3 base QEMU machine types understood
@@ -191,14 +195,9 @@ export interface BleStatus {
   status: string;
 }
 
-/** One `chip_framebuffer` event: rows y0..y1 of a chip's RGBA buffer. */
-export interface ChipFramebufferFrame {
-  width: number;
-  height: number;
-  y0: number;
-  y1: number;
-  rowsZlibB64: string;
-}
+/** One `chip_framebuffer` event. Declared with the code that builds it
+ *  (customChips/workerChipMessages.ts), and exported here too, as it was. */
+export type { ChipFramebufferFrame };
 
 export class Esp32Bridge {
   readonly boardId: string;
@@ -569,19 +568,16 @@ export class Esp32Bridge {
         }
         case 'chip_log':
         case 'chip_warning':
-        case 'chip_error': {
+        case 'chip_error':
+        case 'chip_framebuffer':
           // A worker-hosted custom chip's vx_log and runtime diagnostics, the
-          // same lines the browser runtime prints for its chips. The worker
-          // names the chip (component_id), so with several on one board each
-          // line goes to its own group in the Output panel (velxio-prod #506).
-          const text = String(msg.data.text ?? msg.data.error ?? JSON.stringify(msg.data));
-          const chipId = typeof msg.data.component_id === 'string' ? msg.data.component_id : null;
-          const line = `[chip:${chipId ?? this.boardId}] ${text.replace(/\n$/, '')}`;
-          if (msg.type === 'chip_log') console.log(line);
-          else console.warn(line);
-          if (chipId) relayWorkerChipEvent(chipId, msg.type, msg.data as Record<string, unknown>);
+          // same lines the browser runtime prints for its chips, and the rows
+          // a display chip painted. The worker names the chip (component_id),
+          // so with several on one board each line goes to its own group in
+          // the Output panel (velxio-prod #506) and each frame to its own
+          // element. The STM32 bridge hands them to the same function.
+          handleWorkerChipMessage(this, msg.type, msg.data);
           break;
-        }
         case 'gpio_dir': {
           const pin = msg.data.pin as number;
           const dir = msg.data.dir as 0 | 1;
@@ -620,18 +616,6 @@ export class Esp32Bridge {
           );
           const pin = msg.data.pin as number | undefined;
           this.onWs2812Update?.(channel, pixels, pin ?? null);
-          break;
-        }
-        case 'chip_framebuffer': {
-          const componentId = msg.data.component_id as string;
-          if (!componentId) break; // an older worker payload: nowhere to route it
-          this.onChipFramebuffer?.(componentId, {
-            width: msg.data.width as number,
-            height: msg.data.height as number,
-            y0: msg.data.y0 as number,
-            y1: msg.data.y1 as number,
-            rowsZlibB64: msg.data.rows_zlib_b64 as string,
-          });
           break;
         }
         case 'i2c_event': {

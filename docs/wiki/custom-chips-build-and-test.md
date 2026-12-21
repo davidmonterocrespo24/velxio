@@ -444,7 +444,7 @@ runtimes define exactly those.
 
 What a chip says while it runs goes to the **Output** panel, under the
 chip's own group (its name, the group its compile lines use), whether the
-chip runs in the tab or, on an ESP32 board, in the backend worker:
+chip runs in the tab or, on an ESP32 or STM32 board, in the backend worker:
 
 - its `vx_log` and `printf` lines (the panel keeps the last 200 of each chip);
 - a chip that did not start: the reason, and the chip is outlined in red on
@@ -456,8 +456,8 @@ chip runs in the tab or, on an ESP32 board, in the backend worker:
   the chip keeps failing, the error comes back.
 
 Each time the chip starts again (you press Run, move one of its wires, or
-build it again, and on an ESP32 board each new run of the board), the panel
-drops what the chip said before; its build lines stay.
+build it again, and on an ESP32 or STM32 board each new run of the board),
+the panel drops what the chip said before; its build lines stay.
 
 | The panel says | What happened |
 |---|---|
@@ -465,15 +465,15 @@ drops what the chip said before; its build lines stay.
 | `it read or wrote outside its memory` | A bad pointer, or an index past the end of an array. |
 | `it divided an integer by zero` | `x / 0` or `x % 0` on integers. |
 | `an integer division overflowed` | The most negative `int` divided by `-1`. |
-| `an integer overflowed` | On an ESP32 board, or in Firefox: the same division, or a float too large converted to an integer, which those engines word the same. |
+| `an integer overflowed` | On an ESP32 or STM32 board, or in Firefox: the same division, or a float too large converted to an integer, which those engines word the same. |
 | `it converted a float that is not a number, or too large, to an integer` | Rare in C: a cast such as `(int)x` does not stop the chip, it gives a wrong value (`-2147483648` for a NaN or a float out of range, as Velxio compiles it). |
 | `it ran out of stack` | A recursion that does not end, or a very large local array. |
 | `it called a function pointer that is not set, or not of its type` | A call through a `NULL` function pointer, or through a function cast to another type. |
 | `it read or wrote outside its memory, or called a function pointer that points to no function` | In Firefox, which words both the same: a bad pointer, or an index past the end of an array. |
 
 The panel says the same in Chrome, Edge, Firefox and Safari, and for a chip
-on an ESP32 board, but where an engine words two errors the same: then its
-sentence names both.
+on an ESP32 or STM32 board, but where an engine words two errors the same:
+then its sentence names both.
 
 A chip that failed in a callback goes on running, as it did before, so what
 it does next may be wrong: fix the first error first. The browser's developer
@@ -524,9 +524,12 @@ peripheral callbacks fire **synchronously** in the QEMU thread:
 | `vx_timer_*` | Dedicated scheduler thread that takes the IO-thread lock | Wakes on soonest deadline |
 | `vx_rom_size` / `vx_rom_read` | The part's `romBytes`, sent in the record as `rom_b64` | In place before `chip_setup` |
 
-`chip_log` and `chip_error` events flow back over the WebSocket as a
-telemetry channel. Stubs (`vx_pin_dac_write`, framebuffer) emit `chip_warning`
-instead of crashing.
+What the chip says (`chip_log`, `chip_warning`, `chip_error`) and the rows a
+display chip painted (`chip_framebuffer`, at most 20 times a second) flow back
+over the WebSocket to the tab, which writes the lines in the chip's group of
+the **Output** panel and paints the rows on the chip. An STM32 board's worker
+hosts chips with the same runtime and sends the same events. `vx_pin_dac_write`
+does nothing in a worker yet.
 
 **ESP32 QEMU exits immediately, "unsupported machine type: esp32"**
 The upstream `qemu-system-xtensa` binary doesn't include the ESP32 machine

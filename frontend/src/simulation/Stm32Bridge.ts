@@ -2,23 +2,47 @@
  * Stm32Bridge
  *
  * WebSocket client from the frontend to the backend stm32_lib_manager for one
- * STM32 board instance. Trimmed mirror of Esp32Bridge: GPIO + serial only (no
- * WiFi, MicroPython, sensors, SPI/I2C, camera yet).
+ * STM32 board instance. Trimmed mirror of Esp32Bridge: GPIO, serial, the
+ * devices and custom chips the worker hosts, and the bus maps (no WiFi,
+ * MicroPython or camera).
  *
  * Protocol (JSON frames):
  *   Frontend -> Backend
- *     { type: 'start_stm32',         data: { board: BoardKind, firmware_b64?: string } }
+ *     { type: 'start_stm32',         data: { board: BoardKind, sensors: object[],
+ *                                            bus_map: object, firmware_b64?: string } }
  *     { type: 'stop_stm32' }
  *     { type: 'stm32_load_firmware', data: { firmware_b64: string } }
  *     { type: 'stm32_gpio_in',       data: { pin: number, state: 0|1 } }   // linear pin
+ *     { type: 'stm32_serial_input',  data: { bytes: number[], uart: number } }
+ *     { type: 'stm32_sensor_attach', data: { sensor_type: string, pin: number, ... } }
+ *     { type: 'stm32_sensor_update', data: { pin: number, ... } }
+ *     { type: 'stm32_sensor_detach', data: { pin: number } }
+ *     { type: 'stm32_bus_map',       data: { spi?, i2c?, uart?, pulls? } }
+ *     { type: 'stm32_bus_attrs',     data: { owner: string, attrs: Record<string, number> } }
  *
  *   Backend -> Frontend
- *     { type: 'serial_output', data: { data: string, uart?: number } }
- *     { type: 'gpio_change',   data: { pin: number, state: 0|1 } }   // linear pin (port*16+pin)
- *     { type: 'gpio_dir',      data: { pin: number, dir: 0|1 } }
- *     { type: 'gpio_pull',     data: { pin: number, pull: 0|1|2 } } // 0=none 1=up 2=down
- *     { type: 'system',        data: { event: string, ... } }
- *     { type: 'error',         data: { message: string } }
+ *     { type: 'serial_output',    data: { data: string, uart?: number, b64?: string } }
+ *     { type: 'gpio_change',      data: { pin: number, state: 0|1 } } // linear pin (port*16+pin)
+ *     { type: 'gpio_dir',         data: { pin: number, dir: 0|1 } }
+ *     { type: 'gpio_pull',        data: { pin: number, pull: 0|1|2 } } // 0=none 1=up 2=down
+ *     { type: 'i2c_transaction',  data: { addr: number, data: number[], owner?: string } }
+ *     { type: 'i2c_trace',        data: { addr: number, op: string, result: number } }
+ *     { type: 'spi_batch',        data: { b64: string } }
+ *     { type: 'chip_log',         data: { text: string, component_id?: string } }
+ *     { type: 'chip_warning',     data: { text: string, component_id?: string } }
+ *     { type: 'chip_error',       data: { where: string, error: string, component_id?: string } }
+ *     { type: 'chip_framebuffer', data: { component_id: string, width: number, height: number,
+ *                                         y0: number, y1: number, rows_zlib_b64: string } }
+ *     { type: 'system',           data: { event: string, ... } }
+ *     { type: 'error',            data: { message: string, code?: string } }
+ *
+ * The chip_* frames are what a custom chip in the worker says (its vx_log and
+ * printf lines, a warning, an error in one of its callbacks, or where: 'load'
+ * for a chip that did not start) and the rows a display chip painted. They
+ * are handled as on an ESP32 board (customChips/workerChipMessages.ts): each
+ * goes to the chip the worker names, in the Output panel or on its element.
+ * At each start the chips in the start's records start again (chipOutput's
+ * workerChipsStarted).
  *
  * Pin numbering matches the backend (hw/arm/stm32_picsimlab.c): a linear
  * 0-based index, global = port_index*16 + pin. Use stm32PinNameToLinear()
@@ -31,6 +55,11 @@ import type { LineSupport } from './line/LineHost';
 import { recordPartGap } from './line/requestLine';
 import { sensorRecordOwnsPin as recordOwnsPin } from './sensorModels';
 import { withHostClock } from './parts/hostClock';
+import { workerChipsStarted } from './customChips/chipOutput';
+import {
+  handleWorkerChipMessage,
+  type ChipFramebufferFrame,
+} from './customChips/workerChipMessages';
 
 const API_BASE = (): string => {
   // The desktop shell injects the sidecar URL at runtime (random port) via
@@ -111,6 +140,14 @@ export class Stm32Bridge {
    *  (SSD1306), with the component id of the part whose record answered it. */
   onI2cTransaction: ((addr: number, data: number[], owner?: string) => void) | null = null;
   onSpiBatch: ((bytes: Uint8Array) => void) | null = null;
+  /**
+   * A custom chip in the worker painted its framebuffer: the RGBA rows y0..y1
+   * (inclusive) it touched since the worker's last flush, zlib-deflated and
+   * base64 (`chip_framebuffer`), for the chip's element. CustomChipPart hooks
+   * it through the shim's getBridge(), as on an ESP32 board; see
+   * Esp32Bridge.onChipFramebuffer.
+   */
+  onChipFramebuffer: ((componentId: string, frame: ChipFramebufferFrame) => void) | null = null;
 
   private socket: WebSocket | null = null;
   private _connected = false;
@@ -146,6 +183,9 @@ export class Stm32Bridge {
     socket.onopen = () => {
       this._connected = true;
       this.onConnected?.();
+      // Each chip of this start runs anew: what it said in the last run
+      // leaves the Output panel, and its part is no longer marked.
+      workerChipsStarted(this._pendingSensors);
       this._send({
         type: 'start_stm32',
         data: {
@@ -253,6 +293,17 @@ export class Stm32Bridge {
           }
           break;
         }
+        case 'chip_log':
+        case 'chip_warning':
+        case 'chip_error':
+        case 'chip_framebuffer':
+          // A custom chip in the worker: its lines and diagnostics go to its
+          // group in the Output panel, its display rows to its element, as on
+          // an ESP32 board. With no case here all four were dropped, and a
+          // chip on an STM32 board said nothing, not even why it did not
+          // start (velxio-prod #527).
+          handleWorkerChipMessage(this, msg.type, msg.data);
+          break;
         case 'error':
           this.onError?.(msg.data.message as string, msg.data.code as string | undefined);
           break;

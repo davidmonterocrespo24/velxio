@@ -223,6 +223,16 @@ the panel to say there are more, and none after that in the run.
 The tab starts each chip of a run again when the run starts (`start_esp32`):
 what it said in the last run leaves the panel.
 
+A display chip's pixels come back the same way: the worker sends the rows
+the chip painted as `chip_framebuffer` (see the framebuffer entry below), and
+the tab paints them on the chip's element.
+
+The STM32 boards' worker (`stm32_worker.py`, in velxio-prod) hosts chips with
+this same runtime and sends the same events. The STM32 bridge hands them to
+the function the ESP32 bridge uses
+(`frontend/src/simulation/customChips/workerChipMessages.ts`), and starts the
+chips of a run again at `start_stm32`.
+
 ---
 
 ## Files
@@ -233,6 +243,7 @@ what it said in the last run leaves the panel.
 | `backend/app/services/wasm_chip_slave.py` | `WasmChipI2CSlave` — implements the same `handle_event(event) -> int` contract as the hardcoded slaves |
 | `backend/app/services/esp32_worker.py` | Hooked at `_init_sensors` to instantiate runtime + slave on `sensor_type == 'custom-chip'` |
 | `frontend/src/simulation/parts/CustomChipPart.ts` | Detects ESP32 sim → calls `registerSensor('custom-chip', …)` instead of running WASM in the browser |
+| `frontend/src/simulation/customChips/workerChipMessages.ts` | What the ESP32 and STM32 bridges do with a worker chip's `chip_log`, `chip_warning`, `chip_error` and `chip_framebuffer` |
 | `test/backend/unit/test_chip_nets.py`, `test_chip_uart_binding.py` | Unit tests (no QEMU): the chip net bus and the UART binding on two real chips compiled on demand (`chip_fixtures.py`) |
 | velxio-prod checkout, `test/test_chip_backend_runtime/test_wasm_runtime.py` | Unit tests: GPIO / I2C / UART / SPI / pin_watch / timers in pure Python (pruned from OSS in `cd3fdded`) |
 | velxio-prod checkout, `test/test_custom_chips_boards/test_esp32_chip_{i2c,uart,spi}.py` | E2E: ESP32 sketch ↔ chip over I2C (24C01), UART (ROT13), SPI (74HC595), with their sketches |
@@ -302,6 +313,11 @@ what it said in the last run leaves the panel.
   via `vx_pin_write` in the same critical section. Used by the 74HC595 to
   latch on RCLK rising edge.
 - ✅ `vx_log` and `printf` via WASI `fd_write` → `chip_log` WS events
+- ✅ **`vx_framebuffer_init` / `vx_buffer_write` / `vx_buffer_read`** — the
+  worker keeps the chip's RGBA buffer, at the size its `chip.json` declares
+  (128x64 when it declares none). A flush thread sends the rows the chip
+  painted since the last flush as one `chip_framebuffer` event, at most 20
+  times a second, and the tab paints them on the chip's element.
 - ✅ `vx_sim_now_nanos` and the timers on the guest's virtual clock (`QEMU_CLOCK_VIRTUAL`; 0 at the chip's creation, the timer's deadline inside its callback)
 
 ### Deferred (clear extension paths)
@@ -309,7 +325,6 @@ what it said in the last run leaves the panel.
 | API | Path to add |
 |---|---|
 | `vx_pin_dac_write` → real ADC channel injection | Bridge to `qemu_picsimlab_set_apin`. ~30 min. |
-| `vx_framebuffer_init` / `vx_buffer_write` | Forward pixel updates to the frontend canvas via WS event (async OK — display refresh is not synchronous). ~½ day. |
 | ESP32-C3 (RISC-V) support | Same runtime, but the C3 worker uses `libqemu-riscv32.dll`. The runtime is architecture-neutral; just wire the same hooks in the C3 worker path. ~1 hour. |
 
 The runtime stubs the remaining APIs with `_emit({type:'chip_warning'})` so
