@@ -208,9 +208,20 @@ group, as it does for a chip it runs itself. A callback that traps sends a
 `chip_error` whose `where` names its kind (`timer`, `pin_watch`, `i2c`,
 `uart_rx`, `uart_write_done`, `spi_done`, `spi_exchange`), the names the
 tab's runtime uses; a chip that does not start sends one with `where:
-"load"`, and the tab outlines it on the canvas. Each distinct error goes once
-per run, at most 20 of them: a trap's text names the faulting address, and
-the same fault at another address counts as the same error.
+"load"`, and the tab outlines it on the canvas.
+
+An error goes once, then again at most every 5 seconds
+(`_CHIP_ERROR_AGAIN_S`) while it keeps happening: the panel shows it once,
+and shows it again after the student clears the panel. Two errors are the
+same one when the panel would word them the same: the same `where`, the
+same trap cause (the faulting address left out) and the same first two of
+the chip's own frames (`abort` and the library's `__` names skipped), so the
+same fault reached through other callers further out is one error. A chip
+sends 20 distinct errors (`_CHIP_ERRORS_PER_RUN`) and one more, which tells
+the panel to say there are more, and none after that in the run.
+
+The tab starts each chip of a run again when the run starts (`start_esp32`):
+what it said in the last run leaves the panel.
 
 ---
 

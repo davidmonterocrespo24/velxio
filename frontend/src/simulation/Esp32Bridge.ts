@@ -50,7 +50,7 @@ import { withHostClock } from './parts/hostClock';
 import type { LineSupport } from './line/LineHost';
 import { recordPartGap } from './line/requestLine';
 import { generateUUID } from '../utils/uuid';
-import { relayWorkerChipEvent } from './customChips/chipOutput';
+import { relayWorkerChipEvent, workerChipsStarted } from './customChips/chipOutput';
 
 /**
  * Map any ESP32-family board kind to the 3 base QEMU machine types understood
@@ -475,6 +475,9 @@ export class Esp32Bridge {
         `[Esp32Bridge:${this.boardId}] WebSocket connected → sending start_esp32 (firmware: ${this._pendingFirmware ? `${Math.round((this._pendingFirmware.length * 0.75) / 1024)}KB` : 'none'})`,
       );
       this.onConnected?.();
+      // Each chip of this start runs anew: what it said in the last run
+      // leaves the Output panel, and its part is no longer marked.
+      workerChipsStarted(this._pendingSensors);
       this._send({
         type: 'start_esp32',
         data: {

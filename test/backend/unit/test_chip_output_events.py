@@ -6,8 +6,12 @@ The tab writes a chip's vx_log and printf lines, a chip that did not start
 and its runtime errors in the Output panel, under the chip's own group. A
 worker hosts every chip of its board, so its events name the chip
 (component_id); a callback that traps names its kind (timer, pin_watch, ...),
-as the tab's runtime does; and each error goes once per run, as the tab
-writes it, at most _CHIP_ERRORS_PER_RUN of them. The tab's side is
+as the tab's runtime does. An error goes once, then at most every
+_CHIP_ERROR_AGAIN_S while it keeps happening (the panel writes it once, and
+again after the student clears it), and the same fault is the same error as
+the panel words it: the same cause, in the same two frames of the chip. A
+chip sends _CHIP_ERRORS_PER_RUN distinct errors and one more, so the panel
+can say there are more. The tab's side is
 frontend/src/__tests__/chip-output.test.ts.
 
 Three levels:
@@ -122,13 +126,31 @@ def test_a_chip_names_itself_in_what_it_says():
     assert {e["component_id"] for e in _said(events, "chip_error")} == {"chip-7"}
 
 
-def test_a_callback_that_traps_says_its_kind_once_per_run():
+def test_a_callback_that_traps_says_its_kind_once_not_once_per_fire():
     _rt, events = _run(component_id="chip-7", fires=5)
     errors = _said(events, "chip_error")
     assert len(errors) == 1
     assert errors[0]["where"] == "timer"
     assert "wasm `unreachable` instruction executed" in errors[0]["error"]
     assert "!tick" in errors[0]["error"]  # the tab names the function from it
+
+
+def test_an_error_that_keeps_happening_goes_again_after_a_while(monkeypatch):
+    seconds = [100.0]
+    monkeypatch.setattr(wcr, "_error_clock", lambda: seconds[0])
+    rt, events = _run(component_id="chip-7", fires=0)
+
+    def trap() -> None:
+        rt._emit({"type": "chip_error", "where": "timer", "error": _trap_text("divzero")})
+
+    trap()
+    seconds[0] += wcr._CHIP_ERROR_AGAIN_S - 0.5
+    trap()
+    assert len(_said(events, "chip_error")) == 1
+    seconds[0] += 1.0
+    trap()
+    trap()
+    assert len(_said(events, "chip_error")) == 2
 
 
 def test_a_runtime_without_an_id_sends_its_events_as_before():
@@ -155,41 +177,97 @@ def test_the_same_fault_at_another_address_is_the_same_error():
     assert [e["where"] for e in _said(events, "chip_error")] == ["pin_watch", "i2c"]
 
 
-def test_a_chip_sends_no_more_than_its_share_of_distinct_errors():
+def _backtrace(*frames: str, cause: str = "integer divide by zero") -> str:
+    """wasmtime's words for a trap with these frames, innermost first."""
+    lines = [f"    {i}:   0x{0x40 + i:x} - <unknown>!{name}" for i, name in enumerate(frames)]
+    return "error while executing at wasm backtrace:\n" + "\n".join(lines) + f"\n\nCaused by:\n    wasm trap: {cause}"
+
+
+def test_the_same_fault_from_another_caller_further_out_is_the_same_error():
+    # The panel names a trap's function and its caller (chipErrorText): a
+    # fault reached through other callers further out is the same one.
+    rt, events = _run(component_id="chip-7", fires=0)
+    for frames in (("draw", "line", "loop_a"), ("draw", "line", "loop_b"),
+                   ("abort", "__assert_fail", "draw", "line", "x"), ("draw", "box"), ("draw",)):
+        rt._emit({"type": "chip_error", "where": "timer", "error": _backtrace(*frames)})
+    rt._emit({"type": "chip_error", "where": "timer",
+              "error": _backtrace("draw", "line", cause="out of bounds memory access")})
+    errors = _said(events, "chip_error")
+    assert [wcr._chip_error_key(e["where"], e["error"])[1:] for e in errors] == [
+        ("integer divide by zero", ("draw", "line")),
+        ("integer divide by zero", ("draw", "box")),
+        ("integer divide by zero", ("draw",)),
+        ("out of bounds memory access", ("draw", "line")),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["unreachable", "oob", "divzero", "remzero", "overflow",
+                                  "conv", "stack", "nullcall", "sigmismatch", "tableoob"])
+def test_the_key_reads_the_frames_the_tab_names(kind):
+    # chip-output.test.ts names do_<kind>() for each of these texts, and
+    # do_stack(), called from do_stack() for the recursion.
+    text = json.loads((TRAPS / "wasmtime-trap-texts.json").read_text(encoding="utf-8"))["texts"][kind]
+    _where, cause, frames = wcr._chip_error_key("timer", text)
+    assert frames == (("do_stack", "do_stack") if kind == "stack" else (f"do_{kind}",))
+    assert cause and wcr._HEX_NUMBER.search(cause) is None  # no address left in it
+
+
+def test_a_chip_sends_its_share_of_distinct_errors_and_one_more():
     rt, events = _run(component_id="chip-7", fires=0)
     for i in range(wcr._CHIP_ERRORS_PER_RUN + 10):
         rt._emit({"type": "chip_error", "where": "pin_write", "error": f"pin {chr(65 + i % 26)}{i // 26}"})
-    assert len(_said(events, "chip_error")) == wcr._CHIP_ERRORS_PER_RUN
+    # The one more is how the panel knows to say there are more.
+    assert len(_said(events, "chip_error")) == wcr._CHIP_ERRORS_PER_RUN + 1
     # Its lines still go: the cap is the errors'.
     rt._emit({"type": "chip_log", "text": "still here\n"})
     assert _said(events, "chip_log")[-1]["text"] == "still here\n"
 
 
-def test_each_kind_of_callback_names_itself_when_it_traps():
-    # callbacks.wat: a UART on_rx_byte (1) and on_tx_done (2), an I2C
-    # on_connect (3) and on_stop (7), an SPI on_exchange (4), an SPI on_done
-    # (6) on a second handle and a pin watch (5), each trapping. The tab
-    # names the same kinds (chip-output.test.ts).
+# callbacks.wat: a UART on_rx_byte (1) and on_tx_done (2), an I2C on_connect
+# (3) and on_stop (7), an SPI on_exchange (4), an SPI on_done (6) on a second
+# handle, run at a frame's end and at vx_spi_stop, and a pin watch (5), each
+# trapping. Each on a runtime of its own: two traps in one callback are the
+# same error, said once. The tab names the same kinds (chip-output.test.ts).
+
+def _call(rt, name: str) -> None:
+    rt._drop_mem_view()
+    rt._exports[name](rt._store)
+
+
+def _exchange(rt) -> None:
+    assert rt.spi_transfer_byte(0x55, 0) == 0  # a trap answers 0, as before (#510)
+
+
+def _connect(rt) -> None:
+    rt.call_i2c_callback("on_connect", 0x40, 0, address=0x40)
+
+
+CALLBACK_TRAPS = [
+    (["uart_rx"], lambda rt: rt.feed_uart_byte(0x41)),
+    (["uart_write_done"], lambda rt: _call(rt, "send")),
+    (["i2c"], _connect),
+    # The STOP reaches the targets addressed since the last one: the connect
+    # first, which traps too, in another function.
+    (["i2c", "i2c"], lambda rt: (_connect(rt), rt.call_i2c_callback("on_stop"))),
+    (["spi_exchange"], _exchange),
+    (["spi_done"], lambda rt: (_call(rt, "spi_go"), rt.spi_transfer_byte(0x55, 1))),
+    (["spi_done"], lambda rt: (_call(rt, "spi_go"), _call(rt, "spi_halt"))),
+    (["pin_watch"], lambda rt: rt._fire_watches(
+        [{"last_value": 0, "edge": 1, "cb_idx": 5, "user_data": 0, "handle": 0}], 1)),
+]
+
+
+@pytest.mark.parametrize("wheres,act", CALLBACK_TRAPS, ids=[
+    "uart_rx", "uart_write_done", "i2c_connect", "i2c_stop", "spi_exchange",
+    "spi_done_at_frame_end", "spi_done_at_spi_stop", "pin_watch"])
+def test_each_kind_of_callback_names_itself_when_it_traps(wheres, act):
     events: list[dict] = []
     rt = WasmChipRuntime((TRAPS / "callbacks.wasm").read_bytes(), {}, events.append,
                          component_id="chip-9")
     rt.run_chip_setup()
-
-    def call(name: str) -> None:
-        rt._drop_mem_view()
-        rt._exports[name](rt._store)
-
-    rt.feed_uart_byte(0x41)
-    call("send")
-    rt.call_i2c_callback("on_connect", 0x40, 0, address=0x40)
-    rt.call_i2c_callback("on_stop")
-    assert rt.spi_transfer_byte(0x55, 0) == 0  # a trap answers 0, as before
-    call("spi_go")
-    rt.spi_transfer_byte(0x55, 1)
-    rt._fire_watches([{"last_value": 0, "edge": 1, "cb_idx": 5, "user_data": 0, "handle": 0}], 1)
-    assert [e["where"] for e in _said(events, "chip_error")] == [
-        "uart_rx", "uart_write_done", "i2c", "i2c", "spi_exchange", "spi_done", "pin_watch"]
-    assert {e["component_id"] for e in _said(events, "chip_error")} == {"chip-9"}
+    act(rt)
+    errors = _said(events, "chip_error")
+    assert [(e["where"], e["component_id"]) for e in errors] == [(w, "chip-9") for w in wheres]
 
 
 def test_the_callbacks_module_is_its_source():
@@ -248,6 +326,7 @@ def test_a_failed_assert_says_its_condition_then_traps_in_its_function():
     assert "wasm `unreachable` instruction executed" in error
     frames = [line.split("!")[-1] for line in error.split("\n") if "!" in line]
     assert frames == ["abort", "__assert_fail", "check"], error
+    assert wcr._chip_error_key("timer", error)[2] == ("check",)
 
 
 # ── the worker: a chip that does not start ──────────────────────────────────

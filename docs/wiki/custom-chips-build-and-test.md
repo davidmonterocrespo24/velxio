@@ -447,9 +447,15 @@ chip runs in the tab or, on an ESP32 board, in the backend worker:
 - its `vx_log` and `printf` lines (the panel keeps the last 200 of each chip);
 - a chip that did not start: the reason, and the chip is outlined in red on
   the canvas with the same sentence on hover;
-- an error in one of its callbacks while it runs, once per run (the first 20
-  of them), in the terms of its C code, with the function it stopped in and
-  the one that called it (`in check(), called from sample()`):
+- an error in one of its callbacks while it runs, in the terms of its C code,
+  with the function it stopped in and the one that called it
+  (`in check(), called from sample()`). Each error is shown once, however
+  often it happens, and up to 20 different ones; if you clear the panel and
+  the chip keeps failing, the error comes back.
+
+Each time the chip starts again (you press Run, move one of its wires, or
+build it again, and on an ESP32 board each new run of the board), the panel
+drops what the chip said before; its build lines stay.
 
 | The panel says | What happened |
 |---|---|
@@ -464,6 +470,11 @@ chip runs in the tab or, on an ESP32 board, in the backend worker:
 A chip that failed in a callback goes on running, as it did before, so what
 it does next may be wrong: fix the first error first. The browser's developer
 console keeps the same lines, as `[chip:<id>]`.
+
+**Output: `The chip's setup ran, but the simulator could not finish connecting it: ...`**
+The chip itself started; what failed is the simulator's own wiring of it,
+so its timers, display or outputs may not work. This is not a mistake in
+the chip's code: please report it, with the whole line.
 
 **Output: `The chip did not start: The chip needs functions the simulator does not provide (env.foo_bar)`**
 The chip was compiled before the compile checked its imports. Compile it

@@ -27,6 +27,7 @@ import {
   relayWorkerChipEvent,
   reportChipOutput,
   reportChipStartFailure,
+  workerChipsStarted,
   type ChipFaultDetail,
 } from '../simulation/customChips/chipOutput';
 import { markChipFaults } from '../simulation/parts/CustomChipPart';
@@ -246,20 +247,85 @@ describe('the Output panel, for what a chip says', () => {
     expect(useCompileLogsStore.getState().logs).toEqual([]);
   });
 
-  it('writes each error once per run, and again in the next run', () => {
+  it('writes each error once while the panel shows it, and a new start begins with none', () => {
     addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
-    reportChipOutput('out-chip', 'error', 'boom');
-    reportChipOutput('out-chip', 'error', 'boom');
-    reportChipOutput('out-chip', 'error', 'other');
+    expect(reportChipOutput('out-chip', 'error', 'boom')).toBe(true);
+    expect(reportChipOutput('out-chip', 'error', 'boom')).toBe(false);
+    expect(reportChipOutput('out-chip', 'error', 'other')).toBe(true);
     flushChipOutput();
+    expect(reportChipOutput('out-chip', 'error', 'boom')).toBe(false);
     expect(runLines('out-chip').map((l) => [l.type, l.message])).toEqual([
       ['error', 'boom'],
       ['error', 'other'],
     ]);
     chipRunStarted('out-chip');
+    expect(runLines('out-chip')).toEqual([]);
     reportChipOutput('out-chip', 'error', 'boom');
     flushChipOutput();
-    expect(runLines('out-chip').filter((l) => l.message === 'boom')).toHaveLength(2);
+    expect(runLines('out-chip').map((l) => l.message)).toEqual(['boom']);
+  });
+
+  it('writes an error again once the student has cleared the panel', () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    reportChipOutput('out-chip', 'error', 'boom');
+    flushChipOutput();
+    useCompileLogsStore.getState().setLogs([]); // the panel's Clear
+    expect(reportChipOutput('out-chip', 'error', 'boom')).toBe(true);
+    flushChipOutput();
+    expect(runLines('out-chip').map((l) => l.message)).toEqual(['boom']);
+  });
+
+  it("takes a chip's last run away when it starts again, keeps its build, and unmarks its part", () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    addPart('other-chip', 'custom-chip', { chipName: 'counter' });
+    const build: CompilationLog = {
+      timestamp: new Date(),
+      type: 'info',
+      message: 'chip.c built',
+      target: { id: 'out-chip', label: 'blinker', kind: 'chip' },
+    };
+    useCompileLogsStore.getState().setLogs([build]);
+    reportChipOutput('out-chip', 'log', 'ready');
+    reportChipOutput('out-chip', 'error', 'boom');
+    reportChipOutput('other-chip', 'log', 'other ready');
+    flushChipOutput();
+    reportChipOutput('out-chip', 'log', 'not written yet');
+    const faults: ChipFaultDetail[] = [];
+    const onFault = (e: Event) => faults.push((e as CustomEvent<ChipFaultDetail>).detail);
+    window.addEventListener(CHIP_FAULT_EVENT, onFault);
+    offs.push(() => window.removeEventListener(CHIP_FAULT_EVENT, onFault));
+    chipRunStarted('out-chip');
+    flushChipOutput();
+    expect(useCompileLogsStore.getState().logs.map((l) => l.message)).toEqual(['chip.c built', 'other ready']);
+    expect(faults).toEqual([{ componentId: 'out-chip', message: null }]);
+  });
+
+  it('starts again each custom chip a worker run starts with, and nothing else', () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'blinker' });
+    addPart('worker-chip', 'custom-chip', { chipName: 'sensor' });
+    reportChipOutput('out-chip', 'log', 'tab chip');
+    reportChipOutput('worker-chip', 'log', 'last run');
+    flushChipOutput();
+    workerChipsStarted([
+      { sensor_type: 'custom-chip', pin: 200, component_id: 'worker-chip' },
+      { sensor_type: 'dht22', pin: 4, component_id: 'out-chip' },
+      { sensor_type: 'custom-chip', pin: 201 },
+    ]);
+    expect(useCompileLogsStore.getState().logs.map((l) => l.message)).toEqual(['tab chip']);
+  });
+
+  it('keeps a batch to what the panel would show, however fast the chip prints', () => {
+    addPart('out-chip', 'custom-chip', { chipName: 'printer' });
+    reportChipOutput('out-chip', 'log', 'first');
+    reportChipOutput('out-chip', 'error', 'early fault');
+    // More lines in one batch than a call can take as arguments.
+    for (let i = 0; i < 150_000; i++) reportChipOutput('out-chip', 'log', `line ${i}`);
+    expect(() => flushChipOutput()).not.toThrow();
+    const said = runLines('out-chip');
+    expect(said.filter((l) => l.type === 'error').map((l) => l.message)).toEqual(['early fault']);
+    const lines = said.filter((l) => l.type !== 'error');
+    expect(lines).toHaveLength(MAX_CHIP_LINES);
+    expect(lines[lines.length - 1].message).toBe('line 149999');
   });
 
   it(`keeps the last ${MAX_CHIP_LINES} lines of each chip, every error, and the compile's lines`, () => {
@@ -298,10 +364,14 @@ describe('the Output panel, for what a chip says', () => {
     expect(lines.filter((l) => l.type === 'warning').map((l) => l.message)).toEqual([
       `The chip has more errors than these ${MAX_CHIP_ERRORS}; the rest are not shown until it runs again.`,
     ]);
+    // The line that says there are more stays, however much the chip prints.
+    for (let i = 0; i < MAX_CHIP_LINES + 10; i++) reportChipOutput('out-chip', 'log', `line ${i}`);
+    flushChipOutput();
+    expect(runLines('out-chip').filter((l) => l.type === 'warning')).toHaveLength(1);
     chipRunStarted('out-chip');
     reportChipOutput('out-chip', 'error', 'fault 99');
     flushChipOutput();
-    expect(runLines('out-chip').filter((l) => l.message === 'fault 99')).toHaveLength(1);
+    expect(runLines('out-chip').map((l) => l.message)).toEqual(['fault 99']);
   });
 
   it("does not count a running chip's errors as the compile's", () => {
@@ -403,11 +473,16 @@ describe('the ESP32 worker, for its chips', () => {
       warn.mockRestore();
     });
     addPart('worker-chip', 'custom-chip', { chipName: 'sensor' });
+    reportChipOutput('worker-chip', 'log', 'said in the last run');
+    flushChipOutput();
     const bridge = new Esp32Bridge('relay-esp32', 'esp32');
+    bridge.setSensors([{ sensor_type: 'custom-chip', pin: 300, component_id: 'worker-chip' }]);
     bridge.connect();
     offs.push(() => bridge.disconnect());
     const ws = MockWebSocket.last!;
     ws.onopen?.();
+    // The worker's new run: the chip starts again.
+    expect(runLines('worker-chip')).toEqual([]);
     const receive = (payload: unknown) => ws.onmessage?.({ data: JSON.stringify(payload) });
     receive({ type: 'chip_log', data: { text: 'hello\n', component_id: 'worker-chip' } });
     receive({ type: 'chip_error', data: { where: 'load', error: 'no chip_setup', component_id: 'worker-chip' } });
@@ -463,16 +538,34 @@ describe('a chip in the tab', () => {
     (chip.exports.send as () => void)();
     const inner = chip as unknown as {
       pins: Array<{ arduinoPin: number | null }>;
+      spiDevices: Array<{ device: { transfer(mosi: number): number | null } }>;
       _pin_watch: (handle: number, edge: number, cbIdx: number, userData: number) => void;
       _spiExchange: (entry: { cfg: { on_exchange: number; user_data: number } }, mosi: number) => number | undefined;
     };
+    const i2c = chip.i2cDevice(0x40)!;
+    i2c.connect(0x40, false);
+    i2c.stop();
     expect(inner._spiExchange({ cfg: { on_exchange: 4, user_data: 0 } }, 0x55)).toBe(0xff); // the idle level
+    (chip.exports.spi_go as () => void)();
+    inner.spiDevices[1].device.transfer(0x55); // the frame's last byte
+    (chip.exports.spi_go as () => void)();
+    (chip.exports.spi_halt as () => void)(); // ended where it stands
     // A pin of the chip on board pin 5, watched for a rising edge.
     inner.pins[0] = { arduinoPin: 5 };
     inner._pin_watch(0, 1, 5, 0);
     pinManager.triggerPinChange(5, true);
     chip.setKey(1, true);
-    expect(heard).toEqual(['uart_rx', 'uart_write_done', 'spi_exchange', 'pin_watch', 'set_key']);
+    expect(heard).toEqual([
+      'uart_rx',
+      'uart_write_done',
+      'i2c',
+      'i2c',
+      'spi_exchange',
+      'spi_done',
+      'spi_done',
+      'pin_watch',
+      'set_key',
+    ]);
   });
 
   it('is not stopped by a listener that throws', async () => {
@@ -497,7 +590,7 @@ describe('a chip in the tab', () => {
     useSimulatorStore.setState({ boards: boards.map((b) => ({ ...b, running: true })) } as never);
     offs.push(() => useSimulatorStore.setState({ boards } as never));
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     offs.push(() => vi.restoreAllMocks());
     const el = document.createElement('div');
     const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(
@@ -524,9 +617,37 @@ describe('a chip in the tab', () => {
     expect(errors[0].message).toBe(chipRunErrorSentence('timer', `${PANEL_SAYS.unreachable}, in boom()`));
     expect(errors[0].target).toEqual({ id: 'tab-chip', label: 'trapper', kind: 'chip' });
     expect(el.dataset.chipFault).toBeUndefined(); // a chip that runs is not marked
+    // The console has the trap once too, not once per fire.
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('the chip failed in timer'))).toHaveLength(1);
   });
 
-  it('says its trap again in its next run', async () => {
+  it("whose host fails after its setup ran is said as the simulator's failure, not the chip's", async () => {
+    addPart('tab-chip', 'custom-chip', chipProps('trapper', TRAP_CHIP));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    offs.push(() => vi.restoreAllMocks());
+    vi.stubGlobal('requestAnimationFrame', () => {
+      throw new Error('no frames here');
+    });
+    const el = document.createElement('div');
+    const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(
+      el,
+      { pinManager: new PinManager() } as never,
+      () => null,
+      'tab-chip',
+    );
+    if (off) offs.push(off);
+    await vi.waitFor(() => expect(runLines('tab-chip').some((l) => l.type === 'error')).toBe(true), {
+      timeout: 5000,
+      interval: 10,
+    });
+    flushChipOutput();
+    const message = "The chip's setup ran, but the simulator could not finish connecting it: no frames here";
+    expect(runLines('tab-chip').map((l) => l.message)).toEqual(['setup ran', message]);
+    expect(el.dataset.chipFault).toBe(message);
+  });
+
+  it('says its trap again in its next run, the last run taken away first', async () => {
     addPart('tab-chip', 'custom-chip', chipProps('trapper', TRAP_CHIP));
     const boards = useSimulatorStore.getState().boards;
     useSimulatorStore.setState({ boards: boards.map((b) => ({ ...b, running: true })) } as never);
@@ -535,17 +656,18 @@ describe('a chip in the tab', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     offs.push(() => vi.restoreAllMocks());
     const errors = () => runLines('tab-chip').filter((l) => l.type === 'error').length;
-    for (const run of [1, 2]) {
+    for (let start = 0; start < 2; start++) {
       const off = PartSimulationRegistry.get('custom-chip')!.attachEvents!(
         document.createElement('div'),
         { pinManager: new PinManager() } as never,
         () => null,
         'tab-chip',
       );
+      expect(errors()).toBe(0);
       await vi.waitFor(
         () => {
           flushChipOutput();
-          expect(errors()).toBe(run);
+          expect(errors()).toBe(1);
         },
         { timeout: 5000, interval: 20 },
       );
@@ -677,6 +799,24 @@ describe('markChipFaults', () => {
     off();
     expect(el.getAttribute('title')).toBe('mine');
     expect(el.style.outline).toBe('1px dotted blue');
+  });
+
+  it('takes its mark away when the chip starts again, and marks it again after', () => {
+    const el = document.createElement('div');
+    el.setAttribute('title', 'mine');
+    offs.push(markChipFaults(el, 'out-chip'));
+    const send = (message: string | null) =>
+      window.dispatchEvent(
+        new CustomEvent<ChipFaultDetail>(CHIP_FAULT_EVENT, { detail: { componentId: 'out-chip', message } }),
+      );
+    send('The chip did not start: x');
+    expect(el.dataset.chipFault).toBe('The chip did not start: x');
+    send(null);
+    expect(el.dataset.chipFault).toBeUndefined();
+    expect(el.getAttribute('title')).toBe('mine');
+    expect(el.style.outline).toBe('');
+    send('The chip did not start: y');
+    expect(el.getAttribute('title')).toBe('The chip did not start: y');
   });
 
   it('does nothing on an element that is not one', () => {

@@ -484,9 +484,46 @@ _MODULE_CACHE: "dict[str, _CompiledModule]" = {}
 _MODULE_CACHE_MAX = 16
 _MODULE_CACHE_LOCK = threading.Lock()
 
-# The distinct errors one chip sends in a run (velxio-prod #506): the Output
-# panel shows the first ones, and a chip past that many has its first to fix.
+# The distinct errors one chip sends in a run (velxio-prod #506). The Output
+# panel shows the first _CHIP_ERRORS_PER_RUN and says when there are more, so
+# the worker sends one more than that and none after it: a chip past that many
+# has its first to fix. An error it has sent goes again at most every
+# _CHIP_ERROR_AGAIN_S while it keeps happening: the panel writes each one
+# once, and again after the student clears it.
 _CHIP_ERRORS_PER_RUN = 20
+_CHIP_ERROR_AGAIN_S = 5.0
+# The clock those seconds are counted on (a test stands its own in).
+_error_clock = time.monotonic
+_HEX_NUMBER = re.compile(r"0x[0-9a-fA-F]+")
+# One frame of wasmtime's backtrace: "0:   0x5c - chip.wasm!tick".
+_TRAP_FRAME = re.compile(r"^\d+:\s+(?:0x[0-9a-fA-F]+ - )?[^!]*!(.+)$")
+
+
+def _chip_error_key(where: str, error: str) -> tuple[str, str, tuple[str, ...]]:
+    """What makes two of a chip's errors the same one, as the Output panel
+    words them (frontend chipOutput.ts, chipErrorText): where the chip ran,
+    the trap's cause, and the first two frames that are the chip's own. A
+    trap's text also names the faulting address, the code offsets and every
+    caller further out: the same fault reached another way is the same one
+    to fix. abort() and the names C reserves for the library (a leading
+    "__") are never the chip's, as in the panel."""
+    lines = [line.strip() for line in error.splitlines()]
+    frames: list[str] = []
+    start = next((i for i, line in enumerate(lines) if line.endswith("wasm backtrace:")), None)
+    if start is not None:
+        for line in lines[start + 1:]:
+            m = _TRAP_FRAME.match(line)
+            if m is None:
+                break
+            name = m.group(1)
+            if name.startswith("<") or name == "abort" or name.startswith("__"):
+                continue
+            frames.append(name)
+            if len(frames) == 2:
+                break
+    cause = re.search(r"wasm trap: ([^\n]+)", error)
+    what = cause.group(1).strip() if cause else next((line for line in lines if line), "")
+    return where, _HEX_NUMBER.sub("0x", what), tuple(frames)
 
 
 def _compiled_module(wasm_bytes: bytes) -> _CompiledModule:
@@ -763,23 +800,27 @@ class WasmChipRuntime:
         self.component_id = component_id
         # What the chip says (chip_log, chip_warning, chip_error) names it, so
         # the tab writes it under the chip's own group in the Output panel: a
-        # worker hosts every chip of its board. And each error goes once per
-        # run, as the tab writes it: a callback that traps on every fire of a
-        # fast timer sent an event per fire, each with its backtrace, and the
-        # manager logs every one (velxio-prod #506).
+        # worker hosts every chip of its board. And an error goes once, then
+        # at most every _CHIP_ERROR_AGAIN_S while it keeps happening: a
+        # callback that traps on every fire of a fast timer sent an event per
+        # fire, each with its backtrace, and the manager logs every one
+        # (velxio-prod #506).
         untagged = self._emit
-        errors_said: set[tuple[str, str]] = set()
+        errors_sent: dict[tuple[str, str, tuple[str, ...]], float] = {}
 
         def _emit_once(payload: dict) -> None:
             kind = payload.get("type")
             if kind == "chip_error":
-                # A trap's text names the faulting address and the code
-                # offset: the same fault at another address is the same error.
-                key = (str(payload.get("where", "")),
-                       re.sub(r"0x[0-9a-fA-F]+", "0x", str(payload.get("error", ""))))
-                if key in errors_said or len(errors_said) >= _CHIP_ERRORS_PER_RUN:
+                key = _chip_error_key(str(payload.get("where", "")), str(payload.get("error", "")))
+                now = _error_clock()
+                last = errors_sent.get(key)
+                if last is None:
+                    # One past the panel's count, so it can say there are more.
+                    if len(errors_sent) > _CHIP_ERRORS_PER_RUN:
+                        return
+                elif now - last < _CHIP_ERROR_AGAIN_S:
                     return
-                errors_said.add(key)
+                errors_sent[key] = now
             if component_id is not None and kind in ("chip_log", "chip_warning", "chip_error"):
                 payload = {**payload, "component_id": component_id}
             untagged(payload)

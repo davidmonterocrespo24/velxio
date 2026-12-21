@@ -10,6 +10,7 @@
   (import "env" "vx_i2c_attach" (func $i2c_attach (param i32) (result i32)))
   (import "env" "vx_spi_attach" (func $spi_attach (param i32) (result i32)))
   (import "env" "vx_spi_start" (func $spi_start (param i32 i32 i32)))
+  (import "env" "vx_spi_stop" (func $spi_stop (param i32)))
   (table (export "__indirect_function_table") 8 funcref)
   (elem (i32.const 1) $on_rx_byte $on_tx_done $on_connect $on_exchange $on_pin $on_done $on_stop)
   ;; void on_rx_byte(void* user_data, uint8_t byte)
@@ -34,6 +35,9 @@
   ;; a one-byte frame on the second SPI handle: its on_done runs at the end
   (func (export "spi_go")
     (call $spi_start (i32.const 1) (i32.const 300) (i32.const 1)))
+  ;; the frame ended where it stands, as CS rising does: on_done runs too
+  (func (export "spi_halt")
+    (call $spi_stop (i32.const 1)))
   (func (export "chip_setup")
     ;; vx_uart_config (56 bytes) at 32: rx -1, tx -1, 9600 baud, on_rx_byte 1, on_tx_done 2
     (i32.store (i32.const 32) (i32.const -1))
