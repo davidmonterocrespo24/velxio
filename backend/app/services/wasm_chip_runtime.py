@@ -48,6 +48,39 @@ import ctypes
 import wasmtime
 
 
+def _load_chip_module_check():
+    """chip_module_check, whose sentences say why a chip cannot start
+    (NO_CHIP_SETUP, missing_imports_sentence). From the package when `app`
+    can be imported, as in the server and the tests; from its file beside
+    this one when it cannot. The QEMU workers run as scripts with no
+    PYTHONPATH (esp32_lib_manager.py) and load this file by its path, so in
+    them an import from the package where the sentence was needed raised,
+    and the student read "No module named 'app'" in its place (velxio-prod
+    #526). The module imports only re and pathlib."""
+    try:
+        from app.services import chip_module_check
+        return chip_module_check
+    except ImportError:
+        pass
+    import importlib.util
+    import sys
+    from pathlib import Path
+    # A worker's fallback loads this file again for every chip: each copy
+    # finds the module the first one loaded.
+    module = sys.modules.get("chip_module_check")
+    if module is None:
+        spec = importlib.util.spec_from_file_location(
+            "chip_module_check", Path(__file__).with_name("chip_module_check.py"))
+        module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+        sys.modules["chip_module_check"] = module
+        spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+# Loaded once, with the runtime, and not where a sentence is needed.
+_chip_module_check = _load_chip_module_check()
+
+
 class _FastCallApi:
     """The pieces of wasmtime's ctypes layer the per-byte call path needs.
 
@@ -984,8 +1017,7 @@ class WasmChipRuntime:
                     missing.append(f"{imp.module}.{imp.name}")
             if not missing:
                 raise
-            from app.services.chip_module_check import missing_imports_sentence
-            raise RuntimeError(missing_imports_sentence(missing)) from e
+            raise RuntimeError(_chip_module_check.missing_imports_sentence(missing)) from e
         self._exports = self._instance.exports(self._store)
         self._find_stack_pointer()
 
@@ -1009,8 +1041,7 @@ class WasmChipRuntime:
         if chip_setup is None:
             # The sentence the compile gives (chip_module_check), for a module
             # compiled before the compile checked it.
-            from app.services.chip_module_check import NO_CHIP_SETUP
-            raise RuntimeError(NO_CHIP_SETUP)
+            raise RuntimeError(_chip_module_check.NO_CHIP_SETUP)
         # chip_setup allocates, so the memory can grow under the view.
         self._drop_mem_view()
         mark = self._stack_read() if self._stack_read is not None else None
