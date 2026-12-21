@@ -130,10 +130,25 @@ describe('a chip compile that fails', () => {
     ]);
   });
 
-  it('falls back to the first compiler error when the server says nothing', async () => {
+  it("heads the log with the compiler's first error when the server says nothing", async () => {
     compileChip.mockResolvedValue({ success: false, wasm_base64: null, stdout: '', stderr: CLANG, error: null, byte_size: 0 });
-    const r = await ensureChipWasm(CHIP_ID, () => {});
+    const logged: string[] = [];
+    const r = await ensureChipWasm(CHIP_ID, (_type, message) => logged.push(message));
     expect(r.error).toBe("chip.c:3:12: error: expected ';' at end of declaration");
+    expect(logged[1]).toBe('Chip "Msg Chip" WASM compile failed: chip.c:3:12: error: expected \';\' at end of declaration');
+  });
+
+  it('returns an error that points nowhere when no error points into the chip', async () => {
+    compileChip.mockResolvedValue({
+      success: false,
+      wasm_base64: null,
+      stdout: '',
+      stderr: 'wasm-ld: error: chip.o: undefined symbol: main\n',
+      error: null,
+      byte_size: 0,
+    });
+    const r = await ensureChipWasm(CHIP_ID, () => {});
+    expect(r.error).toBe('wasm-ld: error: chip.o: undefined symbol: main');
   });
 });
 
@@ -181,6 +196,15 @@ describe('the browser runtime, for a module compiled before the compile checked 
     expect(() => chip.start()).toThrow(NO_CHIP_SETUP);
     expect(NO_CHIP_SETUP).toContain('void chip_setup(void)');
     chip.dispose();
+  });
+
+  it('says "a function" for one import the simulator does not provide', async () => {
+    // (import "env" "unknown_fn" (func))
+    const hex = '0061736d01000000' + '010401600000' + '021201' + '03656e76' + '0a756e6b6e6f776e5f666e' + '0000';
+    await expect(make(hex)).rejects.toThrow(
+      'The chip needs a function the simulator does not provide (env.unknown_fn). ' +
+        'Compile the chip again: the compile log says what in its source to change.',
+    );
   });
 
   it('names the imports the simulator does not provide and says to compile again', async () => {

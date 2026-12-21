@@ -117,7 +117,7 @@ def test_sleeping_is_explained_with_what_to_do_instead():
 def test_file_calls_share_one_sentence_and_name_every_call_once():
     [problem] = check_chip_module(chip(wasi('path_open') + wasi('fd_filestat_get') + wasi('path_open', 'wasi_unstable')), API)
     assert problem.startswith('The chip calls fopen() or another file function')
-    assert "WASI's path_open, fd_filestat_get," in problem
+    assert problem.endswith("(It needs WASI's path_open, fd_filestat_get, which the simulator does not provide.)")
 
 
 def test_sockets_threads_and_others():
