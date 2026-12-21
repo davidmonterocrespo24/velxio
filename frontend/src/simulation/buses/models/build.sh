@@ -30,7 +30,7 @@ mkdir -p "$out"
 for name in microsd ds1307 ds3231 bmp280 mpu6050; do
   "$clang" --target=wasm32-unknown-wasip1 -O2 -nostartfiles \
     -Wl,--import-memory -Wl,--export-table -Wl,--no-entry \
-    -Wl,--export=chip_setup -Wl,--allow-undefined \
+    -Wl,--export=chip_setup -Wl,--export=__stack_pointer -Wl,--allow-undefined \
     -I "$sdk_inc" "$here/$name.c" -o "$out/$name.wasm"
 done
 

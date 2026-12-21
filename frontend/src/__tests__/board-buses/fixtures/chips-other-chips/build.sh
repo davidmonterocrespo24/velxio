@@ -13,7 +13,7 @@ for src in "$here"/*.c; do
   out="${src%.c}.wasm"
   "$sdk/bin/clang" --target=wasm32-unknown-wasip1 -O2 -nostartfiles \
     -Wl,--import-memory -Wl,--export-table -Wl,--no-entry \
-    -Wl,--export=chip_setup -Wl,--allow-undefined \
+    -Wl,--export=chip_setup -Wl,--export=__stack_pointer -Wl,--allow-undefined \
     -I"$inc" "$src" -o "$out"
   echo "built $(basename "$out") ($(wc -c < "$out") bytes)"
 done
