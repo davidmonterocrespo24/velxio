@@ -53,6 +53,7 @@ const run = (on: boolean) =>
   useSimulatorStore.setState({ boards: [{ id: 'uno', boardKind: 'arduino-uno', running: on }] } as never);
 
 const OCR2A = 0xb3;
+const TCCR2A = 0xb0;
 const TCCR2B = 0xb1;
 const el = { playing: false, hasSignal: false };
 let detach: (() => void) | undefined;
@@ -83,6 +84,7 @@ function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true, eleme
     set: (level: boolean) => pm.triggerPinChange(8, level, 'mcu'),
     /** tone(8, hz): Timer2 in CTC, the pin toggled twice a period. */
     tone(hz: number, ms: number) {
+      data[TCCR2A] = 0x02;
       data[OCR2A] = Math.round(16e6 / (2 * 64 * hz)) - 1;
       const exact = 16e6 / (2 * 64 * (data[OCR2A]! + 1));
       const half = 500 / exact;
@@ -157,7 +159,7 @@ describe('a buzzer on a pin driven with plain levels', () => {
     pass(60);
     expect(el.playing).toBe(false);
     uno.set(true);
-    pass(10);
+    pass(50);
     expect(started).toEqual([440, 440]);
   });
 
@@ -167,6 +169,7 @@ describe('a buzzer on a pin driven with plain levels', () => {
     pass(100);
     expect(started).toEqual([]);
     uno.set(false);
+    pass(50);
     expect(el.playing).toBe(true);
     uno.set(true);
     pass(60);
@@ -175,9 +178,7 @@ describe('a buzzer on a pin driven with plain levels', () => {
 
   it('a simulation slower than real time does not cut its notes', () => {
     const uno = mount();
-    uno.set(true);
-    sim += 5;
-    uno.set(false);
+    uno.tone(100, 40);
     // 5 ms of the board's time took 200 ms of the wall's: still the same half period.
     sim += 5;
     vi.advanceTimersByTime(200);
@@ -205,9 +206,9 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
     const stm32 = mount('gnd', 'run'); // on the canvas before anything runs
     run(true);
     const hz = stm32.tone(880, 400);
-    // no timer to read: the steady note until three periods agree
-    expect(started).toHaveLength(2);
-    expect(Math.abs(started[1]! - hz)).toBeLessThan(3);
+    // no timer to read: the note starts once two periods agree, on that pitch
+    expect(started).toHaveLength(1);
+    expect(Math.abs(started[0]! - hz)).toBeLessThan(3);
     pass(60);
     expect(el.playing).toBe(false);
   });
@@ -233,7 +234,39 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
     run(true);
     started = [];
     stm32.set(true);
-    expect(started).toHaveLength(1);
+    pass(50);
+    expect(started).toEqual([440]);
+  });
+
+  it('a melody with rests has its own notes and no other', () => {
+    const pico = mount('gnd', 'run');
+    const melody = [523, 587, 659, 784, 1047, 523].map((hz) => {
+      const exact = pico.tone(hz, 120);
+      pass(60);
+      return exact;
+    });
+    expect(started).toHaveLength(melody.length);
+    started.forEach((hz, i) => expect(Math.abs(hz / melody[i]! - 1)).toBeLessThan(0.01));
+  });
+
+  it('a click shorter than any period is heard, for a moment', () => {
+    const pico = mount('gnd', 'run');
+    pico.set(true);
+    pass(5);
+    pico.set(false);
+    pass(45);
+    expect(started).toEqual([440]);
+    pass(60);
+    expect(el.playing).toBe(false);
+  });
+
+  it('nothing sounds after a Stop that comes before the note', () => {
+    const pico = mount('gnd', 'run');
+    pico.set(true);
+    pass(5);
+    run(false);
+    pass(200);
+    expect(started).toEqual([]);
   });
 
   it('on a board with no clock to read, edges in bursts play one steady note, which ends after the pin rests', () => {
@@ -277,6 +310,7 @@ describe('the music note on the drawing of a buzzer beside a board', () => {
   it("follows an alarm's plain levels", () => {
     const uno = mount();
     uno.set(true);
+    pass(50);
     expect(el.hasSignal).toBe(true);
     pass(500);
     expect(el.hasSignal).toBe(true);
@@ -298,11 +332,14 @@ describe('the music note on the drawing of a buzzer beside a board', () => {
   it('goes with Stop, and with the part', () => {
     const uno = mount();
     uno.set(true);
+    pass(50);
+    expect(el.hasSignal).toBe(true);
     run(false);
     expect(el.hasSignal).toBe(false);
     run(true);
     uno.set(false);
     uno.set(true);
+    pass(50);
     expect(el.hasSignal).toBe(true);
     detach!();
     detach = undefined;
@@ -315,6 +352,7 @@ describe('the music note on the drawing of a buzzer beside a board', () => {
     expect(started).toEqual([]);
     expect(el.hasSignal).toBe(false);
     uno.set(true);
+    pass(50);
     expect(el.hasSignal).toBe(true);
   });
 
@@ -329,6 +367,7 @@ describe('the music note on the drawing of a buzzer beside a board', () => {
     const uno = mount('gnd', true, real);
     expect(await note()).toBe(false);
     uno.set(true);
+    pass(50);
     expect(await note()).toBe(true);
     uno.set(false);
     pass(60);
@@ -340,6 +379,7 @@ describe('the music note on the drawing of a buzzer beside a board', () => {
     const other = { playing: false };
     const uno = mount('gnd', true, other);
     uno.set(true);
+    pass(50);
     expect(other).toEqual({ playing: true });
   });
 });

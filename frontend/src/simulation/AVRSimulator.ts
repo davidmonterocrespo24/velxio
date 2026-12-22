@@ -110,11 +110,15 @@ interface PwmTimer {
   ocrA: number;
   /** ICRn (16-bit timers), TOP in the modes that count to it. */
   icr?: number;
+  /** What CSn2:0 divides the CPU's clock by, where it is not CLOCK_DIVIDERS. */
+  dividers?: readonly number[];
 }
+/** CSn2:0 of every timer but Timer2 (ATmega328P Tables 15-9 and 16-5); 0 is a stopped timer, or one that counts a pin. */
+const CLOCK_DIVIDERS: readonly number[] = [0, 1, 8, 64, 256, 1024, 0, 0];
 
 const TIMER0: PwmTimer = { wide: false, tccrA: 0x44, tccrB: 0x45, ocrA: 0x47 };
 const TIMER1: PwmTimer = { wide: true, tccrA: 0x80, tccrB: 0x81, ocrA: 0x88, icr: 0x86 };
-const TIMER2: PwmTimer = { wide: false, tccrA: 0xb0, tccrB: 0xb1, ocrA: 0xb3 };
+const TIMER2: PwmTimer = { wide: false, tccrA: 0xb0, tccrB: 0xb1, ocrA: 0xb3, dividers: [0, 1, 8, 32, 64, 128, 256, 1024] };
 const TIMER3: PwmTimer = { wide: true, tccrA: 0x90, tccrB: 0x91, ocrA: 0x98, icr: 0x96 };
 const TIMER4: PwmTimer = { wide: true, tccrA: 0xa0, tccrB: 0xa1, ocrA: 0xa8, icr: 0xa6 };
 const TIMER5: PwmTimer = { wide: true, tccrA: 0x120, tccrB: 0x121, ocrA: 0x128, icr: 0x126 };
@@ -166,6 +170,39 @@ const WGM_16BIT: readonly WaveMode[] = [
   mode('fast', 'ocra', true),
 ];
 
+/** The mode a timer runs in. */
+const waveOf = (data: Uint8Array, { wide, tccrA, tccrB }: PwmTimer): WaveMode =>
+  wide
+    ? WGM_16BIT[((data[tccrB] & 0x18) >> 1) | (data[tccrA] & 0x03)]
+    : WGM_8BIT[((data[tccrB] & 0x08) >> 1) | (data[tccrA] & 0x03)];
+/** OCRnx or ICRn, two bytes on a 16-bit timer. */
+const readCompare = (data: Uint8Array, timer: PwmTimer, addr: number): number =>
+  timer.wide ? data[addr] | (data[addr + 1] << 8) : data[addr];
+const topOf = (data: Uint8Array, timer: PwmTimer, { top }: WaveMode): number =>
+  typeof top === 'number' ? top : readCompare(data, timer, top === 'ocra' ? timer.ocrA : (timer.icr ?? 0));
+/** COMnx1:0 of the channel whose bits `mask` picks from TCCRnA. */
+const comOf = (data: Uint8Array, timer: PwmTimer, mask: number): number =>
+  (data[timer.tccrA] & mask) >> (mask === 0xc0 ? 6 : mask === 0x30 ? 4 : 2);
+
+/**
+ * The frequency of the wave a compare output makes, Hz, 0 where its timer is
+ * stopped or counts a pin. A period of fast PWM is TOP + 1 ticks and one of
+ * phase correct PWM twice TOP (datasheet 15.7.3, 15.7.4): 977 Hz on an Uno's
+ * D5 and D6, 490 Hz on its other four. A pin that toggles on the match takes
+ * two of them for a wave.
+ */
+function pwmHz(data: Uint8Array, def: PwmPinDef, clockHz: number): number {
+  const { timer, comMask = 0 } = def;
+  // The ATtiny85's Timer1 counts to OCR1C, at the clock over 2^(CS13:0 - 1).
+  if (!timer) return (data[0x50] & 15) > 0 ? clockHz / (2 ** ((data[0x50] & 15) - 1) * (data[0x4d] + 1)) : 0;
+  const divider = (timer.dividers ?? CLOCK_DIVIDERS)[data[timer.tccrB] & 7];
+  const wave = waveOf(data, timer);
+  const top = topOf(data, timer, wave);
+  const ticks = wave.pwm === 'phase' ? 2 * top : top + 1;
+  const waves = comOf(data, timer, comMask) === 1 ? 2 : 1;
+  return divider > 0 && ticks > 0 ? clockHz / (divider * ticks * waves) : 0;
+}
+
 /**
  * The share of the period a compare output holds its pin HIGH, from the
  * timer's live registers (velxio/velxio-prod#155); 0 while the channel is
@@ -180,7 +217,8 @@ const WGM_16BIT: readonly WaveMode[] = [
  * The circuit used OCR / 255 for every timer: right for the Uno's
  * phase-correct pins (3, 9, 10, 11), slightly low for Timer0's fast PWM pins
  * (5 and 6; 4 and 13 on the Mega), and blind to the 16-bit timers' TOP and
- * high bytes. Normal and CTC modes, which are not PWM, keep that old figure.
+ * high bytes. In Normal and CTC, which are not PWM, a pin that toggles on the
+ * match is a 50 % wave too; the other two actions keep that old figure.
  */
 function pwmDuty(data: Uint8Array, def: PwmPinDef): number {
   const timer = def.timer;
@@ -188,20 +226,13 @@ function pwmDuty(data: Uint8Array, def: PwmPinDef): number {
     const connected = def.comAddr === undefined || (data[def.comAddr] & (def.comMask ?? 0)) !== 0;
     return connected ? data[def.ocrAddr] / 255 : 0;
   }
-  const shift = def.comMask === 0xc0 ? 6 : def.comMask === 0x30 ? 4 : 2;
-  const com = (data[timer.tccrA] & def.comMask) >> shift;
+  const com = comOf(data, timer, def.comMask);
   if (com === 0) return 0;
-  const tccrA = data[timer.tccrA];
-  const tccrB = data[timer.tccrB];
-  const wave = timer.wide
-    ? WGM_16BIT[((tccrB & 0x18) >> 1) | (tccrA & 0x03)]
-    : WGM_8BIT[((tccrB & 0x08) >> 1) | (tccrA & 0x03)];
-  if (!wave.pwm) return data[def.ocrAddr] / 255;
-  if (com === 1) return shift === 6 && wave.toggleA ? 0.5 : 0;
-  const read = (addr: number) => (timer.wide ? data[addr] | (data[addr + 1] << 8) : data[addr]);
-  const top =
-    wave.top === 'ocra' ? read(timer.ocrA) : wave.top === 'icr' ? read(timer.icr ?? 0) : wave.top;
-  const ocr = read(def.ocrAddr);
+  const wave = waveOf(data, timer);
+  if (!wave.pwm) return com === 1 ? 0.5 : data[def.ocrAddr] / 255;
+  if (com === 1) return def.comMask === 0xc0 && wave.toggleA ? 0.5 : 0;
+  const top = topOf(data, timer, wave);
+  const ocr = readCompare(data, timer, def.ocrAddr);
   const high =
     wave.pwm === 'fast' ? Math.min(1, (ocr + 1) / (top + 1)) : top > 0 ? Math.min(1, ocr / top) : 1;
   return com === 3 ? 1 - high : high;
@@ -1704,6 +1735,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   private lastDdr: Map<string, number> = new Map();
   /** The duty last reported per PWM channel (pwmPins order). */
   private lastPwmDuties: number[] = [];
+  private lastPwmHz: number[] = [];
   /**
    * Last known TXEN bit value per USART, used to detect 0→1 transitions and
    * seed the TX pin baseline at idle HIGH the moment the firmware enables the
@@ -2065,6 +2097,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     this.lastPortDValue = 0;
     this.lastDdr.clear();
     this.lastPwmDuties = new Array(this.pwmPins.length).fill(0);
+    this.lastPwmHz = new Array(this.pwmPins.length).fill(0);
     this.lastTxEnable = this.uartPorts.map(() => false);
 
     this.setupPinHooks();
@@ -2384,8 +2417,12 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     for (let i = 0; i < pins.length; i++) {
       const def = pins[i] as PwmPinDef;
       const duty = pwmDuty(data, def);
-      if (duty !== this.lastPwmDuties[i]) {
+      const hz = duty > 0 ? pwmHz(data, def, this.getClockHz()) : this.lastPwmHz[i];
+      if (duty !== this.lastPwmDuties[i] || hz !== this.lastPwmHz[i]) {
         this.lastPwmDuties[i] = duty;
+        this.lastPwmHz[i] = hz;
+        // Before the duty: who hears of it reads the note with it.
+        this.pinManager.setPwmFreq(def.pin, hz);
         this.pinManager.updatePwm(def.pin, duty, timeMs);
       }
     }
