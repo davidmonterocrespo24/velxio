@@ -27,7 +27,8 @@ export type PowerPinsLookup = (part: BuildNetlistInput['components'][number]) =>
  * - ground-on-supply: only the ground pin is wrong. No part has a ground
  *   that belongs on a supply;
  * - supply-on-ground: only the supply is wrong, and it has no other. A part
- *   with a second supply may well have one it does not use on ground.
+ *   with a second supply may well have one it does not use on ground, and one
+ *   that runs from its data line has it there on purpose.
  */
 export type ReversedSupply = 'swapped' | 'ground-on-supply' | 'supply-on-ground';
 
@@ -119,7 +120,7 @@ export function reversedSupplies(
           `${who} has its ground pin ${fed} on ${padOn(fed, 'supply')}. The simulation may run it anyway; a real one ` +
           `would not work and could be damaged. Wire ${fed} to a GND pin.`,
       });
-    } else if (grounded && supplies.every((p) => padOn(p, 'ground'))) {
+    } else if (grounded && !power.parasite && supplies.every((p) => padOn(p, 'ground'))) {
       out.push({
         kind: 'supply-on-ground',
         componentId: part.id,

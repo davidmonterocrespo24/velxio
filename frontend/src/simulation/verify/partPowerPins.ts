@@ -24,6 +24,8 @@ import { GROUND_PIN_RE } from '../spice/NetlistBuilder';
 export interface PowerPins {
   supply: readonly string[];
   ground: readonly string[];
+  /** It also runs from its data line, with its supply pin on ground: the parasite power of a bare 1-Wire chip. */
+  parasite?: true;
 }
 
 /** One pin as its element declares it. */
@@ -57,6 +59,13 @@ export function registerReversibleParts(ids: Iterable<string>): void {
   for (const id of ids) REVERSIBLE.add(id);
 }
 
+const PARASITE_POWERED = new Set<string>();
+
+/** Declare parts that also run from their data line (PowerPins.parasite), for a build that has some. */
+export function registerParasitePoweredParts(ids: Iterable<string>): void {
+  for (const id of ids) PARASITE_POWERED.add(id);
+}
+
 /** What an element's `signals` say of a pin: supply, ground, or nothing about power. */
 function declaredRole(pin: DeclaredPin): 'supply' | 'ground' | null {
   for (const s of pin.signals ?? []) {
@@ -77,9 +86,9 @@ export function powerPinsOf(metadataId: string, pins: readonly DeclaredPin[]): P
   }
   // The NeoPixel's element declares its DIN a ground, beside the VSS that is one.
   if (ground.some(isGroundName)) ground = ground.filter(isGroundName);
-  return supply.length > 0 && ground.length > 0
-    ? { supply: [...new Set(supply)], ground: [...new Set(ground)] }
-    : null;
+  if (supply.length === 0 || ground.length === 0) return null;
+  const power: PowerPins = { supply: [...new Set(supply)], ground: [...new Set(ground)] };
+  return PARASITE_POWERED.has(metadataId) ? { ...power, parasite: true } : power;
 }
 
 /**
