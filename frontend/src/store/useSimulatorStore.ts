@@ -122,6 +122,7 @@ import {
   RemoteSpiLane,
   type HardwareBusSignal,
 } from '../simulation/buses';
+import { inputDoors } from '../simulation/buses/boardPins';
 import { RemoteI2cLane } from '../simulation/buses/remoteI2c';
 import { RemoteUartLane } from '../simulation/buses/remoteUart';
 import { I2cEchoListeners } from '../simulation/buses/i2cEchoListeners';
@@ -940,7 +941,7 @@ export class Esp32BridgeShim {
     const pins: import('../simulation/buses').BoardPins = {
       onPinChange: (pin, cb) => this.pinManager.onPinChange(pin, cb),
       peekPinState: (pin) => this.pinManager.peekPinState(pin),
-      driveInput: (pin, level) => this.setPinState(pin, level),
+      ...inputDoors(this),
       // The net a software I2C bus puts its pull-ups on (softI2c.ts): an
       // ESP32 says it released a line on the direction channel only.
       pinHost: this.pinManager,
@@ -1462,7 +1463,7 @@ class Stm32BridgeShim {
       ...this.remoteLane.binding({
         onPinChange: (pin, cb) => this.pinManager.onPinChange(pin, cb),
         peekPinState: (pin) => this.pinManager.peekPinState(pin),
-        driveInput: (pin, level) => this.setPinState(pin, level),
+        ...inputDoors(this),
       }),
       i2c: this.i2cLane.ports,
       uart: this.uartLane.ports,

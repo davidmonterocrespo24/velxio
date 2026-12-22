@@ -104,7 +104,7 @@ import type {
   UartControllerPort,
   UartRouting,
 } from './buses/types';
-import { boardPinsFromPinManager } from './buses/boardPins';
+import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 
 /** What the store tells the shim about its board, read fresh on every call. */
 export interface PiShimBoardState {
@@ -605,7 +605,7 @@ export class PiBridgeShim {
     this.busBinding = {
       // A device answering on a GPIO (a bit-banged MISO) is a part driving
       // an input, exactly what setPinState carries to either engine.
-      pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.setPinState(pin, level)),
+      pins: { ...boardPinsFromPinManager(this.pinManager), ...inputDoors(this) },
       spi: this.spiPorts,
       i2c: this.i2cPorts,
       uart: [this.uartPort],

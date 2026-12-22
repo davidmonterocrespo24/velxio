@@ -307,23 +307,15 @@ export class SpiBus {
     }
   }
 
-  /** What a software master will read on its next frame (see SpiDevice.peekMiso). */
-  peekMiso(): number {
-    const sel = this.selectedList;
-    if (sel.length !== 1) {
-      if (sel.length === 0) return this.idleMiso;
-      let miso = this.idleMiso;
-      let drivers = 0;
-      for (const m of sel) {
-        const r = drives(m) ? (m.device.peekMiso?.() ?? null) : null;
-        if (r === null) continue;
-        drivers++;
-        miso = drivers === 1 ? r : miso & r;
-      }
-      return miso;
+  /** What a software master will read on its next frame (see SpiDevice.peekMiso):
+   *  null while no selected device drives the line. */
+  peekMiso(): number | null {
+    let miso: number | null = null;
+    for (const m of this.selectedList) {
+      const r = drives(m) ? (m.device.peekMiso?.() ?? null) : null;
+      if (r !== null) miso = miso === null ? r : miso & r;
     }
-    const r = drives(sel[0]) ? (sel[0].device.peekMiso?.() ?? null) : null;
-    return r === null ? this.idleMiso : r;
+    return miso;
   }
 
   /** The members currently selected, for the soft decoder and diagnostics. */
