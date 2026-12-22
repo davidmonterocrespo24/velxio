@@ -612,6 +612,11 @@ export class BusRegistry {
     return f;
   }
 
+  /** Whether a UART is writing a frame on this pad of a board, edge by edge. See BoardBusFabric.uartFrameDue. */
+  uartFrameDue(boardId: string, pin: number): boolean {
+    return this.fabrics.get(boardId)?.uartFrameDue(pin) ?? false;
+  }
+
   /**
    * The hardware I2C or SPI line routed to a board's pin now, or null (also
    * for a board with no fabric yet). See BoardBusFabric.hardwareSignalOf.
@@ -1066,16 +1071,16 @@ export class BusRegistry {
     const key = `${rx ? `${rx.boardId}|${rx.pin}` : ''};${tx ? `${tx.boardId}|${tx.pin}` : ''}`;
     if (key === e.key) return;
     this.unplaceUart(e);
-    const leg = (role: 'rx' | 'tx', at: { boardId: string; pin: number }): UartLeg => {
+    const leg = (role: 'rx' | 'tx', at: { boardId: string; pin: number }): void => {
       const fabric = this.fabric(at.boardId);
       const net = fabric.uartNetFor(at.pin);
       const member = uartMember(desc, e.endpoint, role);
       net.add(member);
+      e[role] = { member, fabric, net }; // before the wires are linked again, from the legs
       fabric.uartMembershipChanged(net);
-      return { member, fabric, net };
     };
-    if (rx) e.rx = leg('rx', rx);
-    if (tx) e.tx = leg('tx', tx);
+    if (rx) leg('rx', rx);
+    if (tx) leg('tx', tx);
     e.key = key;
   }
 
@@ -1149,17 +1154,18 @@ export class BusRegistry {
   // ── UART between boards ───────────────────────────────────────────────────
 
   /**
-   * Link the UART nets of every wire that reaches more than one board. A
-   * wire is walked from each board pin a bound controller is routed to and
-   * from each pin an endpoint's leg landed on (`resolveAll`, which follows
-   * pad-to-pad wires, directly or through a breadboard, a passive or a part);
-   * the nets of the boards it reaches become peers of one another (see
-   * UartNet.peers). Recomputed as a whole, from scratch, on every change that
-   * can move a link: the circuit, a controller's routing, a board's engine, a
-   * leg. Re-entrant calls (a net this creates asks the fabric, which calls
-   * back) are folded into the running one. A resolver without `resolveAll`
-   * links nothing: every board is then alone on its wires, as before F6's
-   * second part, and the Interconnect's byte fan-out still serves it.
+   * Link the UART nets of every wire that reaches more than one board pin, on
+   * two boards or on one. A wire is walked from each board pin a bound
+   * controller is routed to and from each pin an endpoint's leg landed on
+   * (`resolveAll`, which follows pad-to-pad wires, directly or through a
+   * breadboard, a passive or a part); the nets of the pins it reaches become
+   * peers of one another (see UartNet.peers). Recomputed as a whole, from
+   * scratch, on every change that can move a link: the circuit, a controller's
+   * routing, a board's engine, a leg. Re-entrant calls (a net this creates asks
+   * the fabric, which calls back) are folded into the running one. A resolver
+   * without `resolveAll` links nothing: every board is then alone on its wires,
+   * as before F6's second part, and the Interconnect's byte fan-out still
+   * serves it.
    */
   private relinkUart(): void {
     if (this.uartRelinking) return;
@@ -1177,10 +1183,9 @@ export class BusRegistry {
       if (resolveAll) {
         const seen = new Set<string>();
         const link = (boardId: string, pin: number): void => {
-          const ends: Array<{ boardId: string; pin: number }> = [];
-          for (const p of resolveAll({ kind: 'board', boardId, pin })) {
-            if (p.kind === 'board' && !ends.some((e) => e.boardId === p.boardId)) ends.push(p);
-          }
+          const ends = resolveAll({ kind: 'board', boardId, pin }, true).filter(
+            (p) => p.kind === 'board',
+          );
           if (ends.length < 2) return;
           const key = ends
             .map((e) => `${e.boardId}|${e.pin}`)
@@ -1211,9 +1216,9 @@ export class BusRegistry {
   }
 
   /**
-   * The other boards' pins on the wire of `boardId`'s `pin`, as the fabric
-   * has linked them (sorted by board, then pin). Empty for a pin the fabric
-   * holds no net on, or one wired to no other board.
+   * The other pins on the wire of `boardId`'s `pin`, as the fabric has linked
+   * them (sorted by board, then pin). Empty for a pin the fabric holds no net
+   * on, or one wired to no other.
    */
   uartPeers(boardId: string, pin: number): Array<{ boardId: string; pin: number }> {
     const net = this.fabrics.get(boardId)?.uartNets.get(pin);

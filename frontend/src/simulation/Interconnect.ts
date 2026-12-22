@@ -1,12 +1,12 @@
 /**
  * Cross-board interconnect router.
  *
- * Reactive subsystem that watches `useSimulatorStore.wires` and
- * `useSimulatorStore.boards` and propagates digital pin transitions
- * between boards along the wires the user drew. UART, I2C, SPI, and
- * SoftwareSerial protocols all "just work" on top of pin propagation
- * because each board's hardware peripherals decode the actual
- * transitions.
+ * Reactive subsystem that watches the wires, the parts and the boards of
+ * `useSimulatorStore` and propagates digital pin transitions between the pads
+ * of boards that are one line on the bench: a wire between them, a breadboard
+ * both are plugged into, a socket (PinTrace.joinedBoardPads). SoftwareSerial, a
+ * handshake line or a pulse one board times and another makes work on top of
+ * it, because each board's program or peripherals decode the transitions.
  *
  * UART between boards is the bus fabric's (project board-buses-2026-09,
  * F6): a wire from one board's UART pin to another's is one net with a
@@ -21,8 +21,10 @@
  *
  * Design:
  *   - Singleton `interconnect`. The store calls `bindBoard` /
- *     `unbindBoard` from `addBoard` / `removeBoard`, and the wires
- *     array drives route resolution via `updateWires`.
+ *     `unbindBoard` from `addBoard` / `removeBoard`, and `updateWires` on
+ *     every change of the circuit. Two pads of a line are a route, whatever
+ *     joins them, and a route lives as long as the line does: what a link
+ *     keeps of the edges in flight outlasts the changes around it.
  *   - For browser-side simulators (AVR, RP2040, Esp32C3, RiscV) we
  *     subscribe to each board's `PinManager.onPinChange` and forward
  *     to the other endpoint's `setPinState`.
@@ -33,14 +35,21 @@
  *   - Re-entrancy guard: a `Set` of `${boardId}:${pin}` keys flagged
  *     during synchronous propagation prevents the reverse hop from
  *     firing a feedback echo.
+ *   - The circuit's solve gives the pads of a line their levels too, a frame
+ *     or more late. An edge is the link's business and what holds a line at
+ *     rest the solve's: the levels a solve writes are passed on by no link
+ *     (fromSolve), and the connector that writes them asks what the links
+ *     have in hand (joinedPads, edgesDue, levelsHanded).
  */
 
 import { isPiBoardKind, isStm32BoardKind, type BoardKind } from '../types/board';
 import type { Wire } from '../types/wire';
 import { getProBoard } from '../lib/proBoardRegistry';
-import { boardPinToNumber } from '../utils/boardPinMapping';
 import { isUartWire } from '../utils/boardProtocols';
 import { busRegistry } from './buses/registry';
+import { railOf } from './buses/storeResolver';
+import { joinedBoardPads, type BoardPad, type TraceState } from './PinTrace';
+import { isPullSeed } from './pullSeeds';
 import {
   resolveCrossBoardChipNets,
   type ChipNetState,
@@ -60,8 +69,9 @@ interface RuntimeAccessors {
   getEsp32Bridge: (id: string) => any | undefined;
   getStm32Bridge: (id: string) => any | undefined;
   /** The diagram as chipNets.ts reads it (wires, components, boards), for
-   *  the cross-board chip-net links. Optional: a runtime without it has no
-   *  such links, which is what every caller before this seam had. */
+   *  the cross-board chip-net links and the parts that join two boards' pads
+   *  (a breadboard, a socket). Optional: a runtime without it has no such
+   *  links, and the wires that run from board to board only. */
   getChipNetState?: () => ChipNetState | null;
 }
 
@@ -90,13 +100,14 @@ interface BoardEntry {
   pinUnsubs: Array<() => void>;
 }
 
-interface RouteHandle {
-  wireId: string;
-  teardown: () => void;
+/** Two pads that are one line: what either board does to it reaches the other. */
+interface Route {
+  readonly ends: readonly [BoardPad, BoardPad];
+  readonly teardown: () => void;
 }
 
 const boards = new Map<string, BoardEntry>();
-const routes = new Map<string, RouteHandle>();
+const routes = new Map<string, Route>();
 const propagatingPins = new Set<string>(); // re-entrancy guard
 
 // ── Cross-board chip nets ────────────────────────────────────────────────────
@@ -145,7 +156,8 @@ function updateChipNetLinks(): void {
   chipNetUnsubs = [];
   chipNetLinks.clear();
   const state = runtime?.getChipNetState?.();
-  if (!runtime || !state) return;
+  // A canvas still loading lists no parts: there are no chips to link.
+  if (!runtime || !state?.components) return;
   for (const link of resolveCrossBoardChipNets(state)) {
     chipNetLinks.set(link.net, link);
     for (const boardId of link.boards) {
@@ -221,18 +233,6 @@ function isStm32Bridge(boardKind: string): boolean {
   // STM32 family via libqemu-arm (Stm32Bridge). Same single-slot
   // onPinChange/onSerialData + sendPinEvent/sendSerialBytes shape as Esp32Bridge.
   return isStm32BoardKind(boardKind);
-}
-
-/** Resolve `(componentId, pinName)` to a `(boardId, pinNumber)` pair. */
-function resolveEndpoint(
-  componentId: string,
-  pinName: string,
-): { boardId: string; pin: number } | null {
-  const entry = boards.get(componentId);
-  if (!entry) return null;
-  const pin = boardPinToNumber(entry.kind, pinName);
-  if (pin === null || pin < 0) return null; // null = unknown; -1 = power
-  return { boardId: componentId, pin };
 }
 
 // ── Pin propagation primitives ───────────────────────────────────────────────
@@ -475,6 +475,8 @@ interface PadEdges {
   /** The levels the wires handed the pad, in the order they land: it has not reported the ones from `head` on. */
   handed: HandedLevel[];
   head: number;
+  /** How many the wires have handed it in all (levelsHanded). */
+  count: number;
   /** The pad's last report and the edge it was: a report reaches each wire on the pad in turn. */
   last: { cycles: number; nanos: number; level: boolean; edge: LinkEdge } | null;
 }
@@ -513,7 +515,7 @@ const nanosOf = (sim: TimedSim): number =>
 function padOf(key: string, cycles: number): PadEdges {
   let p = padEdges.get(key);
   if (!p) {
-    p = { clock: cycles, handed: [], head: 0, last: null };
+    p = { clock: cycles, handed: [], head: 0, count: 0, last: null };
     padEdges.set(key, p);
   } else if (cycles < p.clock) {
     dropHanded(p);
@@ -608,6 +610,7 @@ function handEdge(pad: string, dst: TimedSim, hz: number, cycles: number, atCycl
   linkSteps += h.length - i + 1;
   if (i === h.length) h.push({ level, edge, at, ns });
   else h.splice(i, 0, { level, edge, at, ns });
+  p.count++;
   keepEdge(p, edge);
 }
 
@@ -644,6 +647,10 @@ function handEdge(pad: string, dst: TimedSim, hz: number, cycles: number, atCycl
  * slave along as it runs; to any other master they go by the spacing. The
  * select line of a slave the bus drives itself.
  *
+ * Two pads of one board are on one clock: an edge from one to the other lands
+ * at the next instruction, as over a jumper, unless this tab only replays the
+ * guest (TimedSim.deferred).
+ *
  * Boards without a cycle clock get the immediate write they always had (the
  * QEMU bridges). A sender behind a bridge (an ESP32 whose engine runs in the
  * tab or in a worker) times its edges the same way, from the clock its shim
@@ -660,19 +667,45 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
   /** Where the previous edge landed on the receiver: exactly, and the cycle it was given. */
   let lastTo = 0;
   let lastAt = 0;
-  return (state: boolean) => {
+  /** The last level this link gave the receiver. */
+  let sent: boolean | undefined;
+  return (state: boolean, pulled = false) => {
     if (busRegistry.padDriver(toBoardId, toPin) !== null) return;
     if (busRegistry.padDriver(fromBoardId, fromPin) === toBoardId) return;
+    const receiver = runtime?.getBoardSimulator(toBoardId);
+    if (receiver?.spiceDrivenInputs) {
+      // It has the level of a solve from there, as every pad of the line does.
+      if (solving) return;
+      // So it has what a pull makes of the line, which depends on what else
+      // holds it. The link takes back only the level it gave.
+      if (pulled && sent !== !state) return;
+    }
     const src = asTimedSim(runtime?.getBoardSimulator(fromBoardId));
-    const dst = asTimedSim(runtime?.getBoardSimulator(toBoardId));
+    const dst = asTimedSim(receiver);
     const srcHz = src?.getClockHz() ?? 0;
     const hz = dst?.getClockHz() ?? 0;
     if (!src || !dst || !(srcHz > 0) || !(hz > 0)) {
       timed = false;
+      const pad = padOf(toPad, dst?.getCurrentCycles() ?? 0);
+      if (src && srcHz > 0) {
+        // Not twice, straight from the pad that made it and by another on the way.
+        const edge = edgeOf(fromPad, src.getCurrentCycles(), nanosOf(src), srcHz, state);
+        if (hasEdge(pad, edge)) return;
+        keepEdge(pad, edge);
+      }
+      pad.count++;
+      sent = state;
       pushPinState(toBoardId, toPin, state);
       return;
     }
-    const ahead = busRegistry.aheadOf(fromBoardId, toBoardId); // may run the receiver on
+    // Between two boards the bus that holds their clocks together, if one does,
+    // may run the receiver on.
+    const ahead =
+      fromBoardId !== toBoardId
+        ? busRegistry.aheadOf(fromBoardId, toBoardId)
+        : dst.deferred
+          ? null
+          : 1 / hz;
     const fromNow = src.getCurrentCycles();
     const toNow = dst.getCurrentCycles();
     // The edge this report is; the receiver's pad has it already when it is
@@ -708,6 +741,7 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
     lastTo = at;
     lastAt = cycle;
     if (dst.schedulePinChange(toPin, state, cycle) === false) return;
+    sent = state;
     handEdge(toPad, dst, hz, toNow, cycle, state, edge);
   };
 }
@@ -722,11 +756,13 @@ function installBrowserPinSubscription(
   const pm = runtime.getBoardPinManager(fromBoardId);
   if (!pm?.onPinChange) return () => {};
   const push = makeTimedPush(fromBoardId, fromPin, toBoardId, toPin);
-  const unsub = pm.onPinChange(fromPin, (_p: number, state: boolean) => {
+  const heard = (_p: number, state: boolean, source?: 'mcu' | 'external') => {
     // The reverse hop of a synchronous delivery (see pushPinState's guard).
     if (propagatingPins.has(`${fromBoardId}:${fromPin}`)) return;
-    push(state);
-  });
+    const sim = runtime?.getBoardSimulator(fromBoardId);
+    push(state, source === 'external' && !!sim && isPullSeed(sim, fromPin, state));
+  };
+  const unsub = pm.onPinChange(fromPin, heard);
   return typeof unsub === 'function' ? unsub : () => {};
 }
 
@@ -960,60 +996,43 @@ function installSerialFanout(
   };
 }
 
-// ── Route building per wire ──────────────────────────────────────────────────
+// ── Route building ───────────────────────────────────────────────────────────
 
-function buildRouteForWire(wire: Wire): RouteHandle | null {
-  const aEntry = boards.get(wire.start.componentId);
-  const bEntry = boards.get(wire.end.componentId);
+/** What board `from` does to its pad goes to pad `to`. */
+function linkPads(from: BoardEntry, { pin }: BoardPad, to: BoardPad): () => void {
+  const install = isBrowserSim(from.kind) ? installBrowserPinSubscription : installBridgePinFanout;
+  return install(from.id, pin, to.boardId, to.pin);
+}
+
+function buildRoute(a: BoardPad, b: BoardPad): Route | null {
+  const aEntry = boards.get(a.boardId);
+  const bEntry = boards.get(b.boardId);
   if (!aEntry || !bEntry) return null;
 
-  const aRes = resolveEndpoint(wire.start.componentId, wire.start.pinName);
-  const bRes = resolveEndpoint(wire.end.componentId, wire.end.pinName);
-  if (!aRes || !bRes) return null;
-
-  // Power pins / GND short-circuit (already filtered to >= 0 by resolveEndpoint).
-
-  const teardowns: Array<() => void> = [];
-
-  // ─ Digital pin propagation A → B ─────────────────────────────────────────
-  if (isBrowserSim(aEntry.kind)) {
-    teardowns.push(
-      installBrowserPinSubscription(aEntry.id, aRes.pin, bEntry.id, bRes.pin),
-    );
-  } else {
-    teardowns.push(installBridgePinFanout(aEntry.id, aRes.pin, bEntry.id, bRes.pin));
-  }
-
-  // ─ Digital pin propagation B → A ─────────────────────────────────────────
-  if (isBrowserSim(bEntry.kind)) {
-    teardowns.push(
-      installBrowserPinSubscription(bEntry.id, bRes.pin, aEntry.id, aRes.pin),
-    );
-  } else {
-    teardowns.push(installBridgePinFanout(bEntry.id, bRes.pin, aEntry.id, aRes.pin));
-  }
+  // ─ Digital pin propagation, both ways ────────────────────────────────────
+  const teardowns = [linkPads(aEntry, a, b), linkPads(bEntry, b, a)];
 
   // ─ UART byte-level fan-out, for the boards the fabric does not serve ────
-  // A hardware-UART pin pair by the boards' static tables. When the fabric
-  // links the two boards' nets and has a controller port on each end, the
-  // byte goes that way and the callback installed here stays out (see the
-  // header); otherwise this is the path, as it was for every board before
-  // the fabric.
-  const uartInfo = isUartWire(aEntry.kind, wire.start.pinName, bEntry.kind, wire.end.pinName);
+  // A hardware-UART pin pair by the boards' static tables, which know a pad by
+  // its name. When the fabric links the two boards' nets and has a controller
+  // port on each end, the byte goes that way and the callback installed here
+  // stays out (see the header); otherwise this is the path, as it was for
+  // every board before the fabric.
+  const uartInfo =
+    a.pinName !== undefined && b.pinName !== undefined
+      ? isUartWire(aEntry.kind, a.pinName, bEntry.kind, b.pinName)
+      : null;
   if (uartInfo) {
-    const aUart = uartInfo.uartA;
-    const bUart = uartInfo.uartB;
-    if (uartInfo.txSide === 'a') {
-      // A.TX -> B.RX
-      teardowns.push(installSerialFanout(aEntry.id, aUart, aRes.pin, bEntry.id, bUart, bRes.pin));
-    } else {
-      // A.RX -> B.TX (the wire's "start" was the RX side)
-      teardowns.push(installSerialFanout(bEntry.id, bUart, bRes.pin, aEntry.id, aUart, aRes.pin));
-    }
+    const { uartA, uartB } = uartInfo;
+    teardowns.push(
+      uartInfo.txSide === 'a'
+        ? installSerialFanout(a.boardId, uartA, a.pin, b.boardId, uartB, b.pin)
+        : installSerialFanout(b.boardId, uartB, b.pin, a.boardId, uartA, a.pin),
+    );
   }
 
   return {
-    wireId: wire.id,
+    ends: [a, b],
     teardown: () => {
       for (const t of teardowns) t();
     },
@@ -1031,22 +1050,16 @@ export function bindBoard(boardId: string, kind: BoardKind | string): void {
     serialFanout: new Map(),
     pinUnsubs: [],
   });
-  // After binding, any wires referencing this board can be re-resolved.
-  // The store will call updateWires() with the latest list.
+  // Its lines are found at the next updateWires(), which the store calls.
+  drawn = null;
 }
 
 export function unbindBoard(boardId: string): void {
-  // Tear down any routes that touch this board
-  for (const [wireId, route] of routes.entries()) {
-    // We don't keep wire→endpoint mapping; clearing all routes that
-    // mention this board requires a re-scan. The store calls
-    // updateWires(currentWires) right after removeBoard which will
-    // rebuild from scratch. Just drop the entry.
-    void wireId;
-    void route;
+  for (const [key, route] of routes) {
+    if (route.ends.some((pad) => pad.boardId === boardId)) dropRoute(key, route);
   }
-  // Remove the board entry; subsequent updateWires() will re-resolve.
   boards.delete(boardId);
+  drawn = null;
   for (const [pad, p] of padEdges) {
     if (!pad.startsWith(`${boardId}:`)) continue;
     // Its edges can outlive it on other pads: they hold nothing of its queue.
@@ -1057,35 +1070,73 @@ export function unbindBoard(boardId: string): void {
   }
 }
 
-let lastWireSnapshot: string = '';
+/** The circuit the routes in force were built from, as far as they depend on it. */
+let drawn: { wires: unknown; components: unknown; boards: string } | null = null;
+
+/** The other pads of each pad's line, by `board:pin`. */
+let joined = new Map<string, BoardPad[]>();
+
+function dropRoute(key: string, route: Route): void {
+  route.teardown();
+  routes.delete(key);
+}
 
 /**
- * Idempotent: rebuilds route table to match the supplied wires array.
- * Called by the store on every wire mutation and also on board
- * add/remove.
+ * Idempotent: the routes follow the circuit as it is drawn. Called by the
+ * store on every change of the wires, the parts and the boards, and a board
+ * changes with each line it prints: a route whose line is still there is left
+ * alone, since the spacing of the edges in flight is in its keeping (built
+ * anew at each line printed, one SoftwareSerial line in ten was lost).
  */
 export function updateWires(wires: readonly Wire[]): void {
-  // Quick skip if nothing changed (compare by composite identity).
-  const sig = wires
-    .map(
-      (w) =>
-        `${w.id}|${w.start.componentId}:${w.start.pinName}|${w.end.componentId}:${w.end.pinName}`,
-    )
-    .join(',');
-  if (sig === lastWireSnapshot && wires.length === routes.size) {
-    // Nothing changed in the routing-relevant fields.
+  // A board that has no bridge until it runs, or gets another one, is hooked again.
+  for (const entry of boards.values()) {
+    if (entry.pinChangeFanout.size > 0) ensureBridgePinHook(entry);
+    if (entry.serialFanout.size > 0) ensureSerialHook(entry);
+  }
+  ensureChipNetHooks();
+
+  const canvas = runtime?.getChipNetState?.();
+  const circuit = {
+    wires,
+    components: canvas?.components ?? [],
+    boards: canvas?.boards ?? Array.from(boards.values(), (b) => ({ id: b.id, boardKind: b.kind })),
+  } as unknown as {
+    boards: Array<TraceState['boards'][number] & { running?: boolean }>;
+  } & TraceState;
+  // With `running`: a socket is known by its element, which the page may not
+  // have had yet when the project was opened, and has by the time it runs.
+  const placed = circuit.boards
+    .map((b) => [b.id, b.boardKind, b.x, b.y, b.running].join('|'))
+    .join();
+  if (
+    drawn !== null &&
+    drawn.wires === wires &&
+    drawn.components === canvas?.components &&
+    drawn.boards === placed
+  ) {
     return;
   }
-  lastWireSnapshot = sig;
+  drawn = { wires, components: canvas?.components, boards: placed };
 
-  // Tear down all existing routes first (simplest correct strategy).
-  for (const r of routes.values()) r.teardown();
-  routes.clear();
-
-  // Build fresh routes for each wire whose endpoints both resolve.
-  for (const w of wires) {
-    const r = buildRouteForWire(w);
-    if (r) routes.set(w.id, r);
+  joined = new Map();
+  const wanted = new Map<string, [BoardPad, BoardPad]>();
+  for (const { pads, rails } of joinedBoardPads(circuit)) {
+    // A supply or ground holds the line, and no pad on it moves it.
+    if (rails.some((name) => railOf(name) !== null)) continue;
+    for (const [i, a] of pads.entries()) {
+      const others = pads.filter((b) => b !== a);
+      joined.set(`${a.boardId}:${a.pin}`, others);
+      for (const b of pads.slice(i + 1)) {
+        const ends = [a, b].map((p) => `${p.boardId}:${p.pin}:${p.pinName}`).sort();
+        wanted.set(ends.join('|'), [a, b]);
+      }
+    }
+  }
+  for (const [key, route] of routes) if (!wanted.has(key)) dropRoute(key, route);
+  for (const [key, [a, b]] of wanted) {
+    const route = routes.has(key) ? null : buildRoute(a, b);
+    if (route) routes.set(key, route);
   }
 
   // I2C between boards needs no route here: a chip is on a controller's bus
@@ -1093,10 +1144,49 @@ export function updateWires(wires: readonly Wire[]): void {
   // from one board's I2C pins to another's reaches both masters, so the bus
   // fabric places the chip on both (simulation/buses/registry.ts).
 
-  // Chip-to-chip nets are not routed per wire (the worker keys them by net id),
-  // so the relay is installed per board rather than per route.
-  ensureChipNetHooks();
+  // Chip-to-chip nets are not routed per line (the worker keys them by net id),
+  // so the relay is installed per board (ensureChipNetHooks, above).
   updateChipNetLinks();
+}
+
+// ── Links and the circuit's solve ────────────────────────────────────────────
+//
+// A solve gives every pad of a line its level, a frame or more after the
+// circuit was read. An edge a link carries lands at its moment, so on a line
+// that moves the solve is behind: written over a frame of SoftwareSerial, an
+// old level is one more start bit (one line in thirty was lost to it).
+
+let solving = false;
+
+/** Runs `write`, which puts the levels of a solve on a board's pads: no link passes them on. */
+export function fromSolve(write: () => void): void {
+  solving = true;
+  try {
+    write();
+  } finally {
+    solving = false;
+  }
+}
+
+/** The pads of boards on one line with this one. */
+export function joinedPads(boardId: string, pin: number): readonly BoardPad[] {
+  return joined.get(`${boardId}:${pin}`) ?? [];
+}
+
+/** The links have handed the pad edges that have not landed yet. */
+export function edgesDue(boardId: string, pin: number): boolean {
+  const pad = `${boardId}:${pin}`;
+  const sim = padEdges.has(pad) ? asTimedSim(runtime?.getBoardSimulator(boardId)) : null;
+  if (!sim) return false;
+  const cycles = sim.getCurrentCycles();
+  const { handed } = padOf(pad, cycles);
+  const last = handed[handed.length - 1];
+  return last !== undefined && last.at > (last.ns ? nanosOf(sim) : cycles);
+}
+
+/** How many levels the links have handed the pad so far. */
+export function levelsHanded(boardId: string, pin: number): number {
+  return padEdges.get(`${boardId}:${pin}`)?.count ?? 0;
 }
 
 /**
@@ -1137,10 +1227,11 @@ export function resetInterconnect(): void {
   chipNetUnsubs = [];
   chipNetLinks.clear();
   propagatingChipNets.clear();
-  lastWireSnapshot = '';
+  joined.clear();
+  drawn = null;
 }
 
-/** Diagnostic: return route count (for tests). */
+/** Diagnostic: the pairs of pads that are linked now (for tests). */
 export function getRouteCount(): number {
   return routes.size;
 }

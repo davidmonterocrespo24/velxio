@@ -31,7 +31,8 @@ export type PinState = boolean;
  */
 export type LevelSource = 'mcu' | 'external' | 'pull';
 export type LevelResolver = (proposed: boolean, source: LevelSource) => boolean | undefined;
-export type PinChangeCallback = (pin: number, state: PinState) => void;
+/** `source`: the board's own program moved the pin, or something outside it did. */
+export type PinChangeCallback = (pin: number, state: PinState, source?: 'mcu' | 'external') => void;
 export type AnalogCallback = (pin: number, voltage: number) => void;
 // timeMs (optional) is the precise simulated time of the duty-cycle change
 // (cpu.cycles / 16000). Parts that schedule audio/output use it for
@@ -194,6 +195,9 @@ export class PinManager {
     let newlyDriven = false;
     // The pads whose level the simulator has just seen to (onPullChange).
     let placed = 0;
+    // The pads that moved with no PORT bit written: held at the other level
+    // from outside until now, that the guest starts to drive them.
+    let taken = 0;
     if (ddrMask !== undefined) {
       for (let bit = 0; bit < 8; bit++) {
         const mask = 1 << bit;
@@ -204,6 +208,9 @@ export class PinManager {
         if (!isInput && !this.outputPins.has(arduinoPin)) {
           this.outputPins.add(arduinoPin);
           newlyDriven = true;
+        }
+        if (!isInput && this.pads.peek(arduinoPin)?.drive !== (portBit ? 'high' : 'low')) {
+          if (this.pinStates.get(arduinoPin) === !portBit) taken |= mask;
         }
         if (this.setPinPull(arduinoPin, isInput && portBit ? 1 : 0)) placed |= mask;
         this.reportPad(
@@ -220,7 +227,7 @@ export class PinManager {
       const oldState = (oldValue & mask) !== 0;
       const newState = (newValue & mask) !== 0;
 
-      if (oldState !== newState) {
+      if (oldState !== newState || taken & mask) {
         const arduinoPin = pinMap ? pinMap[bit] : (legacyOffsets[portName] ?? 0) + bit;
         if (arduinoPin < 0) continue; // unmapped bit
 
@@ -314,7 +321,7 @@ export class PinManager {
     if (source === 'mcu') this.outputPins.add(pin);
     const callbacks = this.listeners.get(pin);
     if (callbacks) {
-      callbacks.forEach((cb) => cb(pin, state));
+      callbacks.forEach((cb) => cb(pin, state, source));
     }
     // WS-backed boards (ESP32 / STM32 / Raspberry Pi) reach the electrical sim
     // ONLY through here; the first write per pin triggers the rebuild that

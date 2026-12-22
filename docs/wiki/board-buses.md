@@ -38,6 +38,7 @@ velxio-prod checkout under `project/board-buses-2026-09/` (`DESIGN.md`,
   - [The guest clock](#the-guest-clock)
   - [The ports each engine exposes](#the-ports-each-engine-exposes)
   - [A board as the slave of another](#a-board-as-the-slave-of-another)
+  - [A line between two boards that is no bus](#a-line-between-two-boards-that-is-no-bus)
   - [The conformance kits](#the-conformance-kits)
 - [The device contract](#the-device-contract)
   - [attachSpiDevice](#attachspidevice)
@@ -233,7 +234,10 @@ it that feeds the same device contract (D-005):
   byte to a plain GPIO put on the pin as edges at exact guest instants
   (`clock.scheduleEdge`). A `SoftwareSerial(4, 3)` on an Uno and a
   `Serial1.begin(9600, SERIAL_8N1, 25, 26)` on an ESP32 (a hardware UART the
-  matrix moved) reach the same module model.
+  matrix moved) reach the same module model. The far end may be another board,
+  or another pin of the same one: what a sketch sends on a pin bit by bit is
+  decoded for every UART on the wire, at the rate each has set, and what a UART
+  sends reaches a plain pin as edges.
 
 The same model of a microSD, a MAX6675 or a custom chip therefore works with
 `SPI.transfer()` and with `shiftIn`/`shiftOut`, as the chip does. The one rule
@@ -647,6 +651,37 @@ Two boards that are masters alone (`Wire.begin()` with no address) do not hear
 each other. On one bus with a slave board, each has it answer in its own frames:
 one may cut into what the other had open at the end of a frame, and the slave
 runs for both, up to twice as fast as they do.
+
+### A line between two boards that is no bus
+
+A handshake line, a pulse one board times and another makes, a SoftwareSerial at
+both ends: edges, and `Interconnect.ts` carries them. Two pads that are one line
+on the bench are a **route**, whatever joins them: a wire, a breadboard both
+boards are plugged into, a socket (`PinTrace.joinedBoardPads`). A part between
+them, a resistor included, makes two lines, and a line that a supply or ground
+holds has no routes. A route is built once and lives as long as its line, since
+it keeps the spacing of the edges in flight.
+
+An edge lands on the other board about 20 ms late, at the spacing it had: a
+board runs a frame's worth of its time in one go, so the receiver may be past
+the moment already. Between two pads of one board it lands at the next cycle.
+
+The line has a second writer, the circuit's solve, which gives each of its pads
+a level a frame or more after it read the circuit. They share it so:
+
+- The links carry the edges, and the solve says what holds the line at rest: a
+  pull-up, a button, an output that no edge told of.
+- No link passes on a level that a solve wrote (`fromSolve`): every pad of the
+  line has it from the solve.
+- A solve writes no pad that has edges on their way to it, from another pad
+  (`edgesDue`) or from a UART (`uartFrameDue`: in the circuit a UART's TX is at
+  its idle level, and its frames come as edges). `connectDigitalInputsToMcu`
+  looks at the pad again `LINK_MAX_AHEAD_S` later.
+- Nor does it write what the line has left by now: the pad at the other end is
+  an output at another level, or a part without a model drives it.
+
+An engine in a worker keeps the same order: a level the page writes on a pad
+lands after the edges it sent there before.
 
 ### The conformance kits
 
@@ -1099,6 +1134,8 @@ reopened.
 | `buses/fabric.ts` | `BoardBusFabric`: ports to buses, routing, software decoders, wiring checks |
 | `buses/spiBus.ts`, `i2cBus.ts`, `uartBus.ts` | arbitration per bus kind |
 | `buses/slaveLink.ts` | a board on the bus of a master on another: the frames, and the time of the slave |
+| `Interconnect.ts`, `PinTrace.ts` | the lines between boards that are no bus: which pads are one line, and the edges between them |
+| `spice/connectDigitalInputsToMcu.ts` | the levels of a solve on the boards' inputs, and when it leaves a pad to the links |
 | `AvrSpiSlave.ts` | the ATmega's SPI unit as a slave |
 | `buses/softSpi.ts`, `softI2c.ts`, `softUart.ts`, `uartFrame.ts` | the software buses and the UART frame maths |
 | `buses/pinFunctions.ts`, `boardPinTables/` | the static routing tables |
@@ -1112,6 +1149,7 @@ reopened.
 | `buses/__tests__/` | layer 1: arbitration tables, order permutations, decoders, cross-board I2C and UART |
 | `frontend/src/__tests__/board-buses/` | conformance suites, F0 reproduction rows (`board-buses-repro-*`), the F4 to F7 suites, `board-buses-module-pulls.test.ts`, fixtures |
 | `frontend/src/__tests__/slave-board-frames.test.ts` | two Unos on one bus through the store, the wires and the frame loops |
+| `frontend/src/__tests__/interconnect-lines.test.ts`, `solve-behind-the-link.test.ts` | the lines between two boards, and what a solve writes on them |
 | `buses/__tests__/soft-i2c-bus-pullups.test.ts` | SoftwareWire with its pull-ups off, on a real PinManager |
 | `test/backend/unit/test_board_buses_*.py`, `test_wasm_chip_*.py`, `test_microsd_wasm_model.py`, `test_pad_model.py` | the worker, the runtime, the microSD golden table, the pad model |
 | `test/backend/integration/test_esp32_qemu_pads.py`, `test_esp32_qemu_sd_card.py` | the ESP32 and S3 workers on the real libqemu-xtensa with compiled sketches |
