@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { buildPreflightSnapshot } from '../simulation/verify/verifyFromStore';
 import { buildInputFromStore } from '../simulation/spice/storeAdapter';
 import { verifyCircuit } from '../simulation/verify/circuitVerifier';
+import { registerInternalNetGroups } from '../utils/breadboardNets';
 
 type Comp = { id: string; metadataId: string; properties: Record<string, unknown> };
 const w = (id: string, a: [string, string], b: [string, string]) => ({
@@ -157,6 +158,27 @@ describe('5 V on an ESP32 pin (velxio/velxio-prod#175)', () => {
       boards,
     );
     expect(quiet).toEqual([]);
+  });
+
+  it('a line that crosses a level shifter is not told to add one', { timeout: 30_000 }, async () => {
+    const channel = (pad: string) => /^[LH]V(\d)$/.exec(pad)?.[1] ?? null;
+    registerInternalNetGroups('test-shifter', channel, (pad) => channel(pad) !== null);
+    const boards = [{ id: 'uno', boardKind: 'arduino-uno' }, { id: 'esp', boardKind: 'esp32' }];
+    const ls: Comp = { id: 'ls', metadataId: 'test-shifter', properties: {} };
+    const pullUp: Comp = { id: 'rp', metadataId: 'resistor', properties: { value: '4k7' } };
+    const wires = [
+      w('g', ['uno', 'GND.1'], ['esp', 'GND']),
+      w('w1', ['uno', '3'], ['ls', 'HV1']),
+      w('w2', ['ls', 'LV1'], ['esp', '4']),
+      w('w3', ['ls', 'HV2'], ['rp', '1']),
+      w('w4', ['rp', '2'], ['uno', '5V']),
+      w('w5', ['ls', 'LV2'], ['esp', '21']),
+    ];
+    expect(await overVoltage([ls, pullUp], wires, boards)).toEqual([]);
+    // The same two lines with no shifter in them.
+    const bare = [wires[0]!, w('w1', ['uno', '3'], ['esp', '4']), w('w3', ['esp', '21'], ['rp', '1']), wires[4]!];
+    const found = await overVoltage([pullUp], bare, boards);
+    expect(found.map((f) => /GPIO\d+/.exec(f.message)?.[0]).sort()).toEqual(['GPIO21', 'GPIO4']);
   });
 
   it('a 5 V board on its own is never checked this way', { timeout: 30_000 }, async () => {

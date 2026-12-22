@@ -22,12 +22,16 @@
  *  - a SOLVE of the canvas with no board pad driven at all, so only the supplies
  *    and the parts set each net: a 5 V supply behind a resistor, a pot or a
  *    divider across VIN, a 5 V-powered part's output.
+ *
+ * A pad on a level shifter's channel is left alone. The netlist joins the two
+ * sides (breadboardNets, shiftsLevel), and read as one line the part that
+ * keeps the 5 V off the pad would be what puts it there.
  */
 import type { BuildNetlistInput } from '../spice/types';
 import { boardSupplyAt, buildNetlist, outranksSupply, type BoardSupply } from '../spice/NetlistBuilder';
 import { pinNameToArduinoPin } from '../spice/collectPinStates';
 import { UnionFind } from '../spice/unionFind';
-import { breadboardGroupKey, hasInternalNets } from '../../utils/breadboardNets';
+import { breadboardGroupKey, hasInternalNets, shiftsLevel } from '../../utils/breadboardNets';
 import { esp32ChipOf } from '../../types/boardOptions';
 import { isInputOnlyPad } from '../../utils/boardPinMapping';
 import { boardPinGroupFor } from '../spice/boardPinGroups';
@@ -113,6 +117,21 @@ function wireGroups(input: BuildNetlistInput): (key: string) => string {
   return (key) => uf.find(key);
 }
 
+/** The nets a level shifter's channel is on. */
+function levelShiftedNets(
+  components: ReadonlyArray<{ id: string; metadataId: string }>,
+  pinNetMap: ReadonlyMap<string, string>,
+): Set<string> {
+  const metaOf = new Map(components.map((c) => [c.id, c.metadataId] as const));
+  const nets = new Set<string>();
+  for (const [key, net] of pinNetMap) {
+    const at = key.indexOf(':');
+    const metadataId = metaOf.get(key.slice(0, at));
+    if (metadataId && shiftsLevel(metadataId, key.slice(at + 1))) nets.add(net);
+  }
+  return nets;
+}
+
 /** The pins wires reference, per component or board id. */
 export function wiredPinsByPart(input: BuildNetlistInput): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
@@ -195,9 +214,13 @@ export async function gpioOverVoltages(
   }
 
   // ── The wiring ──────────────────────────────────────────────────────────
+  const shifted = new Set<string>();
+  for (const comp of input.components) {
+    for (const pin of wired.get(comp.id) ?? []) if (shiftsLevel(comp.metadataId, pin)) shifted.add(group(`${comp.id}:${pin}`));
+  }
   for (const { board, limit } of limited) {
     for (const pin of wired.get(board.id) ?? []) {
-      if (!isGpio(board, pin)) continue;
+      if (!isGpio(board, pin) || shifted.has(group(`${board.id}:${pin}`))) continue;
       const over = (drives.get(group(`${board.id}:${pin}`)) ?? []).filter((d) => d.volts > limit.volts);
       if (over.length === 0) continue;
       const worst = over.reduce((a, b) => (b.volts > a.volts || (b.volts === a.volts && a.link && !b.link) ? b : a));
@@ -232,12 +255,13 @@ export async function gpioOverVoltages(
       nodeVoltages = null;
     }
     if (nodeVoltages && pinNetMap) {
+      const shiftedNets = levelShiftedNets(input.components, pinNetMap);
       for (const { board, limit } of limited) {
         for (const pin of wired.get(board.id) ?? []) {
           const key = `${board.id}:${pin}`;
           if (found.has(key) || !isGpio(board, pin)) continue;
           const net = pinNetMap.get(key);
-          if (net === undefined || net === '0') continue;
+          if (net === undefined || net === '0' || shiftedNets.has(net)) continue;
           const v = nodeVoltages[net];
           if (v === undefined || !Number.isFinite(v) || v <= limit.volts + 0.01) continue;
           const pad = padName(board, pin);
@@ -267,15 +291,17 @@ export function solvedGpioOverVoltages(
   boards: ReadonlyArray<{ id: string; boardKind: string }>,
   nodeVoltages: Readonly<Record<string, number>>,
   pinNetMap: ReadonlyMap<string, string>,
+  components: ReadonlyArray<{ id: string; metadataId: string }> = [],
 ): GpioOverVoltage[] {
   const out: GpioOverVoltage[] = [];
+  const shiftedNets = levelShiftedNets(components, pinNetMap);
   for (const b of boards) {
     const board = { id: b.id, boardKind: b.boardKind, vcc: boardPinGroupFor(b.boardKind).vcc, pins: {} } as Board;
     const limit = gpioInputLimit(board);
     if (!limit) continue;
     const prefix = `${board.id}:`;
     for (const [key, net] of pinNetMap) {
-      if (!key.startsWith(prefix) || net === '0') continue;
+      if (!key.startsWith(prefix) || net === '0' || shiftedNets.has(net)) continue;
       const pin = key.slice(prefix.length);
       if (!isGpio(board, pin)) continue;
       const v = nodeVoltages[net];
