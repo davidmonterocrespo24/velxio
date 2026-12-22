@@ -2257,7 +2257,9 @@ const INITIAL_BOARD: BoardInstance = {
 // ~200 Hz emit ~600 bytes/s, and a raw `set()` per byte overwhelms React's
 // useSyncExternalStore reconciliation (→ "Maximum update depth exceeded").
 // The batcher coalesces chunks per animation frame (≤60 Hz), grouped by board.
-const { append: appendSerial } = createSerialBatcher((perBoard) => {
+// Whoever empties a monitor calls flushSerial() first: what waits for the frame
+// is as old as the rest, and would come back after it.
+const { append: appendSerial, flushNow: flushSerial } = createSerialBatcher((perBoard) => {
   for (const [id, raw] of perBoard) emitSerialTap(id, raw);
   useSimulatorStore.setState((s) => {
     let globalOut = s.serialOutput;
@@ -4923,6 +4925,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         }
       }
 
+      flushSerial();
       set((s) => {
         const boards = s.boards.map((b) =>
           b.id === boardId
@@ -5004,6 +5007,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     setBoardType: (type: BoardType) => {
       const { activeBoardId, running, stopSimulation } = get();
       if (running) stopSimulation();
+      flushSerial();
 
       const boardId = activeBoardId ?? INITIAL_BOARD_ID;
       const pm = getBoardPinManager(boardId) ?? legacyPinManager;
@@ -6507,6 +6511,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     clearSerialOutput: () => {
       const { activeBoardId } = get();
       const boardId = activeBoardId ?? INITIAL_BOARD_ID;
+      flushSerial();
       set((s) => ({
         serialOutput: '',
         boards: s.boards.map((b) => (b.id === boardId ? { ...b, serialOutput: '' } : b)),
@@ -6568,6 +6573,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     clearBoardSerialOutput: (boardId: string) => {
       const isActive = get().activeBoardId === boardId;
+      flushSerial();
       set((s) => ({
         ...(isActive ? { serialOutput: '' } : {}),
         boards: s.boards.map((b) => (b.id === boardId ? { ...b, serialOutput: '' } : b)),
