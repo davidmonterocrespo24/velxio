@@ -110,6 +110,21 @@ describe('an STM32 board without an overlay engine', () => {
     added.push(id);
     expect(getStm32Bridge(id)).toBeInstanceOf(Stm32Bridge);
   });
+
+  it('a pin the firmware makes an input again drives nothing in the circuit', () => {
+    const id = useSimulatorStore.getState().addBoard(KIND, 0, 0);
+    added.push(id);
+    const bridge = getStm32Bridge(id) as Stm32Bridge;
+    const drives = () =>
+      collectPinStates(id, KIND, [
+        { start: { componentId: id, pinName: 'PA8' }, end: { componentId: 'r', pinName: '1' } },
+      ])['PA8'];
+    bridge.onPinDir!(PA8, 1);
+    bridge.onPinChange!(PA8, true);
+    expect(drives()).toEqual({ type: 'digital', v: 3.3 });
+    bridge.onPinDir!(PA8, 0);
+    expect(drives()?.type ?? 'input').toBe('input');
+  });
 });
 
 describe('an STM32 board on an engine in the tab', () => {

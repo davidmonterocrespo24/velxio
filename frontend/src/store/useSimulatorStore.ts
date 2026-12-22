@@ -2581,6 +2581,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
       };
       bridge.onPinChangeWithTime = getOscilloscopeCallback(id);
+      // A pin the firmware made an input drives nothing, whatever it drove
+      // before: a scanned key matrix holds one row at a time.
+      bridge.onPinDir = (gpioPin, dir) => pinManagerMap.get(id)?.setPinDirection(gpioPin, dir);
       // Record the guest's internal pull so NetlistBuilder stamps the weak
       // resistor; the connector then drives the pin from the solved circuit.
       bridge.onPinPull = makePinPullHandler(id);
