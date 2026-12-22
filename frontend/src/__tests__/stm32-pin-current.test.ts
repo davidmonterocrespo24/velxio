@@ -128,12 +128,22 @@ describe('the limits of a pin', () => {
     expect(allowed).toMatchObject({ pinName: 'PB0', severity: 'warning' });
     expect(allowed!.message).toContain("more than the 8.0 mA the STM32F103's output levels are specified at");
     expect(allowed!.message).toContain('allows up to 20.0 mA');
+    expect(allowed!.message).toContain('sags to about 2.70 V');
     expect(allowed!.message).not.toContain('above its rated current');
     const [over] = checkOf('stm32-bluepill', { PB0: 22 });
     expect(over).toMatchObject({ severity: 'warning' });
     expect(over!.message).toContain('above its rated current');
     expect(over!.message).not.toContain('allows up to');
     expect(checkOf('stm32-bluepill', { PB0: -26 })[0]).toMatchObject({ severity: 'error', amps: -0.026 });
+  });
+
+  it('a level an input still reads is not called a misread: 2.0 V for HIGH, 0.8 V for LOW', () => {
+    // LEDs behind 100 ohm, or scanned in a matrix, work on the bench at 10 mA.
+    const said = (ma: number) => checkOf('stm32-bluepill', { PB0: ma })[0]!.message;
+    expect(said(-10)).toContain('rises to about 0.50 V');
+    for (const ma of [10, 20, -10, -15.9]) expect(said(ma)).not.toContain('may no longer read it');
+    expect(said(-16.1)).toContain('may no longer read it as LOW');
+    expect(said(-24)).toContain('may no longer read it as LOW');
   });
 
   it.each(BOARDS.map(([kind, chip]) => [kind, chip]))('%s: 3 mA on PC13, PC14 and PC15', (kind, chip) => {

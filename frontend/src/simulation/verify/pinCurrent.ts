@@ -22,6 +22,7 @@
  * pre-flight does not, because it forces every wired pin HIGH and an input
  * closed to GND through a switch would read as a short.
  */
+import { boardInputSwitch } from '../LogicFamilies';
 import { boardPinGroupFor } from '../spice/boardPinGroups';
 import { sanitizeSpiceId } from '../spice/NetlistBuilder';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
@@ -53,8 +54,9 @@ export function pinCurrentFindings(
 ): PinCurrentFinding[] {
   const out: PinCurrentFinding[] = [];
   for (const board of boards) {
-    const drive = boardPinGroupFor(board.boardKind as BoardKind).pinDrive;
+    const { pinDrive: drive, vcc } = boardPinGroupFor(board.boardKind as BoardKind);
     if (!drive) continue;
+    const reads = boardInputSwitch(board.boardKind);
     const prefix = `${board.id}:`;
     // A chip pin the board brings out on two pads ('PA5' and 'PA5.1') is a
     // source on each in the netlist: the pin carries their sum.
@@ -98,17 +100,19 @@ export function pinCurrentFindings(
             `load through a transistor.`,
         });
       } else {
-        const sags = `the pin sags (its output resistance is about ${drive.ohms} ohms)`;
+        const drop = size * drive.ohms;
+        const level = amps > 0 ? vcc - drop : drop;
         const relaxed = drive.relaxedA !== undefined && size <= drive.relaxedA ? drive.relaxedA : undefined;
+        const misread = amps > 0 ? level < reads.rise : level > reads.fall;
         out.push({
           ...finding,
           severity: 'warning',
           message:
             `${carries}, more than the ${mA(drive.ratedA)} the ${drive.chip}'s output levels are specified at: ` +
-            (relaxed === undefined
-              ? `${sags} and runs above its rated current. `
-              : `${sags}. The chip allows up to ${mA(relaxed)}, but an input on the same net may no longer ` +
-                `read it as ${amps > 0 ? 'HIGH' : 'LOW'}. `) +
+            `the pin ${amps > 0 ? 'sags' : 'rises'} to about ${level.toFixed(2)} V (its output resistance is about ` +
+            `${drive.ohms} ohms)` +
+            (relaxed === undefined ? ` and runs above its rated current. ` : `. The chip allows up to ${mA(relaxed)}. `) +
+            (misread ? `An input on the same net may no longer read it as ${amps > 0 ? 'HIGH' : 'LOW'}. ` : '') +
             `A larger series resistor keeps it below ${mA(drive.ratedA)}; a motor or a relay needs a ` +
             `transistor or a driver.`,
         });

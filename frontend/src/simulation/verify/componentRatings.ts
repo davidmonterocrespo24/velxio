@@ -132,8 +132,9 @@ export const COMPONENT_RATINGS: Record<string, ComponentRating> = {
     ],
     gndPins: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND'],
   },
-  // 3V3 is the chip's VDD, 4.0 V at most (STM32 datasheets, absolute maximum
-  // ratings); 5V feeds the regulator, 5.5 V to 6 V depending on the board.
+  // 3V3 is the chip's VDD, 4.0 V at most with VDDA and VBAT (STM32 datasheets,
+  // absolute maximum ratings), and a Netduino's IOREF is its 3V3; 5V feeds the
+  // regulator, 5.5 V to 6 V depending on the board.
   ...Object.fromEntries(
     (
       [
@@ -151,7 +152,7 @@ export const COMPONENT_RATINGS: Record<string, ComponentRating> = {
       {
         label,
         supplyPins: [
-          { name: '3V3', absMaxVoltage: 4 },
+          ...['3V3', 'VBAT', 'VB', 'VDDA', 'IOREF'].map((name) => ({ name, absMaxVoltage: 4 })),
           { name: '5V', absMaxVoltage: 6 },
         ],
         gndPins: ['GND', 'GND.1', 'GND.2'],
