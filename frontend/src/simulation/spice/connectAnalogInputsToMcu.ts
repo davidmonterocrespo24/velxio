@@ -73,7 +73,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { analogRailVolts, setAdcVoltage } from '../parts/partUtils';
 import { isPartOwnedPin } from '../partPinOwnership';
 import { heldPadVolts } from '../customChips/chipPadVolts';
-import { FedPads, hasVoltages, padsNothingDrives } from './releasedPads';
+import { FedPads, hasVoltages, undrivenPads } from './releasedPads';
 import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
 import { EDGE_SOLVE_HOLD_MAX_MS, edgeSolvePending, whenEdgeSolvesSettle } from './edgeSolveHold';
 import { isStm32BoardKind, type BoardKind } from '../../types/board';
@@ -441,7 +441,7 @@ export function connectAnalogInputsToMcu(): () => void {
           hostsPart?: (componentId: string) => boolean;
           clearAdcVoltage?: (pin: number) => void;
         };
-        const nothingDrives = padsNothingDrives(
+        const { nothingDrives, partWrites } = undrivenPads(
           board.id,
           gpioOf,
           pinNetMap,
@@ -450,8 +450,8 @@ export function connectAnalogInputsToMcu(): () => void {
         );
         for (const gpio of new Set([...holding.of(sim), ...wired])) {
           if (live.has(gpio)) continue;
-          if (isPartsPad(board.id, sim, gpio) || !nothingDrives(gpio)) holding.add(sim, gpio);
-          else if (holding.delete(sim, gpio)) shim.clearAdcVoltage?.(gpio);
+          if (isPartsPad(board.id, sim, gpio) || partWrites(gpio)) holding.add(sim, gpio);
+          else if (nothingDrives(gpio) && holding.delete(sim, gpio)) shim.clearAdcVoltage?.(gpio);
         }
       }
       // The external reference: the solved voltage on AREF, when it is wired.

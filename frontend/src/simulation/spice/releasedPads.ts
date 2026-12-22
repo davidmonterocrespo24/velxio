@@ -83,19 +83,34 @@ function solveSpeaksFor(metadataId: string | undefined): boolean {
   return isSpiceMapped(metadataId) && !mappedPartDrivesPins(metadataId);
 }
 
+/** What can be asked of a pin that a solve has no source on. */
+export interface UndrivenPads {
+  /** Does nothing drive it? */
+  nothingDrives(pin: number): boolean;
+  /**
+   * Is a part of this canvas on it that the solve does not speak for? It may
+   * have written the pad, which goes with it then. An end that is no part of
+   * the canvas proves nothing: until a new canvas has its first solve the
+   * store has the one of the canvas before, and what is on the pad by then may
+   * be of a part this canvas has there (a potentiometer with a wire missing is
+   * not in the deck, and writes its own reading).
+   */
+  partWrites(pin: number): boolean;
+}
+
 /**
- * Asks of the pads of `boardId` that a solve has no source on: does nothing
- * drive this pin? `pinOf` gives the pin of a pad's name: a pad may have
- * several. `inWorker` answers for a part that runs in the board's worker, by
- * its id. The nets are gone through at the first question, and once.
+ * Asks of the pads of `boardId` that a solve has no source on. `pinOf` gives
+ * the pin of a pad's name: a pad may have several. `inWorker` answers for a
+ * part that runs in the board's worker, by its id. The nets are gone through
+ * at the first question, and once.
  */
-export function padsNothingDrives(
+export function undrivenPads(
   boardId: string,
   pinOf: (pinName: string) => number,
   pinNetMap: ReadonlyMap<string, string>,
   { wires = [], components = [] }: DrawnCircuit,
   inWorker: (componentId: string) => boolean = () => false,
-): (pin: number) => boolean {
+): UndrivenPads {
   const isPad = (end: WireEnd, pin: number): boolean => end.componentId === boardId && pinOf(end.pinName) === pin;
   let index: { onNet: Map<string, WireEnd[]>; kinds: Map<string, string> } | undefined;
   const build = () => {
@@ -109,15 +124,25 @@ export function padsNothingDrives(
     }
     return { onNet, kinds: new Map(components.map((c) => [c.id, c.metadataId])) };
   };
-  return (pin) => {
-    const { onNet, kinds } = (index ??= build());
+  const indexed = () => (index ??= build());
+  /** The other ends on the pin's nets that the solve does not speak for; undefined for a pin on no net. */
+  const unspokenFor = (pin: number): WireEnd[] | undefined => {
+    const { onNet, kinds } = indexed();
     const nets = [...onNet.values()].filter((ends) => ends.some((end) => isPad(end, pin)));
-    if (nets.length === 0) return !wires.some(({ start, end }) => isPad(start, pin) || isPad(end, pin));
+    if (nets.length === 0) return undefined;
     return nets
       .flat()
-      .every(
+      .filter(
         (end) =>
-          isPad(end, pin) || (solveSpeaksFor(kinds.get(end.componentId)) && !inWorker(end.componentId)),
+          !isPad(end, pin) && !(solveSpeaksFor(kinds.get(end.componentId)) && !inWorker(end.componentId)),
       );
+  };
+  return {
+    nothingDrives: (pin) => {
+      const others = unspokenFor(pin);
+      if (others) return others.length === 0;
+      return !wires.some(({ start, end }) => isPad(start, pin) || isPad(end, pin));
+    },
+    partWrites: (pin) => unspokenFor(pin)?.some((end) => indexed().kinds.has(end.componentId)) ?? false,
   };
 }

@@ -58,7 +58,7 @@ import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { isRailNet, sanitizeSpiceId } from './NetlistBuilder';
 import { boardInputSwitch } from '../LogicFamilies';
 import { noteStraps, takePullSeed } from '../pullSeeds';
-import { FedPads, hasVoltages, padsNothingDrives } from './releasedPads';
+import { FedPads, hasVoltages, undrivenPads } from './releasedPads';
 
 // Each board switches at its own input levels, with a hysteresis band so a
 // node hovering near the midpoint doesn't chatter (boardInputSwitch): about
@@ -139,7 +139,7 @@ export function connectDigitalInputsToMcu(): () => void {
       const live = new Set<number>();
       // The pads the circuit holds whatever pull they turn on (pullSeeds).
       const straps = new Map<number, boolean>();
-      const nothingDrives = padsNothingDrives(
+      const { nothingDrives } = undrivenPads(
         board.id,
         gpioOf,
         pinNetMap,

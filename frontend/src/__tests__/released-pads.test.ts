@@ -488,6 +488,25 @@ describe('an ADC input', () => {
     expect(pill.told()).toEqual(['0 at no voltage']);
   });
 
+  // A potentiometer with a wire missing has no card in the deck, and writes
+  // its own reading. The store still has the last canvas's solve as it does.
+  it.each([
+    ['a part that is not on this canvas', 'gone:OUT'],
+    ["another board's pad", 'other-board:A0'],
+  ])('keeps what a part the solve speaks for wrote, after a solve with %s on its net', (_what, end) => {
+    const pill = place();
+    cleanups.push(connectAnalogInputsToMcu());
+    solve({ [pill.pad('PA0')]: LOOSE, [end]: LOOSE });
+    put({ pot: 'potentiometer' });
+    draw([pill.pad('PA0'), 'pot:SIG']);
+    setAdcVoltage(pill.sim as never, 0, 1.2);
+    expect(pill.told()).toEqual(['0 at 1.2 V']);
+    for (let solves = 0; solves < 3; solves++) {
+      solve({ [pill.pad('PA0')]: LOOSE, 'pot:SIG': LOOSE });
+      expect(pill.told()).toEqual([]);
+    }
+  });
+
   it('goes with the part that owned it, on a net with a source too', () => {
     const pill = place();
     cleanups.push(connectAnalogInputsToMcu());
