@@ -4860,12 +4860,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
 
+      // A running board behind a bridge starts its program over and runs on,
+      // as one whose reset button is pressed, and `running` has to say so: Stop,
+      // the serial monitor's input and the parts go by it. The in-tab AVR and
+      // RP2040 stop with reset() and wait for Run.
+      let runsOn = false;
+
       if (isEsp32Kind(board.boardKind)) {
         // Reset ESP32: disconnect then reconnect the QEMU bridge
         const esp32Bridge = getEsp32Bridge(boardId);
         if (esp32Bridge?.connected) {
           esp32Bridge.disconnect();
-          setTimeout(() => esp32Bridge.connect(), 500);
+          setTimeout(() => {
+            // Run was pressed meanwhile, or the board is gone or has another bridge
+            if (esp32Bridge.connected || getEsp32Bridge(boardId) !== esp32Bridge) return;
+            esp32Bridge.connect();
+            set((s) => ({
+              boards: s.boards.map((b) => (b.id === boardId ? { ...b, running: true } : b)),
+              ...(s.activeBoardId === boardId ? { running: true } : {}),
+            }));
+          }, 500);
         }
       } else if (!isPiBoardKind(board.boardKind)) {
         const sim = getBoardSimulator(boardId);
@@ -4879,9 +4893,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           getBoardPinManager(boardId)?.hardResetPinStates();
           // An in-tab STM32 engine is reset through its bridge (its shim's
           // reset() has no CPU); the stock bridge has no such method.
-          (
-            getStm32Bridge(boardId) as unknown as { resetBoard?: () => void } | undefined
-          )?.resetBoard?.();
+          const engine = getStm32Bridge(boardId) as unknown as
+            | { connected?: boolean; resetBoard?: () => void }
+            | undefined;
+          if (engine?.resetBoard) {
+            engine.resetBoard();
+            runsOn = engine.connected === true;
+          }
           // NOTE: do NOT reassign sim.onSerialData here. sim.reset()
           // recreates the USART but the new usart.onByteTransmit
           // already chains through `this.onSerialData`, which is the
@@ -4908,7 +4926,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       set((s) => {
         const boards = s.boards.map((b) =>
           b.id === boardId
-            ? { ...b, running: false, serialOutput: '', serialBaudRate: 0, serialLink: undefined }
+            ? { ...b, running: runsOn, serialOutput: '', serialBaudRate: 0, serialLink: undefined }
             : b,
         );
         const isActive = s.activeBoardId === boardId;
@@ -4923,7 +4941,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // A Reset un-chars any runtime-destroyed parts so a fixed circuit
           // comes back to life (mirrors the LED's burnt-latch clearing).
           ...(s.burntComponents.size > 0 ? { burntComponents: new Set<string>() } : {}),
-          ...(isActive ? { running: false, serialOutput: '', serialBaudRate: 0 } : {}),
+          ...(isActive ? { running: runsOn, serialOutput: '', serialBaudRate: 0 } : {}),
         };
       });
 

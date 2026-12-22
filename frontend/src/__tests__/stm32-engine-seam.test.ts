@@ -207,11 +207,14 @@ describe('an STM32 board on an engine in the tab', () => {
     expect(engine.sensors).toEqual([]);
     store.resetBoard(id);
     expect(engine.resets).toHaveLength(1);
+    expect(boardOf(id).running).toBe(true); // it runs on, and Stop has to be there
     vi.spyOn(console, 'error').mockImplementation(() => {});
     engine.onError!('No sessions left.');
     expect(boardOf(id).running).toBe(false);
     expect(engine.connected).toBe(false);
     await monitor(id, '[Velxio] No sessions left.');
+    store.resetBoard(id);
+    expect(boardOf(id).running).toBe(false);
   });
 
   it('says a crash in the monitor without the notice of an ESP32', async () => {
