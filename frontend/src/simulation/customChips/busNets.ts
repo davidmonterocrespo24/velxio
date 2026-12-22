@@ -406,10 +406,10 @@ function recomputeBoardPin(host: BoardPinHost, pin: number, net: BoardNet): void
     }
     return;
   }
-  // An engine that reports neither pads nor directions (the Pi and STM32
-  // bridges) cannot say when the guest lets go of a pin it has driven, so a
-  // pin it has put a level on is taken as still driven, and a module's pull
-  // only sets the level of a pin that engine has never driven.
+  // An engine that reports neither pads nor directions (the Pi bridge) cannot
+  // say when the guest lets go of a pin it has driven, so a pin it has put a
+  // level on is taken as still driven, and a module's pull only sets the
+  // level of a pin that engine has never driven.
   if (
     resolved.strength < Strength.STRONG &&
     !host.peekPad?.(pin) &&

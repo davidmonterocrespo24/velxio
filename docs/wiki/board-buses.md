@@ -276,13 +276,13 @@ What follows from it:
   resolution answers it.
 - A release is heard on the channel the engine reports it on: the pad
   channel on the AVR, RP2040, RP2350 and XIAO ARM engines, the direction and
-  pull channels (`PinManager.onPinConfigChange`) on the ESP32 bridges, whose
-  outputs the resolution treats as strong drives. `setBoardType` and
-  `initSimulator` now wire `onPinDir` as `addBoard` always did.
-- An engine that reports neither pads nor directions (the Pi and STM32
-  bridges) cannot say when the guest lets go of a pin it drove. There a
-  module pull sets the level of a pin the guest has never driven, and
-  nothing else.
+  pull channels (`PinManager.onPinConfigChange`) on the ESP32 and STM32
+  bridges, whose outputs the resolution treats as strong drives.
+  `setBoardType` and `initSimulator` now wire `onPinDir` as `addBoard` always
+  did.
+- An engine that reports neither pads nor directions (the Pi bridge) cannot
+  say when the guest lets go of a pin it drove. There a module pull sets the
+  level of a pin the guest has never driven, and nothing else.
 - An MCU drive that moves only the direction register (the AVR's
   `pinMode(OUTPUT)` over a latch already at 0) is put on the level channel by
   the net when the channel disagrees: the engine reports it on the pad
