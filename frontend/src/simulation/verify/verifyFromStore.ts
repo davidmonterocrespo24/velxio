@@ -26,6 +26,7 @@ import {
   type VerificationResult,
 } from './circuitVerifier';
 import { ratedPartFromRegistry } from './partRatings';
+import { powerPinsOfPart } from './partPowerPins';
 import { boardSeatedOnSocketPad } from '../PinTrace';
 
 /** The slice of the simulator store the pre-flight reads. */
@@ -215,6 +216,7 @@ export async function verifyCircuitFromStore(): Promise<VerificationResult | nul
     const result = await verifyCircuit(input, {
       synthesizedPins,
       ratingsOf: ratedPartFromRegistry,
+      powerPinsOf: powerPinsOfPart,
       socketSeatedPad: (componentId, pinName) => boardSeatedOnSocketPad(sim, componentId, pinName) !== null,
     });
     // Concise outcome log: verification failing silently in production is
