@@ -311,6 +311,7 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
       pinLoads: group.pinLoads,
       pinOutputOhms: group.pinDrive?.ohms,
       ...(twice.length ? { samePads: twice } : {}),
+      reset: group.reset,
     };
   });
 

@@ -31,6 +31,7 @@ import {
 } from './CircuitSimulationService';
 import { connectAnalogInputsToMcu } from './connectAnalogInputsToMcu';
 import { connectDigitalInputsToMcu } from './connectDigitalInputsToMcu';
+import { connectResetPinsToMcu } from './connectResetPinsToMcu';
 import { connectChipInputsToSolve } from './connectChipInputsToSolve';
 import { connectMcuEdgesToService } from './connectMcuEdgesToService';
 import { setElectricalResolveHook } from './electricalResolveHook';
@@ -108,6 +109,7 @@ export function startSimulation(): () => void {
   const unsubService = service.start();
   const unsubAdc = connectAnalogInputsToMcu();
   const unsubDigitalIn = connectDigitalInputsToMcu();
+  const unsubResetPins = connectResetPinsToMcu();
   const unsubChipIn = connectChipInputsToSolve();
   const unsubEdges = connectMcuEdgesToService(service);
   // Bridge transient captures into the oscilloscope's analog channels. Costs
@@ -218,6 +220,7 @@ export function startSimulation(): () => void {
     unsubService();
     unsubAdc();
     unsubDigitalIn();
+    unsubResetPins();
     unsubChipIn();
     unsubEdges();
   };

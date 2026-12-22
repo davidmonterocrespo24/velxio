@@ -582,6 +582,19 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     }
   }
 
+  // The reset pin's pull-up (BoardForSpice.reset), on the pad a wire lands on:
+  // without it an open reset button leaves the line at 0 V. Like an internal
+  // pull it is no part of the circuit, and leaves the net unsourced.
+  for (const board of boards) {
+    const { pins = [], pullUpOhms = 0 } = board.reset ?? {};
+    const pinName = pins.find((p) => netLookup(board.id, p));
+    const net = pinName && netLookup(board.id, pinName);
+    if (!net || isRailNet(net)) continue;
+    const rail = pullUpRail(board);
+    railsNeeded.add(rail);
+    cards.push(`R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} ${pullUpOhms}`);
+  }
+
   // A pin that loads its net inside the chip (BoardForSpice.pinLoads): an
   // ATmega's AREF, the 32 kOhm input of its ADC reference. Only where a wire
   // lands on it; a rail is held by its own source.

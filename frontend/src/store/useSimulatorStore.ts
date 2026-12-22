@@ -390,6 +390,14 @@ export class Esp32BridgeShim {
   }
 
   /**
+   * The level the circuit has on the board's reset pad: LOW holds the chip in
+   * reset. A bridge whose engine has the pin takes it, running or not.
+   */
+  setResetPin(level: boolean): void {
+    (this.bridge as { setResetPin?: (level: boolean) => void }).setResetPin?.(level);
+  }
+
+  /**
    * Show the oscilloscope a level the CIRCUIT applied.
    *
    * The engine reports `gpio_change` when the FIRMWARE drives a pad; an

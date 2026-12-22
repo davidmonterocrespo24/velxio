@@ -18,7 +18,7 @@
  */
 import type React from 'react';
 import type { ESP32BoardOptions } from '../types/boardOptions';
-import type { PinDrive, PowerInputRange } from '../simulation/spice/boardPinGroups';
+import type { PinDrive, PowerInputRange, ResetPin } from '../simulation/spice/boardPinGroups';
 import type { ComponentRating } from '../simulation/verify/componentRatings';
 import {
   BOARD_KIND_LABELS,
@@ -201,6 +201,8 @@ export interface ProBoardDef {
     pinDrive?: PinDrive;
     /** What a GPIO pad takes at most, its chip and its rule (BoardPinGroup.gpioMax). */
     gpioMax?: { volts: number; chip: string; rule: string };
+    /** The chip's reset pin (BoardPinGroup.reset), of a board whose bridge takes `setResetPin`. */
+    reset?: ResetPin;
   };
   /**
    * What each supply pad takes at most, with the name the circuit check calls

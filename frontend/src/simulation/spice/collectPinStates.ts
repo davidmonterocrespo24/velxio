@@ -76,13 +76,15 @@ export function pinNameToArduinoPin(pinName: string, boardKind: BoardKind): numb
 /**
  * The pads among `pinNames` that are one line of the board, in lists of two or
  * more: a header pin brought out twice ('PA5' and 'PA5.1' on a Nucleo, 'A4'
- * and 'A4.2' on an Uno), or one hole with two names ('10' and 'D2' on a XIAO).
+ * and 'A4.2' on an Uno), one hole with two names ('10' and 'D2' on a XIAO), or
+ * the pads of the reset pin, which is no GPIO.
  */
 export function samePads(boardKind: BoardKind, pinNames: Iterable<string>): string[][] {
-  const lines = new Map<number, string[]>();
+  const reset = boardPinGroupFor(boardKind).reset?.pins ?? [];
+  const lines = new Map<number | 'reset', string[]>();
   for (const pinName of new Set(pinNames)) {
-    const pin = pinNameToArduinoPin(pinName, boardKind);
-    if (pin < 0) continue;
+    const pin = reset.includes(pinName) ? 'reset' : pinNameToArduinoPin(pinName, boardKind);
+    if (pin !== 'reset' && pin < 0) continue;
     const pads = lines.get(pin);
     if (pads) pads.push(pinName);
     else lines.set(pin, [pinName]);

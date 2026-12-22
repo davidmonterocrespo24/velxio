@@ -77,6 +77,8 @@ export interface BoardForSpice {
    * (samePads()): one net, with one driver and one internal pull.
    */
   samePads?: string[][];
+  /** The chip's reset pin (BoardPinGroup.reset): pulled up on a wired pad. */
+  reset?: { pins: string[]; pullUpOhms: number };
 }
 
 export type PinSourceState =
