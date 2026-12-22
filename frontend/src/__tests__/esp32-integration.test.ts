@@ -60,7 +60,7 @@ vi.mock('../simulation/I2CBusManager', async () => {
 
 vi.mock('../store/useOscilloscopeStore', () => ({
   useOscilloscopeStore: {
-    getState: vi.fn().mockReturnValue({ channels: [], pushSample: vi.fn() }),
+    getState: vi.fn().mockReturnValue({ channels: [], pushSample: vi.fn(), boardStarted: vi.fn() }),
   },
 }));
 
