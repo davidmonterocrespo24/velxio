@@ -69,19 +69,22 @@ export function createStoreNetResolver(readState: () => TraceState): NetResolver
       if (!hit.boardId) return { kind: 'floating' };
       return { kind: 'board', boardId: hit.boardId, pin };
     },
-    resolveAll(ref: PinRef): ResolvedPin[] {
+    resolveAll(ref: PinRef, everyPad = false): ResolvedPin[] {
       const state = getState();
-      const found = new Map<string, number>();
+      const found = new Map<string, { boardId: string; pin: number }>();
+      const reached = new Set<string>();
       let rail: 'gnd' | 'vcc' | null = null;
       const queue: Array<{ boardId: string; pin: number }> = [];
-      const add = (boardId: string, pin: number): void => {
-        if (found.has(boardId)) return;
-        found.set(boardId, pin);
+      const add = (boardId: string, pin: number, onNode = false): void => {
+        const key = `${boardId}:${pin}`;
+        if (found.has(key) || (reached.has(boardId) && !(everyPad && onNode))) return;
+        reached.add(boardId);
+        found.set(key, { boardId, pin });
         queue.push({ boardId, pin });
       };
       const across = (componentId: string, pinName: string): void => {
         const pads = boardPadsAcrossResistors(state, componentId, pinName);
-        for (const hit of pads.gpio) add(hit.boardId, hit.pin);
+        for (const hit of pads.gpio) add(hit.boardId, hit.pin, hit.onNode);
         for (const pad of pads.rails) rail ??= railOf(pad);
       };
       if (ref.kind === 'board') {
@@ -115,19 +118,19 @@ export function createStoreNetResolver(readState: () => TraceState): NetResolver
           const board = state.boards.find((b) => b.id === ep.componentId);
           if (board) {
             const pin = boardPinToNumber(board.boardKind, ep.pinName);
-            if (pin !== null && pin >= 0 && pin < SYNTHETIC_CHIP_PIN_BASE) add(board.id, pin);
+            if (pin !== null && pin >= 0 && pin < SYNTHETIC_CHIP_PIN_BASE) add(board.id, pin, true);
             else rail = railOf(ep.pinName) ?? rail; // a wire, before a resistor to another
             continue;
           }
           for (const b of state.boards) {
-            if (found.has(b.id)) continue;
+            if (reached.has(b.id)) continue;
             const pin = traceBoardGpio(state, ep.componentId, ep.pinName, b.id);
             if (pin !== null) add(b.id, pin);
           }
           across(ep.componentId, ep.pinName);
         }
       }
-      const pins: ResolvedPin[] = Array.from(found, ([boardId, pin]) => ({ kind: 'board', boardId, pin }));
+      const pins = Array.from(found.values(), (pad): ResolvedPin => ({ kind: 'board', ...pad }));
       return rail ? [...pins, { kind: 'rail', rail }] : pins;
     },
     boardKind(boardId: string): string | undefined {

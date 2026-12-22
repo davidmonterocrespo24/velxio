@@ -58,10 +58,11 @@ export interface NetResolver {
    * Every board pin on the pin's net, one per board it reaches, and the rail
    * when the net is tied to one. A net that runs from one board's SDA to
    * another's carries a chip on it to BOTH masters, and an I2C target is
-   * placed on each of them (F5, the cross-board case). Optional: a resolver
+   * placed on each of them (F5, the cross-board case). With `everyPad`, also
+   * the other pins of a board that share the node. Optional: a resolver
    * without it reaches one board, the one `resolve` names.
    */
-  resolveAll?(ref: PinRef): ResolvedPin[];
+  resolveAll?(ref: PinRef, everyPad?: boolean): ResolvedPin[];
   /** Board kind of a board id, or undefined for a board that is gone. */
   boardKind(boardId: string): string | undefined;
   /** What the user calls the board, for the notes. */
@@ -573,6 +574,11 @@ export interface UartControllerPort {
   /** A byte arriving at the controller's RX. */
   receive(byte: number): void;
   config(): UartConfig;
+  /**
+   * The engine has its receiver hear what it sends when both are on one pad (a
+   * half-duplex UART): that byte is not handed back to it by the wire.
+   */
+  readonly echoesOwnTx?: boolean;
   /** Live routing, or 'static' when the pins are fixed by the board table. */
   routing(): UartRouting | 'static';
   /** Routing changed (the sketch moved the pins): the fabric recomputes. */
@@ -626,7 +632,11 @@ export interface GuestClock {
 
 /** The minimal pin surface the fabric needs from a board. */
 export interface BoardPins {
-  onPinChange(pin: number, cb: (pin: number, level: boolean) => void): () => void;
+  /** `source`: whether the program moved the pin or something outside did, when the board can say. */
+  onPinChange(
+    pin: number,
+    cb: (pin: number, level: boolean, source?: 'mcu' | 'external') => void,
+  ): () => void;
   /** Last level the MCU (or a part) put on the pin, undefined if never set. */
   peekPinState(pin: number): boolean | undefined;
   /**

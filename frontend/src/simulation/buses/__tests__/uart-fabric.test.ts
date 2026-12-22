@@ -561,6 +561,19 @@ describe('UART fabric: wiring and contention', () => {
     expect(port.rx).toEqual([0x41]);
     expect(m.heard).toEqual([0x41]);
   });
+
+  it('a half-duplex port that hears itself inside the chip gets nothing back from its pin, and what others send', () => {
+    const port = Object.assign(new FakeUartPort(0, 'USART1', { tx: 4, rx: 4 }), {
+      echoesOwnTx: true,
+    });
+    const r = rig({ ports: [port] });
+    const servo = new Modem();
+    const h = r.endpoint('servo', servo, gpio(4), gpio(4), { baud: 9600 });
+    port.tx(0x41);
+    expect([port.rx, servo.heard]).toEqual([[], [0x41]]);
+    h.transmit(0x42);
+    expect(port.rx).toEqual([0x42]);
+  });
 });
 
 // ── Rates ───────────────────────────────────────────────────────────────────

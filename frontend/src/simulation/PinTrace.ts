@@ -646,8 +646,8 @@ export function boardPadsAcrossResistors(
   state: TraceState,
   componentId: string,
   pinName: string,
-): { gpio: Array<{ boardId: string; pin: number }>; rails: string[] } {
-  const gpio: Array<{ boardId: string; pin: number }> = [];
+): { gpio: Array<{ boardId: string; pin: number; onNode: boolean }>; rails: string[] } {
+  const gpio: Array<{ boardId: string; pin: number; onNode: boolean }> = [];
   const rails: string[] = [];
   const have = new Set<string>();
   const visited = new Set<string>();
@@ -664,7 +664,7 @@ export function boardPadsAcrossResistors(
         const k = `${hit.boardId}\u0000${hit.arduinoPin}`;
         if (have.has(k)) continue;
         have.add(k);
-        gpio.push({ boardId: hit.boardId, pin: hit.arduinoPin });
+        gpio.push({ boardId: hit.boardId, pin: hit.arduinoPin, onNode: depth === 0 });
       }
       for (const hit of node.boardHits) if (hit.railName) rails.push(hit.railName);
       // A supply or ground node, or one another part holds: the level is

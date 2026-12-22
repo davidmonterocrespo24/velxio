@@ -17,6 +17,12 @@ export interface UartFrameSpec {
   stopBits: number;
 }
 
+/** The rate a receiver takes a line at, and its frame. */
+export interface UartLine {
+  baud: number;
+  spec: UartFrameSpec;
+}
+
 export const DEFAULT_UART_FRAME: UartFrameSpec = { dataBits: 8, parity: 'N', stopBits: 1 };
 
 /** '8N1', '7E1', '8N2' (Arduino's SERIAL_xxx names without the prefix). Anything else is 8N1. */
@@ -118,30 +124,31 @@ export class UartBitDecoder {
   private t0 = 0;
   private edges: Edge[] = [];
   private lastLevel: boolean;
-  private readonly spec: UartFrameSpec;
-  /** The bit time of the open frame, fixed when it opened. */
+  /** The frame that is open, and its bit time: both fixed when it opened. */
+  private spec: UartFrameSpec;
   private bitTime: number;
-  /** The bit time the next frame opens with (retime() moves it). */
+  /** What the next one opens with (retime() moves them). */
+  private nextSpec: UartFrameSpec;
   private nextBitTime: number;
   private readonly sink: UartByteSink;
 
   constructor(spec: UartFrameSpec, bitTime: number, sink: UartByteSink, initialLevel = true) {
-    this.spec = spec;
-    this.bitTime = bitTime;
-    this.nextBitTime = bitTime;
+    this.spec = this.nextSpec = spec;
+    this.bitTime = this.nextBitTime = bitTime;
     this.sink = sink;
     this.lastLevel = initialLevel;
   }
 
   /**
-   * The bit time for the frames that open from now on. A guest clock is not a
-   * constant: the ESP32 engines boot at the ROM rate and the app raises it,
-   * and a board between runs has no clock at all, so a receiver built then
-   * would keep a bit time that is wrong by the ratio. The frame in progress
-   * keeps the one it opened with.
+   * The bit time, and the frame, for those that open from now on. A guest
+   * clock is not a constant: the ESP32 engines boot at the ROM rate and the app
+   * raises it, and a board between runs has no clock at all, so a receiver
+   * built then would keep a bit time that is wrong by the ratio. The frame in
+   * progress keeps the one it opened with.
    */
-  retime(bitTime: number): void {
+  retime(bitTime: number, spec: UartFrameSpec = this.nextSpec): void {
     this.nextBitTime = bitTime;
+    this.nextSpec = spec;
   }
 
   /** The line changed (or was seen) at `t`. A level equal to the last one is nothing. */
@@ -166,6 +173,7 @@ export class UartBitDecoder {
 
   private start(t: number): void {
     this.open = true;
+    this.spec = this.nextSpec;
     this.bitTime = this.nextBitTime;
     this.t0 = t;
     this.edges = [];
