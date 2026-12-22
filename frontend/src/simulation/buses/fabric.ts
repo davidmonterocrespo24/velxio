@@ -720,6 +720,13 @@ export class BoardBusFabric {
     return { tx, rx };
   }
 
+  /** A UART of the wire has a frame on its way to `pin`, a pad of plain GPIO: its edges land up to `busyUntil`. */
+  uartFrameDue(pin: number): boolean {
+    const emitter = this.uartEmitters.get(pin);
+    const now = this.binding?.clock?.now();
+    return !!emitter && now !== undefined && now < emitter.busyUntil;
+  }
+
   /**
    * The hardware I2C or SPI line routed to `pin` now, for the oscilloscope: an
    * engine that moves no pin for a transfer, and does not draw one, shows a

@@ -6682,20 +6682,24 @@ setInterconnectRuntime({
 icBindBoard(INITIAL_BOARD_ID, 'arduino-uno');
 icUpdateWires(useSimulatorStore.getState().wires);
 
-// React to wire mutations from any source (drag, import, setState, ...).
+// React to a change of the circuit from any source (drag, import, setState,
+// ...). A breadboard is one of its parts, and may come after the wires on it.
 let lastWiresRef: readonly Wire[] = useSimulatorStore.getState().wires;
 let lastBoardsRef: readonly BoardInstance[] = useSimulatorStore.getState().boards;
+let lastPartsRef: unknown = useSimulatorStore.getState().components;
 useSimulatorStore.subscribe((state) => {
   const wiresChanged = state.wires !== lastWiresRef;
   const boardsChanged = state.boards !== lastBoardsRef;
+  const partsChanged = state.components !== lastPartsRef;
   if (boardsChanged) {
     lastBoardsRef = state.boards;
     // Bind any boards that appeared in state but not yet in interconnect
     // (covers paths that bypass addBoard, e.g. import-from-zip, hot reload).
     for (const b of state.boards) icBindBoard(b.id, b.boardKind);
   }
-  if (wiresChanged || boardsChanged) {
+  if (wiresChanged || boardsChanged || partsChanged) {
     lastWiresRef = state.wires;
+    lastPartsRef = state.components;
     icUpdateWires(state.wires);
   }
 });

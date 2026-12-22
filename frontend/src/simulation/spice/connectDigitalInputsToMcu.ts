@@ -41,6 +41,14 @@
  * level is put back instead, and the solve's is kept for the day the chip lets
  * go (setCircuitLevels).
  *
+ * A fourth is on one line with another board pad. The link between the two
+ * (Interconnect) brings it each edge at its moment, and the solve what holds
+ * the line at rest: a level is pushed here only once no edge is on its way,
+ * and only if it is the one the other pad's output has by now (behindTheLink).
+ * A line that a chip or a part drives at the other pad is the link's
+ * altogether. So it is with a pad on the wire of a UART: the deck has the
+ * UART's TX at rest, and its frames come as edges.
+ *
  * A pad that was fed, here or by such a part, and nothing drives any more (its
  * wire was deleted, or the contact it hangs from opened) is let go of once,
  * after a solve in which nothing holds it: the simulator takes it back to the
@@ -48,6 +56,7 @@
  */
 import { useSimulatorStore, getBoardSimulator, getBoardPinManager } from '../../store/useSimulatorStore';
 import { busRegistry } from '../buses/registry';
+import { edgesDue, fromSolve, joinedPads, levelsHanded, LINK_MAX_AHEAD_S } from '../Interconnect';
 import { isPartOwnedPin } from '../partPinOwnership';
 import { boardPinHeld, setCircuitLevels } from '../customChips/busNets';
 import { useElectricalStore } from '../../store/useElectricalStore';
@@ -79,6 +88,24 @@ function gpioFromPinName(name: string, boardKind: BoardKind): number {
   return m ? parseInt(m[1], 10) : -1;
 }
 
+/**
+ * Whether a solve's `level` for a pad is out of date, or knows nothing of the
+ * line: another board pad on it is driven by a part the netlist has no card
+ * for, or by its program and is at another level by now. A PWM output has no
+ * level of its own, and the solve makes one of its wave.
+ */
+function behindTheLink(boardId: string, gpio: number, level: boolean): boolean {
+  return joinedPads(boardId, gpio).some((pad) => {
+    const pm = getBoardPinManager(pad.boardId);
+    if (!pm) return false;
+    if (isPartOwnedPin(pad.boardId, pad.pin) || boardPinHeld(pm, pad.pin)?.driven) return true;
+    const { drive } = pm.peekPad(pad.pin) ?? {};
+    if (drive === 'z' || !pm.getOutputPins().has(pad.pin) || pm.getPwmValue(pad.pin) > 0)
+      return false;
+    return pm.getPinState(pad.pin) !== level;
+  });
+}
+
 export function connectDigitalInputsToMcu(): () => void {
   // Last logic level pushed per `${boardId}:${gpio}`, so we only emit edges
   // and the hysteresis band can hold the previous level. This connector is
@@ -90,6 +117,11 @@ export function connectDigitalInputsToMcu(): () => void {
   // is forgotten whenever the boards change while the simulators keep their
   // levels.
   const fed = new FedPads();
+  // How many levels the links had handed each pad when it was last looked at:
+  // more by now, and it need not be at lastLevel any more.
+  const handed = new Map<string, number>();
+  // The pads that had edges on their way are looked at again after them.
+  let later: ReturnType<typeof setTimeout> | null = null;
 
   function injectDigitalInputs() {
     const { nodeVoltages, pinNetMap, sourcedNets, voltageSources, netHold } = useElectricalStore.getState();
@@ -203,6 +235,11 @@ export function connectDigitalInputsToMcu(): () => void {
         // spiceDrivenInputs on the AVR (which has many such part-driven pins).
         if (!sourcedNets.has(net)) continue;
         const stateKey = `${board.id}:${gpio}`;
+        const n = levelsHanded(board.id, gpio);
+        if (n !== (handed.get(stateKey) ?? 0)) {
+          handed.set(stateKey, n);
+          lastLevel.delete(stateKey);
+        }
         // An open contact holds nothing, and the 0 V of its net are the
         // deck's own pull-down. Pushed as a level they read as a button
         // pressed, from the moment the sketch turns the pad's pull-up on
@@ -212,7 +249,9 @@ export function connectDigitalInputsToMcu(): () => void {
         if (solved && netHold?.get(net) === 'open' && nothingDrives(gpio)) {
           if (!pm?.getPinPull(gpio)) {
             circuit.set(gpio, false);
-            if (!chip && fed.has(sim, gpio) && lastLevel.get(stateKey) !== false) sim.setPinState(gpio, false);
+            if (!chip && fed.has(sim, gpio) && lastLevel.get(stateKey) !== false) {
+              fromSolve(() => sim.setPinState!(gpio, false));
+            }
           }
           continue;
         }
@@ -247,11 +286,22 @@ export function connectDigitalInputsToMcu(): () => void {
         circuit.set(gpio, next);
         if (netHold?.get(net) === 'firm') straps.set(gpio, next);
         if (chip?.driven) continue;
+        const due = edgesDue(board.id, gpio) || busRegistry.uartFrameDue(board.id, gpio);
+        if (due || behindTheLink(board.id, gpio, next)) {
+          lastLevel.delete(stateKey);
+          if (due && board.running) {
+            later ??= setTimeout(() => {
+              later = null;
+              injectDigitalInputs();
+            }, LINK_MAX_AHEAD_S * 1000);
+          }
+          continue;
+        }
         if (prev === next && (seed ?? next) === next) continue;
         lastLevel.set(stateKey, next);
         lastHeld.delete(stateKey);
         fed.add(sim, gpio);
-        sim.setPinState(gpio, next);
+        fromSolve(() => sim.setPinState!(gpio, next));
       }
       if (!solved) continue;
       noteStraps(sim, straps);
@@ -270,7 +320,7 @@ export function connectDigitalInputsToMcu(): () => void {
         // The same level is news again when a wire brings it back.
         lastLevel.delete(`${board.id}:${gpio}`);
         lastHeld.delete(`${board.id}:${gpio}`);
-        sim.releasePinState?.(gpio);
+        fromSolve(() => sim.releasePinState?.(gpio));
       }
     }
   }
@@ -307,5 +357,6 @@ export function connectDigitalInputsToMcu(): () => void {
   return () => {
     unsubResult();
     unsubBoards();
+    if (later !== null) clearTimeout(later);
   };
 }

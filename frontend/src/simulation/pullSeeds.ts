@@ -49,6 +49,11 @@ export function notePullSeed(sim: object, pin: number, high = true): void {
   pins.set(pin, high);
 }
 
+/** Whether `level` is what `pin` was seeded with, and no solve has decided the pin since. */
+export function isPullSeed(sim: object, pin: number, level: boolean): boolean {
+  return seeded.get(sim)?.get(pin) === level;
+}
+
 /** The level `pin` was seeded with, if it was, forgetting it: one solve decides it. */
 export function takePullSeed(sim: object, pin: number): boolean | undefined {
   const pins = seeded.get(sim);

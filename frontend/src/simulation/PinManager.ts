@@ -195,6 +195,9 @@ export class PinManager {
     let newlyDriven = false;
     // The pads whose level the simulator has just seen to (onPullChange).
     let placed = 0;
+    // The pads that moved with no PORT bit written: held at the other level
+    // from outside until now, that the guest starts to drive them.
+    let taken = 0;
     if (ddrMask !== undefined) {
       for (let bit = 0; bit < 8; bit++) {
         const mask = 1 << bit;
@@ -205,6 +208,9 @@ export class PinManager {
         if (!isInput && !this.outputPins.has(arduinoPin)) {
           this.outputPins.add(arduinoPin);
           newlyDriven = true;
+        }
+        if (!isInput && this.pads.peek(arduinoPin)?.drive !== (portBit ? 'high' : 'low')) {
+          if (this.pinStates.get(arduinoPin) === !portBit) taken |= mask;
         }
         if (this.setPinPull(arduinoPin, isInput && portBit ? 1 : 0)) placed |= mask;
         this.reportPad(
@@ -221,7 +227,7 @@ export class PinManager {
       const oldState = (oldValue & mask) !== 0;
       const newState = (newValue & mask) !== 0;
 
-      if (oldState !== newState) {
+      if (oldState !== newState || taken & mask) {
         const arduinoPin = pinMap ? pinMap[bit] : (legacyOffsets[portName] ?? 0) + bit;
         if (arduinoPin < 0) continue; // unmapped bit
 

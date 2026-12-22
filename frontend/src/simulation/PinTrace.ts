@@ -741,3 +741,73 @@ export function partPinsOnNode(
     boardPad: node.drivenAll.length > 0 || node.boardHits.length > 0,
   };
 }
+
+/** A signal pad of a board, and what the first wire that ends on it calls it. */
+export interface BoardPad {
+  readonly boardId: string;
+  readonly pin: number;
+  /** Undefined for a pad no wire ends on: its board sits on a socket. */
+  readonly pinName: string | undefined;
+}
+
+/**
+ * The signal pads of boards that are one line on the bench, for each line that
+ * has two of them or more: joined by wires, breadboard strips and sockets, and
+ * by no part between them. `rails` are the names of the other pads on the line
+ * (supply, ground, reset).
+ *
+ * A pad ends the walk of a node, and two nodes that share one are one line: a
+ * board wired between two others.
+ */
+export function joinedBoardPads(state: TraceState): Array<{ pads: BoardPad[]; rails: string[] }> {
+  interface Line {
+    readonly pads: Map<string, BoardPad>;
+    readonly rails: string[];
+  }
+  const names = new Map<string, string>();
+  const padOf = (componentId: string, pinName: string): { boardId: string; pin: number } | null => {
+    const kind = state.boards.find((b) => b.id === componentId)?.boardKind;
+    const pin = kind === undefined ? null : boardPinToNumber(kind, pinName);
+    return pin !== null && isBoardPin(pin) ? { boardId: componentId, pin } : null;
+  };
+  const keyOf = (pad: { boardId: string; pin: number }): string =>
+    pinKey(pad.boardId, String(pad.pin));
+  for (const w of state.wires) {
+    for (const end of [w.start, w.end]) {
+      const pad = padOf(end.componentId, end.pinName);
+      if (pad && !names.has(keyOf(pad))) names.set(keyOf(pad), end.pinName);
+    }
+  }
+  const lines = new Map<string, Line>();
+  const visited = new Set<string>();
+  for (const { start } of state.wires) {
+    if (visited.has(pinKey(start.componentId, start.pinName))) continue;
+    const node = collectNode(
+      state,
+      start.componentId,
+      start.pinName,
+      new Map(),
+      0,
+      undefined,
+      true,
+    );
+    for (const p of node.pins) visited.add(pinKey(p.componentId, p.pinName));
+    const own = padOf(start.componentId, start.pinName);
+    const pads = node.drivenAll.map((hit) => ({ boardId: hit.boardId!, pin: hit.arduinoPin! }));
+    const line: Line = { pads: new Map(), rails: node.boardHits.map((hit) => hit.railName ?? '') };
+    for (const pad of own ? [own, ...pads] : pads) {
+      const key = keyOf(pad);
+      const had = lines.get(key);
+      if (had && had !== line) {
+        for (const [k, p] of had.pads) line.pads.set(k, p);
+        line.rails.push(...had.rails);
+      } else {
+        line.pads.set(key, { ...pad, pinName: names.get(key) });
+      }
+      for (const k of line.pads.keys()) lines.set(k, line);
+    }
+  }
+  return [...new Set(lines.values())]
+    .filter((line) => line.pads.size > 1)
+    .map((line) => ({ pads: [...line.pads.values()], rails: line.rails }));
+}

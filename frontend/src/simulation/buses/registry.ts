@@ -612,6 +612,11 @@ export class BusRegistry {
     return f;
   }
 
+  /** Whether a UART is writing a frame on this pad of a board, edge by edge. See BoardBusFabric.uartFrameDue. */
+  uartFrameDue(boardId: string, pin: number): boolean {
+    return this.fabrics.get(boardId)?.uartFrameDue(pin) ?? false;
+  }
+
   /**
    * The hardware I2C or SPI line routed to a board's pin now, or null (also
    * for a board with no fabric yet). See BoardBusFabric.hardwareSignalOf.
