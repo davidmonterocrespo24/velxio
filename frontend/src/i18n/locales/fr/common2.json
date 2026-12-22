@@ -195,6 +195,9 @@
         "uf2Download": "Compiler le sketch et télécharger le .uf2 pour le lecteur USB de la carte"
       },
       "wifiPanel": "Panneau WiFi",
+      "addNodeHere": "Ajouter un nœud ici",
+      "probeWire": "Ajouter à l'oscilloscope",
+      "probeNothing": "Ce fil ne porte encore aucun signal que l'oscilloscope puisse lire. Reliez-le à une broche de la carte, ou lancez le circuit pour que sa tension soit calculée.",
       "dock": {
         "sdFiles": "Fichiers de la carte SD : importez les vôtres, téléchargez ce que le sketch a écrit",
         "settings": "Paramètres de la carte",
@@ -290,8 +293,8 @@
       "triggerLevel": "Niveau :",
       "triggerLevelTitle": "Tension que le canal de déclenchement analogique doit franchir. Vide : le milieu de chaque capture.",
       "circuitNets": "Nœuds du circuit",
-      "noNetsYet": "Lancez le circuit pour lister ses nœuds ici, ou faites un clic droit sur un fil et choisissez \"Add to scope\".",
-      "noChannelsHintCircuit": "Cliquez sur \"+ Ajouter un canal\" pour choisir un nœud du circuit, ou faites un clic droit sur un fil et choisissez \"Add to scope\"."
+      "noNetsYet": "Lancez le circuit pour lister ses nœuds ici, ou faites un clic droit sur un fil et choisissez \"Ajouter à l'oscilloscope\".",
+      "noChannelsHintCircuit": "Cliquez sur \"+ Ajouter un canal\" pour choisir un nœud du circuit, ou faites un clic droit sur un fil et choisissez \"Ajouter à l'oscilloscope\"."
     },
     "componentProps": {
       "close": "Fermer",
@@ -339,6 +342,33 @@
       "clear": "Effacer la sortie",
       "close": "Fermer",
       "empty": "Aucune sortie de compilation pour l'instant. Cliquez sur Compiler pour commencer."
+    },
+    "compileProgress": {
+      "compiling": "Compilation de {{board}}…",
+      "compilingBoards_one": "Compilation de {{count}} carte…",
+      "compilingBoards_other": "Compilation de {{count}} cartes…",
+      "queued": "En attente d'une place pour compiler…",
+      "queuedHint": "Votre compilation est en file d'attente. Elle démarre toute seule et n'est jamais annulée.",
+      "preparing": "Préparation de la compilation…",
+      "done": "Compilation réussie",
+      "failed": "Échec de la compilation",
+      "serverLoad": "Charge du serveur",
+      "load": {
+        "low": "Faible",
+        "moderate": "Moyenne",
+        "high": "Élevée",
+        "peak": "Très élevée"
+      },
+      "priority": "Compilation prioritaire",
+      "showOutput": "Voir la sortie",
+      "hide": "Masquer (la compilation continue)"
+    },
+    "newProject": {
+      "title": "Commencer un nouveau projet",
+      "subtitle": "Choisissez un espace de travail vide ou une carte avec un exemple Blink prêt à lancer. Cela remplace tout le contenu de l'espace de travail actuel.",
+      "blankTitle": "Projet vide",
+      "blankDesc": "Espace de travail vide : ajoutez vos cartes et vos composants",
+      "cancel": "Annuler"
     },
     "boardPicker": {
       "title": "Ajouter une carte"
@@ -472,6 +502,7 @@
       "edit": "Édition",
       "view": "Affichage",
       "language": "Langue",
+      "account": "Compte",
       "help": "Aide",
       "newProject": "Nouvel espace de travail",
       "newFile": "Nouveau fichier",
