@@ -10,7 +10,11 @@ import { getProBoard } from '../../lib/proBoardRegistry';
 import { FAMILIES } from '../LogicFamilies';
 
 export interface BoardPinGroup {
-  /** Supply voltage (V). */
+  /**
+   * The board's logic supply (V): what its pins drive HIGH and its internal
+   * pull-ups go to. A board that takes 5 V in and runs its pins at 3.3 V (an
+   * ESP32, a Raspberry Pi) is 3.3 V here, with its 5 V pads in `aux`.
+   */
   vcc: number;
   /** Pin names treated as ground. */
   gnd: string[];
@@ -225,6 +229,17 @@ const stm32Group = (pinDrive: PinDrive): BoardPinGroup => ({
   pinDrive,
 });
 
+/**
+ * A Raspberry Pi: its GPIO header is 3.3 V, the pins, the pulls and the 3V3
+ * pads alike, and its 5V pads are the USB supply it runs from.
+ */
+const RASPBERRY_PI: BoardPinGroup = {
+  vcc: 3.3,
+  gnd: ['GND'],
+  vcc_pins: ['3V3'],
+  aux: { volts: 5, pins: ['5V'] },
+};
+
 export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   default: { vcc: 5, gnd: ['GND', 'GND.1', 'GND.2'], vcc_pins: ['5V', 'VCC'] },
 
@@ -303,16 +318,14 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
     aux: { volts: 5, pins: ['VBUS', 'VSYS'] },
     gpioMax: RP2040_PADS,
   },
-  'raspberry-pi-3': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-4': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-5': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-
   // The older Pis share the 40-pin header's power layout with the Pi 3 (the
-  // Pi 1's 26-pin header has the same names on the pins it keeps). Absent
-  // from this table they fell to `default` and their 3V3 pin floated.
-  'raspberry-pi-zero': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-1': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-2': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
+  // Pi 1's 26-pin header has the same names on the pins it keeps).
+  'raspberry-pi-zero': RASPBERRY_PI,
+  'raspberry-pi-1': RASPBERRY_PI,
+  'raspberry-pi-2': RASPBERRY_PI,
+  'raspberry-pi-3': RASPBERRY_PI,
+  'raspberry-pi-4': RASPBERRY_PI,
+  'raspberry-pi-5': RASPBERRY_PI,
   esp32: {
     vcc: 3.3,
     gnd: ['GND', 'GND.1', 'GND.2'],

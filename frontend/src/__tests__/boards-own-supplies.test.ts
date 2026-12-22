@@ -8,17 +8,28 @@
 import { describe, it, expect } from 'vitest';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
 import { boardPadVolts } from '../simulation/customChips/chipRailPads';
-import { auxRailNetVolts, railVolts } from '../simulation/spice/boardPinGroups';
+import { getBoardLogicFamily } from '../simulation/LogicFamilies';
+import { BOARD_PIN_GROUPS, auxRailNetVolts, boardPinGroupFor, railVolts } from '../simulation/spice/boardPinGroups';
+import { collectPinStates } from '../simulation/spice/collectPinStates';
 import { buildInputFromStore } from '../simulation/spice/storeAdapter';
 import type { PinSourceState } from '../simulation/spice/types';
 import { verifyCircuit } from '../simulation/verify/circuitVerifier';
+import { solvedGpioOverVoltages } from '../simulation/verify/gpioOverVoltage';
+import { getBoardPinManager, useSimulatorStore } from '../store/useSimulatorStore';
+import type { BoardKind } from '../types/board';
 import { solveInput } from './helpers/solveInput';
 
 type Part = { id: string; metadataId: string; properties: Record<string, unknown> };
 type Board = [id: string, kind: string, pins?: Record<string, PinSourceState>];
 const UNO: Board = ['uno', 'arduino-uno'];
 const PILL: Board = ['pill', 'stm32-bluepill'];
+const PULL_UP: PinSourceState = { type: 'input', pull: 1 };
 const resistor = (id: string, ohms: number): Part => ({ id, metadataId: 'resistor', properties: { value: String(ohms) } });
+/** Each list of boards as it is, and with the last one placed first. */
+const bothOrders = (...boards: Board[]): Array<[string, Board[]]> => [
+  [`${boards[0]![0]} first`, boards],
+  [`${boards.at(-1)![0]} first`, [...boards].reverse()],
+];
 
 function inputOf(boards: Board[], parts: Part[], wires: string[]) {
   return {
@@ -41,10 +52,17 @@ async function volts(...args: Parameters<typeof inputOf>) {
   return (pin: string) => nodeVoltages[pinNetMap.get(pin)!]!;
 }
 
-const overVoltage = async (...args: Parameters<typeof inputOf>) => {
+const warningsOf = async (code: string, ...args: Parameters<typeof inputOf>) => {
   const { errors, warnings } = await verifyCircuit(inputOf(...args));
   expect(errors).toEqual([]);
-  return warnings.filter((w) => w.code === 'over-voltage').map((w) => w.message);
+  return warnings.filter((w) => w.code === code).map((w) => w.message);
+};
+const overVoltage = (...args: Parameters<typeof inputOf>) => warningsOf('over-voltage', ...args);
+/** What the running simulation says of the same circuit. */
+const overVoltageRunning = async (...args: Parameters<typeof inputOf>) => {
+  const input = inputOf(...args);
+  const { nodeVoltages, pinNetMap } = await solveInput(input);
+  return solvedGpioOverVoltages(input.boards as never, nodeVoltages, pinNetMap).map((f) => f.message);
 };
 
 const BOTH_ORDERS: Array<[string, Board[]]> = [
@@ -70,8 +88,7 @@ describe.each(BOTH_ORDERS)('an Uno and a Blue Pill, %s', (_name, boards) => {
   });
 
   it("each board's internal pull-ups go to its own supply, with no supply pad wired", async () => {
-    const pull: PinSourceState = { type: 'input', pull: 1 };
-    const pins: Record<string, Record<string, PinSourceState>> = { uno: { '2': pull }, pill: { PB0: pull } };
+    const pins: Record<string, Record<string, PinSourceState>> = { uno: { '2': PULL_UP }, pill: { PB0: PULL_UP } };
     const at = await volts(
       boards.map(([id, kind]): Board => [id, kind, pins[id]]),
       [resistor('r1', 1e9), resistor('r2', 1e9)],
@@ -105,6 +122,58 @@ describe.each(BOTH_ORDERS)('an Uno and a Blue Pill, %s', (_name, boards) => {
     );
     expect(warnings.filter((w) => w.code === 'voltage-mismatch')).toEqual([]);
   });
+});
+
+/**
+ * A Raspberry Pi runs from 5 V and its GPIO header is 3.3 V: the pins, the
+ * pulls and the 3V3 pads. Its group had the 5 V as the board's logic supply,
+ * so a pin driven HIGH and a pull-up put 5 V on an ESP32's input.
+ */
+const PI_WIRES = ['pi:GND esp:GND', 'pi:GPIO17 esp:4', 'pi:GPIO2 esp:21'];
+const piAndEsp = (pi: Record<string, PinSourceState>, esp: Record<string, PinSourceState> = {}) =>
+  bothOrders(['esp', 'esp32', esp], ['pi', 'raspberry-pi-4', pi]);
+
+describe.each([0, 1])('a Raspberry Pi wired to an ESP32 (order %i)', (order) => {
+  it('its pull-ups and the ESP32 ones hold a line at 3.3 V', async () => {
+    const boards = piAndEsp({ GPIO17: PULL_UP, GPIO2: PULL_UP }, { '21': PULL_UP })[order]![1];
+    const at = await volts(boards, [resistor('r1', 1e9)], [...PI_WIRES, 'pi:GPIO17 r1:1', 'r1:2 pi:GND']);
+    expect(at('esp:4')).toBeCloseTo(3.3, 2);
+    expect(at('esp:21')).toBeCloseTo(3.3, 2);
+    expect(await overVoltageRunning(boards, [], PI_WIRES)).toEqual([]);
+  });
+
+  it('a pin it drives HIGH puts 3.3 V on the other board, on the canvas that runs', async () => {
+    useSimulatorStore.getState().addBoard('raspberry-pi-4' as BoardKind, 0, 0, 'pi');
+    getBoardPinManager('pi')!.triggerPinChange(17, true, 'mcu');
+    const pins = collectPinStates('pi', 'raspberry-pi-4' as BoardKind, [
+      { start: { componentId: 'pi', pinName: 'GPIO17' }, end: { componentId: 'esp', pinName: '4' } },
+    ]);
+    useSimulatorStore.getState().removeBoard('pi');
+    const boards = piAndEsp(pins)[order]![1];
+    expect((await volts(boards, [], PI_WIRES))('esp:4')).toBeCloseTo(3.3, 6);
+    expect(await overVoltageRunning(boards, [], PI_WIRES)).toEqual([]);
+  });
+
+  it('its 5V and 3V3 pads carry what they say', async () => {
+    const boards = piAndEsp({})[order]![1];
+    const at = await volts(boards, [resistor('r1', 1000), resistor('r2', 1000)], [
+      ...PI_WIRES, 'pi:5V r1:1', 'r1:2 pi:GND', 'pi:3V3 r2:1', 'r2:2 pi:GND',
+    ]);
+    expect(at('pi:5V')).toBeCloseTo(5, 6);
+    expect(at('pi:3V3')).toBeCloseTo(3.3, 6);
+  });
+});
+
+it('a bench supply on the 5V pad of a Raspberry Pi powers it, as on any 3.3 V board', async () => {
+  const psu: Part = { id: 'psu', metadataId: 'power-supply', properties: { voltage: 5.1, currentLimit: 3 } };
+  const { errors, warnings } = await verifyCircuit(
+    inputOf([['pi', 'raspberry-pi-4']], [psu], ['psu:+ pi:5V', 'psu:- pi:GND']),
+  );
+  expect([...errors, ...warnings].map((w) => w.message)).toEqual([]);
+});
+
+it.each(Object.keys(BOARD_PIN_GROUPS).filter((kind) => kind !== 'default'))('%s drives its pins at the voltage of its logic supply', (kind) => {
+  expect(boardPinGroupFor(kind).vcc).toBe(getBoardLogicFamily(kind).vcc);
 });
 
 describe('one board, or several of one voltage', () => {
