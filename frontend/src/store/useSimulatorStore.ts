@@ -872,6 +872,16 @@ export class Esp32BridgeShim {
     else this.sensorOwners.delete(pin);
   }
 
+  /**
+   * Does the worker run this part (its record is there)? It then drives the
+   * board's pads from the worker, where the tab does not see what it puts on
+   * them: connectDigitalInputsToMcu and connectAnalogInputsToMcu let go of no
+   * pad it is on. A custom chip is one, on a board that hosts them there.
+   */
+  hostsPart(componentId: string): boolean {
+    return [...this.sensorOwners.values()].includes(componentId);
+  }
+
   /** Pins a backend-emulated single-wire sensor drives itself. The generic
    *  seam connectDigitalInputsToMcu asks before thresholding a pin into the
    *  guest — see simulation/partPinOwnership for the same rule on the part
@@ -1358,6 +1368,11 @@ class Stm32BridgeShim {
    *  — see simulation/partPinOwnership for the same rule on the part side. */
   ownsPin(pin: number): boolean {
     return this.bridge.ownsSensorPin(pin);
+  }
+
+  /** Does the worker run this part? See Esp32BridgeShim.hostsPart. */
+  hostsPart(componentId: string): boolean {
+    return [...this.sensorOwners.values()].includes(componentId);
   }
 
   // ── Generic sensor registration (delegated to the backend QEMU worker) ──

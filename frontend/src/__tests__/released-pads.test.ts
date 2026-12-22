@@ -9,7 +9,9 @@
  * bridges that keep them for the next run brought them back at every Run.
  *
  * What must not be let go of matters as much: a pad a part drives, one the
- * sketch drives, one whose solve said nothing, one the canvas still wires.
+ * sketch drives, one whose solve said nothing, one the canvas still wires. And
+ * one a chip drives, which the solve knows nothing of: the netlist has no card
+ * for a chip pin on a board's pad.
  *
  * The solves here are published as the service publishes them: the supplies
  * are always in one, ground is the deck's reference and has no voltage of its
@@ -21,7 +23,12 @@ import type { AVRSimulator } from '../simulation/AVRSimulator';
 import { busRegistry } from '../simulation/buses/registry';
 import type { RP2040Simulator } from '../simulation/RP2040Simulator';
 import { PinManager } from '../simulation/PinManager';
+import { ChipInstance } from '../simulation/customChips/ChipRuntime';
+import { HIGHZ_DRIVE, Strength } from '../simulation/customChips/busLogic';
+import { clearBusDriversForChip, setBoardPinDrive, setBoardPinPull } from '../simulation/customChips/busNets';
+import { dropPadVolts, holdPadVolts } from '../simulation/customChips/chipPadVolts';
 import { claimPartPin, clearPartPinOwnership, releasePartPins } from '../simulation/partPinOwnership';
+import { setAdcVoltage } from '../simulation/parts/partUtils';
 import { connectAnalogInputsToMcu } from '../simulation/spice/connectAnalogInputsToMcu';
 import { connectDigitalInputsToMcu } from '../simulation/spice/connectDigitalInputsToMcu';
 import { solveFeedsAdcPad } from '../simulation/spice/solveFedAdcPads';
@@ -35,6 +42,7 @@ import {
   getStm32Bridge,
   useSimulatorStore,
 } from '../store/useSimulatorStore';
+import { assembleWat } from './helpers/wat';
 
 const store = () => useSimulatorStore.getState();
 
@@ -71,7 +79,7 @@ const LOOSE = 'loose';
 function solve(
   nets: Record<string, string>,
   volts: Record<string, number> = {},
-  more: { nodeVoltages?: Record<string, number>; timeWaveforms?: TimeWaveforms } = {},
+  more: { nodeVoltages?: Record<string, number>; timeWaveforms?: TimeWaveforms; stepWaveforms?: TimeWaveforms } = {},
 ): void {
   useElectricalStore.getState().setSolveResult({
     ...useElectricalStore.getState(),
@@ -204,16 +212,28 @@ describe('a digital input', () => {
     expect(pill.told()).toEqual([`${PB0} high`]);
   });
 
-  it('is not let go of when a part owns it, then or later', () => {
-    const pill = wired();
-    claimPartPin(pill.id, PB0, 'dht');
+  // A PIR's output, a DHT22's line: the part writes the pad, and has no way to take that back when it is deleted.
+  it('is a part\'s while the part owns it, and goes with the part', () => {
+    const pill = place();
+    cleanups.push(connectDigitalInputsToMcu());
+    put({ pir: 'pir-motion-sensor', dht: 'dht22' });
+    draw([pill.pad('PB0'), 'pir:OUT'], [pill.pad('PB1'), 'dht:SDA']);
+    claimPartPin(pill.id, PB0, 'pir');
     pill.sim.ownsPin = (pin: number) => pin === PB1;
+    const both = { [pill.pad('PB0')]: LOOSE, 'pir:OUT': LOOSE, [pill.pad('PB1')]: 'n2', 'dht:SDA': 'n2' };
+    solve(both, { n2: 3.3 });
+    // off its pins for a moment, as when it attaches again
+    releasePartPins('pir');
+    solve(both, { n2: 3.3 });
+    claimPartPin(pill.id, PB0, 'pir');
     draw();
     solve({});
-    releasePartPins('dht');
+    expect(pill.told()).toEqual([]);
+    releasePartPins('pir');
     pill.sim.ownsPin = () => false;
     solve({});
-    expect(pill.told()).toEqual([]);
+    solve({});
+    expect(pill.told()).toEqual([`${PB0} let go`, `${PB1} let go`]);
   });
 
   it('is left to the sketch while it drives the pad, and let go of when it reads it again', () => {
@@ -263,6 +283,112 @@ describe('a digital input', () => {
     draw();
     expect(() => solve({})).not.toThrow();
     expect(pill.told()).toEqual([]);
+  });
+});
+
+/** A chip of this tab with one pin on a pad of the board, as the chip runtime puts it there. */
+function chipOn(board: { id: string; sim: Record<string, unknown> }, pin: number) {
+  const pins = getBoardPinManager(board.id)!;
+  const sink = (level: boolean) => (board.sim.setPinState as (pin: number, level: boolean) => void)(pin, level);
+  const drive = (value: 0 | 1) => setBoardPinDrive(pins, pin, 'chip::OUT', { value, strength: Strength.STRONG }, sink);
+  cleanups.push(() => clearBusDriversForChip(pins, 'chip'));
+  return {
+    pins,
+    high: () => drive(1),
+    low: () => drive(0),
+    /** vx_pin_set_mode(VX_INPUT) */
+    letsGo: () => setBoardPinDrive(pins, pin, 'chip::OUT', HIGHZ_DRIVE, sink),
+    gone: () => clearBusDriversForChip(pins, 'chip'),
+    pull: (way: 'up' | 'down') => setBoardPinPull(pins, pin, 'chip::OUT~pull', way, sink),
+  };
+}
+
+describe('a digital input a chip is on', () => {
+  /** PB0 with a resistor to ground on it, and a chip's pin. */
+  function beside() {
+    const pill = place();
+    cleanups.push(connectDigitalInputsToMcu());
+    put({ r1: 'resistor', chip: 'custom-chip' });
+    draw([pill.pad('PB0'), 'r1:1'], [pill.pad('PB0'), 'chip:OUT']);
+    const nets = { [pill.pad('PB0')]: 'n1', 'r1:1': 'n1', 'chip:OUT': 'n1' };
+    solve(nets, { n1: 0 });
+    expect(pill.told()).toEqual([`${PB0} low`]);
+    const withoutR1 = () => {
+      put({ chip: 'custom-chip' });
+      draw([pill.pad('PB0'), 'chip:OUT']);
+      solve({ [pill.pad('PB0')]: LOOSE, 'chip:OUT': LOOSE });
+    };
+    return { pill, nets, withoutR1, chip: chipOn(pill, PB0) };
+  }
+
+  it('has the level the chip drives, whatever a solve without the chip says', () => {
+    const { pill, nets, withoutR1, chip } = beside();
+    chip.high();
+    solve(nets, { n1: 0 });
+    solve(nets, { n1: 0.1 });
+    withoutR1();
+    withoutR1();
+    expect(new Set(pill.told())).toEqual(new Set([`${PB0} high`]));
+    chip.gone();
+    draw();
+    solve({});
+    expect(pill.told()).toEqual([`${PB0} let go`]);
+  });
+
+  it('is told the chip\'s level again after a Run, which starts from nothing', () => {
+    const { pill, nets, chip } = beside();
+    chip.high();
+    solve(nets, { n1: 0 });
+    pill.told();
+    useSimulatorStore.setState({ boards: [...store().boards] });
+    solve(nets, { n1: 0 });
+    solve(nets, { n1: 0 });
+    expect(pill.told()).toEqual([`${PB0} high`]);
+  });
+
+  it.each([
+    ['a switch closed to ground keeps it low, against its own pull-up', 0, 'low'],
+    ['a drawn pull-up takes it back up, with none of its own', 3.3, 'high'],
+  ])('goes back to the circuit when the chip lets go of it: %s', (_why, volts, level) => {
+    const { pill, nets, chip } = beside();
+    if (volts === 0) chip.pins.setPinPull(PB0, 1);
+    for (const off of [chip.letsGo, chip.gone]) {
+      chip.low();
+      solve(nets, { n1: volts });
+      pill.told();
+      off();
+      expect(pill.told()).toEqual([`${PB0} ${level}`]);
+      solve(nets, { n1: volts });
+      expect(pill.told()).toEqual([`${PB0} ${level}`]);
+      solve(nets, { n1: volts });
+      expect(pill.told()).toEqual([]);
+    }
+  });
+
+  it("has the level of a module's own resistor when the circuit's is deleted", () => {
+    const { pill, withoutR1, chip } = beside();
+    chip.pull('up');
+    pill.told();
+    withoutR1();
+    withoutR1();
+    expect(pill.told()).toEqual([`${PB0} high`]);
+  });
+
+  it('is let go of when the chip there only reads', () => {
+    const { pill, withoutR1 } = beside();
+    withoutR1();
+    expect(pill.told()).toEqual([`${PB0} let go`]);
+  });
+
+  // It drives the pad from there, and nothing here knows with what.
+  it("stays while the chip runs in the board's worker, and goes with its wire", () => {
+    const { pill, withoutR1 } = beside();
+    pill.sim.hostsPart = (id: string) => id === 'chip';
+    withoutR1();
+    expect(pill.told()).toEqual([]);
+    draw();
+    solve({});
+    expect(pill.told()).toEqual([`${PB0} let go`]);
   });
 });
 
@@ -326,6 +452,66 @@ describe('an ADC input', () => {
     expect(pill.told()).toEqual([]);
   });
 
+  it('goes with a part without a model that was all it ever had', () => {
+    const pill = place();
+    cleanups.push(connectAnalogInputsToMcu());
+    put({ stick: 'analog-joystick' });
+    draw([pill.pad('PA0'), 'stick:VERT']);
+    solve({ [pill.pad('PA0')]: LOOSE, 'stick:VERT': LOOSE });
+    solve({ [pill.pad('PA0')]: LOOSE, 'stick:VERT': LOOSE });
+    expect(pill.told()).toEqual([]);
+    draw();
+    solve({});
+    solve({});
+    expect(pill.told()).toEqual(['0 at no voltage']);
+  });
+
+  it('goes with the part that owned it, on a net with a source too', () => {
+    const pill = place();
+    cleanups.push(connectAnalogInputsToMcu());
+    claimPartPin(pill.id, 0, 'pulse');
+    solve({ [pill.pad('PA0')]: 'n1', 'r1:1': 'n1' }, { n1: 0 });
+    draw();
+    solve({});
+    expect(pill.told()).toEqual([]);
+    releasePartPins('pulse');
+    solve({});
+    expect(pill.told()).toEqual(['0 at no voltage']);
+  });
+
+  it('has the voltage a chip holds on it, whatever a solve without the chip says', () => {
+    const pill = wired();
+    const pins = getBoardPinManager(pill.id)!;
+    const nets = { [pill.pad('PA0')]: 'n1', 'pot:SIG': 'n1' };
+    holdPadVolts(pins, 0, 'chip::AOUT', 2.5);
+    cleanups.push(() => dropPadVolts(pins, 0, 'chip::AOUT'));
+    // the solve of before the pot was swapped for the chip, and a signal and a step in it
+    const signal = repeating('n1', [1, 2, 1]);
+    solve(nets, { n1: 1.65 });
+    solve(nets, { n1: 1.65 }, { timeWaveforms: signal });
+    solve(nets, { n1: 1.65 }, { stepWaveforms: { ...signal, oneShot: { wallMs: performance.now() } } });
+    put({ chip: 'custom-chip' });
+    draw([pill.pad('PA0'), 'chip:AOUT']);
+    solve({ [pill.pad('PA0')]: LOOSE, 'chip:AOUT': LOOSE });
+    expect(new Set(pill.told())).toEqual(new Set(['0 at 2.5 V']));
+    dropPadVolts(pins, 0, 'chip::AOUT');
+    draw();
+    solve({});
+    expect(pill.told()).toEqual(['0 at no voltage']);
+  });
+
+  it("keeps what a chip in the board's worker put on it, and goes with its wire", () => {
+    const pill = wired();
+    pill.sim.hostsPart = (id: string) => id === 'chip';
+    put({ chip: 'custom-chip' });
+    draw([pill.pad('PA0'), 'chip:AOUT']);
+    solve({ [pill.pad('PA0')]: LOOSE, 'chip:AOUT': LOOSE });
+    expect(pill.told()).toEqual([]);
+    draw();
+    solve({});
+    expect(pill.told()).toEqual(['0 at no voltage']);
+  });
+
   it('is at 0 V on a wire to ground', () => {
     const pill = wired();
     solve({ [pill.pad('PA0')]: '0', [pill.pad('GND')]: '0' });
@@ -378,7 +564,93 @@ function bootPico() {
   };
 }
 
+/** Two pins, both inputs at first; its calls are exported for the test to make. */
+const CHIP_WAT = `(module
+  (import "env" "memory" (memory 1))
+  (import "env" "vx_pin_register" (func $reg (param i32 i32) (result i32)))
+  (import "env" "vx_pin_write" (func $write (param i32 i32)))
+  (import "env" "vx_pin_set_mode" (func $mode (param i32 i32)))
+  (import "env" "vx_pin_dac_write" (func $dac (param i32 f64)))
+  (data (i32.const 64) "OUT\\00AOUT\\00")
+  (func (export "chip_setup")
+    (drop (call $reg (i32.const 64) (i32.const 0)))
+    (drop (call $reg (i32.const 68) (i32.const 4))))
+  (func (export "write") (param i32 i32) (call $write (local.get 0) (local.get 1)))
+  (func (export "set_mode") (param i32 i32) (call $mode (local.get 0) (local.get 1)))
+  (func (export "dac") (param i32 f64) (call $dac (local.get 0) (local.get 1))))`;
+const OUT = 0;
+const AOUT = 1;
+const VX_INPUT = 0;
+const VX_OUTPUT_LOW = 16;
+
+/** The chip on pin 2 and A0 of an Uno, hosted as CustomChipPart hosts one. */
+async function chipOnUno(id: string) {
+  const sim = getBoardSimulator(id) as unknown as AVRSimulator;
+  const chip = await ChipInstance.create({
+    wasm: assembleWat(CHIP_WAT),
+    componentId: 'chip',
+    pinManager: sim.pinManager,
+    wires: new Map([['OUT', 2], ['AOUT', 14]]),
+    log: () => {},
+  });
+  cleanups.push(() => chip.dispose());
+  chip.onDigitalWrite((_pin, level) => sim.setPinState(2, level));
+  chip.onDacWrite((_pin, volts) => void setAdcVoltage(sim, 14, volts));
+  chip.start();
+  const calls = chip.exports as unknown as Record<'write' | 'set_mode' | 'dac', (pin: number, value: number) => void>;
+  return { ...calls, dispose: () => chip.dispose() };
+}
+
 describe('on the simulators', () => {
+  it('an open-collector chip on an Uno pin lets the drawn pull-up have the line, or the switch to ground', async () => {
+    const uno = bootUno();
+    cleanups.push(connectDigitalInputsToMcu());
+    const chip = await chipOnUno(uno.id);
+    const circuit = (volts: number) => solve({ [`${uno.id}:2`]: 'n1', 'r1:1': 'n1', 'chip:OUT': 'n1' }, { n1: volts });
+    const after = (): number[] => {
+      chip.set_mode(OUT, VX_OUTPUT_LOW);
+      const pulled = uno.reads(2);
+      chip.set_mode(OUT, VX_INPUT);
+      return [pulled, uno.reads(2)];
+    };
+    circuit(5);
+    expect(after()).toEqual([0, 1]);
+    circuit(5);
+    expect(after()).toEqual([0, 1]);
+    uno.cpu.writeData(PORTD, 1 << 2);
+    circuit(0);
+    expect(after()).toEqual([0, 0]);
+    chip.set_mode(OUT, VX_OUTPUT_LOW);
+    circuit(0);
+    chip.dispose();
+    expect(uno.reads(2)).toBe(0);
+  });
+
+  it("an Uno conversion reads a chip's voltage until the chip takes the pad back", async () => {
+    const uno = bootUno();
+    cleanups.push(connectAnalogInputsToMcu());
+    const chip = await chipOnUno(uno.id);
+    const pot = (more = {}) => solve({ [`${uno.id}:A0`]: 'n1', 'pot:SIG': 'n1', 'chip:AOUT': 'n1' }, { n1: 5 }, more);
+    const alone = () => solve({ [`${uno.id}:A0`]: LOOSE, 'chip:AOUT': LOOSE });
+    chip.dac(AOUT, 2.5);
+    pot();
+    expect(uno.analogRead(0)).toBe(512);
+    pot({ timeWaveforms: repeating('n1', [5, 5, 5]) });
+    expect(uno.analogRead(0)).toBe(512);
+    alone();
+    expect(uno.analogRead(0)).toBe(512);
+    pot();
+    chip.set_mode(AOUT, VX_INPUT);
+    pot();
+    expect(uno.analogRead(0)).toBe(1023);
+    chip.dac(AOUT, 2.5);
+    alone();
+    expect(uno.analogRead(0)).toBe(512);
+    chip.dispose();
+    solve({});
+    expect(uno.analogRead(0)).toBe(0);
+  });
+
   it('an Uno input goes back to its pull-up, one without it floats where it was', () => {
     const uno = bootUno();
     cleanups.push(connectDigitalInputsToMcu());
@@ -467,6 +739,21 @@ describe('through a bridge', () => {
     expect(scope).toEqual([[PB0, false], [PB0, true], [PB1, false]]);
     expect(pins.getPinState(PB0)).toBe(true);
     expect(pins.getOutputPins().size).toBe(0);
+  });
+
+  it.each([
+    ['esp32', getEsp32Bridge],
+    ['stm32-bluepill', getStm32Bridge],
+  ])('the shim of an %s knows the parts its worker runs, by the records it was given', (kind, bridgeOf) => {
+    const id = store().addBoard(kind as BoardKind, 0, 0);
+    cleanups.push(() => store().removeBoard(id));
+    (bridgeOf(id) as unknown as { _send: () => void })._send = () => {};
+    const shim = getBoardSimulator(id) as unknown as Esp32BridgeShim;
+    shim.registerSensor('custom-chip', 220, { component_id: 'chip' });
+    shim.registerSensor('custom-chip', 221, { owner: 'module' });
+    expect(['chip', 'module', 'other'].map((part) => shim.hostsPart(part))).toEqual([true, true, false]);
+    shim.unregisterSensor(220);
+    expect(shim.hostsPart('chip')).toBe(false);
   });
 
   it('the voltage goes by its channel, and a pad with none is no ADC input', () => {

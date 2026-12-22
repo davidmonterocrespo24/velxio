@@ -1,21 +1,26 @@
 /**
- * The pads the solve fed and has nothing more to say about
- * (velxio/velxio-prod#361).
+ * The pads that were fed and nothing feeds any more (velxio/velxio-prod#361).
  *
  * connectDigitalInputsToMcu and connectAnalogInputsToMcu push the level and the
  * voltage of each pad a source is on. What a pad was told has to be taken back
  * when that ends, or a deleted wire goes on being read, in this run and in the
  * next: on the chip an input nothing drives sits at its own pull, or floats
- * (RM0008 9.1.7 and RM0090 8.3.9). So each connector remembers the pads it fed,
- * and after a solve lets go, once, of those nothing drives any more.
+ * (RM0008 9.1.7 and RM0090 8.3.9). So each connector remembers the pads that
+ * were fed, by itself or by a part it left the pad to, which writes it and has
+ * no way to take that back when it is deleted. After a solve it lets go, once,
+ * of those nothing drives any more.
  *
  * A pad missing from a solve is not always such a pad. It is left as it is
  * while
  *   - the solve has no voltage at all: it failed, or had no board in it;
  *   - the canvas has a wire on the pad: the solve is older than the wire;
  *   - something the solve does not speak for is on its net. A part with no
- *     model writes the pad itself and claims nothing (a joystick's axis), and
- *     an open-drain line between two boards idles on a net without a source.
+ *     model writes the pad itself and claims nothing (a joystick's axis), a
+ *     chip that runs in the board's worker drives the pad from there, and an
+ *     open-drain line between two boards idles on a net without a source.
+ * A chip that runs in this tab is on such a net too, the netlist has no card
+ * for it there. What it drives is asked of the chips (busNets.boardPinHeld,
+ * chipPadVolts), and with that answered the solve speaks for the rest of it.
  */
 import { isBreadboard } from '../../utils/breadboardNets';
 import { isJunction } from '../../utils/junction';
@@ -38,9 +43,10 @@ export function hasVoltages(nodeVoltages: Record<string, number>): boolean {
 }
 
 /**
- * The pads one connector fed, until it lets go of them. By simulator, which is
- * what holds a level from one run to the next: a change of the boards list
- * forgets nothing here, and a board's new simulator was told nothing yet.
+ * The fed pads one connector looks after, until it lets go of them. By
+ * simulator, which is what holds a level from one run to the next: a change of
+ * the boards list forgets nothing here, and a board's new simulator was told
+ * nothing yet.
  */
 export class FedPads {
   private readonly bySim = new WeakMap<object, Set<number>>();
@@ -51,8 +57,9 @@ export class FedPads {
     else this.bySim.set(sim, new Set([pin]));
   }
 
-  delete(sim: object, pin: number): void {
-    this.bySim.get(sim)?.delete(pin);
+  /** False for a pad that was not one of them. */
+  delete(sim: object, pin: number): boolean {
+    return this.bySim.get(sim)?.delete(pin) ?? false;
   }
 
   /** The pads fed on `sim`, safe to delete from on the way. */
@@ -69,23 +76,40 @@ function solveSpeaksFor(metadataId: string | undefined): boolean {
 }
 
 /**
- * Does nothing drive `pin` of `boardId`? Asked of a pad this solve has no
- * source on. `pinOf` gives the pin of a pad's name: a pad may have several.
+ * Asks of the pads of `boardId` that a solve has no source on: does nothing
+ * drive this pin? `pinOf` gives the pin of a pad's name: a pad may have
+ * several. `inWorker` answers for a part that runs in the board's worker, by
+ * its id. The nets are gone through at the first question, and once.
  */
-export function nothingDrives(
+export function padsNothingDrives(
   boardId: string,
-  pin: number,
   pinOf: (pinName: string) => number,
   pinNetMap: ReadonlyMap<string, string>,
   { wires = [], components = [] }: DrawnCircuit,
-): boolean {
-  const isPad = (end: WireEnd): boolean => end.componentId === boardId && pinOf(end.pinName) === pin;
-  const ends = [...pinNetMap].map(([key, net]) => {
-    const colon = key.indexOf(':');
-    return { componentId: key.slice(0, colon), pinName: key.slice(colon + 1), net };
-  });
-  const nets = new Set(ends.filter(isPad).map((end) => end.net));
-  if (nets.size === 0) return !wires.some(({ start, end }) => isPad(start) || isPad(end));
-  const kinds = new Map(components.map((c) => [c.id, c.metadataId]));
-  return ends.every((end) => !nets.has(end.net) || isPad(end) || solveSpeaksFor(kinds.get(end.componentId)));
+  inWorker: (componentId: string) => boolean = () => false,
+): (pin: number) => boolean {
+  const isPad = (end: WireEnd, pin: number): boolean => end.componentId === boardId && pinOf(end.pinName) === pin;
+  let index: { onNet: Map<string, WireEnd[]>; kinds: Map<string, string> } | undefined;
+  const build = () => {
+    const onNet = new Map<string, WireEnd[]>();
+    for (const [key, net] of pinNetMap) {
+      const colon = key.indexOf(':');
+      const end = { componentId: key.slice(0, colon), pinName: key.slice(colon + 1) };
+      const ends = onNet.get(net);
+      if (ends) ends.push(end);
+      else onNet.set(net, [end]);
+    }
+    return { onNet, kinds: new Map(components.map((c) => [c.id, c.metadataId])) };
+  };
+  return (pin) => {
+    const { onNet, kinds } = (index ??= build());
+    const nets = [...onNet.values()].filter((ends) => ends.some((end) => isPad(end, pin)));
+    if (nets.length === 0) return !wires.some(({ start, end }) => isPad(start, pin) || isPad(end, pin));
+    return nets
+      .flat()
+      .every(
+        (end) =>
+          isPad(end, pin) || (solveSpeaksFor(kinds.get(end.componentId)) && !inWorker(end.componentId)),
+      );
+  };
 }

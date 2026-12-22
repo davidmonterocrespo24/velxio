@@ -37,6 +37,15 @@
  * is what every open-drain driver that releases with pinMode(INPUT) relies on
  * (avishorp's TM1637Display, finding module-pullup-not-modelled).
  *
+ * The rest of the circuit reaches a board pin through its solve, which leaves
+ * the chips out: the netlist has no card for a chip pin on a board's pad. The
+ * two meet in the connectors that push the solve into the guest. They ask
+ * boardPinHeld before they push, since a line a chip drives is the chip's
+ * whatever the solve says without it, and they leave here the level the solve
+ * gives each pad (setCircuitLevels), which is what the line goes back to when
+ * the last chip lets go of it: a drawn pull-up takes an open-collector line
+ * back up, a switch closed to ground keeps it low.
+ *
  * Single-chip-to-component synthetic pins keep the legacy direct PinManager
  * path untouched.
  */
@@ -245,6 +254,32 @@ export function boardPinPulls(host: BoardPinHost): BoardPinPullEntry[] {
   return out;
 }
 
+// ── The solved circuit, on the same pins ────────────────────────────────────
+
+const circuitLevels = new WeakMap<BoardPinHost, ReadonlyMap<number, boolean>>();
+
+/** The level the solved circuit gives each board pin it has one for, the
+ *  chips left out. Replaces what the last solve said. */
+export function setCircuitLevels(host: BoardPinHost, levels: ReadonlyMap<number, boolean>): void {
+  circuitLevels.set(host, levels);
+}
+
+/**
+ * What the parts of this tab hold `pin` at: the level its chips drive
+ * (`driven`), or with none driving the one a module's resistor gives it.
+ * Undefined when neither is on the pin, or two of a kind disagree.
+ */
+export function boardPinHeld(
+  host: BoardPinHost,
+  pin: number,
+): { level: boolean; driven: boolean } | undefined {
+  const net = boardNets.get(host)?.get(pin);
+  if (!net) return undefined;
+  const { v, strength } = resolveBoardPin(net, HIGHZ_DRIVE);
+  if (v !== '0' && v !== '1') return undefined;
+  return { level: v === '1', driven: strength >= Strength.STRONG };
+}
+
 /** The MCU's pad as a driver of its own pin: strong while it drives, a pull
  *  while released with one, nothing while released and floating. A pad the
  *  engine never reported on has not been touched by the guest: floating,
@@ -419,10 +454,19 @@ function recomputeBoardPin(host: BoardPinHost, pin: number, net: BoardNet): void
     return;
   }
   let level: boolean;
+  // With no chip and no module left on it, an input has the level the solved
+  // circuit gives it, which counts the pad's own pull too. The pull by itself
+  // took a line a switch holds low HIGH, and the connector, which had pushed
+  // that LOW already, never said it again. A drawn pull-up on a pad without
+  // one of its own was never heard at all.
+  const circuit =
+    net.drivers.size === 0 && !isReportedOutput(host, pin) ? circuitLevels.get(host)?.get(pin) : undefined;
   // A pull (a module's resistor) loses to an output of an engine without the
   // pad channel exactly as to any strong drive: that output is simply not in
   // the resolution, so it is handled with the Z case below.
-  if (resolved.v === 'Z' || (resolved.strength < Strength.STRONG && isReportedOutput(host, pin))) {
+  if (circuit !== undefined) {
+    level = circuit;
+  } else if (resolved.v === 'Z' || (resolved.strength < Strength.STRONG && isReportedOutput(host, pin))) {
     // An engine without the pad channel keeps an output pad at HIGHZ here
     // and reports its level only when the latch moves. When the chips let go
     // of such a pad, the wire is the MCU's output again, not the chip's last
