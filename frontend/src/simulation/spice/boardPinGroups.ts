@@ -255,7 +255,8 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'arduino-uno': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND'],
-    vcc_pins: ['5V', 'VCC'],
+    // IOREF is the 5 V rail on the power header, for a shield to read.
+    vcc_pins: ['5V', 'VCC', 'IOREF'],
     aux: { volts: 3.3, pins: ['3.3V'] },
     pinLoads: { AREF: 32_000 },
     pinDrive: atmegaDrive('ATmega328P'),
@@ -264,7 +265,8 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'arduino-nano': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND'],
-    vcc_pins: ['5V', 'VCC'],
+    // 5V.2 is on the ICSP header.
+    vcc_pins: ['5V', '5V.2', 'VCC'],
     // The wokwi Nano names its 3.3 V pad '3.3V' (as the Uno does); with only
     // '3V3' listed the pad fell to the VCC fallback and sat at 5 V.
     aux: { volts: 3.3, pins: ['3.3V', '3V3'] },
@@ -275,7 +277,9 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'arduino-mega': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND'],
-    vcc_pins: ['5V', 'VCC'],
+    // 5V.1 and 5V.2 head the double row of pins 22 to 53. VCC_PIN_RE knows no
+    // numbered pad: one left out here is on no rail and reads 0 V.
+    vcc_pins: ['5V', '5V.1', '5V.2', 'VCC', 'IOREF'],
     aux: { volts: 3.3, pins: ['3.3V'] },
     pinLoads: { AREF: 32_000 },
     pinDrive: atmegaDrive('ATmega2560'),

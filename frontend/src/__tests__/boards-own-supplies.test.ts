@@ -176,6 +176,21 @@ it.each(Object.keys(BOARD_PIN_GROUPS).filter((kind) => kind !== 'default'))('%s 
   expect(boardPinGroupFor(kind).vcc).toBe(getBoardLogicFamily(kind).vcc);
 });
 
+/** A pad the group leaves out is on no rail: 0 V, or the first board's rail where a part's VCC pin is wired to it. */
+describe.each([
+  ['arduino-mega', ['5V', '5V.1', '5V.2', 'IOREF']],
+  ['arduino-nano', ['5V', '5V.2']],
+  ['arduino-uno', ['5V', 'IOREF']],
+])('the 5 V pads of an %s', (kind, pads) => {
+  it.each(pads)('%s feeds a load, and a part beside an ESP32 placed first', async (pad) => {
+    const load = [`b:${pad} r:1`, 'r:2 b:GND.1'];
+    expect((await volts([['b', kind]], [resistor('r', 1000)], load))(`b:${pad}`)).toBeCloseTo(5, 6);
+    const pot: Part = { id: 'pot', metadataId: 'potentiometer', properties: { value: 512 } };
+    const wires = ['esp:GND b:GND.1', `b:${pad} pot:VCC`, 'pot:GND b:GND.1', 'pot:SIG b:A0'];
+    expect((await volts([['esp', 'esp32'], ['b', kind]], [pot], wires))('pot:VCC')).toBeCloseTo(5, 6);
+  });
+});
+
 describe('one board, or several of one voltage', () => {
   const deck = (boards: Board[]) => {
     const [[id]] = boards as [Board];

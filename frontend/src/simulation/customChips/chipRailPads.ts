@@ -37,8 +37,8 @@ import { isSyntheticChipPin } from './syntheticPins';
  * The voltage a board's pad holds, as the netlist canonicalizes it (step 2 of
  * NetlistBuilder): 0 for a ground pad, the aux rail's voltage for an aux
  * supply pad, and the board's logic voltage for a VCC pad. Null for a pad that
- * is no supply or ground (RESET, AREF, IOREF, an unlisted VIN), or a board that
- * is not on the canvas.
+ * is no supply or ground (RESET, AREF, an unlisted VIN), or a board that is not
+ * on the canvas.
  */
 export function boardPadVolts(state: TraceState, boardId: string, pad: string): number | null {
   const board = state.boards.find((b) => b.id === boardId);
