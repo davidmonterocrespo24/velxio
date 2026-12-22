@@ -15,10 +15,11 @@
  *   JK-FF:  J  (0, 12)  K   (0, 36)  CLK (0, 56)  Q (80, 16)  Qbar (80, 48)
  */
 
+import { ON_BODY, ON_CANVAS } from './symbolNames';
+
 const FILL = '#eef3fa';
 const STROKE = '#2a2a2a';
 const LEAD = '#555555';
-const LABEL = '#333333';
 const STYLE = ':host{display:inline-block;line-height:0}';
 const W = 80;
 const H = 64;
@@ -37,7 +38,7 @@ function ffSvg(
          <polygon points="14,${inp.y - 4} 20,${inp.y} 14,${inp.y + 4}" fill="none" stroke="${STROKE}" stroke-width="1"/>`
         : ''
     }
-    <text x="2" y="${inp.y - 2}" font-family="sans-serif" font-size="6" fill="${LABEL}">${inp.label}</text>
+    <text x="1" y="${inp.y - 2}" font-family="sans-serif" font-size="6" ${ON_CANVAS}>${inp.label}</text>
   `,
     )
     .join('');
@@ -51,10 +52,10 @@ function ffSvg(
       <!-- Outputs -->
       <line x1="${W - 14}" y1="16" x2="${W}" y2="16" stroke="${LEAD}" stroke-width="2"/>
       <line x1="${W - 14}" y1="48" x2="${W}" y2="48" stroke="${LEAD}" stroke-width="2"/>
-      <text x="${W - 22}" y="14" font-family="sans-serif" font-size="6" fill="${LABEL}">Q</text>
-      <text x="${W - 26}" y="46" font-family="sans-serif" font-size="6" fill="${LABEL}">Q̄</text>
+      <text x="${W - 22}" y="14" font-family="sans-serif" font-size="6" ${ON_BODY}>Q</text>
+      <text x="${W - 26}" y="46" font-family="sans-serif" font-size="6" ${ON_BODY}>Q̄</text>
       <!-- Part label -->
-      <text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-family="sans-serif" font-size="10" fill="${LABEL}" font-weight="bold">${partLabel}</text>
+      <text x="${W / 2}" y="${H / 2 + 4}" text-anchor="middle" font-family="sans-serif" font-size="10" ${ON_BODY} font-weight="bold">${partLabel}</text>
     </svg>`;
 }
 
