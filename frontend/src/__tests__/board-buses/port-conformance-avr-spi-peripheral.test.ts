@@ -18,6 +18,9 @@ const firmware = (name: string): string =>
     'utf-8',
   );
 
+/** One instruction, `rjmp .-2`: a program that stands still. */
+const STANDS_STILL = ':02000000FFCF30\n:00000001FF\n';
+
 interface Uno {
   sim: AVRSimulator;
   port: SpiPeripheralPort;
@@ -25,9 +28,9 @@ interface Uno {
   run: (ms: number) => void;
 }
 
-function uno(sketch: string): Uno {
+function uno(hex: string): Uno {
   const sim = new AVRSimulator(new PinManager(), 'uno');
-  sim.loadHex(firmware(sketch));
+  sim.loadHex(hex);
   let text = '';
   sim.onSerialData = (ch: string) => {
     text += ch;
@@ -44,7 +47,7 @@ function uno(sketch: string): Uno {
 }
 
 defineSpiPeripheralConformance('ATmega328P', async () => {
-  const board = uno('spi_slave_responder');
+  const board = uno(firmware('spi_slave_responder'));
   return {
     binding: () => board.sim.getBusBinding(),
     pins: { sck: 13, mosi: 11, miso: 12, ss: 10 },
@@ -74,9 +77,9 @@ describe('ATmega328P as an SPI slave: its registers', () => {
     ).cpu;
   const FRAME = 8e-6;
 
-  /** An Uno that polls: no interrupt takes SPIF away. It waits in setup(), so the registers are the test's. */
+  /** An Uno whose registers are the test's: its program stands still, and no interrupt takes SPIF away. */
   function polling(): Uno & { cpu: ReturnType<typeof space> } {
-    const board = uno('spi_slave_polled');
+    const board = uno(STANDS_STILL);
     const cpu = space(board.sim);
     cpu.writeData(DDRB, 1 << 4); // MISO
     cpu.writeData(SPCR, 0x40); // SPE
