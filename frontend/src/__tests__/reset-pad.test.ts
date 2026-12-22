@@ -22,6 +22,7 @@ import {
 } from '../simulation/spice/MixedModeScheduler';
 import { NgSpiceNodeAdapter } from '../simulation/spice/adapters/NgSpiceNodeAdapter';
 import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
+import { connectDigitalInputsToMcu } from '../simulation/spice/connectDigitalInputsToMcu';
 import { connectResetPinsToMcu } from '../simulation/spice/connectResetPinsToMcu';
 import { createElectricalStorePort } from '../simulation/spice/start';
 import { setChipPinDrive } from '../simulation/customChips/chipPinDrives';
@@ -175,6 +176,17 @@ describe('the reset pad of a board', () => {
     delete b.outputs['8'];
     await b.solve([], ...wires);
     expect(b.told).toEqual([false, true, false, true]);
+  });
+
+  it('is HIGH, by its pull-up, to the pad of another board that reads it', { timeout: 60_000 }, async () => {
+    const b = bench('stm32-bluepill', 'arduino-uno');
+    const uno = getBoardSimulator(useSimulatorStore.getState().boards.at(-1)!.id)!;
+    const reads: Array<[number, boolean]> = [];
+    Object.assign(uno, { setPinState: (pin: number, level: boolean) => void reads.push([pin, level]) });
+    cleanups.push(connectDigitalInputsToMcu());
+    await b.solve([], ['NRST', '#1:8'], ['GND', '#1:GND.1']);
+    expect(b.volts('NRST')).toBeCloseTo(3.3, 2);
+    expect(reads).toEqual([[8, true]]);
   });
 
   it('follows a custom chip that supervises it', { timeout: 60_000 }, async () => {

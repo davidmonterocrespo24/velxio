@@ -100,9 +100,19 @@ describe('a resistor of the board on a wired pad', () => {
     expect(await half(['PB4', 'PB4.1'])).toBeCloseTo(1.65, 2);
   });
 
-  it('is no source: a part with no model on the pad goes on driving it', () => {
-    // A bare wire to another input: nothing of the circuit is on the net.
-    const c = circuit([UP], [], [['PC4', 'PC5']]);
+  it.each<[string, Part[], Array<[string, string]>]>([
+    ['of another board', [], [['PC4', 'u:7']]],
+    ['of its own', [], [['PC4', 'PC5']]],
+    ['across a breadboard', [{ id: 'bb', metadataId: 'breadboard', properties: {} }], [['PC4', 'bb:1t.a'], ['bb:1t.e', 'u:7']]],
+  ])('is what a pad %s on the line reads', { timeout: 60_000 }, async (_whose, parts, wires) => {
+    const c = circuit([UP], parts, wires, { behindUno: true });
+    expect(await c.volts('PC4')).toBeCloseTo(3.3, 2);
+    expect(c.sourcedNets.has(c.netOf('PC4'))).toBe(true);
+  });
+
+  it('is no source beside a part with no model, which goes on driving the line', () => {
+    const encoder: Part = { id: 'e', metadataId: 'ky-040', properties: {} };
+    const c = circuit([UP], [encoder], [['PC4', 'e:CLK'], ['PC4', 'u:7']], { behindUno: true });
     expect(c.netlist).toMatch(/^R_b_PC4_/m);
     expect(c.sourcedNets.has(c.netOf('PC4'))).toBe(false);
   });

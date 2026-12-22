@@ -28,7 +28,8 @@ import {
   saturatingOpampGain,
 } from './componentToSpice';
 import { auxRailNetName, isAuxRailNet, logicRailNetName } from './boardPinGroups';
-import { hasInternalNets, breadboardGroupKey } from '../../utils/breadboardNets';
+import { hasInternalNets, breadboardGroupKey, isBreadboard } from '../../utils/breadboardNets';
+import { isJunction } from '../../utils/junction';
 import { isChipLikePad } from '../customChips/chipLikePads';
 import { CUSTOM_CHIP_ID } from '../customChips/chipBackedParts';
 import type {
@@ -164,10 +165,11 @@ export interface BuildNetlistResult {
   voltageSources: string[];
   /**
    * Nets that are backed by a real electrical source/element — a power rail
-   * ('0' / 'vcc_rail'), a board GPIO V-source, an internal pull resistor, or
-   * any net a componentToSpice mapper emitted a card for (resistor, button
-   * switch, divider, etc.). Excludes purely-floating nets (which only get the
-   * step-7 auto-pull-down). `connectDigitalInputsToMcu` drives an MCU input pin
+   * ('0' / 'vcc_rail'), a board GPIO V-source, a resistor soldered on a board
+   * when no part is on its line, or any net a componentToSpice mapper emitted a
+   * card for (resistor, button switch, divider, etc.). Excludes purely-floating
+   * nets (which only get the step-7 auto-pull-down), and those only a pin's
+   * internal pull holds. `connectDigitalInputsToMcu` drives an MCU input pin
    * from the solve ONLY when its net is in here, so event-driven parts with no
    * SPICE model (rotary encoder, keypad, dialer, dip-switch, stepper) keep
    * driving their own pins via the part layer instead of being forced LOW by a
@@ -582,9 +584,23 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     }
   }
 
+  // A line with no part of the canvas on it (a breadboard and a junction only
+  // join wires) is, to every pad it reaches, at what a board's own resistors
+  // below make of it: the pull-up of a reset pin, or one soldered on a pad.
+  // The net of a part is sourced by the part's cards (step 4), or stays
+  // unsourced, as beside an internal pull: a part with no model drives it.
+  const parts = new Set(
+    components.filter((c) => !isBreadboard(c.metadataId) && !isJunction(c.metadataId)).map((c) => c.id),
+  );
+  const netsOfParts = new Set(
+    wires
+      .flatMap(({ start, end }) => [start, end])
+      .filter((end) => parts.has(end.componentId))
+      .map((end) => netLookup(end.componentId, end.pinName)),
+  );
+
   // The reset pin's pull-up (BoardForSpice.reset), on the pad a wire lands on:
-  // without it an open reset button leaves the line at 0 V. Like an internal
-  // pull it is no part of the circuit, and leaves the net unsourced.
+  // without it an open reset button leaves the line at 0 V.
   for (const board of boards) {
     const { pins = [], pullUpOhms = 0 } = board.reset ?? {};
     const pinName = pins.find((p) => netLookup(board.id, p));
@@ -593,16 +609,17 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     const rail = pullUpRail(board);
     railsNeeded.add(rail);
     cards.push(`R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} ${pullUpOhms}`);
+    if (!netsOfParts.has(net)) sourcedNets.add(net);
   }
 
   // The board's own resistors on a wired line (BoardForSpice.padLoads): one to
   // its supply, one to ground, or for a level between the two the pair of them
-  // that gives it. Like an internal pull they leave the net unsourced, to the
-  // part with no model that drives it.
+  // that gives it.
   for (const board of boards) {
     for (const { pin, volts, ohms } of board.padLoads ?? []) {
       const net = netLookup(board.id, pin);
       if (!net || isRailNet(net)) continue;
+      if (!netsOfParts.has(net)) sourcedNets.add(net);
       const name = `R_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pin)}`;
       const up = volts / board.vcc;
       if (up > 0) {
