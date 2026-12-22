@@ -32,6 +32,12 @@ export interface SelectWire {
   pin: string;
 }
 
+/** A wire between the two: the pin on both, or the master's and the slave's. */
+export type Line = string | [string, string];
+
+/** Which of the two is plugged in first. */
+export type StartOrder = 'slave first' | 'master first';
+
 /** The image of a sketch in fixtures/<name>/. */
 export const unoFixture = (name: string): string =>
   readFileSync(
@@ -79,21 +85,20 @@ export function unoPairs(image: (sketch: string) => string = unoFixture) {
   return {
     /** What the bus said of the wiring. */
     notes,
-    /** The two boards running, their pins of these names joined, and the grounds. */
+    /** The two boards running, joined by these wires and their grounds. */
     async pair(
       master: string,
       slave: string,
-      lines: string[],
+      lines: Line[],
       ss?: SelectWire,
+      order: StartOrder = 'slave first',
     ): Promise<{ master: RunningUno; slave: RunningUno }> {
       const a = 'arduino-uno';
       const b = useSimulatorStore.getState().addBoard('arduino-uno', 400, 100);
-      const wires = [...lines, 'GND'].map((p) => ({
-        fromBoard: a,
-        fromPin: p,
-        toBoard: b,
-        toPin: p,
-      }));
+      const wires = [...lines, 'GND'].map((line) => {
+        const [fromPin, toPin] = typeof line === 'string' ? [line, line] : line;
+        return { fromBoard: a, fromPin, toBoard: b, toPin };
+      });
       if (ss) {
         const far = { toBoard: ss.to === 'master' ? a : b, toPin: ss.pin };
         if (ss.part) {
@@ -111,7 +116,8 @@ export function unoPairs(image: (sketch: string) => string = unoFixture) {
       }
       setWires(useSimulatorStore, wires);
       await Promise.resolve();
-      const started = start(b, slave); // the one plugged in first
+      if (order === 'master first') return { master: start(a, master), slave: start(b, slave) };
+      const started = start(b, slave);
       return { master: start(a, master), slave: started };
     },
     /** So many animation frames of a 62.5 Hz display, each board's loop in turn. */

@@ -2,9 +2,10 @@
  * Two Unos in the app, one the SPI or I2C slave of the other: the real store,
  * wires, interconnect and frame loops. A whole transaction of the master's goes
  * by in one of its frames, so the bus has to run the slave on in the middle of
- * it. Transactions of several bytes and a line beside the bus are the overlay's
- * to test (pro boards/__tests__/slave-board-transactions.test.ts), where the
- * images of the sketches are.
+ * it. Transactions of several bytes, a line beside the bus and two boards that
+ * are each other's slaves are the overlay's to test
+ * (pro boards/__tests__/slave-board-transactions.test.ts), where the images of
+ * the sketches are.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -79,5 +80,19 @@ describe('an Uno as the I2C slave of another, frame by frame', () => {
       expect([err, got, sum, writes]).toEqual([0, 2, (3 * n + 3) & 0xff, n]);
     }
     expect(notes).toEqual([]);
+  });
+
+  it('answers while its program waits for a conversion the circuit is still being solved for', async () => {
+    const { master, slave } = await pair('i2c_slave_master', 'i2c_slave_responder', ['A4', 'A5']);
+    await show(10);
+    for (let i = 0; i < 5; i++) {
+      const release = slave.sim.holdGuest();
+      await show(1);
+      release();
+      await show(2);
+    }
+    const all = [...master.out().matchAll(/ err=(\d+) got=(\d+)/g)].map((m) => m.slice(1).join());
+    expect(all.length).toBeGreaterThan(20);
+    expect(new Set(all)).toEqual(new Set(['0,2']));
   });
 });

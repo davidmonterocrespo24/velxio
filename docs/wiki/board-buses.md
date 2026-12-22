@@ -608,16 +608,32 @@ transaction of the master's goes by while its slave stands still, and a slave
 answers from its program: its interrupt takes a byte and loads the next.
 `slaveLink.ts` is the one place that deals with that. It runs the slave on to
 the master's present at each event of the bus, and what it ran the slave's own
-next frame does not. Two things go with it:
+next frame does not. A master whose engine offers `GuestClock.onSlice` (the
+ATmega and the in-browser STM32: a call every 20 us or so of the guest's time)
+takes its slaves along between the events too, and theirs after them. Two boards
+stand to each other in one way for all the buses between them, so each may be a
+slave of the other. Three things go with it:
 
 - The bus drives the SS pad of its slave itself, at the moment of each edge
   (`padDriver`); the interconnect and the circuit solve leave that pad alone.
-- A level on another wire between the two (a data/command line, a "ready" line
-  back) lands at its moment too, because the interconnect asks the bus how far
-  apart the two clocks are (`aheadOf`).
+- A level on another wire between the two lands by the clocks of the bus, which
+  the interconnect asks for (`aheadOf`). One of the master's (a data/command
+  line) lands at its moment. One of the slave's (a "ready" line, an interrupt, a
+  wave the master times) lands 50 us after it, every one as late. To a master
+  with no `onSlice` it goes as between two boards with no bus: about 20 ms late,
+  at the spacing it had.
+- An I2C slave may hold SCL low (`I2cTarget.holds`), for as long as its
+  interrupt takes to answer. A controller that can wait asks before each step
+  and again an SCL period later. And a board that is a master too hears the START
+  of another (`I2cTarget.busy`), and keeps off the bus until the STOP.
 
 An SPI slave whose SS goes to no pin of its master is never selected, and its
 monitor says so (`spi-cs-floating`); SS to GND selects it for good.
+
+Two boards that are masters alone (`Wire.begin()` with no address) do not hear
+each other. On one bus with a slave board, each has it answer in its own frames:
+one may cut into what the other had open at the end of a frame, and the slave
+runs for both, up to twice as fast as they do.
 
 ### The conformance kits
 

@@ -339,22 +339,27 @@ function isPartsPad(boardId: string, sim: object, pin: number): boolean {
  * published: the guest's clock has not moved, so it reads the step the edge
  * started at the time the conversion began, not the circuit as it was
  * before the edge (edgeSolveHold.ts, velxio/velxio-prod#299). An engine
- * that cannot be held converts at once, as before.
+ * that cannot be held converts at once, as before, and so does one that a
+ * master on another board waits for.
  */
 function convertWhenSolved(boardId: string, sim: unknown, convert: () => void): void {
-  const holder = sim as { holdGuest?: () => () => void };
+  const holder = sim as { holdGuest?: (now: () => void) => () => void };
   if (!edgeSolvePending(boardId) || typeof holder.holdGuest !== 'function') {
     convert();
     return;
   }
-  const release = holder.holdGuest();
-  whenEdgeSolvesSettle(boardId, EDGE_SOLVE_HOLD_MAX_MS, () => {
+  let done = false;
+  const settle = () => {
+    if (done) return;
+    done = true;
     try {
       convert();
     } finally {
       release();
     }
-  });
+  };
+  const release = holder.holdGuest(settle);
+  whenEdgeSolvesSettle(boardId, EDGE_SOLVE_HOLD_MAX_MS, settle);
 }
 
 export function connectAnalogInputsToMcu(): () => void {

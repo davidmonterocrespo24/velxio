@@ -814,6 +814,9 @@ const AVR_CPU_HZ = 16_000_000;
 /** The most a frame owes for what a master on another board has run of the guest: 0.2 s. */
 const MAX_LENT_CYCLES = AVR_CPU_HZ / 5;
 
+/** How long an interrupt that answers such a master may take, held at a conversion, before it is taken to wait for it: 0.2 ms. */
+const MAX_HELD_ANSWER_CYCLES = AVR_CPU_HZ / 5000;
+
 /** SREG's data address and its global interrupt enable bit. */
 const SREG = 0x5f;
 const SREG_I = 0x80;
@@ -1521,6 +1524,7 @@ class AvrSpiPort implements SpiControllerPort {
 // TWCR bits and the slave status codes of TWSR (ATmega328P datasheet, 22.7.4).
 const TWCR_TWINT = 0x80;
 const TWCR_TWEA = 0x40;
+const TWCR_TWSTA = 0x20;
 const TWCR_TWEN = 0x04;
 const TWS_SR_SLA_ACK = 0x60;
 const TWS_SR_DATA_ACK = 0x80;
@@ -1528,6 +1532,18 @@ const TWS_SR_STOP = 0xa0;
 const TWS_ST_SLA_ACK = 0xa8;
 const TWS_ST_DATA_ACK = 0xb8;
 const TWS_ST_DATA_NACK = 0xc0;
+
+/** The board around its TWI, to the slave side of it. */
+interface TwiSlaveBoard {
+  /** Runs the CPU while more() says so. */
+  run(more: () => boolean): void;
+  /** The CPU cannot be run now: it is in the middle of an instruction. */
+  busy(): boolean;
+  /** The board has a transaction of its own under way. */
+  mastering(): boolean;
+  /** The unit was switched off: such a transaction ends there. */
+  off(): void;
+}
 
 /**
  * The ATmega's TWI as an I2C SLAVE, for a master on another board
@@ -1538,6 +1554,10 @@ const TWS_ST_DATA_NACK = 0xc0;
  * for every byte. The ACK the master needs is TWEA as the ISR left it, and the
  * byte it reads is the TWDR the ISR loaded. One object per simulator, pointed
  * at every new AVRTWI like AvrSpiPort.
+ *
+ * The unit is the board's own master as well, and there is one bus: from
+ * another's START to its STOP its own START waits, and in a transaction of its
+ * own it is nobody's slave.
  */
 class AvrTwiSlave implements I2cTarget {
   readonly mayNak = true;
@@ -1550,20 +1570,20 @@ class AvrTwiSlave implements I2cTarget {
   /** TWCR writes by the guest that clear TWINT (it answered an event), and the last value. */
   private answers = 0;
   private lastTwcr = 0;
+  /** Another master has the bus. */
+  private taken = false;
 
-  /** Runs this board's CPU while more() says so. */
-  private readonly run: (more: () => boolean) => void;
+  private readonly board: TwiSlaveBoard;
 
-  constructor(run: (more: () => boolean) => void) {
-    this.run = run;
+  constructor(board: TwiSlaveBoard) {
+    this.board = board;
   }
 
   attach(twi: AVRTWI, cpu: CPU, cfg: TWIConfig): void {
     this.twi = twi;
     this.cpu = cpu;
     this.cfg = cfg;
-    this.mode = 'idle';
-    this.sent = 0;
+    this.boardReset();
     // avr8js clears TWINT when the TWI interrupt is taken, where the chip
     // keeps it set until the ISR writes TWCR with TWINT. That write is the
     // guest's answer, so it is what an event waits for.
@@ -1573,6 +1593,7 @@ class AvrTwiSlave implements I2cTarget {
         this.answers++;
         this.lastTwcr = value;
       }
+      if (!(value & TWCR_TWEN)) this.board.off();
       return twcrHook ? twcrHook(value, oldValue, addr, mask) : undefined;
     };
     // Wire.begin(address) writes TWAR: the address the bus should route here.
@@ -1614,8 +1635,36 @@ class AvrTwiSlave implements I2cTarget {
     const before = this.answers;
     (twi as unknown as { updateStatus(value: number): void }).updateStatus(status);
     let left = 200_000; // instructions
-    this.run(() => this.answers === before && left-- > 0);
+    this.board.run(() => this.answers === before && left-- > 0);
     return this.answers !== before;
+  }
+
+  /**
+   * Its CPU is in the middle of an instruction, further up the call: the board
+   * waits for the one that asks, as the master of another bus. Or it is the
+   * master of this one.
+   */
+  holds(): boolean {
+    return this.board.busy() || this.board.mastering();
+  }
+
+  busy(): void {
+    this.taken = true;
+  }
+
+  /**
+   * The START of the board's own transaction (22.9.2): while the bus is not
+   * free the unit waits for a STOP, and TWCR written without TWSTA meanwhile,
+   * as Wire's interrupt writes it when the board is addressed, takes it back.
+   */
+  startNow(): 'go' | 'wait' | 'gone' {
+    const { cpu, cfg, twi } = this;
+    const asked = TWCR_TWEN | TWCR_TWSTA;
+    if (cpu && cfg && (cpu.data[cfg.TWCR] & asked) !== asked) {
+      (twi as unknown as { busy: boolean }).busy = false;
+      return 'gone';
+    }
+    return this.taken ? 'wait' : 'go';
   }
 
   /** Close what the previous transaction left open (a repeated START). */
@@ -1627,6 +1676,7 @@ class AvrTwiSlave implements I2cTarget {
   }
 
   start(address: number, read: boolean): boolean {
+    if (this.holds()) return false; // to a master that does not wait
     this.finish();
     if (!this.enabled()) return false;
     if (read) {
@@ -1653,12 +1703,14 @@ class AvrTwiSlave implements I2cTarget {
   }
 
   stop(): void {
+    this.taken = false;
     this.finish();
   }
 
   boardReset(): void {
     this.mode = 'idle';
     this.sent = 0;
+    this.taken = false;
   }
 }
 
@@ -1794,7 +1846,15 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       boardVariant === 'tiny85'
         ? null
         : new AvrSpiPort(new AvrSpiSlave(spiPins, this.guest, () => this.mcuDrives(spiPins.miso)));
-    this.twiSlave = boardVariant === 'tiny85' ? null : new AvrTwiSlave((more) => this.lend(more));
+    this.twiSlave =
+      boardVariant === 'tiny85'
+        ? null
+        : new AvrTwiSlave({
+            run: (more) => this.lend(Infinity, more),
+            busy: () => this.executing,
+            mastering: () => this.i2cBus.mastering,
+            off: () => this.i2cBus.release(),
+          });
     // One port per USART of the variant; the ATtiny85 has none (its core's
     // Serial is a software UART on two pins, which the fabric decodes there).
     this.uartPorts = this.usartDefs().map(
@@ -1813,6 +1873,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     this.i2cBus = new I2CBusManager(nullI2CMaster(), {
       unit: 0,
       name: boardVariant === 'tiny85' ? 'USI' : 'TWI',
+      startNow: () => this.twiSlave?.startNow() ?? 'go',
     });
     // The TWI spends bus time on every step (velxio/velxio-prod#159): each
     // address or data packet is nine SCL periods (ATmega328P datasheet,
@@ -1829,7 +1890,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       }
       const sclCycles = this.twiSclCycles(cpu);
       cpu.addClockEvent(complete, phase === 'byte' ? 9 * sclCycles : sclCycles);
-    });
+    }, () => (this.cpu ? (9 * this.twiSclCycles(this.cpu)) / AVR_CPU_HZ : 0));
     if (boardVariant !== 'tiny85') this.attachBusScopes(boardVariant);
     // Seed the input register to the pull's resting level the instant the
     // firmware enables it (INPUT_PULLUP -> HIGH). Real silicon does this in
@@ -2019,7 +2080,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       this.boardVariant === 'mega' ? 8448 : this.boardVariant === 'tiny85' ? 512 : 8192;
     const cpu = new AvrCpu(this.program, sramBytes);
     this.cpu = cpu;
-    this.lent = this.overrun = 0;
+    this.lent = 0;
     this.failed = false;
 
     if (this.boardVariant === 'tiny85') {
@@ -2476,21 +2537,29 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
 
   /** Holds on the guest (holdGuest): while any is on, no cycle runs. */
   private holds = 0;
+  /** The first of them came in an interrupt, or with interrupts off. */
+  private heldInside = false;
+  /** What ends a hold at once. */
+  private readonly unhold = new Set<() => void>();
 
   /**
    * Stop the guest where it is until the returned release is called: the
    * frame loop runs no cycle, so the guest's clock stands still, and a frame
    * that is under way ends after the instruction that asked. An ADC hook
    * holds its guest at a conversion whose input is still being solved
-   * (edgeSolveHold.ts, velxio/velxio-prod#299).
+   * (edgeSolveHold.ts, velxio/velxio-prod#299). `now` is called when a master
+   * on another board waits for what this one cannot tell it held: it does
+   * what the hold is for with the circuit as it is, and releases it.
    */
-  holdGuest(): () => void {
-    this.holds++;
+  holdGuest(now?: () => void): () => void {
+    if (this.holds++ === 0) this.heldInside = this.cpu?.interruptsEnabled === false;
+    if (now) this.unhold.add(now);
     let released = false;
     return () => {
       if (released) return;
       released = true;
       this.holds--;
+      if (now) this.unhold.delete(now);
     };
   }
 
@@ -2502,35 +2571,59 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   /** This board as the slave of a master on another, whose bus runs it (buses/slaveLink.ts). */
   private readonly guest: PeripheralGuest = {
     seconds: () => this.getCurrentCycles() / AVR_CPU_HZ,
-    run: (seconds) => {
-      const until = this.getCurrentCycles() + seconds * AVR_CPU_HZ - this.overrun;
-      this.lend(() => this.getCurrentCycles() < until);
-      this.overrun = Math.max(0, this.getCurrentCycles() - until);
-    },
+    run: (seconds) => this.lend(seconds * AVR_CPU_HZ),
   };
-  /** Cycles the last instruction of such a run went past its end: the next run has them behind it. */
-  private overrun = 0;
   /** Cycles run for a master since the last frame, which the next has less to do. */
   private lent = 0;
   /** An instruction is under way: the board that asks is one this one waits for, as the master of another bus. */
   private executing = false;
   /** The simulation of this CPU failed: nobody runs it any more. */
   private failed = false;
+  /** Who goes on with this board as it runs (GuestClock.onSlice). */
+  private onSlice: (() => void) | null = null;
 
-  /** Run the CPU outside its frames while more() says so. */
-  private lend(more: () => boolean): void {
+  /** Every 256 instructions of a run, 20 us or so, between two of them. */
+  private slice(): void {
+    this.pollPwmRegisters();
+    if (!this.onSlice) return;
+    this.executing = false; // a board run from there may have this one answer
+    this.onSlice();
+    this.executing = true;
+  }
+
+  /** Run the CPU outside its frames, for so many cycles, or for an answer: while more() says so. */
+  private lend(cycles: number, more?: () => boolean): void {
     const cpu = this.cpu;
     if (!cpu || this.executing || this.failed) return;
+    const { lent } = this;
     const start = cpu.cycles;
+    const end = start + cycles;
+    this.executing = true;
     try {
-      for (let i = 0; this.cpu === cpu && this.holds === 0 && more(); i++) {
-        this.step();
-        if ((i & 0xff) === 0) this.pollPwmRegisters();
+      for (let i = 0; cpu.cycles < end && this.cpu === cpu && (!more || more()); i++) {
+        if (this.holds > 0 && !this.runsHeld(cpu, more && cpu.cycles - start)) break;
+        avrInstruction(cpu);
+        cpu.tick();
+        if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+        if ((i & 0xff) === 0) this.slice();
       }
     } catch (error) {
       this.fail(error);
     }
-    if (this.cpu === cpu) this.lent += cpu.cycles - start;
+    this.executing = false;
+    if (this.cpu === cpu) this.lent = lent + cpu.cycles - start;
+  }
+
+  /**
+   * A guest held at a conversion still takes its interrupts, as while the chip
+   * converts. One that needs the conversion in the interrupt has the master
+   * wait for it (`waited` cycles so far): it gets it now.
+   */
+  private runsHeld(cpu: CPU, waited: number | undefined): boolean {
+    if (cpu.interruptsEnabled) return cpu.nextInterrupt >= 0;
+    if (waited === undefined) return !this.heldInside;
+    if (this.heldInside || waited > MAX_HELD_ANSWER_CYCLES) for (const now of [...this.unhold]) now();
+    return true;
   }
 
   private fail(error: unknown): void {
@@ -2589,7 +2682,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       // Held (holdGuest): the guest's clock stands still, and the wall time
       // that passes meanwhile is not made up afterwards.
       if (this.holds > 0) {
-        cycleCarry = 0;
+        cycleCarry = this.lent = 0;
         this.animationFrame = requestAnimationFrame(execute);
         return;
       }
@@ -2622,10 +2715,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           // 16ms frame) aren't merged or lost at the frame boundary. That is
           // far finer than any audible pulse yet light enough not to perturb
           // frame pacing.
-          if ((i & 0xff) === 0) this.pollPwmRegisters();
+          if ((i & 0xff) === 0) this.slice();
           i++;
         }
         this.executing = false;
+        this.lent = 0; // run in the middle of the frame, for a slave of this board: the frame has them
         cycleCarry =
           this.cpu === cpu && this.holds === 0
             ? Math.max(-MAX_LENT_CYCLES, Math.min(1, budget - (cpu.cycles - startCycles)))
@@ -2938,6 +3032,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       now: () => this.getCurrentCycles(),
       clockHz: () => this.getClockHz(),
       scheduleEdge: (pin, level, atCycle) => this.schedulePinChange(pin, level, atCycle),
+      onSlice: (cb) => {
+        this.onSlice = cb;
+      },
       at: (atCycle, cb) => {
         const cpu = this.cpu;
         if (!cpu) return () => {};

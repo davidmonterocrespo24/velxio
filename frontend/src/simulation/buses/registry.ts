@@ -38,6 +38,7 @@ import type {
   I2cTarget,
   I2cTargetDescriptor,
   NetResolver,
+  PeripheralGuest,
   PeripheralPort,
   PinRef,
   RemoteSpiModel,
@@ -290,6 +291,10 @@ export class BusRegistry {
 
   /** The links in force, by the owner each has on its master's bus. */
   private readonly slaveLinks = new Map<string, SlaveLink>();
+  /** By master: the links to its slaves, then to theirs, each board once. */
+  private followers = new Map<string, SlaveLink[]>();
+  /** The board that takes its slaves along right now (lead). */
+  private leading: string | null = null;
   private relinking = false;
   private relinkAgain = false;
 
@@ -327,6 +332,41 @@ export class BusRegistry {
       this.slaveLinks.set(owner, link); // first: its SS is the bus's from here on
       link.handle = link.attach();
       link.port.linked?.();
+    }
+    this.followers = new Map();
+    for (const { master } of this.slaveLinks.values()) {
+      if (!this.followers.has(master)) this.followers.set(master, this.linksFrom(master));
+    }
+    for (const [id, f] of this.fabrics) {
+      f.clock?.onSlice?.(this.followers.has(id) ? () => this.lead(id) : null);
+    }
+  }
+
+  private linksFrom(master: string): SlaveLink[] {
+    const links: SlaveLink[] = [];
+    const boards = [master];
+    for (const board of boards) {
+      for (const l of this.slaveLinks.values()) {
+        if (l.master !== board || boards.includes(l.slave)) continue;
+        boards.push(l.slave);
+        links.push(l);
+      }
+    }
+    return links;
+  }
+
+  /**
+   * A board has run a little further: its slaves go on to where it is, and
+   * theirs. Not from one that is run so itself: with two boards that are each
+   * other's slaves each would take the other along for ever.
+   */
+  private lead(master: string): void {
+    if (this.leading !== null) return;
+    this.leading = master;
+    try {
+      for (const l of this.followers.get(master) ?? []) l.time.follow();
+    } finally {
+      this.leading = null;
     }
   }
 
@@ -377,6 +417,8 @@ export class BusRegistry {
       const master = this.fabric(sck.boardId);
       const select = cs?.boardId === sck.boardId ? cs.pin : null;
       const drive = (level: boolean) => this.fabric(id).pins?.driveInput?.(lines.ss, level);
+      // A link that is cut lets go of SS, but the wire may still be there, and the master hold it low.
+      const wired = () => this.netBeyond(id, lines.ss).pins.some((p) => p.boardId === sck.boardId && p.pin === select);
       const owner = `spi-slave:${id}:${index}@${sck.boardId}`;
       const desc: SpiDeviceDescriptor = {
         owner,
@@ -387,7 +429,7 @@ export class BusRegistry {
         ...(mode !== undefined && { modes: [mode] }),
         ...(bitOrder && { bitOrder }),
       };
-      const time = new SlaveTime(master.targetClock, port.guest);
+      const time = this.slaveTime(want, sck.boardId, id, port.guest);
       want.set(owner, {
         port,
         slave: id,
@@ -397,6 +439,7 @@ export class BusRegistry {
         ss: select === null ? -1 : lines.ss,
         attach: () => {
           if (select !== null && master.level(select)) drive(true); // high already: no edge tells
+          let cut = false;
           const link = new SpiSlaveLink(port, time, {
             hz: () => {
               const c = master.spiBuses.get(sck.pin)?.controller?.config();
@@ -404,9 +447,16 @@ export class BusRegistry {
             },
             mosi: mosi !== undefined,
             lsbFirst: bitOrder === 'lsb',
-            ss: select === null ? undefined : drive,
+            ss: select === null ? undefined : (level) => drive(level && !(cut && wired() && !master.level(select))),
           });
-          return this.attachSpi(desc, link);
+          const handle = this.attachSpi(desc, link);
+          return {
+            ...handle,
+            dispose: () => {
+              cut = true;
+              handle.dispose();
+            },
+          };
         },
       });
     }
@@ -435,7 +485,7 @@ export class BusRegistry {
       const scl = sclNet.find((p) => p.boardId === sda.boardId);
       if (!scl) continue;
       const owner = `i2c-slave:${id}:${index}@${sda.boardId}`;
-      const time = new SlaveTime(this.fabric(sda.boardId).targetClock, port.guest);
+      const time = this.slaveTime(want, sda.boardId, id, port.guest);
       want.set(owner, {
         port,
         slave: id,
@@ -443,13 +493,31 @@ export class BusRegistry {
         key: `${addresses.join()}|${sda.pin}|${scl.pin}`,
         time,
         ss: -1,
-        attach: () =>
-          this.attachI2c(
-            { owner, label: `${this.boardName(id)} (I2C slave)`, pins: { sda, scl }, addresses },
-            new I2cSlaveLink(port, time),
-          ),
+        attach: () => {
+          const link = new I2cSlaveLink(port, time);
+          const label = `${this.boardName(id)} (I2C slave)`;
+          const handle = this.attachI2c({ owner, label, pins: { sda, scl }, onlyOn: sda.boardId, addresses }, link);
+          return {
+            ...handle,
+            dispose: () => {
+              handle.dispose();
+              port.target.boardReset?.();
+            },
+          };
+        },
       });
     }
+  }
+
+  /** The time of a slave by its master's: one for every bus between the two, tied to the one of the other way round. */
+  private slaveTime(want: Map<string, SlaveLink>, master: string, slave: string, guest: PeripheralGuest): SlaveTime {
+    const links = [...this.slaveLinks.values(), ...want.values()];
+    const same = links.find((l) => l.master === master && l.slave === slave && l.port.guest === guest);
+    if (same) return same.time;
+    const time = new SlaveTime(this.fabric(master).targetClock, guest);
+    const back = links.find((l) => l.master === slave && l.slave === master);
+    if (back) time.tie(back.time);
+    return time;
   }
 
   private boardName(boardId: string): string {
@@ -467,21 +535,23 @@ export class BusRegistry {
   }
 
   /**
-   * How far ahead of `to`'s present that of `from` is, in seconds, for a level
-   * that goes down another wire between them; null when no bus holds the two
+   * In how long, from `to`'s present, a level lands there that `from` puts now
+   * on another wire between them, in seconds; null when no bus holds the two
    * together. Boards run in turn, a frame each, and nothing says more of the
-   * clocks of two of them; but a slave is run on to its master's present at
-   * every event of their bus.
+   * clocks of two of them. But a slave is run on to its master's present, so
+   * the master's level lands at once; and a slave that its master takes along
+   * is never far behind it.
    */
   aheadOf(from: string, to: string): number | null {
+    let back: SlaveLink | null = null;
     for (const l of this.slaveLinks.values()) {
-      if (l.master === from && l.slave === to) {
+      if (l.slave === from && l.master === to) back = l;
+      else if (l.master === from && l.slave === to && this.leading !== to) {
         l.time.catchUp();
         return 0;
       }
-      if (l.slave === from && l.master === to) return l.time.ahead();
     }
-    return null;
+    return back && back.time.lands();
   }
 
   // ── Boards ────────────────────────────────────────────────────────────────
@@ -847,7 +917,7 @@ export class BusRegistry {
     if (sda.kind === 'board' && scl.kind === 'board' && sda.boardId === scl.boardId) {
       wanted.push({ boardId: sda.boardId, sda: sda.pin, scl: scl.pin });
     }
-    if (this.resolver.resolveAll) {
+    if (this.resolver.resolveAll && desc.onlyOn === undefined) {
       const sclOn = new Map<string, number>();
       for (const p of this.resolver.resolveAll(sclRef)) if (p.kind === 'board') sclOn.set(p.boardId, p.pin);
       for (const p of this.resolver.resolveAll(sdaRef)) {

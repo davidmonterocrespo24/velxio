@@ -210,6 +210,8 @@ export class BoardBusFabric {
           write: (byte) => (slot.bus ? slot.bus.write(byte) : false),
           read: () => (slot.bus ? slot.bus.read() : 0xff),
           stop: () => slot.bus?.stop(),
+          busy: () => slot.bus?.busy(),
+          holds: (seconds) => slot.bus?.holds(seconds) ?? false,
         });
         slot.port.setRoutingChangeHandler?.(() => this.route());
       }

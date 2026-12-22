@@ -340,6 +340,8 @@ export interface I2cTargetDescriptor {
   /** Component whose pin names `pins` refers to. Defaults to `owner`. */
   componentId?: string;
   pins: { scl: DevicePin; sda: DevicePin };
+  /** The one board whose bus it is put on, of the boards its lines reach. Default: every one. */
+  onlyOn?: string;
   /**
    * Every 7-bit address the chip answers (an LCD with a separate backlight
    * controller answers two). They all belong to this one registration and all
@@ -374,6 +376,19 @@ export interface I2cTarget {
   read(): number;
   /** STOP on the bus. */
   stop(): void;
+  /**
+   * A START is on the wires, its address still to come: the bus is taken until
+   * the STOP, which a chip that has this hears of every transaction. For a chip
+   * that is a master too, and keeps off the bus meanwhile.
+   */
+  busy?(): void;
+  /**
+   * SCL is held low: the chip cannot have the controller's next event yet,
+   * which takes `seconds` on the wire. A controller that can wait asks before
+   * each event, and again a little later; to one that cannot, the chip answers
+   * as well as it can.
+   */
+  holds?(seconds: number): boolean;
   /** The MCU was reset (Stop/Run, reset, reload). Protocol state, not data. */
   boardReset?(): void;
   /**
@@ -435,6 +450,10 @@ export interface I2cTransactionHandler {
   /** One data byte read by the controller. 0xFF when nobody drives SDA. */
   read(): number;
   stop(): void;
+  /** Optional: the START of a transaction, before its address (I2cTarget.busy). */
+  busy?(): void;
+  /** Optional: SCL is held low, and the next event waits (I2cTarget.holds). */
+  holds?(seconds: number): boolean;
 }
 
 /** Pins an I2C controller is routed to right now, when the engine knows it. */
@@ -593,6 +612,14 @@ export interface GuestClock {
    * byte of every message until the next message.
    */
   at(atCycle: number, cb: () => void): () => void;
+  /**
+   * Optional: call `cb` every 20 us or so of the guest's time while the guest
+   * runs, between two instructions, where any board may be run from it, this
+   * one too (null: nobody listens). The boards that are its slaves go on with
+   * it so (BusRegistry). With an engine that leaves this out they go on at the
+   * events of the bus alone.
+   */
+  onSlice?(cb: (() => void) | null): void;
 }
 
 // ── Engine binding ──────────────────────────────────────────────────────────

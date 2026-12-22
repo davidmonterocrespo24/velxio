@@ -1,5 +1,5 @@
 /**
- * One board the SPI slave of another, as BusRegistry links them: both ends are
+ * One board the slave of another, as BusRegistry links them: both ends are
  * ports of no engine, which is all it knows of any.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import type {
   BitOrder,
   BoardPins,
   EngineBinding,
+  I2cTransactionHandler,
   NetResolver,
   PinRef,
   ResolvedPin,
@@ -21,6 +22,8 @@ const SCK = 1;
 const MOSI = 2;
 const MISO = 3;
 const SS = 4;
+const SDA = 5;
+const SCL = 6;
 
 /** Boards of one kind, joined by nets of `board:pin`. */
 class Wires implements NetResolver {
@@ -193,6 +196,20 @@ describe('a board as the SPI slave of another', () => {
     expect(reg.padDriver('a', SS)).toBeNull();
   });
 
+  it('leaves SS as its master holds it when it goes off the bus in a transaction', () => {
+    const m = master({ enabled: true, mode: 0, bits: 8 });
+    const s = slave();
+    const { reg, wires } = bus({ m, a: s });
+    m.pads.drive(SS, false);
+    s.pads.inputs.length = 0;
+    s.set({ enabled: false });
+    s.set({ enabled: true, mode: 0 });
+    expect(new Set(s.pads.inputs.map(([, level]) => level))).toEqual(new Set([false]));
+    wires.nets = all([SCK, MOSI, MISO], 'm', 'a');
+    reg.netlistChanged();
+    expect(s.pads.inputs.at(-1)).toEqual([SS, true]); // no wire: nobody holds it
+  });
+
   it('answers beside another slave, each on a select of its own', () => {
     const m = master({ enabled: true, mode: 0, bits: 8 });
     const a = slave();
@@ -207,5 +224,141 @@ describe('a board as the SPI slave of another', () => {
     expect([a.seen.length, b.seen.length]).toEqual([1, 0]);
     expect([reg.padDriver('a', SS), reg.padDriver('b', SS)]).toEqual(['m', 'm']);
     expect([reg.aheadOf('m', 'b'), reg.aheadOf('a', 'b')]).toEqual([0, null]);
+  });
+});
+
+/** A board that is a master on the I2C bus, and a slave with an address when it has one. */
+function i2cBoard(address?: number) {
+  const heard: string[] = [];
+  let bus: I2cTransactionHandler | null = null;
+  let slice: (() => void) | null = null;
+  const time = { cycle: 0, ran: 0, held: false };
+  const says = (what: string) => {
+    heard.push(what);
+    return true;
+  };
+  const binding: EngineBinding = {
+    pins: new Pads(),
+    spi: [],
+    i2c: [
+      {
+        bus: 'i2c',
+        unit: 0,
+        name: 'TWI',
+        setTransactionHandler: (h) => void (bus = h),
+        routing: () => ({ sda: SDA, scl: SCL }),
+      },
+    ],
+    i2cPeripheral: [
+      {
+        pins: { sda: SDA, scl: SCL },
+        guest: {
+          seconds: () => time.ran,
+          run: (seconds) => {
+            time.ran += seconds;
+            time.cycle += seconds * 1e6;
+            slice?.();
+          },
+        },
+        addresses: () => (address === undefined ? [] : [address]),
+        onChange: () => {},
+        target: {
+          busy: () => void says('busy'),
+          holds: () => time.held,
+          start: (a, read) => says(`${read ? 'read' : 'write'} ${a}`),
+          write: (byte) => says(`${byte}`),
+          read: () => 0x5a,
+          stop: () => void says('stop'),
+          boardReset: () => void says('reset'),
+        },
+      },
+    ],
+    clock: {
+      now: () => time.cycle,
+      clockHz: () => 1_000_000,
+      scheduleEdge: () => {},
+      at: () => () => {},
+      onSlice: (cb) => void (slice = cb),
+    },
+  };
+  return {
+    binding,
+    heard,
+    time,
+    get bus() {
+      return bus!;
+    },
+    /** The board goes on by itself for 20 us. */
+    goOn() {
+      time.cycle += 20;
+      time.ran += 20e-6;
+      slice?.();
+    },
+    led: () => slice !== null,
+  };
+}
+
+describe('boards on one I2C bus', () => {
+  const three = () => {
+    const boards = { m: i2cBoard(), a: i2cBoard(8), b: i2cBoard(9) };
+    const { reg, wires } = bus(boards, all([SDA, SCL], 'm', 'a', 'b'));
+    return { ...boards, reg, wires };
+  };
+
+  it('hear each byte once, however many there are', () => {
+    const { m, a, b, reg } = three();
+    const notes: string[] = [];
+    reg.onDiagnostic((d) => notes.push(d.message));
+    reg.netlistChanged();
+    expect(m.bus.start(8, false)).toBe(true);
+    m.bus.write(42);
+    m.bus.stop();
+    expect(a.heard).toEqual(['busy', 'write 8', '42', 'stop']);
+    expect(b.heard).toEqual(['busy', 'stop']); // to keep off the bus meanwhile
+    expect(notes).toEqual([]);
+    // Any of them may be the master. None is its own slave.
+    expect([b.bus.start(8, true), b.bus.start(9, true), a.bus.start(8, true)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it('hold SCL for the master of any of them, whoever is addressed', () => {
+    const { m, b } = three();
+    expect(m.bus.holds!(90e-6)).toBe(false);
+    b.time.held = true;
+    expect(m.bus.holds!(90e-6)).toBe(true);
+  });
+
+  it('are off a bus that is cut in a transaction, and not kept waiting for its STOP', () => {
+    const { m, a, reg, wires } = three();
+    m.bus.start(8, false);
+    wires.nets = [];
+    reg.netlistChanged();
+    expect(a.heard.slice(0, 3)).toEqual(['busy', 'write 8', 'reset']);
+    expect(m.led()).toBe(false);
+  });
+
+  it('go on with their master as it runs, and it knows when a level of theirs lands', () => {
+    const { m, a, b, reg } = three();
+    for (let i = 0; i < 4; i++) m.goOn(); // the first says where they stand
+    expect([a.time.ran, b.time.ran].map((s) => Math.round(s * 1e6))).toEqual([60, 60]);
+    expect(reg.aheadOf('m', 'a')).toBe(0);
+    expect(reg.aheadOf('a', 'm')).toBeCloseTo(50e-6, 9);
+    expect(reg.aheadOf('a', 'x')).toBeNull();
+  });
+
+  it("go on with the slaves of a slave, and a slave that is its master's master only with itself", () => {
+    const boards = { m: i2cBoard(8), a: i2cBoard(9), b: i2cBoard(8) };
+    bus(boards, [...all([SDA, SCL], 'm', 'a'), ['a:15', `b:${SDA}`], ['a:16', `b:${SCL}`]]);
+    const { m, a, b } = boards;
+    const ran = () => [m, a, b].map((x) => Math.round(x.time.ran * 1e6));
+    for (let i = 0; i < 4; i++) m.goOn();
+    expect(ran()).toEqual([80, 60, 60]);
+    a.goOn(); // m was at 20 when a was at 0, whoever leads
+    expect(ran()).toEqual([100, 80, 80]);
+    a.goOn();
+    expect(ran()).toEqual([120, 100, 100]);
   });
 });

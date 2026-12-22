@@ -57,6 +57,8 @@ export class I2cBus implements I2cTransactionHandler {
   /** Every target addressed since the last STOP: all of them see that STOP. */
   private readonly touched = new Set<I2cMember>();
   private reading = false;
+  /** Between a START and its STOP. */
+  private open = false;
 
   readonly boardId: string;
   readonly sdaPin: number;
@@ -188,8 +190,24 @@ export class I2cBus implements I2cTransactionHandler {
 
   // ── Transactions (the controller port and the soft decoder both call these) ──
 
+  busy(): void {
+    this.open = true;
+    for (const m of this.members.values()) {
+      if (!m.clocked || !m.target.busy) continue;
+      this.touched.add(m); // the STOP is for it too
+      m.target.busy();
+    }
+  }
+
+  holds(seconds: number): boolean {
+    let held = false;
+    for (const m of this.members.values()) if (m.clocked && m.target.holds?.(seconds)) held = true;
+    return held;
+  }
+
   start(address: number, read: boolean): boolean {
     const a = address & 0x7f;
+    if (!this.open) this.busy(); // from a controller that has no word for it
     // A repeated START ends the previous address phase without a STOP: those
     // targets stay in `touched` and see the STOP when it comes.
     this.active = [];
@@ -228,6 +246,7 @@ export class I2cBus implements I2cTransactionHandler {
   }
 
   stop(): void {
+    this.open = false;
     this.active = [];
     if (this.touched.size === 0) return;
     const list = Array.from(this.touched).sort((x, y) => (x.owner < y.owner ? -1 : x.owner > y.owner ? 1 : 0));
@@ -237,6 +256,7 @@ export class I2cBus implements I2cTransactionHandler {
 
   /** The MCU was reset: whatever transaction was open is gone with it. */
   boardReset(): void {
+    this.open = false;
     this.active = [];
     this.touched.clear();
     for (const m of this.members.values()) m.target.boardReset?.();

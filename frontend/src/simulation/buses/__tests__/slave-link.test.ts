@@ -18,14 +18,15 @@ function boards() {
     scheduleEdge: () => {},
     at: () => () => {},
   };
-  const slave = { at: 0, runs: [] as number[] };
-  const guest = {
-    seconds: () => slave.at,
+  const slave = {
+    at: 0,
+    runs: [] as number[],
     run: (seconds: number) => {
       slave.runs.push(Math.round(seconds * 1e9) / 1e3); // us
       slave.at += seconds;
     },
   };
+  const guest = { seconds: () => slave.at, run: (seconds: number) => slave.run(seconds) };
   return { master, slave, guest, time: new SlaveTime(clock, guest) };
 }
 
@@ -101,19 +102,165 @@ describe('SlaveTime', () => {
     expect(slave.runs).toEqual([10]);
   });
 
-  it('knows how far ahead the slave is, until its own frames take it too far', () => {
+  it('has what a run went past its end taken off the next one', () => {
     const { master, slave, time } = boards();
-    expect(time.ahead()).toBeNull(); // no event yet
+    const run = slave.run;
+    slave.run = (seconds) => run(seconds + 2e-6); // the last instruction
     time.catchUp();
-    expect(time.ahead()).toBe(0);
+    for (let i = 0; i < 4; i++) {
+      master.cycle += 20;
+      time.follow();
+    }
+    expect(slave.at).toBeCloseTo(82e-6, 9);
+    expect(slave.runs).toEqual([22, 20, 20, 20]);
+  });
+
+  it('has its master wait for as long as an answer took it, and has gained nothing by it', () => {
+    const { master, slave, time } = boards();
+    time.follow();
+    const answer = (us: number) => time.answer(() => void (slave.at += us * 1e-6));
+    answer(30);
+    expect(time.holds()).toBe(true);
+    master.cycle += 10;
+    time.catchUp(); // a level of the master's on another wire
+    master.cycle += 10;
+    time.follow();
+    expect([time.holds(), slave.runs]).toEqual([true, []]);
+    expect(time.lands()).toBeCloseTo(60e-6, 9);
+    master.cycle += 10;
+    expect(time.holds()).toBe(false);
+    master.cycle += 5;
+    time.follow();
+    expect(slave.runs).toEqual([5]);
+    // One that cannot wait goes on, and is owed 50 ms at the most when the next comes
+    for (let i = 0; i < 3; i++) answer(40_000);
+    master.cycle += 89_990;
+    expect(time.holds()).toBe(true);
+    master.cycle += 10;
+    expect(time.holds()).toBe(false);
+  });
+
+  it('leaves a slave that is ahead where it is until its master gets there, but for an event', () => {
+    const { master, slave, time } = boards();
+    time.catchUp();
+    slave.at += 70e-6; // its interrupt, after that event
+    for (let i = 0; i < 5; i++) {
+      master.cycle += 20;
+      time.follow();
+    }
+    expect(slave.runs).toEqual([10, 20]);
     slave.at += 0.016;
-    expect(time.ahead()).toBeCloseTo(0.016, 9);
-    master.cycle += 6000;
-    expect(time.ahead()).toBeCloseTo(0.01, 9);
-    master.cycle += 20_000; // behind: a level it makes lands at once
-    expect(time.ahead()).toBe(0);
+    master.cycle += 20;
+    time.follow();
+    expect(slave.runs).toEqual([10, 20]);
+    time.catchUp(); // the two stand together again
+    master.cycle += 20;
+    time.follow();
+    expect(slave.runs).toEqual([10, 20, 20]);
+  });
+
+  it('does not make up for what a slave did not run, held or busy', () => {
+    const { master, slave, time } = boards();
+    const { run } = slave;
+    time.catchUp();
+    slave.run = () => {};
+    for (let i = 0; i < 100; i++) {
+      master.cycle += 20;
+      time.follow();
+    }
+    slave.run = run;
+    master.cycle += 20;
+    time.follow();
+    expect(slave.runs).toEqual([20]);
+  });
+
+  it('says when a level of the slave lands: as late as any, however far the master has gone on', () => {
+    const { master, slave, time } = boards();
+    time.catchUp();
+    expect(time.lands()).toBeNull(); // a master that does not take it along: nothing to tell by
+    time.follow();
+    // The master runs 40 us, then the slave: it makes a level every 10 us.
+    for (let slice = 0; slice < 3; slice++) {
+      master.cycle += 40;
+      slave.run = () => {
+        for (let i = 0; i < 4; i++) {
+          slave.at += 10e-6;
+          expect(master.cycle / HZ + time.lands()! - slave.at).toBeCloseTo(0.001 + 50e-6, 9);
+        }
+      };
+      time.follow();
+    }
+    slave.at += 0.016; // a frame of its own
+    expect(time.lands()).toBeCloseTo(0.01605, 9);
     slave.at += 0.1;
-    expect(time.ahead()).toBeNull();
+    expect(time.lands()).toBeNull();
+  });
+});
+
+describe("two boards that are each other's slaves", () => {
+  function pair() {
+    const board = () => {
+      const time = { at: 0.001, runs: [] as number[] };
+      const clock: GuestClock = {
+        now: () => time.at * HZ,
+        clockHz: () => HZ,
+        scheduleEdge: () => {},
+        at: () => () => {},
+      };
+      const guest = {
+        seconds: () => time.at,
+        run: (seconds: number) => {
+          time.runs.push(Math.round(seconds * 1e6));
+          time.at += seconds;
+        },
+      };
+      return Object.assign(time, { clock, guest });
+    };
+    const [a, b] = [board(), board()];
+    const [ab, ba] = [new SlaveTime(a.clock, b.guest), new SlaveTime(b.clock, a.guest)];
+    ab.tie(ba);
+    ab.follow();
+    return { a, b, ab, ba };
+  }
+
+  it('stand to each other as the last event left them, whichever of the two had it', () => {
+    const { a, b, ab, ba } = pair();
+    b.at += 100e-6; // its interrupt ran on
+    ab.catchUp(); // the event finds it there
+    ba.follow();
+    expect([a.runs, b.runs]).toEqual([[], []]);
+    b.at += 20e-6;
+    ba.follow();
+    expect([a.runs, b.runs]).toEqual([[20], []]);
+    // Two frames that a handed over at once: b has had them, and a has them to come
+    for (let i = 0; i < 2; i++) {
+      ab.catchUp();
+      b.at += 8e-6;
+      ab.passed(8e-6);
+    }
+    ba.catchUp();
+    expect([a.runs, b.runs]).toEqual([[20, 16], []]);
+    ab.answer(() => void (b.at += 30e-6));
+    ba.catchUp();
+    expect([a.runs, b.runs]).toEqual([[20, 16, 30], []]);
+    expect(ab.holds()).toBe(false);
+  });
+
+  it('catch up by little steps, and no further than an event of their own', () => {
+    const { a, b, ab, ba } = pair();
+    a.at += 170e-6;
+    ab.follow();
+    expect(b.runs).toEqual([50, 50, 50, 20]);
+    const { run } = b.guest;
+    b.guest.run = (seconds) => {
+      run(seconds);
+      if (b.runs.length === 6) ba.catchUp();
+    };
+    a.at += 500e-6;
+    ab.follow();
+    expect(b.runs.slice(4)).toEqual([50, 50]);
+    ab.follow(); // that event was where a is
+    expect([a.runs, b.runs.length]).toEqual([[], 6]);
   });
 });
 
@@ -210,6 +357,8 @@ it('I2cSlaveLink runs the slave on before each event of the transaction', () => 
     write: vi.fn(() => true),
     read: vi.fn(() => 7),
     stop: vi.fn(),
+    holds: vi.fn(() => false),
+    boardReset: vi.fn(),
   };
   const port: I2cPeripheralPort = {
     pins: { sda: 1, scl: 2 },
@@ -229,4 +378,11 @@ it('I2cSlaveLink runs the slave on before each event of the transaction', () => 
   expect(link.read()).toBe(7);
   expect(slave.runs).toEqual([90, 90, 2000]);
   expect(target.write).toHaveBeenCalledWith(5);
+  // SCL held low, and let go once the slave has gone on
+  target.holds.mockReturnValueOnce(true);
+  expect(link.holds(90e-6)).toBe(true);
+  master.cycle += 10;
+  expect(link.holds(90e-6)).toBe(false);
+  expect(target.holds).toHaveBeenLastCalledWith(90e-6);
+  expect(slave.runs).toEqual([90, 90, 2000, 10]);
 });
