@@ -53,6 +53,7 @@ function bench(images: string[]) {
   });
   const uno = (id: string) => unos.find((u) => u.id === id);
   let drawn: Wire[] = [];
+  let parts = BREADBOARD;
   setInterconnectRuntime({
     getBoardSimulator: (id) => uno(id)?.sim,
     getBoardPinManager: (id) => uno(id)?.pm,
@@ -61,7 +62,7 @@ function bench(images: string[]) {
     getStm32Bridge: () => undefined,
     getChipNetState: () => ({
       wires: drawn,
-      components: BREADBOARD,
+      components: parts,
       boards: unos.map(({ id }) => ({ id, boardKind: 'arduino-uno' })),
     }),
   });
@@ -70,6 +71,11 @@ function bench(images: string[]) {
     unos,
     draw: (...wires: Array<[string, string]>) => {
       drawn = wires.map(([a, b], i) => wire(a, b, i));
+      updateWires(drawn);
+    },
+    /** The canvas lists these parts, or as yet none. */
+    list: (listed: typeof BREADBOARD | undefined) => {
+      parts = listed as typeof BREADBOARD;
       updateWires(drawn);
     },
     /** The boards in turn, a frame each, up to `ms` of their time. `between` runs every so many cycles of a frame. */
@@ -194,6 +200,15 @@ describe('what is on a line', () => {
     expect(getRouteCount()).toBe(0);
     draw(['uno0:2', 'bb:bn.1'], ['uno1:2', 'bb:bn.5']);
     expect(getRouteCount()).toBe(1);
+  });
+
+  it('a canvas that lists no parts yet links by its wires alone', () => {
+    const { draw, list } = bench([idle, idle]);
+    list(undefined);
+    draw(['uno0:2', 'uno1:2'], ['uno0:3', 'bb:7t.a'], ['uno1:3', 'bb:7t.b']);
+    expect(getRouteCount()).toBe(1);
+    list(BREADBOARD);
+    expect(getRouteCount()).toBe(2);
   });
 
   it('a link goes with its wire or its board, and comes back with them', () => {

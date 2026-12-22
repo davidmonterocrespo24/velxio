@@ -156,7 +156,8 @@ function updateChipNetLinks(): void {
   chipNetUnsubs = [];
   chipNetLinks.clear();
   const state = runtime?.getChipNetState?.();
-  if (!runtime || !state) return;
+  // A canvas still loading lists no parts: there are no chips to link.
+  if (!runtime || !state?.components) return;
   for (const link of resolveCrossBoardChipNets(state)) {
     chipNetLinks.set(link.net, link);
     for (const boardId of link.boards) {
