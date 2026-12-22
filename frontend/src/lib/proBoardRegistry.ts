@@ -448,6 +448,30 @@ export function getBoardLineSupport(kind: string): BoardLineSupport | undefined 
   return boardLineSupport.get(kind);
 }
 
+// The XIAO ESP32-C3 has no LED of its own and its core defines no LED_BUILTIN,
+// so the editor's family default, a blink of LED_BUILTIN, does not compile
+// there. It is the only one: that blink was built on all 21 Arduino boards of
+// BOARD_KIND_FQBN on 2026-12-22.
+const XIAO_ESP32C3_INO_CONTENT = `// Arduino Blink Example
+// No LED on this board: wire one through a 220R resistor from D10 to GND.
+const int LED = D10;
+
+void setup() {
+  pinMode(LED, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(LED, HIGH);
+  delay(1000);
+  digitalWrite(LED, LOW);
+  delay(1000);
+}`;
+
+/** The boards of this repository the family default does not suit, by kind. */
+const OWN_SEED_FILES: Record<string, ProBoardDef['defaultFiles']> = {
+  'xiao-esp32-c3': { arduino: [{ name: 'sketch.ino', content: XIAO_ESP32C3_INO_CONTENT }] },
+};
+
 /**
  * Seed files for a board kind in a given language mode, or undefined when the
  * board carries no seed of its own (the editor's family default applies).
@@ -457,7 +481,7 @@ export function getBoardSeedFiles(
   kind: string,
   mode: 'arduino' | 'micropython' | 'espidf' | 'python',
 ): Array<{ name: string; content: string }> | undefined {
-  const files = registry.get(kind)?.defaultFiles?.[mode];
+  const files = (registry.get(kind)?.defaultFiles ?? OWN_SEED_FILES[kind])?.[mode];
   return files && files.length ? files : undefined;
 }
 

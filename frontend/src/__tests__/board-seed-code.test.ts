@@ -15,7 +15,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { registerProBoards, getBoardSeedFiles } from '../lib/proBoardRegistry';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
-import type { BoardKind } from '../types/board';
+import { BOARD_ONBOARD_LEDS, type BoardKind } from '../types/board';
 
 const SEEDED_ARDUINO = '// seeded arduino sketch';
 const SEEDED_MPY = '# seeded micropython';
@@ -109,6 +109,42 @@ describe('addBoard seeds the board’s own code', () => {
     const files = groupFiles(`group-${id}`);
     expect(files[0].name).toBe('sketch.ino');
     expect(files[0].content).toContain('LED_BUILTIN');
+  });
+});
+
+// The core of a board with no LED may define no LED_BUILTIN, and then the
+// family's blink does not compile: "'LED_BUILTIN' was not declared in this scope"
+// was the first thing a XIAO ESP32-C3 answered to Run.
+describe('a board with no LED of its own', () => {
+  beforeEach(() => {
+    for (const b of [...useSimulatorStore.getState().boards]) {
+      useSimulatorStore.getState().removeBoard(b.id);
+    }
+  });
+
+  it('the XIAO ESP32-C3 blinks an LED wired to D10, and its sketch says to wire it', () => {
+    expect(BOARD_ONBOARD_LEDS['xiao-esp32-c3']).toHaveLength(0);
+    // By its kind, whatever its id: an agent names the board it adds.
+    for (const given of [undefined, undefined, 'xiao_esp32_c3_1']) {
+      const id = useSimulatorStore.getState().addBoard('xiao-esp32-c3' as BoardKind, 0, 0, given);
+      const [sketch] = groupFiles(`group-${id}`);
+      expect(sketch.name, id).toBe('sketch.ino');
+      expect(sketch.content, id).not.toContain('LED_BUILTIN');
+      expect(sketch.content, id).toContain('const int LED = D10;');
+      const comments = sketch.content.split('\n').filter((line) => line.startsWith('//'));
+      expect(
+        comments.filter((line) => /\bD10\b/.test(line) && /\bGND\b/.test(line)),
+        id,
+      ).toHaveLength(1);
+    }
+  });
+
+  it('coming back to Arduino from MicroPython gives the same sketch', () => {
+    const id = useSimulatorStore.getState().addBoard('xiao-esp32-c3' as BoardKind, 0, 0);
+    const first = groupFiles(`group-${id}`)[0].content;
+    useSimulatorStore.getState().setBoardLanguageMode(id, 'micropython');
+    useSimulatorStore.getState().setBoardLanguageMode(id, 'arduino');
+    expect(groupFiles(`group-${id}`)[0].content).toBe(first);
   });
 });
 
