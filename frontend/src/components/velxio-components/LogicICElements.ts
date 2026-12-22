@@ -50,16 +50,17 @@ function dip14Pins(names: string[]): Pin[] {
 }
 
 function dip14Svg(label: string, pinLabels: string[]): string {
-  // Left and right label columns
+  // Left and right label columns, both inside the package: a name across its
+  // edge loses half its letters, pale on the canvas of the light theme.
   let leftLabels = '';
   let rightLabels = '';
   for (let i = 0; i < 7; i++) {
     const y = 12 + i * 8;
-    leftLabels += `<text x="4" y="${y + 2}" font-family="sans-serif" font-size="4" fill="${LABEL}">${pinLabels[i] ?? ''}</text>`;
+    leftLabels += `<text x="10" y="${y + 2}" font-family="sans-serif" font-size="4" fill="${LABEL}">${pinLabels[i] ?? ''}</text>`;
   }
   for (let i = 7; i < 14; i++) {
     const y = 12 + (13 - i) * 8;
-    rightLabels += `<text x="${DIP14_W - 12}" y="${y + 2}" font-family="sans-serif" font-size="4" fill="${LABEL}">${pinLabels[i] ?? ''}</text>`;
+    rightLabels += `<text x="${DIP14_W - 10}" y="${y + 2}" text-anchor="end" font-family="sans-serif" font-size="4" fill="${LABEL}">${pinLabels[i] ?? ''}</text>`;
   }
   // Pin ticks
   let pinTicks = '';
@@ -72,8 +73,8 @@ function dip14Svg(label: string, pinLabels: string[]): string {
     <style>${STYLE}</style>
     <svg width="${DIP14_W}" height="${DIP14_H}" xmlns="http://www.w3.org/2000/svg">
       <rect x="8" y="6" width="${DIP14_W - 16}" height="${DIP14_H - 12}" rx="3" fill="${FILL}" stroke="${ACCENT}" stroke-width="1"/>
-      <!-- Pin 1 indicator (notch on left side of the package) -->
-      <circle cx="14" cy="12" r="2" fill="${ACCENT}"/>
+      <!-- Pin 1 indicator (a dot beside the name of pin 1) -->
+      <circle cx="19" cy="12" r="2" fill="${ACCENT}"/>
       ${pinTicks}
       ${leftLabels}
       ${rightLabels}

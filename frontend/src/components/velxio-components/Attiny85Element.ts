@@ -71,13 +71,13 @@ class Attiny85Element extends HTMLElement {
       <style>
         :host { display: inline-block; line-height: 0; }
         svg   { display: block; overflow: visible; }
+        /* On the bare canvas, above and below the chip: the theme's colour. */
         .pin-label {
           font: 600 7px monospace;
-          fill: #cdf;
+          fill: var(--color-symbol-label);
           text-anchor: middle;
           pointer-events: none;
         }
-        .pin-label.power { fill: #aaa; }
       </style>
       <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
         <!-- Fritzing ATtiny85 DIP-8 artwork (CC-BY-SA). Scaled to fill
@@ -85,15 +85,15 @@ class Attiny85Element extends HTMLElement {
         <image href="/component-svgs/attiny85.svg" x="0" y="0" width="${W}" height="${H}" />
 
         <!-- Pin labels overlaid above/below the connector pads. -->
-        <text class="pin-label power" x="${PIN_X[0]}" y="${TOP_Y - 22}">VCC</text>
-        <text class="pin-label"       x="${PIN_X[1]}" y="${TOP_Y - 22}">PB2</text>
-        <text class="pin-label"       x="${PIN_X[2]}" y="${TOP_Y - 22}">PB1</text>
-        <text class="pin-label"       x="${PIN_X[3]}" y="${TOP_Y - 22}">PB0</text>
+        <text class="pin-label" x="${PIN_X[0]}" y="${TOP_Y - 22}">VCC</text>
+        <text class="pin-label" x="${PIN_X[1]}" y="${TOP_Y - 22}">PB2</text>
+        <text class="pin-label" x="${PIN_X[2]}" y="${TOP_Y - 22}">PB1</text>
+        <text class="pin-label" x="${PIN_X[3]}" y="${TOP_Y - 22}">PB0</text>
 
-        <text class="pin-label"       x="${PIN_X[0]}" y="${BOT_Y + 12}">PB5</text>
-        <text class="pin-label"       x="${PIN_X[1]}" y="${BOT_Y + 12}">PB3</text>
-        <text class="pin-label"       x="${PIN_X[2]}" y="${BOT_Y + 12}">PB4</text>
-        <text class="pin-label power" x="${PIN_X[3]}" y="${BOT_Y + 12}">GND</text>
+        <text class="pin-label" x="${PIN_X[0]}" y="${BOT_Y + 12}">PB5</text>
+        <text class="pin-label" x="${PIN_X[1]}" y="${BOT_Y + 12}">PB3</text>
+        <text class="pin-label" x="${PIN_X[2]}" y="${BOT_Y + 12}">PB4</text>
+        <text class="pin-label" x="${PIN_X[3]}" y="${BOT_Y + 12}">GND</text>
       </svg>
     `;
   }
