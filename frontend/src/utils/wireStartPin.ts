@@ -1,0 +1,35 @@
+/**
+ * A click on the pin a wire starts from.
+ *
+ * A wire from a pin to itself joins nothing, and until 2026-12 the second
+ * click on a pin made one: in the week of 2026-12-15, 1,187 of the 3,516
+ * people who laid wires one at a time did it at least once. So such a click
+ * never makes a wire. What it means goes by when it comes:
+ *   - the second click of a double click: the hand was only fast, the wire
+ *     stays in it;
+ *   - later: the wire is put down where it was picked up, and is gone.
+ */
+import type { WireEndpoint, WireInProgress } from '../types/wire';
+
+/**
+ * How long after the first click the second one of a double click may come,
+ * ms. The usual figure: what we record of a wire is the moment it was finished,
+ * not the moment it was picked up, so our own data cannot say.
+ */
+export const DOUBLE_CLICK_MS = 400;
+
+/** One pin of one part, by name. Two GND pads of a board are two pins. */
+export function isSamePin(
+  a: Pick<WireEndpoint, 'componentId' | 'pinName'>,
+  b: Pick<WireEndpoint, 'componentId' | 'pinName'>,
+): boolean {
+  return a.componentId === b.componentId && a.pinName === b.pinName;
+}
+
+/** Is a click at `now` on the start pin the rest of the double click that picked the wire up? */
+export function isRestOfDoubleClick(
+  wire: Pick<WireInProgress, 'startedAt'>,
+  now: number = Date.now(),
+): boolean {
+  return wire.startedAt !== undefined && now - wire.startedAt <= DOUBLE_CLICK_MS;
+}

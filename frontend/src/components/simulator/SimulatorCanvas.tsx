@@ -87,6 +87,7 @@ import {
   snapToNearest,
 } from '../../utils/wireHitDetection';
 import { useIsCoarsePointer } from '../../utils/useTouchDevice';
+import { isRestOfDoubleClick } from '../../utils/wireStartPin';
 import type { ComponentMetadata } from '../../types/component-metadata';
 import type { BoardKind, BoardInstance } from '../../types/board';
 import { BOARD_KIND_FQBN, boardDisplayName } from '../../types/board';
@@ -2749,23 +2750,25 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
     if (wireInProgress) {
       // Finish wire: the store atomically appends the new wire and clears
-      // `wireInProgress`. Once that's done, we look up the wire it just
-      // created and push a CanvasCommand with applyNow:false (state is
-      // already at the post-add state). Undo removes the wire; redo re-adds.
-      finishWireCreation({ componentId, pinName, x, y });
-      trackCreateWire();
-      const wires = useSimulatorStore.getState().wires;
-      const created = wires[wires.length - 1];
-      if (created) {
-        useSimulatorStore.getState().pushCommand(
-          {
-            description: 'Add wire',
-            execute: () => useSimulatorStore.getState().addWire(created),
-            undo: () => useSimulatorStore.getState().removeWire(created.id),
-          },
-          { applyNow: false },
-        );
+      // `wireInProgress`. It answers the wire it made, for a CanvasCommand
+      // with applyNow:false (state is already at the post-add state). Undo
+      // removes the wire; redo re-adds.
+      const created = finishWireCreation({ componentId, pinName, x, y });
+      if (!created) {
+        // The pin the wire starts from: no wire. The rest of a double click
+        // leaves it in the hand, a later click puts it down.
+        if (!isRestOfDoubleClick(wireInProgress)) cancelWireCreation();
+        return;
       }
+      trackCreateWire();
+      useSimulatorStore.getState().pushCommand(
+        {
+          description: 'Add wire',
+          execute: () => useSimulatorStore.getState().addWire(created),
+          undo: () => useSimulatorStore.getState().removeWire(created.id),
+        },
+        { applyNow: false },
+      );
     } else {
       // Start wire: rails mandate red (+) / black (−); other breadboard
       // holes pick a random jumper color (like a real jumper kit — a board

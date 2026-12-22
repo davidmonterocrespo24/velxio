@@ -60,6 +60,7 @@ import {
   previewElbow,
 } from '../utils/wireUtils';
 import { computeWireSplit } from '../utils/wireSplit';
+import { isSamePin } from '../utils/wireStartPin';
 import { generateUUID } from '../utils/uuid';
 import {
   routeAroundObstacles,
@@ -2023,7 +2024,12 @@ interface SimulatorState {
   updateWireInProgress: (x: number, y: number) => void;
   addWireWaypoint: (x: number, y: number) => void;
   setWireInProgressColor: (color: string) => void;
-  finishWireCreation: (endpoint: WireEndpoint) => void;
+  /**
+   * End the wire in the hand on `endpoint`. Answers the wire it made, or null
+   * when it made none: no wire in the hand, or an end on the pin it starts from
+   * (utils/wireStartPin), which leaves the wire in the hand as it was.
+   */
+  finishWireCreation: (endpoint: WireEndpoint) => Wire | null;
   cancelWireCreation: () => void;
   updateWirePositions: (componentId: string) => void;
   recalculateAllWirePositions: () => void;
@@ -5673,6 +5679,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           color,
           currentX: endpoint.x,
           currentY: endpoint.y,
+          startedAt: Date.now(),
         },
       }),
 
@@ -5728,8 +5735,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     finishWireCreation: (endpoint) => {
       const state = get();
-      if (!state.wireInProgress) return;
+      if (!state.wireInProgress) return null;
       const { startEndpoint, waypoints, color } = state.wireInProgress;
+      if (isSamePin(startEndpoint, endpoint)) return null;
 
       // Finish wire: auto-detect color from pin name
       const finalColor = color === DEFAULT_WIRE_COLOR ? autoWireColor(endpoint.pinName) : color;
@@ -5777,6 +5785,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       };
       routedFrom.set(newWire.id, endsKey(newWire));
       set((state) => ({ wires: [...state.wires, newWire], wireInProgress: null }));
+      return newWire;
     },
 
     cancelWireCreation: () => set({ wireInProgress: null }),
