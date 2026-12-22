@@ -1559,12 +1559,11 @@ class AvrTwiSlave implements I2cTarget {
     this.listener?.();
   }
 
-  /** The 7-bit address the guest answers now, or null. */
-  address(): number | null {
+  /** The 7-bit address the guest answers now, or none. */
+  addresses(): number[] {
     const { cpu, cfg } = this;
-    if (!cpu || !cfg) return null;
-    const a = cpu.data[cfg.TWAR] >> 1;
-    return a === 0 ? null : a;
+    const a = cpu && cfg ? cpu.data[cfg.TWAR] >> 1 : 0;
+    return a === 0 ? [] : [a];
   }
 
   onAddressChange(listener: (() => void) | null): void {
@@ -2808,7 +2807,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     if (!slave) return [];
     const pins = this.boardVariant === 'mega' ? { sda: 20, scl: 21 } : { sda: 18, scl: 19 };
     return [
-      { pins, target: slave, address: () => slave.address(), onAddressChange: (l) => slave.onAddressChange(l) },
+      { pins, target: slave, addresses: () => slave.addresses(), onAddressChange: (l) => slave.onAddressChange(l) },
     ];
   }
 

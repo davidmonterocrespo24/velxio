@@ -636,15 +636,16 @@ export interface SpiPeripheralPort {
 /**
  * The SoC as an I2C SLAVE (target): a master on another board addresses it
  * through the wires between the two boards' I2C pins (BusRegistry links them).
+ * What a port has to do is conformance/i2cPeripheralConformance.ts.
  */
 export interface I2cPeripheralPort {
-  /** The board pins of the slave's fixed lines. */
-  pins: { sda: number; scl: number };
+  /** The board pins its lines are on right now (-1: on none). */
+  readonly pins: { sda: number; scl: number };
   /** The protocol side, driven by the master's transactions. */
   target: I2cTarget;
-  /** The 7-bit address the guest answers right now, or null for none. */
-  address(): number | null;
-  /** Told when address() may have changed (the guest wrote its address register). */
+  /** The 7-bit addresses the guest answers right now, 0 for the general call. */
+  addresses(): readonly number[];
+  /** Told when addresses() or pins may have changed (the guest wrote its address register). */
   onAddressChange(listener: (() => void) | null): void;
 }
 

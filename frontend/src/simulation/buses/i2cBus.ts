@@ -172,6 +172,7 @@ export class I2cBus implements I2cTransactionHandler {
   }
 
   private conflict(address: number, list: readonly I2cMember[]): void {
+    if (address === 0) return; // the general call is for every chip that takes it
     const owners = list.map((m) => m.owner).sort();
     this.report({
       code: 'i2c-address-conflict',

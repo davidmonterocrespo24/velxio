@@ -362,8 +362,8 @@ export class BusRegistry {
       for (const [slaveId, f] of this.fabrics) {
         f.i2cPeripherals.forEach((port, index) => {
           port.onAddressChange(() => this.relinkI2cSlaves());
-          const address = port.address();
-          if (address === null || !all) return;
+          const addresses = port.addresses();
+          if (addresses.length === 0 || !all) return;
           const others = (pin: number) =>
             all({ kind: 'board', boardId: slaveId, pin }).filter(
               (r): r is { kind: 'board'; boardId: string; pin: number } =>
@@ -374,8 +374,8 @@ export class BusRegistry {
             if (!scl) continue;
             const owner = `i2c-slave:${slaveId}:${index}@${sda.boardId}`;
             want.set(owner, {
-              key: `${address}|${sda.pin}|${scl.pin}`,
-              desc: { owner, pins: { sda, scl }, addresses: [address] },
+              key: `${addresses.join()}|${sda.pin}|${scl.pin}`,
+              desc: { owner, pins: { sda, scl }, addresses: [...addresses] },
               target: port.target,
             });
           }
