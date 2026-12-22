@@ -79,7 +79,12 @@ const LOOSE = 'loose';
 function solve(
   nets: Record<string, string>,
   volts: Record<string, number> = {},
-  more: { nodeVoltages?: Record<string, number>; timeWaveforms?: TimeWaveforms; stepWaveforms?: TimeWaveforms } = {},
+  more: {
+    nodeVoltages?: Record<string, number>;
+    timeWaveforms?: TimeWaveforms;
+    stepWaveforms?: TimeWaveforms;
+    netHold?: ReadonlyMap<string, 'firm' | 'open'>;
+  } = {},
 ): void {
   useElectricalStore.getState().setSolveResult({
     ...useElectricalStore.getState(),
@@ -87,6 +92,7 @@ function solve(
     nodeVoltages: { vcc_rail: 3.3, [LOOSE]: 0, ...volts },
     sourcedNets: new Set(['0', 'vcc_rail', ...Object.keys(volts)]),
     voltageSources: [],
+    netHold: undefined,
     timeWaveforms: undefined,
     stepWaveforms: undefined,
     ...more,
@@ -372,6 +378,22 @@ describe('a digital input a chip is on', () => {
     withoutR1();
     withoutR1();
     expect(pill.told()).toEqual([`${PB0} high`]);
+  });
+
+  it.each([
+    ['LOW', 0],
+    ['at its own pull-up', 1],
+  ] as const)('is %s when the chip lets go of it beside an open contact', (_what, pull) => {
+    const { pill, nets, chip } = beside();
+    chip.pins.setPinPull(PB0, pull);
+    for (const off of [chip.letsGo, chip.gone]) {
+      (pull ? chip.low : chip.high)();
+      // the solve of before the pull came on, if there is one
+      solve(nets, { n1: 0 }, { netHold: new Map([['n1', 'open']]) });
+      pill.told();
+      off();
+      expect(pill.told()).toEqual([`${PB0} ${pull ? 'high' : 'low'}`]);
+    }
   });
 
   it('is let go of when the chip there only reads', () => {

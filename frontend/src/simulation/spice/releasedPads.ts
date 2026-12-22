@@ -10,6 +10,10 @@
  * no way to take that back when it is deleted. After a solve it lets go, once,
  * of those nothing drives any more.
  *
+ * A pad behind an open contact is one of them too: the net is in the solve, at
+ * the 0 V of the deck's own pull-down, with nothing on it that holds it
+ * (BuildNetlistResult.netHold).
+ *
  * A pad missing from a solve is not always such a pad. It is left as it is
  * while
  *   - the solve has no voltage at all: it failed, or had no board in it;
@@ -55,6 +59,10 @@ export class FedPads {
     const pins = this.bySim.get(sim);
     if (pins) pins.add(pin);
     else this.bySim.set(sim, new Set([pin]));
+  }
+
+  has(sim: object, pin: number): boolean {
+    return this.bySim.get(sim)?.has(pin) ?? false;
   }
 
   /** False for a pad that was not one of them. */

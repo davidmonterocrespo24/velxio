@@ -1836,15 +1836,17 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     // nanoseconds; without the seed, digitalRead returned 0 from pinMode
     // until the first SPICE solve (~400 ms) — long enough for setup()-time
     // button checks and emergency-stop latches to fire spuriously (2026-07
-    // audit, reproduced deterministically). The SPICE connector overrides
-    // with the solved level on sourced nets right after, so a button held
-    // at boot still reads pressed within one solve.
+    // audit, reproduced deterministically). A pad the circuit holds whatever
+    // the pull is put at the circuit's level instead (seedPull), so a button
+    // held at boot reads pressed; the SPICE connector overrides with the
+    // solved level on the other sourced nets right after.
     pinManager.onPullChange = (pin, pull) => {
-      if (pull === 0) return;
-      if (pinManager.getOutputPins().has(pin)) return;
+      if (pull === 0) return false;
+      if (pinManager.getOutputPins().has(pin)) return false;
       // The connector's next solve decides a level inside the hysteresis
       // band from where the pin was, not from this seed (#259).
       this.setPinState(pin, seedPull(this, pin, pull === 1));
+      return true;
     };
   }
 

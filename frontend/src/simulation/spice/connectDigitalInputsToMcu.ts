@@ -42,9 +42,9 @@
  * go (setCircuitLevels).
  *
  * A pad that was fed, here or by such a part, and nothing drives any more (its
- * wire was deleted) is let go of once, after a solve that no longer has it: the
- * simulator takes it back to the pad's own pull (`releasePinState`; see
- * releasedPads.ts).
+ * wire was deleted, or the contact it hangs from opened) is let go of once,
+ * after a solve in which nothing holds it: the simulator takes it back to the
+ * pad's own pull (`releasePinState`; see releasedPads.ts).
  */
 import { useSimulatorStore, getBoardSimulator, getBoardPinManager } from '../../store/useSimulatorStore';
 import { busRegistry } from '../buses/registry';
@@ -92,7 +92,7 @@ export function connectDigitalInputsToMcu(): () => void {
   const fed = new FedPads();
 
   function injectDigitalInputs() {
-    const { nodeVoltages, pinNetMap, sourcedNets, voltageSources } = useElectricalStore.getState();
+    const { nodeVoltages, pinNetMap, sourcedNets, voltageSources, netHold } = useElectricalStore.getState();
     const sources = new Set(voltageSources ?? []);
     const canvas = useSimulatorStore.getState();
     const { boards } = canvas;
@@ -137,8 +137,15 @@ export function connectDigitalInputsToMcu(): () => void {
       const circuit = new Map<number, boolean>();
       // The pads with a source on them in this solve, their own stale one too.
       const live = new Set<number>();
-      // The pads on a supply or on ground by wires alone (pullSeeds).
+      // The pads the circuit holds whatever pull they turn on (pullSeeds).
       const straps = new Map<number, boolean>();
+      const nothingDrives = padsNothingDrives(
+        board.id,
+        gpioOf,
+        pinNetMap,
+        canvas,
+        (id) => sim.hostsPart?.(id) ?? false,
+      );
       for (const [key, net] of pinNetMap) {
         if (!key.startsWith(prefix)) continue;
         const pinName = key.slice(prefix.length);
@@ -195,6 +202,20 @@ export function connectDigitalInputsToMcu(): () => void {
         // and fight the part. This is what makes it safe to enable
         // spiceDrivenInputs on the AVR (which has many such part-driven pins).
         if (!sourcedNets.has(net)) continue;
+        const stateKey = `${board.id}:${gpio}`;
+        // An open contact holds nothing, and the 0 V of its net are the
+        // deck's own pull-down. Pushed as a level they read as a button
+        // pressed, from the moment the sketch turns the pad's pull-up on
+        // until a solve has it. Such a pad is let go of below; one with no
+        // pull to go to would stay at the level the contact had, and reads
+        // LOW as it opens.
+        if (solved && netHold?.get(net) === 'open' && nothingDrives(gpio)) {
+          if (!pm?.getPinPull(gpio)) {
+            circuit.set(gpio, false);
+            if (!chip && fed.has(sim, gpio) && lastLevel.get(stateKey) !== false) sim.setPinState(gpio, false);
+          }
+          continue;
+        }
         live.add(gpio);
         if (v == null) continue;
         // A number the solver could not produce is not a level. ngspice hands
@@ -207,7 +228,6 @@ export function connectDigitalInputsToMcu(): () => void {
         // once, out of nowhere, and recovering by itself (issue #333). Hold
         // what the pin already had and wait for a solve that means something.
         if (!Number.isFinite(v)) continue;
-        const stateKey = `${board.id}:${gpio}`;
         const prev = lastLevel.get(stateKey);
         // The simulator set this pin to its pull's level itself when the pull
         // came on (pullSeeds): the circuit's first word on it is decided from
@@ -225,6 +245,7 @@ export function connectDigitalInputsToMcu(): () => void {
         // pushed a falling edge into the guest that no circuit asked for.
         else continue;
         circuit.set(gpio, next);
+        if (netHold?.get(net) === 'firm') straps.set(gpio, next);
         if (chip?.driven) continue;
         if (prev === next && (seed ?? next) === next) continue;
         lastLevel.set(stateKey, next);
@@ -235,13 +256,6 @@ export function connectDigitalInputsToMcu(): () => void {
       if (!solved) continue;
       noteStraps(sim, straps);
       if (pm) setCircuitLevels(pm, circuit);
-      const nothingDrives = padsNothingDrives(
-        board.id,
-        gpioOf,
-        pinNetMap,
-        canvas,
-        (id) => sim.hostsPart?.(id) ?? false,
-      );
       for (const gpio of fed.of(sim)) {
         // One the sketch drives is asked about again when it reads it, and one
         // a part drives when the part is off it.

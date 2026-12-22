@@ -8,6 +8,7 @@ import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
 import { bootromB1 } from './rp2040-bootrom';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
+import { seedPull } from './pullSeeds';
 import { requestElectricalResolve } from './spice/electricalResolveHook';
 import {
   USB_CDC_LINK,
@@ -1653,7 +1654,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
             state === GPIOPinState.InputPullUp ? 1 : state === GPIOPinState.InputPullDown ? 2 : 0;
           this.pinManager.setPinPull(pin, pull);
           // Seed the idle level the pull alone would produce (rp2040js does not
-          // auto-apply the pad pull to the readable input register). The
+          // auto-apply the pad pull to the readable input register), or the
+          // circuit's where it holds the pad whatever the pull (seedPull). The
           // connector overrides this whenever the pin's net is actually sourced
           // (rail / button / divider); an unwired pulled input keeps this level.
           // Into the input register and to the scope, which has to see this
@@ -1670,8 +1672,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
           // loses to it, as on the wire. Without this the master letting SDA
           // go for the ACK slot erased the ACK it was about to read.
           if (this.busHeldLow.has(pin)) this.seedInputLevel(pin, false);
-          else if (pull === 1) this.seedInputLevel(pin, true);
-          else if (pull === 2) this.seedInputLevel(pin, false);
+          else if (pull !== 0) this.seedInputLevel(pin, seedPull(this, pin, pull === 1));
           requestElectricalResolve();
           // The pad was RELEASED. This is the event the level channel above
           // cannot carry (no level moved, so `triggerPinChange` must stay

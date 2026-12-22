@@ -1199,7 +1199,8 @@ function makePinPullHandler(boardId: string) {
     // guest read 0 forever. On wired+sourced nets the connector overrides
     // with the solved level right after, so the "mis-wired button still
     // works" bug does NOT come back: the solve remains authoritative. A pad
-    // wired to ground or to a supply has nothing to wait for (seedPull).
+    // the circuit holds whatever its pull, by a wire, a closed contact or a
+    // resistor, has nothing to wait for (seedPull).
     // An engine that says it reads its own pulls (`readsOwnPulls`) needs none
     // of it, and loses by it: a pull that comes and goes inside one pinMode
     // would leave its level behind, and so would the one a 10 kohm resistor

@@ -143,6 +143,17 @@ export interface BuildNetlistResult {
    */
   sourcedNets: Set<string>;
   /**
+   * How well each net but the rails is held, for the pads that read it.
+   * 'firm': ground, a supply or a source has it through resistors a pad's own
+   * pull cannot beat (FIRM_OHMS), so it reads the same with that pull on.
+   * 'open': nothing has it. There are only open contacts, capacitors and
+   * gates on it, and the 0 V it solves at are the pull-down of step 7, not a
+   * level of the circuit. Of any other net only a solve can tell, and it is
+   * left out: one behind a junction, a relay's contact or a larger resistor,
+   * a pad's pull among them.
+   */
+  netHold: Map<string, 'firm' | 'open'>;
+  /**
    * Nets of wired board pins (rails excepted) that a part powers: net -> the
    * ids of those parts. A battery's or a bench supply's +, a generator's
    * output or a regulator's VOUT on the pin, directly or through connections
@@ -666,6 +677,16 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // one, so the wire labels read from there, as on a bench
   // (velxio/velxio-prod#258).
   const floating = detectFloatingNets(netNames, cards, padNodes);
+  const netHold = new Map<string, 'firm' | 'open'>();
+  if (boards.length > 0) {
+    const firm = reachedFromRails(cards, firmPathNodes);
+    const maybe = reachedFromRails(cards, possiblePathNodes);
+    for (const net of netNames.values()) {
+      if (isRailNet(net)) continue;
+      if (firm.has(net)) netHold.set(net, 'firm');
+      else if (!maybe.has(net)) netHold.set(net, 'open');
+    }
+  }
   const negatives = new Set<string>();
   for (const comp of components) {
     if (!/^battery/.test(comp.metadataId)) continue;
@@ -862,6 +883,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     nets,
     voltageSources,
     sourcedNets,
+    netHold,
     partPoweredNets: poweredBy(boardPinNets, powering, partConnections),
     staticPads,
     analysis: resolved,
@@ -1498,6 +1520,33 @@ function dcPathNodes(card: string): string[] {
   }
 }
 
+/** The most an external resistor may have for a pad's pull (step 4) to lose to it. */
+const FIRM_OHMS = 10_000;
+
+/** The two nodes of a card that holds one at the other's voltage plus its own, whatever a pad's pull draws. */
+function firmPathNodes(card: string): string[] {
+  const t = card.trim().split(/\s+/);
+  const nodes = [t[1]!, t[2]!];
+  switch (t[0]!.charAt(0).toUpperCase()) {
+    case 'R':
+      return parseValueWithUnits(t[3], Infinity) <= FIRM_OHMS ? nodes : [];
+    case 'L':
+    case 'V':
+    case 'E':
+    case 'H':
+      return nodes;
+    case 'B':
+      return /^v/i.test(t[3] ?? '') ? nodes : [];
+    default:
+      return [];
+  }
+}
+
+/** The DC paths of a card and the contact of a relay or a multiplexer (S), which the solve may have closed. */
+function possiblePathNodes(card: string): string[] {
+  return /^\s*s/i.test(card) ? card.trim().split(/\s+/).slice(1, 5) : dcPathNodes(card);
+}
+
 /**
  * Detect nets that lack a DC path to ground.
  *
@@ -1630,9 +1679,19 @@ function detectFloatingNets(
   // Internal nodes (a pin's driver behind its output impedance) are paths
   // like any net, so a load reached through one is not floating.
   const nets = new Set([...netNames.values(), ...internalNodes]);
+  const reachable = reachedFromRails(cards, dcPathNodes);
+  const floating = new Set<string>();
+  for (const net of nets) {
+    if (isRailNet(net)) continue;
+    if (!reachable.has(net)) floating.add(net);
+  }
+  return floating;
+}
 
-  // Build an undirected adjacency list over the DC paths of every card: the
-  // nodes a card joins (dcPathNodes) are all connected to one another.
+/** The nodes `joined` ties to ground or to a supply, through any number of cards. */
+function reachedFromRails(cards: readonly string[], joined: (card: string) => string[]): Set<string> {
+  // An undirected adjacency list: the nodes a card joins are all connected to
+  // one another.
   const adj = new Map<string, Set<string>>();
   function ensure(n: string) {
     if (!adj.has(n)) adj.set(n, new Set());
@@ -1645,7 +1704,7 @@ function detectFloatingNets(
   }
 
   for (const line of cards) {
-    const nodes = dcPathNodes(line);
+    const nodes = joined(line);
     for (let i = 1; i < nodes.length; i++) link(nodes[0]!, nodes[i]!);
   }
 
@@ -1665,13 +1724,7 @@ function detectFloatingNets(
     if (!neigh) continue;
     for (const m of neigh) if (!reachable.has(m)) queue.push(m);
   }
-
-  const floating = new Set<string>();
-  for (const net of nets) {
-    if (isRailNet(net)) continue;
-    if (!reachable.has(net)) floating.add(net);
-  }
-  return floating;
+  return reachable;
 }
 
 /**

@@ -18,10 +18,12 @@
 const seeded = new WeakMap<object, Map<number, boolean>>();
 
 /**
- * The pads that a wire alone ties to ground or to a supply, with the level of
- * each, as the connector found them in the last solve. A pull of tens of kohm
- * moves none of them and there is no solve to wait for: a mode strap that
- * setup() reads right after pinMode(INPUT_PULLUP) is LOW on the board.
+ * The pads that the circuit holds firmly (BuildNetlistResult.netHold), with the
+ * level of each, as the connector found them in the last solve: on ground or on
+ * a supply by a wire, a closed contact or a resistor. A pull of tens of kohm
+ * moves none of them and there is no solve to wait for: a mode strap, or a
+ * button held down, that setup() reads right after pinMode(INPUT_PULLUP) is LOW
+ * on the board.
  */
 const straps = new WeakMap<object, ReadonlyMap<number, boolean>>();
 
@@ -29,7 +31,7 @@ export function noteStraps(sim: object, pads: ReadonlyMap<number, boolean>): voi
   straps.set(sim, pads);
 }
 
-/** The level `pin` of `sim` is to be put at as its pull comes on: `high`, the pull's own, unless the pad is strapped. */
+/** The level `pin` of `sim` is to be put at as its pull comes on: `high`, the pull's own, unless the circuit holds the pad. */
 export function seedPull(sim: object, pin: number, high: boolean): boolean {
   const strap = straps.get(sim)?.get(pin);
   if (strap !== undefined) return strap;
