@@ -16,6 +16,7 @@ import { isSyntheticChipPin, isSyntheticNetPin } from './syntheticPins';
 import { requestElectricalResolve } from '../spice/electricalResolveHook';
 import { chipBusEnabled } from './chipNets';
 import { setBusDrive, setBoardPinDrive, setBoardPinPull, clearBusDriversForChip } from './busNets';
+import { dropPadVolts, holdPadVolts } from './chipPadVolts';
 import { modeToDrive, Strength, HIGHZ_DRIVE } from './busLogic';
 import { chipSupplyVolts, onSolve, padNet, padVolts } from './padVolts';
 
@@ -118,9 +119,10 @@ interface PinEntry {
    *  a level on the wire, the bus's protocol is. See _busOwnsPin. */
   busOwned?: boolean;
   /** The voltage the last vx_pin_dac_write put on the pad's net (a synthetic
-   *  pad, not a bus net). It holds there until vx_pin_write or
-   *  vx_pin_set_mode takes the pad back; a solve that re-publishes the
-   *  chip's outputs leaves it (_syncSpiceDrive). */
+   *  pad, not a bus net) or on the board's pad it is wired to. It holds there
+   *  until vx_pin_write or vx_pin_set_mode takes the pad back; a solve that
+   *  re-publishes the chip's outputs leaves it (_syncSpiceDrive), and so does
+   *  one that has the board's pad without the chip (chipPadVolts). */
   dacVolts?: number;
 }
 
@@ -749,6 +751,7 @@ export class ChipInstance {
     // Stop driving any bus nets this chip contributed to, then re-resolve them
     // so a removed chip releases the bus (its drivers no longer count).
     if (this.componentId) clearBusDriversForChip(this.pinManager, this.componentId);
+    for (const p of this.pins) this._endDac(p);
     this._unwatchSupply?.();
     this._unwatchSupply = null;
     this.disposed = true;
@@ -1111,7 +1114,7 @@ export class ChipInstance {
     // Kept on a pin with no wire too: the chip reads its own level back.
     p.value = value !== 0 ? 1 : 0;
     // A digital write takes the pad back from a DAC level.
-    p.dacVolts = undefined;
+    this._endDac(p);
     if (p.arduinoPin == null) return;
     if (this._isBusPin(p)) {
       this._busDrive(p);
@@ -1175,10 +1178,25 @@ export class ChipInstance {
     if (this.componentId && p.name && isSyntheticChipPin(p.arduinoPin) && !this._isBusPin(p)) {
       p.dacVolts = voltage;
       if (setChipPinDrive(this.componentId, p.name, voltage)) requestElectricalResolve();
+    } else if (this._isBoardPin(p) && (!this.drivesWires || this.drivesWires())) {
+      // On a board's pad the solve has no card for the chip: held until the
+      // same two calls, over what a solve without the chip says of the pad.
+      p.dacVolts = voltage;
+      holdPadVolts(this.pinManager, p.arduinoPin, `${this.componentId}::${p.name}`, voltage);
     }
     // Board ADC path: nothing subscribes to PinManager's analog listeners in
     // production, so the part host forwards this into setAdcVoltage.
     this._onDacWrite?.(p.name, voltage);
+  }
+
+  /** The pad is no longer at the voltage of the last vx_pin_dac_write. */
+  private _endDac(p: PinEntry): void {
+    if (p.dacVolts === undefined) return;
+    p.dacVolts = undefined;
+    if (!this._isBoardPin(p)) return;
+    dropPadVolts(this.pinManager, p.arduinoPin!, `${this.componentId}::${p.name}`);
+    // What the circuit gives the pad without the chip comes with the next solve.
+    requestElectricalResolve();
   }
 
   /** Report a PWM duty on the pin's net. Deliberately NOT a drive: the duty
@@ -1236,7 +1254,7 @@ export class ChipInstance {
     if (!p) return;
     p.mode = mode;
     // A mode change takes the pad back from a DAC level.
-    p.dacVolts = undefined;
+    this._endDac(p);
     // OUTPUT_LOW/HIGH carry an initial level; plain OUTPUT keeps the last value.
     if (mode === ChipInstance.MODE_OUTPUT_LOW) p.value = 0;
     if (mode === ChipInstance.MODE_OUTPUT_HIGH) p.value = 1;

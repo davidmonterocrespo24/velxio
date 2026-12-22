@@ -866,10 +866,15 @@ export class Esp32Bridge {
    * until it is let go — and the guest's own writes never reach the wire again.
    * The QEMU worker has no such ownership (a host injection just writes the
    * GPIO_IN register, and the guest's GPIO_OUT is reported independently), so
-   * the default does nothing; an overlay bridge with an engine overrides it.
+   * for a pad the guest takes as an output there is nothing to do; an overlay
+   * bridge with an engine overrides it.
+   *
+   * `pull` is the level of the pad's own pull, given when the circuit lets go
+   * of an input (Esp32BridgeShim.releasePinState). The worker has no pulls
+   * either: what the register was last told stays in it, so it is told that.
    */
-  releasePinEvent(_gpioPin: number): void {
-    /* no host-held pad on the QEMU path — see the doc comment */
+  releasePinEvent(gpioPin: number, pull?: boolean): void {
+    if (pull !== undefined) this.sendPinEvent(gpioPin, pull);
   }
 
   /**

@@ -638,13 +638,17 @@ function isPassThroughPin(p: NodeInfo['pins'][number]): boolean {
  * textbook level shifter, answered the Uno's pad from the Uno's side of the
  * 10k and never crossed it, so the bus fabric linked nothing
  * (velxio/velxio-prod#189).
+ *
+ * `rails` are the names of the supply and ground pads the walk ends on, the
+ * nearest first: what holds a line that no pin drives.
  */
 export function boardPadsAcrossResistors(
   state: TraceState,
   componentId: string,
   pinName: string,
-): Array<{ boardId: string; pin: number }> {
-  const out: Array<{ boardId: string; pin: number }> = [];
+): { gpio: Array<{ boardId: string; pin: number }>; rails: string[] } {
+  const gpio: Array<{ boardId: string; pin: number }> = [];
+  const rails: string[] = [];
   const have = new Set<string>();
   const visited = new Set<string>();
   const seen = new Map<string, number>();
@@ -660,8 +664,9 @@ export function boardPadsAcrossResistors(
         const k = `${hit.boardId}\u0000${hit.arduinoPin}`;
         if (have.has(k)) continue;
         have.add(k);
-        out.push({ boardId: hit.boardId, pin: hit.arduinoPin });
+        gpio.push({ boardId: hit.boardId, pin: hit.arduinoPin });
       }
+      for (const hit of node.boardHits) if (hit.railName) rails.push(hit.railName);
       // A supply or ground node, or one another part holds: the level is
       // that node's, and stops here.
       if (node.boardHits.length > 0 || !node.pins.every(isPassThroughPin)) continue;
@@ -674,7 +679,7 @@ export function boardPadsAcrossResistors(
     }
     frontier = next;
   }
-  return out;
+  return { gpio, rails };
 }
 
 /**

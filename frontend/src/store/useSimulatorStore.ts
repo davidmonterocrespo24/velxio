@@ -19,6 +19,7 @@ import { PinManager } from '../simulation/PinManager';
 import { ExternalPinScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
+import { seedPull } from '../simulation/pullSeeds';
 import { ledcSignalForChannel } from '../simulation/esp32-signals';
 import type { Wire, WireInProgress, WireEndpoint } from '../types/wire';
 import type { BoardKind, BoardInstance, LanguageMode, WifiStatus } from '../types/board';
@@ -237,6 +238,12 @@ export type BoardType = BoardKind;
 export const DEFAULT_BOARD_POSITION = { x: 50, y: 50 };
 export const ARDUINO_POSITION = DEFAULT_BOARD_POSITION;
 
+/** The level a pad's own pull gives it with nothing outside on it; none when it floats. */
+function pullLevel(pins: PinManager, pin: number): boolean | undefined {
+  const pull = pins.getPinPull(pin);
+  return pull === 0 ? undefined : pull === 1;
+}
+
 // ── Lightweight shim wrapping Esp32Bridge so component simulations (DHT22, etc.)
 // can call setPinState / pinManager just like they would on a local simulator. ──
 // Exported for tests only: the ADC channel map below is chip-specific and was
@@ -369,6 +376,17 @@ export class Esp32BridgeShim {
   setPinState(pin: number, state: boolean): void {
     this.bridge.sendPinEvent(pin, state);
     this.reportExternalLevel(pin, state);
+  }
+
+  /**
+   * Nothing in the circuit drives the pad any more (its wire was deleted): it
+   * goes back to its own pull, or floats. Optional call: a stand-in bridge may
+   * have nothing to let go of.
+   */
+  releasePinState(pin: number): void {
+    const pull = pullLevel(this.pinManager, pin);
+    this.bridge.releasePinEvent?.(pin, pull);
+    if (pull !== undefined) this.reportExternalLevel(pin, pull);
   }
 
   /**
@@ -772,6 +790,23 @@ export class Esp32BridgeShim {
   }
 
   /**
+   * Nothing feeds this ADC pad any more: its voltage goes, and a signal that
+   * repeats with it. An overlay's bridge may have a way to say so (`clearAdc`);
+   * for the QEMU worker it is the 0 V of a channel never fed.
+   */
+  clearAdcVoltage(pin: number): void {
+    const channel = this.adcChannelForPin(pin);
+    if (channel < 0) return;
+    const b = this.bridge as unknown as { clearAdc?: (channel: number) => void };
+    if (typeof b.clearAdc === 'function') {
+      b.clearAdc(channel);
+      return;
+    }
+    this.bridge.clearAdcWaveform(channel);
+    this.bridge.setAdc(channel, 0);
+  }
+
+  /**
    * Push a 12-bit waveform LUT to QEMU for per-read ADC interpolation.
    * Call once per SPICE `.tran` solve; QEMU interpolates at every MMIO
    * read against its virtual clock. See `Esp32Bridge.setAdcWaveform`.
@@ -836,6 +871,16 @@ export class Esp32BridgeShim {
     const owner = properties['owner'] ?? properties['component_id'];
     if (typeof owner === 'string' && owner) this.sensorOwners.set(pin, owner);
     else this.sensorOwners.delete(pin);
+  }
+
+  /**
+   * Does the worker run this part (its record is there)? It then drives the
+   * board's pads from the worker, where the tab does not see what it puts on
+   * them: connectDigitalInputsToMcu and connectAnalogInputsToMcu let go of no
+   * pad it is on. A custom chip is one, on a board that hosts them there.
+   */
+  hostsPart(componentId: string): boolean {
+    return [...this.sensorOwners.values()].includes(componentId);
   }
 
   /** Pins a backend-emulated single-wire sensor drives itself. The generic
@@ -1153,7 +1198,9 @@ function makePinPullHandler(boardId: string) {
     // pinNetMap, so connectDigitalInputsToMcu never drives it and the
     // guest read 0 forever. On wired+sourced nets the connector overrides
     // with the solved level right after, so the "mis-wired button still
-    // works" bug does NOT come back: the solve remains authoritative.
+    // works" bug does NOT come back: the solve remains authoritative. A pad
+    // the circuit holds whatever its pull, by a wire, a closed contact or a
+    // resistor, has nothing to wait for (seedPull).
     // An engine that says it reads its own pulls (`readsOwnPulls`) needs none
     // of it, and loses by it: a pull that comes and goes inside one pinMode
     // would leave its level behind, and so would the one a 10 kohm resistor
@@ -1165,7 +1212,7 @@ function makePinPullHandler(boardId: string) {
       const sim = simulatorMap.get(boardId) as
         | { setPinState?: (pin: number, state: boolean) => void }
         | undefined;
-      sim?.setPinState?.(gpio, pull === 1);
+      if (sim?.setPinState) sim.setPinState(gpio, seedPull(sim, gpio, pull === 1));
     }
     requestElectricalResolve();
   };
@@ -1270,6 +1317,12 @@ class Stm32BridgeShim {
     this.externalScope.emit(this.onPinChangeWithTime ?? this.bridge.onPinChangeWithTime, pin, state);
   }
 
+  /** Nothing in the circuit drives the pad any more; see Esp32BridgeShim.releasePinState. */
+  releasePinState(pin: number): void {
+    const pull = pullLevel(this.pinManager, pin);
+    if (pull !== undefined) this.setPinState(pin, pull);
+  }
+
   /**
    * The same thing under the name the custom-chip part keys on:
    * `detectSimulatorKind` reads `sendPinEvent` as "a worker-backed board",
@@ -1318,6 +1371,11 @@ class Stm32BridgeShim {
    *  — see simulation/partPinOwnership for the same rule on the part side. */
   ownsPin(pin: number): boolean {
     return this.bridge.ownsSensorPin(pin);
+  }
+
+  /** Does the worker run this part? See Esp32BridgeShim.hostsPart. */
+  hostsPart(componentId: string): boolean {
+    return [...this.sensorOwners.values()].includes(componentId);
   }
 
   // ── Generic sensor registration (delegated to the backend QEMU worker) ──
@@ -2199,7 +2257,9 @@ const INITIAL_BOARD: BoardInstance = {
 // ~200 Hz emit ~600 bytes/s, and a raw `set()` per byte overwhelms React's
 // useSyncExternalStore reconciliation (→ "Maximum update depth exceeded").
 // The batcher coalesces chunks per animation frame (≤60 Hz), grouped by board.
-const { append: appendSerial } = createSerialBatcher((perBoard) => {
+// Whoever empties a monitor calls flushSerial() first: what waits for the frame
+// is as old as the rest, and would come back after it.
+const { append: appendSerial, flushNow: flushSerial } = createSerialBatcher((perBoard) => {
   for (const [id, raw] of perBoard) emitSerialTap(id, raw);
   useSimulatorStore.setState((s) => {
     let globalOut = s.serialOutput;
@@ -2541,6 +2601,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
       };
       bridge.onPinChangeWithTime = getOscilloscopeCallback(id);
+      // A pin the firmware made an input drives nothing, whatever it drove
+      // before: a scanned key matrix holds one row at a time.
+      bridge.onPinDir = (gpioPin, dir) => pinManagerMap.get(id)?.setPinDirection(gpioPin, dir);
       // Record the guest's internal pull so NetlistBuilder stamps the weak
       // resistor; the connector then drives the pin from the solved circuit.
       bridge.onPinPull = makePinPullHandler(id);
@@ -2663,10 +2726,12 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   ): void {
     // UART0 only, as in setBoardType: a bridge that names another UART is
     // talking to a peripheral on the header, not to the console. A bridge
-    // whose board has its console on another UART says which one it is.
+    // whose board has its console on another UART says which one it is, and
+    // its UART0 may be such a peripheral's. What names no UART is a line of
+    // Velxio's own.
     const consoleOf = bridge as unknown as { isConsoleUart?: (uart: number) => boolean };
     const serialCallback = (ch: string, uart?: number) => {
-      const shown = uart && consoleOf.isConsoleUart ? consoleOf.isConsoleUart(uart) : !uart;
+      const shown = uart === undefined || (consoleOf.isConsoleUart?.(uart) ?? uart === 0);
       if (shown) appendSerial(id, ch);
     };
     bridge.onSerialData = serialCallback;
@@ -4797,12 +4862,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
 
+      // A running board behind a bridge starts its program over and runs on,
+      // as one whose reset button is pressed, and `running` has to say so: Stop,
+      // the serial monitor's input and the parts go by it. The in-tab AVR and
+      // RP2040 stop with reset() and wait for Run.
+      let runsOn = false;
+
       if (isEsp32Kind(board.boardKind)) {
         // Reset ESP32: disconnect then reconnect the QEMU bridge
         const esp32Bridge = getEsp32Bridge(boardId);
         if (esp32Bridge?.connected) {
           esp32Bridge.disconnect();
-          setTimeout(() => esp32Bridge.connect(), 500);
+          setTimeout(() => {
+            // Run was pressed meanwhile, or the board is gone or has another bridge
+            if (esp32Bridge.connected || getEsp32Bridge(boardId) !== esp32Bridge) return;
+            esp32Bridge.connect();
+            set((s) => ({
+              boards: s.boards.map((b) => (b.id === boardId ? { ...b, running: true } : b)),
+              ...(s.activeBoardId === boardId ? { running: true } : {}),
+            }));
+          }, 500);
         }
       } else if (!isPiBoardKind(board.boardKind)) {
         const sim = getBoardSimulator(boardId);
@@ -4816,9 +4895,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           getBoardPinManager(boardId)?.hardResetPinStates();
           // An in-tab STM32 engine is reset through its bridge (its shim's
           // reset() has no CPU); the stock bridge has no such method.
-          (
-            getStm32Bridge(boardId) as unknown as { resetBoard?: () => void } | undefined
-          )?.resetBoard?.();
+          const engine = getStm32Bridge(boardId) as unknown as
+            | { connected?: boolean; resetBoard?: () => void }
+            | undefined;
+          if (engine?.resetBoard) {
+            engine.resetBoard();
+            runsOn = engine.connected === true;
+          }
           // NOTE: do NOT reassign sim.onSerialData here. sim.reset()
           // recreates the USART but the new usart.onByteTransmit
           // already chains through `this.onSerialData`, which is the
@@ -4842,10 +4925,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         }
       }
 
+      flushSerial();
       set((s) => {
         const boards = s.boards.map((b) =>
           b.id === boardId
-            ? { ...b, running: false, serialOutput: '', serialBaudRate: 0, serialLink: undefined }
+            ? { ...b, running: runsOn, serialOutput: '', serialBaudRate: 0, serialLink: undefined }
             : b,
         );
         const isActive = s.activeBoardId === boardId;
@@ -4860,7 +4944,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // A Reset un-chars any runtime-destroyed parts so a fixed circuit
           // comes back to life (mirrors the LED's burnt-latch clearing).
           ...(s.burntComponents.size > 0 ? { burntComponents: new Set<string>() } : {}),
-          ...(isActive ? { running: false, serialOutput: '', serialBaudRate: 0 } : {}),
+          ...(isActive ? { running: runsOn, serialOutput: '', serialBaudRate: 0 } : {}),
         };
       });
 
@@ -4923,6 +5007,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     setBoardType: (type: BoardType) => {
       const { activeBoardId, running, stopSimulation } = get();
       if (running) stopSimulation();
+      flushSerial();
 
       const boardId = activeBoardId ?? INITIAL_BOARD_ID;
       const pm = getBoardPinManager(boardId) ?? legacyPinManager;
@@ -6426,6 +6511,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     clearSerialOutput: () => {
       const { activeBoardId } = get();
       const boardId = activeBoardId ?? INITIAL_BOARD_ID;
+      flushSerial();
       set((s) => ({
         serialOutput: '',
         boards: s.boards.map((b) => (b.id === boardId ? { ...b, serialOutput: '' } : b)),
@@ -6487,6 +6573,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     clearBoardSerialOutput: (boardId: string) => {
       const isActive = get().activeBoardId === boardId;
+      flushSerial();
       set((s) => ({
         ...(isActive ? { serialOutput: '' } : {}),
         boards: s.boards.map((b) => (b.id === boardId ? { ...b, serialOutput: '' } : b)),

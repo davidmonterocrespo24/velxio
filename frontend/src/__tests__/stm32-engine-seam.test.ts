@@ -110,6 +110,21 @@ describe('an STM32 board without an overlay engine', () => {
     added.push(id);
     expect(getStm32Bridge(id)).toBeInstanceOf(Stm32Bridge);
   });
+
+  it('a pin the firmware makes an input again drives nothing in the circuit', () => {
+    const id = useSimulatorStore.getState().addBoard(KIND, 0, 0);
+    added.push(id);
+    const bridge = getStm32Bridge(id) as Stm32Bridge;
+    const drives = () =>
+      collectPinStates(id, KIND, [
+        { start: { componentId: id, pinName: 'PA8' }, end: { componentId: 'r', pinName: '1' } },
+      ])['PA8'];
+    bridge.onPinDir!(PA8, 1);
+    bridge.onPinChange!(PA8, true);
+    expect(drives()).toEqual({ type: 'digital', v: 3.3 });
+    bridge.onPinDir!(PA8, 0);
+    expect(drives()?.type ?? 'input').toBe('input');
+  });
 });
 
 describe('an STM32 board on an engine in the tab', () => {
@@ -127,6 +142,17 @@ describe('an STM32 board on an engine in the tab', () => {
     expect(boardOf(id).serialOutput).toBe('hi');
     useSimulatorStore.getState().serialWriteToBoard(id, 'ok');
     expect(engine.typed).toEqual([[[0x6f, 0x6b], undefined]]);
+  });
+
+  // A Nucleo's USB port carries USART2 alone (UM1724 6.8): what the sketch
+  // sends a module on USART1 is not in its terminal.
+  it('leaves USART1 out of the monitor of a board whose console is another, and keeps what names no UART', async () => {
+    const { id, engine } = place();
+    engine.onSerialData!('A', 0);
+    engine.onSerialData!('\r\n[Velxio] a note\r\n');
+    engine.onSerialData!('b', 1);
+    await monitor(id, 'b');
+    expect(boardOf(id).serialOutput).toBe('\r\n[Velxio] a note\r\nb');
   });
 
   it('gives the board LED and the circuit its levels and PWM', () => {
@@ -181,11 +207,14 @@ describe('an STM32 board on an engine in the tab', () => {
     expect(engine.sensors).toEqual([]);
     store.resetBoard(id);
     expect(engine.resets).toHaveLength(1);
+    expect(boardOf(id).running).toBe(true); // it runs on, and Stop has to be there
     vi.spyOn(console, 'error').mockImplementation(() => {});
     engine.onError!('No sessions left.');
     expect(boardOf(id).running).toBe(false);
     expect(engine.connected).toBe(false);
     await monitor(id, '[Velxio] No sessions left.');
+    store.resetBoard(id);
+    expect(boardOf(id).running).toBe(false);
   });
 
   it('says a crash in the monitor without the notice of an ESP32', async () => {

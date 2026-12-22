@@ -636,6 +636,14 @@ function handEdge(pad: string, dst: TimedSim, hz: number, cycles: number, atCycl
  * An edge goes nowhere it has been (see LinkEdge): the level the receiver's
  * pad was handed down this wire does not come back up it, nor round a ring.
  *
+ * A bus between the two boards holds their clocks together, and says where an
+ * edge between those lands (BusRegistry.aheadOf). One of the master's lands at
+ * its moment: a slave that is run on in the middle of its master's burst sees
+ * the lines next to the bus move as they do on the bench. One of the slave's
+ * lands a little after it, and every one as late, when the master takes the
+ * slave along as it runs; to any other master they go by the spacing. The
+ * select line of a slave the bus drives itself.
+ *
  * Boards without a cycle clock get the immediate write they always had (the
  * QEMU bridges). A sender behind a bridge (an ESP32 whose engine runs in the
  * tab or in a worker) times its edges the same way, from the clock its shim
@@ -653,6 +661,8 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
   let lastTo = 0;
   let lastAt = 0;
   return (state: boolean) => {
+    if (busRegistry.padDriver(toBoardId, toPin) !== null) return;
+    if (busRegistry.padDriver(fromBoardId, fromPin) === toBoardId) return;
     const src = asTimedSim(runtime?.getBoardSimulator(fromBoardId));
     const dst = asTimedSim(runtime?.getBoardSimulator(toBoardId));
     const srcHz = src?.getClockHz() ?? 0;
@@ -662,6 +672,7 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
       pushPinState(toBoardId, toPin, state);
       return;
     }
+    const ahead = busRegistry.aheadOf(fromBoardId, toBoardId); // may run the receiver on
     const fromNow = src.getCurrentCycles();
     const toNow = dst.getCurrentCycles();
     // The edge this report is; the receiver's pad has it already when it is
@@ -675,7 +686,9 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
     // none when its clock went back.
     const gap = timed && fromNow >= lastFrom ? ((fromNow - lastFrom) / srcHz) * hz : Infinity;
     let at = held && gap < LINK_REANCHOR_S * hz ? lastTo + gap : -Infinity;
-    if (at < toNow) {
+    if (ahead !== null) {
+      at = toNow + ahead * hz;
+    } else if (at < toNow) {
       // A new burst: a frame into the receiver's future, and a quiet after
       // the edges it still holds.
       at = toNow + LINK_ANCHOR_AHEAD_S * hz;

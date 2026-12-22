@@ -44,8 +44,10 @@ import { guestMsOf } from './guestClock';
  * should hold a single instance per editor mount.
  */
 export function connectMcuEdgesToService(service: CircuitSimulationService): () => void {
-  // Per-board, per-pin subscriptions (Arduino pin number → unsubscribe).
-  const boardSubs = new Map<string, Map<number, () => void>>();
+  // Per board, what lets go of each of its listeners. A list, not a map by
+  // pin number: a line wired on two of its pads has a listener for each, and
+  // the second one's entry replaced the first's, which was never let go of.
+  const boardSubs = new Map<string, Array<() => void>>();
   function arduinoPinToName(arduinoPin: number, boardKind: string): string | null {
     // Reverse of pinNameToArduinoPin in subscribeToStore.ts.  Both
     // need to live until subscribeToStore is deleted; trade-off
@@ -112,8 +114,8 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
     const group = boardPinGroupFor(boardKind);
     const vcc = group.vcc;
 
-    const pinSubs = new Map<number, () => void>();
-    boardSubs.set(boardId, pinSubs);
+    const subs: Array<() => void> = [];
+    boardSubs.set(boardId, subs);
 
     const wanted = pinsInCircuit(boardId);
 
@@ -152,6 +154,9 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
     }
 
     const sim = getBoardSimulator(boardId);
+    // Each pad's source takes the edges of its line; a new duty is one
+    // rebuild, however many pads the line has.
+    const dutyHeard = new Set<number>();
     for (const { pin, pinName } of listenPins) {
       const unsub = pm.onPinChange(pin, (_p, state) => {
         // Suppress digital edges when the pin has active PWM. The OCR-based
@@ -165,8 +170,10 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
         if (pm.getPwmValue(pin) > 0) return;
         void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim));
       });
-      pinSubs.set(pin, unsub);
+      subs.push(unsub);
 
+      if (dutyHeard.has(pin)) continue;
+      dutyHeard.add(pin);
       // Re-tick when PWM duty changes so the duty-averaged V-source picks
       // up new analogWrite values. Without this, duty stays whatever it was
       // at first solve and `analogWrite()` in a loop never updates the
@@ -185,14 +192,12 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
           void service.tick();
         }, 16);
       });
-      pinSubs.set(pin + 1000, unsubPwm); // key offset to avoid collision
+      subs.push(unsubPwm);
     }
   }
 
   function unsubscribeBoard(boardId: string): void {
-    const pinSubs = boardSubs.get(boardId);
-    if (!pinSubs) return;
-    for (const unsub of pinSubs.values()) unsub();
+    for (const unsub of boardSubs.get(boardId) ?? []) unsub();
     boardSubs.delete(boardId);
   }
 
@@ -227,9 +232,6 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
   return () => {
     unsubBoards();
     unsubElectrical();
-    for (const pinSubs of boardSubs.values()) {
-      for (const unsub of pinSubs.values()) unsub();
-    }
-    boardSubs.clear();
+    for (const id of Array.from(boardSubs.keys())) unsubscribeBoard(id);
   };
 }

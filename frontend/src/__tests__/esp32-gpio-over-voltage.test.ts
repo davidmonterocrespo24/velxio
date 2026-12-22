@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { buildPreflightSnapshot } from '../simulation/verify/verifyFromStore';
 import { buildInputFromStore } from '../simulation/spice/storeAdapter';
 import { verifyCircuit } from '../simulation/verify/circuitVerifier';
+import { registerInternalNetGroups } from '../utils/breadboardNets';
 
 type Comp = { id: string; metadataId: string; properties: Record<string, unknown> };
 const w = (id: string, a: [string, string], b: [string, string]) => ({
@@ -122,16 +123,62 @@ describe('5 V on an ESP32 pin (velxio/velxio-prod#175)', () => {
     expect(quiet).toEqual([]);
   });
 
-  it("a pull-up to the ESP32's 3V3 next to an Uno placed first is not mistaken for 5 V", { timeout: 30_000 }, async () => {
-    // The netlist puts every board's main supply on one rail at the first
-    // board's voltage (a known limit), so on a mixed canvas only the wiring is
-    // read, not the solve.
+  it.each([
+    ['before', ['uno', 'esp']],
+    ['after', ['esp', 'uno']],
+  ])('an Uno placed %s the ESP32 hides nothing the solve shows, and adds nothing', { timeout: 60_000 }, async (_where, order) => {
+    const kinds: Record<string, string> = { uno: 'arduino-uno', esp: 'esp32' };
+    const boards = order.map((id) => ({ id, boardKind: kinds[id]! }));
+    const r = (id: string, value: string): Comp => ({ id, metadataId: 'resistor', properties: { value } });
+    const gnd = w('g', ['uno', 'GND.1'], ['esp', 'GND']);
+
+    // 5 V through 1 kOhm, from the bench supply and from the Uno.
+    for (const from of [['psu', '+'], ['uno', '5V']] as [string, string][]) {
+      const found = await overVoltage(
+        [SUPPLY_5V, r('r1', '1k')],
+        [gnd, w('w1', from, ['r1', '1']), w('w2', ['r1', '2'], ['esp', '34']), w('w3', ['psu', '-'], ['esp', 'GND'])],
+        boards,
+      );
+      expect(found.map((f) => f.componentId)).toEqual(['esp']);
+      expect(found[0]!.message).toContain('GPIO34 at 5.0 V');
+    }
+
+    // A divider from the Uno's 5 V, and a pull-up to the ESP32's own 3V3.
     const quiet = await overVoltage(
-      [{ id: 'rp', metadataId: 'resistor', properties: { value: '10k' } }],
-      [w('w1', ['esp', '3V3'], ['rp', '1']), w('w2', ['rp', '2'], ['esp', '4']), w('w3', ['uno', 'GND.1'], ['esp', 'GND'])],
-      [{ id: 'uno', boardKind: 'arduino-uno' }, { id: 'esp', boardKind: 'esp32' }],
+      [r('ra', '10k'), r('rb', '20k'), r('rp', '10k')],
+      [
+        gnd,
+        w('w1', ['uno', '5V'], ['ra', '1']),
+        w('w2', ['ra', '2'], ['rb', '1']),
+        w('w3', ['rb', '2'], ['uno', 'GND.2']),
+        w('w4', ['ra', '2'], ['esp', '35']),
+        w('w5', ['esp', '3V3'], ['rp', '1']),
+        w('w6', ['rp', '2'], ['esp', '4']),
+      ],
+      boards,
     );
     expect(quiet).toEqual([]);
+  });
+
+  it('a line that crosses a level shifter is not told to add one', { timeout: 30_000 }, async () => {
+    const channel = (pad: string) => /^[LH]V(\d)$/.exec(pad)?.[1] ?? null;
+    registerInternalNetGroups('test-shifter', channel, (pad) => channel(pad) !== null);
+    const boards = [{ id: 'uno', boardKind: 'arduino-uno' }, { id: 'esp', boardKind: 'esp32' }];
+    const ls: Comp = { id: 'ls', metadataId: 'test-shifter', properties: {} };
+    const pullUp: Comp = { id: 'rp', metadataId: 'resistor', properties: { value: '4k7' } };
+    const wires = [
+      w('g', ['uno', 'GND.1'], ['esp', 'GND']),
+      w('w1', ['uno', '3'], ['ls', 'HV1']),
+      w('w2', ['ls', 'LV1'], ['esp', '4']),
+      w('w3', ['ls', 'HV2'], ['rp', '1']),
+      w('w4', ['rp', '2'], ['uno', '5V']),
+      w('w5', ['ls', 'LV2'], ['esp', '21']),
+    ];
+    expect(await overVoltage([ls, pullUp], wires, boards)).toEqual([]);
+    // The same two lines with no shifter in them.
+    const bare = [wires[0]!, w('w1', ['uno', '3'], ['esp', '4']), w('w3', ['esp', '21'], ['rp', '1']), wires[4]!];
+    const found = await overVoltage([pullUp], bare, boards);
+    expect(found.map((f) => /GPIO\d+/.exec(f.message)?.[0]).sort()).toEqual(['GPIO21', 'GPIO4']);
   });
 
   it('a 5 V board on its own is never checked this way', { timeout: 30_000 }, async () => {

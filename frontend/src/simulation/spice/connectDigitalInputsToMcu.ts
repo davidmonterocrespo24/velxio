@@ -33,17 +33,32 @@
  * HC-SR04 needs to talk to a 3.3 V pad. Then the net IS component-backed, it
  * solves at whatever the passives say (~0 V, since nothing models the sensor's
  * output), and this connector pins the very line the sensor is answering on.
+ *
+ * A third kind has the part's level and not the solve's: a pad a chip of this
+ * tab drives (customChips/busNets). The netlist has no card for a chip pin on a
+ * board's pad, so the solve gives such a pad the level it would have without
+ * the chip, and pushing that put an edge on the line no one drove. The chip's
+ * level is put back instead, and the solve's is kept for the day the chip lets
+ * go (setCircuitLevels).
+ *
+ * A pad that was fed, here or by such a part, and nothing drives any more (its
+ * wire was deleted, or the contact it hangs from opened) is let go of once,
+ * after a solve in which nothing holds it: the simulator takes it back to the
+ * pad's own pull (`releasePinState`; see releasedPads.ts).
  */
 import { useSimulatorStore, getBoardSimulator, getBoardPinManager } from '../../store/useSimulatorStore';
+import { busRegistry } from '../buses/registry';
 import { isPartOwnedPin } from '../partPinOwnership';
+import { boardPinHeld, setCircuitLevels } from '../customChips/busNets';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { isStm32BoardKind } from '../../types/board';
 import type { BoardKind } from '../../types/board';
 import { stm32PinNameToLinear } from '../Stm32Bridge';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
-import { sanitizeSpiceId } from './NetlistBuilder';
+import { isRailNet, sanitizeSpiceId } from './NetlistBuilder';
 import { boardInputSwitch } from '../LogicFamilies';
-import { takePullSeed } from '../pullSeeds';
+import { noteStraps, takePullSeed } from '../pullSeeds';
+import { FedPads, hasVoltages, undrivenPads } from './releasedPads';
 
 // Each board switches at its own input levels, with a hysteresis band so a
 // node hovering near the midpoint doesn't chatter (boardInputSwitch): about
@@ -69,18 +84,30 @@ export function connectDigitalInputsToMcu(): () => void {
   // and the hysteresis band can hold the previous level. This connector is
   // the sole writer of ESP32 input pins, so the cache tracks QEMU's state.
   const lastLevel = new Map<string, boolean>();
+  // The same for the level of a chip or a module, put back below.
+  const lastHeld = new Map<string, boolean>();
+  // The pads that hold a level pushed here, or a part's. Not lastLevel, which
+  // is forgotten whenever the boards change while the simulators keep their
+  // levels.
+  const fed = new FedPads();
 
   function injectDigitalInputs() {
-    const { nodeVoltages, pinNetMap, sourcedNets, voltageSources } = useElectricalStore.getState();
+    const { nodeVoltages, pinNetMap, sourcedNets, voltageSources, netHold } = useElectricalStore.getState();
     const sources = new Set(voltageSources ?? []);
-    const { boards } = useSimulatorStore.getState();
+    const canvas = useSimulatorStore.getState();
+    const { boards } = canvas;
+    const solved = hasVoltages(nodeVoltages);
     for (const board of boards) {
       const sim = getBoardSimulator(board.id) as
         | {
             setPinState?: (pin: number, state: boolean) => void;
+            /** Optional seam: nothing drives the pad, which goes back to its own pull or floats. */
+            releasePinState?: (pin: number) => void;
             spiceDrivenInputs?: boolean;
             /** Optional seam: pins the simulator/bridge drives itself. */
             ownsPin?: (pin: number) => boolean;
+            /** Optional seam: parts that run in the board's worker, and drive its pads from there. */
+            hostsPart?: (componentId: string) => boolean;
           }
         | null;
       if (!sim?.spiceDrivenInputs || typeof sim.setPinState !== 'function') continue;
@@ -91,11 +118,42 @@ export function connectDigitalInputsToMcu(): () => void {
       // STM32 names pins PA0/PC13/… and its PinManager + setPinState key on the
       // linear pin (port*16+pin); every other board uses plain GPIO numbers.
       const isStm32 = isStm32BoardKind(board.boardKind);
+      const gpioOf = (pinName: string): number =>
+        isStm32 ? stm32PinNameToLinear(pinName) : gpioFromPinName(pinName, board.boardKind);
+      const isOwned = (gpio: number): boolean =>
+        isPartOwnedPin(board.id, gpio) || (sim.ownsPin?.(gpio) ?? false);
+      const heldOn = (gpio: number) => (pm ? boardPinHeld(pm, gpio) : undefined);
+      /** A chip or a module of this tab has the line: the guest reads that. */
+      const hold = (gpio: number, level: boolean): void => {
+        const key = `${board.id}:${gpio}`;
+        fed.add(sim, gpio);
+        // As for a part's pad: once it lets go the next solve is news.
+        lastLevel.delete(key);
+        if (lastHeld.get(key) === level) return;
+        lastHeld.set(key, level);
+        sim.setPinState!(gpio, level);
+      };
+      // What the solve makes of each pad, whoever has the line meanwhile.
+      const circuit = new Map<number, boolean>();
+      // The pads with a source on them in this solve, their own stale one too.
+      const live = new Set<number>();
+      // The pads the circuit holds whatever pull they turn on (pullSeeds).
+      const straps = new Map<number, boolean>();
+      const { nothingDrives } = undrivenPads(
+        board.id,
+        gpioOf,
+        pinNetMap,
+        canvas,
+        (id) => sim.hostsPart?.(id) ?? false,
+      );
       for (const [key, net] of pinNetMap) {
         if (!key.startsWith(prefix)) continue;
         const pinName = key.slice(prefix.length);
-        const gpio = isStm32 ? stm32PinNameToLinear(pinName) : gpioFromPinName(pinName, board.boardKind);
+        const gpio = gpioOf(pinName);
         if (gpio < 0) continue;
+        // Ground is the deck's reference: a solve has no voltage for it.
+        const v = net === '0' ? 0 : nodeVoltages[net];
+        if (isRailNet(net) && (v >= vHigh || v <= vLow)) straps.set(gpio, v >= vHigh);
         if (driven.has(gpio)) continue; // the MCU drives this pin (digitalWrite)
         // A deck that still carries this pad's OWN source is stale: the pad
         // was an output when the netlist was built and has since been reset
@@ -108,6 +166,15 @@ export function connectDigitalInputsToMcu(): () => void {
         // even if it agrees with what was pushed before.
         if (sources.has(`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase())) {
           lastLevel.delete(`${board.id}:${gpio}`);
+          live.add(gpio);
+          continue;
+        }
+        // The select line of a board that is the SPI slave of another has every
+        // edge from the bus, at its moment; a solve has it a frame late.
+        if (busRegistry.padDriver(board.id, gpio) !== null) {
+          lastLevel.delete(`${board.id}:${gpio}`);
+          live.add(gpio);
+          fed.add(sim, gpio);
           continue;
         }
         // A part that models this line ITSELF (an HC-SR04's ECHO pulse, a
@@ -116,14 +183,17 @@ export function connectDigitalInputsToMcu(): () => void {
         // user adds the pull-up or the level divider real hardware needs, the
         // net is component-backed and solves at whatever the passives say,
         // which is not what the part is driving.
-        if (isPartOwnedPin(board.id, gpio) || sim.ownsPin?.(gpio)) {
+        if (isOwned(gpio)) {
           // Forget what we last pushed here. While the part drove the line the
           // guest's level was whatever the part made it, so the moment the
           // part lets go (rewire, unmount, detach) the next solve must emit
           // even if the circuit happens to agree with our stale memory.
           lastLevel.delete(`${board.id}:${gpio}`);
+          fed.add(sim, gpio);
           continue;
         }
+        const chip = heldOn(gpio);
+        if (chip?.driven) hold(gpio, chip.level);
         // Only drive pins whose net is backed by a real source/element (rail,
         // pull, button switch, divider, cross-board output, …). A net that is
         // only floating (an event-driven part like a rotary encoder / keypad
@@ -132,7 +202,21 @@ export function connectDigitalInputsToMcu(): () => void {
         // and fight the part. This is what makes it safe to enable
         // spiceDrivenInputs on the AVR (which has many such part-driven pins).
         if (!sourcedNets.has(net)) continue;
-        const v = nodeVoltages[net];
+        const stateKey = `${board.id}:${gpio}`;
+        // An open contact holds nothing, and the 0 V of its net are the
+        // deck's own pull-down. Pushed as a level they read as a button
+        // pressed, from the moment the sketch turns the pad's pull-up on
+        // until a solve has it. Such a pad is let go of below; one with no
+        // pull to go to would stay at the level the contact had, and reads
+        // LOW as it opens.
+        if (solved && netHold?.get(net) === 'open' && nothingDrives(gpio)) {
+          if (!pm?.getPinPull(gpio)) {
+            circuit.set(gpio, false);
+            if (!chip && fed.has(sim, gpio) && lastLevel.get(stateKey) !== false) sim.setPinState(gpio, false);
+          }
+          continue;
+        }
+        live.add(gpio);
         if (v == null) continue;
         // A number the solver could not produce is not a level. ngspice hands
         // back NaN / Infinity for a node whose transient step never converged,
@@ -144,14 +228,13 @@ export function connectDigitalInputsToMcu(): () => void {
         // once, out of nowhere, and recovering by itself (issue #333). Hold
         // what the pin already had and wait for a solve that means something.
         if (!Number.isFinite(v)) continue;
-        const stateKey = `${board.id}:${gpio}`;
         const prev = lastLevel.get(stateKey);
-        // The simulator set this pin HIGH itself when the pull-up came on
-        // (pullSeeds): the circuit's first word on it is decided from where
-        // the pin was, LOW for a pin with no history (it rises from 0 V), and
-        // pushed even if the memory already says so (#259).
-        const seededHigh = takePullSeed(sim, gpio);
-        const from = seededHigh ? (prev ?? false) : prev;
+        // The simulator set this pin to its pull's level itself when the pull
+        // came on (pullSeeds): the circuit's first word on it is decided from
+        // where the pin was, LOW for a pin with no history (it rises from
+        // 0 V), and pushed even if the memory already says so (#259).
+        const seed = takePullSeed(sim, gpio);
+        const from = seed === undefined ? prev : (prev ?? false);
         let next: boolean;
         if (v >= vHigh) next = true;
         else if (v <= vLow) next = false;
@@ -161,9 +244,33 @@ export function connectDigitalInputsToMcu(): () => void {
         // whatever its own input stage decides, and inventing a LOW here
         // pushed a falling edge into the guest that no circuit asked for.
         else continue;
-        if (prev === next && !(seededHigh && !next)) continue;
+        circuit.set(gpio, next);
+        if (netHold?.get(net) === 'firm') straps.set(gpio, next);
+        if (chip?.driven) continue;
+        if (prev === next && (seed ?? next) === next) continue;
         lastLevel.set(stateKey, next);
+        lastHeld.delete(stateKey);
+        fed.add(sim, gpio);
         sim.setPinState(gpio, next);
+      }
+      if (!solved) continue;
+      noteStraps(sim, straps);
+      if (pm) setCircuitLevels(pm, circuit);
+      for (const gpio of fed.of(sim)) {
+        // One the sketch drives is asked about again when it reads it, and one
+        // a part drives when the part is off it.
+        if (live.has(gpio) || driven.has(gpio) || isOwned(gpio)) continue;
+        const held = heldOn(gpio);
+        if (held) {
+          hold(gpio, held.level);
+          continue;
+        }
+        if (!nothingDrives(gpio)) continue;
+        fed.delete(sim, gpio);
+        // The same level is news again when a wire brings it back.
+        lastLevel.delete(`${board.id}:${gpio}`);
+        lastHeld.delete(`${board.id}:${gpio}`);
+        sim.releasePinState?.(gpio);
       }
     }
   }
@@ -184,11 +291,15 @@ export function connectDigitalInputsToMcu(): () => void {
   // sends every level again, as it did.
   const unsubBoards = useSimulatorStore.subscribe((state, prev) => {
     if (state.boards === prev.boards) return;
-    lastLevel.clear();
+    const forget = () => {
+      lastLevel.clear();
+      lastHeld.clear();
+    };
+    forget();
     const wasRunning = new Set((prev.boards ?? []).filter((b) => b.running).map((b) => b.id));
     if (state.boards.some((b) => b.running && !wasRunning.has(b.id))) {
       injectDigitalInputs();
-      lastLevel.clear();
+      forget();
     }
   });
   // Initial pass for examples that pre-populate the store before mount.

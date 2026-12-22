@@ -10,7 +10,11 @@ import { getProBoard } from '../../lib/proBoardRegistry';
 import { FAMILIES } from '../LogicFamilies';
 
 export interface BoardPinGroup {
-  /** Supply voltage (V). */
+  /**
+   * The board's logic supply (V): what its pins drive HIGH and its internal
+   * pull-ups go to. A board that takes 5 V in and runs its pins at 3.3 V (an
+   * ESP32, a Raspberry Pi) is 3.3 V here, with its 5 V pads in `aux`.
+   */
   vcc: number;
   /** Pin names treated as ground. */
   gnd: string[];
@@ -28,11 +32,16 @@ export interface BoardPinGroup {
    * Supply pins where the board, or a bare chip, takes its power in rather
    * than gives it out, with the range of voltages it runs from: a bare
    * chip's VCC, the 5 V pin a board's 3.3 V regulator is fed from. The
-   * netlist holds them on their rail all the same (the simulated MCU runs at
-   * the rail's voltage); the circuit check reads this to say what a supply
-   * wired there does on hardware. Every other supply pin is the output of
-   * the board's own regulator or USB supply. A 3.3 V board's VIN / 5V (an
-   * `aux` rail above `vcc`) is an input by that alone and needs no entry.
+   * netlist puts one that is on a rail there on another board's supply where
+   * that feeds it, and holds it on its rail otherwise, a battery or a bench
+   * supply on it too (the simulated MCU runs at the rail's voltage); the
+   * circuit check reads this to say what a supply wired there does on
+   * hardware, and where to wire one that is on another pin. Every other
+   * supply pin is the output of the board's own regulator or USB supply. A
+   * 3.3 V board's VIN / 5V (an `aux` rail above `vcc`) is an input by that
+   * alone and needs no entry, unless the board takes its power in elsewhere:
+   * a Nucleo's 5V pad is an output, and its inputs, VIN and E5V, are on no
+   * rail.
    */
   powerInputs?: Record<string, PowerInputRange>;
   /**
@@ -67,10 +76,24 @@ export interface PinDrive {
   ohms: number;
   /** The current a pin's output levels are specified at, A: above it, a warning. */
   ratedA: number;
+  /**
+   * The current a pin may carry with those levels relaxed, A, where the
+   * datasheet gives one above `ratedA` (an STM32's 20 mA over its 8): up to
+   * it the warning says that the level sags, not that the pin is overloaded.
+   */
+  relaxedA?: number;
   /** Absolute maximum DC current of one I/O pin, A: above it, an error. */
   absMaxA: number;
-  /** Absolute maximum current through the chip's VCC and GND pins, A: the pins' total each way. */
+  /** Absolute maximum current through the chip's supply and ground pins, A: the pins' total each way. */
   supplyMaxA: number;
+  /**
+   * Absolute maximum of all the I/O pins together, A, each way, where the
+   * datasheet gives one below `supplyMaxA` (an STM32F411's 120 mA of 160):
+   * the pins' total is held to it instead.
+   */
+  ioMaxA?: number;
+  /** The pins that carry less than the rest: their GPIO numbers, their names and their limit, A. */
+  weakPins?: { gpios: readonly number[]; names: string; maxA: number };
   /** The chip, for the messages. */
   chip: string;
 }
@@ -94,6 +117,49 @@ const atmegaDrive = (chip: string): PinDrive => ({
   supplyMaxA: 0.2,
   chip,
 });
+
+/** PC13, PC14 and PC15 (port * 16 + pin) of an STM32: up to 3 mA. */
+const STM32_WEAK_PINS: PinDrive['weakPins'] = { gpios: [45, 46, 47], names: 'PC13, PC14 and PC15', maxA: 0.003 };
+
+/**
+ * An STM32's output pins at 3.3 V. The datasheets of these chips agree on a
+ * pin ("Output driving current" and "Output voltage characteristics"):
+ *   - 8 mA with VOL <= 0.4 V and VOH >= VDD - 0.4 V, so 50 ohms: the worst
+ *     they allow, with no curve to read a typical part from;
+ *   - 20 mA with those levels relaxed to 1.3 V;
+ *   - 25 mA absolute maximum;
+ *   - 3 mA on PC13, PC14 and PC15, which the chip feeds through its power
+ *     switch. Their output levels are not given: solved as the other pins.
+ * They differ in what the pins may carry together: `supplyMaxA` is the total
+ * through VDD or VSS and `ioMaxA` the sum of all the I/O pins, which only
+ * some give. The chip's own consumption counts towards the first; the check
+ * does not know it and leaves it out.
+ */
+const stm32Drive = (chip: string, supplyMaxA: number, ioMaxA?: number): PinDrive => ({
+  ohms: 50,
+  ratedA: 0.008,
+  relaxedA: 0.02,
+  absMaxA: 0.025,
+  supplyMaxA,
+  ...(ioMaxA === undefined ? {} : { ioMaxA }),
+  weakPins: STM32_WEAK_PINS,
+  chip,
+});
+
+/** The pin drive of each STM32 a board here or in an overlay carries ("Current characteristics" of its datasheet). */
+export const STM32_PIN_DRIVE = {
+  /** DS5319, table 7. */
+  F103: stm32Drive('STM32F103', 0.15),
+  /** DS6329, table 12. */
+  F205: stm32Drive('STM32F205', 0.12),
+  /** DS9716 (F401xB/xC) and DS10086 (F401xD/xE), table 12 of each. */
+  F401: stm32Drive('STM32F401', 0.16, 0.12),
+  /** DS8626, table 12, for both. */
+  F405: stm32Drive('STM32F405', 0.24),
+  F407: stm32Drive('STM32F407', 0.24),
+  /** DS10314, table 12. */
+  F411: stm32Drive('STM32F411', 0.16, 0.12),
+} as const satisfies Record<string, PinDrive>;
 
 /** A board's GPIO limit (BoardPinGroup.gpioMax). */
 export interface GpioPadMax {
@@ -125,14 +191,32 @@ export function auxRailNetName(volts: number): string {
   return `aux_rail_${String(volts).replace('.', 'v')}`;
 }
 
+/**
+ * SPICE net of a board's logic supply. The boards at the first one's voltage
+ * share "vcc_rail"; any other has its regulator's rail to itself, as on the
+ * bench, where two boards share the wires between them and nothing else:
+ * "aux_rail_3v3_b2" for a 3.3 V board beside an Uno.
+ */
+export function logicRailNetName(board: { id: string; vcc: number }, first: { vcc: number } | undefined): string {
+  if (!first || board.vcc === first.vcc) return 'vcc_rail';
+  return `${auxRailNetName(board.vcc)}_${board.id.replace(/[^a-z0-9]/gi, '_').toLowerCase()}`;
+}
+
 /** True if a net name is an aux supply rail (see auxRailNetName). */
 export function isAuxRailNet(net: string): boolean {
   return net.startsWith('aux_rail_');
 }
 
+/** The volts an aux rail's name spells: "aux_rail_3v3", "aux_rail_3v3_b2" -> 3.3. */
+export function auxRailNetVolts(net: string): number | undefined {
+  const m = /^aux_rail_(\d+)(?:v(\d+))?(?:_\w+)?$/.exec(net);
+  return m ? Number(`${m[1]}.${m[2] ?? 0}`) : undefined;
+}
+
 type AllBoardKinds = BoardKind | 'default';
 
-const STM32_GROUP: BoardPinGroup = {
+/** The STM32 boards' rails; the chip on each one gives its pins' driver. */
+const stm32Group = (pinDrive: PinDrive): BoardPinGroup => ({
   vcc: 3.3,
   // The Discovery's two headers have ten ground pads and five VDD ones; the
   // Olimex's EXT headers and JTAG box twelve grounds and four 3.3 V pads.
@@ -144,6 +228,18 @@ const STM32_GROUP: BoardPinGroup = {
   vcc_pins: ['3V3', '3V3.1', '3V3.2', '3V3.3', '3V3.4', 'VBAT', 'VB', 'VDDA', 'IOREF'],
   // The USB 5 V side, which the board's 3.3 V regulator is fed from.
   aux: { volts: 5, pins: ['5V', '5V.1'] },
+  pinDrive,
+});
+
+/**
+ * A Raspberry Pi: its GPIO header is 3.3 V, the pins, the pulls and the 3V3
+ * pads alike, and its 5V pads are the USB supply it runs from.
+ */
+const RASPBERRY_PI: BoardPinGroup = {
+  vcc: 3.3,
+  gnd: ['GND'],
+  vcc_pins: ['3V3'],
+  aux: { volts: 5, pins: ['5V'] },
 };
 
 export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
@@ -161,7 +257,8 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'arduino-uno': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND'],
-    vcc_pins: ['5V', 'VCC'],
+    // IOREF is the 5 V rail on the power header, for a shield to read.
+    vcc_pins: ['5V', 'VCC', 'IOREF'],
     aux: { volts: 3.3, pins: ['3.3V'] },
     pinLoads: { AREF: 32_000 },
     pinDrive: atmegaDrive('ATmega328P'),
@@ -170,7 +267,8 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'arduino-nano': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND'],
-    vcc_pins: ['5V', 'VCC'],
+    // 5V.2 is on the ICSP header.
+    vcc_pins: ['5V', '5V.2', 'VCC'],
     // The wokwi Nano names its 3.3 V pad '3.3V' (as the Uno does); with only
     // '3V3' listed the pad fell to the VCC fallback and sat at 5 V.
     aux: { volts: 3.3, pins: ['3.3V', '3V3'] },
@@ -181,7 +279,9 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'arduino-mega': {
     vcc: 5,
     gnd: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND'],
-    vcc_pins: ['5V', 'VCC'],
+    // 5V.1 and 5V.2 head the double row of pins 22 to 53. VCC_PIN_RE knows no
+    // numbered pad: one left out here is on no rail and reads 0 V.
+    vcc_pins: ['5V', '5V.1', '5V.2', 'VCC', 'IOREF'],
     aux: { volts: 3.3, pins: ['3.3V'] },
     pinLoads: { AREF: 32_000 },
     pinDrive: atmegaDrive('ATmega2560'),
@@ -198,14 +298,14 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   },
 
   // STM32 family — 3.3 V logic. Bluepill silkscreens repeat bare GND/3V3.
-  'stm32-bluepill': STM32_GROUP,
-  'stm32-bluepill-f103cb': STM32_GROUP,
-  'stm32-blackpill': STM32_GROUP,
-  'stm32-blackpill-f401': STM32_GROUP,
-  'stm32-f4-discovery': STM32_GROUP,
-  'stm32-olimex-h405': STM32_GROUP,
-  'stm32-netduino-plus2': STM32_GROUP,
-  'stm32-netduino2': STM32_GROUP,
+  'stm32-bluepill': stm32Group(STM32_PIN_DRIVE.F103),
+  'stm32-bluepill-f103cb': stm32Group(STM32_PIN_DRIVE.F103),
+  'stm32-blackpill': stm32Group(STM32_PIN_DRIVE.F411),
+  'stm32-blackpill-f401': stm32Group(STM32_PIN_DRIVE.F401),
+  'stm32-f4-discovery': stm32Group(STM32_PIN_DRIVE.F407),
+  'stm32-olimex-h405': stm32Group(STM32_PIN_DRIVE.F405),
+  'stm32-netduino-plus2': stm32Group(STM32_PIN_DRIVE.F405),
+  'stm32-netduino2': stm32Group(STM32_PIN_DRIVE.F205),
 
   // ADC_VREF is the ADC reference, the 3.3 V supply through a filter.
   // The RP2040's pins take IOVDD + 0.5 V at most (datasheet, absolute
@@ -224,16 +324,14 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
     aux: { volts: 5, pins: ['VBUS', 'VSYS'] },
     gpioMax: RP2040_PADS,
   },
-  'raspberry-pi-3': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-4': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-5': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-
   // The older Pis share the 40-pin header's power layout with the Pi 3 (the
-  // Pi 1's 26-pin header has the same names on the pins it keeps). Absent
-  // from this table they fell to `default` and their 3V3 pin floated.
-  'raspberry-pi-zero': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-1': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
-  'raspberry-pi-2': { vcc: 5, gnd: ['GND'], vcc_pins: ['5V'], aux: { volts: 3.3, pins: ['3V3'] } },
+  // Pi 1's 26-pin header has the same names on the pins it keeps).
+  'raspberry-pi-zero': RASPBERRY_PI,
+  'raspberry-pi-1': RASPBERRY_PI,
+  'raspberry-pi-2': RASPBERRY_PI,
+  'raspberry-pi-3': RASPBERRY_PI,
+  'raspberry-pi-4': RASPBERRY_PI,
+  'raspberry-pi-5': RASPBERRY_PI,
   esp32: {
     vcc: 3.3,
     gnd: ['GND', 'GND.1', 'GND.2'],
@@ -319,10 +417,11 @@ export function boardPinGroupFor(kind: string): BoardPinGroup {
 
 /**
  * Human form of an aux-rail tag: "5" -> "5 V", "3v3" -> "3.3 V" (the net name
- * spells the dot as "v"). Used by the messages that name a rail to the user.
+ * spells the dot as "v"), "3v3_b2" -> "3.3 V" (logicRailNetName). Used by the
+ * messages that name a rail to the user.
  */
 export function railVolts(tag: string): string {
-  const m = /^(\d+)(?:v(\d+))?$/.exec(tag);
+  const m = /^(\d+)(?:v(\d+))?(?:_\w+)?$/.exec(tag);
   if (!m) return `${tag} V`;
   return m[2] ? `${m[1]}.${m[2]} V` : `${m[1]} V`;
 }

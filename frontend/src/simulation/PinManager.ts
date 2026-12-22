@@ -38,6 +38,13 @@ export type AnalogCallback = (pin: number, voltage: number) => void;
 // sample-accurate timing instead of the per-frame delivery instant.
 export type PwmCallback = (pin: number, dutyCycle: number, timeMs?: number) => void;
 
+/**
+ * The slowest wave, Hz, that an engine which also plays a timer's edges tells
+ * as a duty. The circuit takes a duty as its average voltage, which is what
+ * the eye sees of an LED down to about here; under it the LED blinks.
+ */
+export const SLOWEST_PWM_HZ = 25;
+
 export class PinManager {
   private listeners: Map<number, Set<PinChangeCallback>> = new Map();
   private pwmListeners: Map<number, Set<PwmCallback>> = new Map();
@@ -185,6 +192,8 @@ export class PinManager {
     // deck with sixteen pads instead of a rebuild per pin as the scan
     // reaches it (the Mega 16-LED bar spent its first seconds rebuilding).
     let newlyDriven = false;
+    // The pads whose level the simulator has just seen to (onPullChange).
+    let placed = 0;
     if (ddrMask !== undefined) {
       for (let bit = 0; bit < 8; bit++) {
         const mask = 1 << bit;
@@ -196,7 +205,7 @@ export class PinManager {
           this.outputPins.add(arduinoPin);
           newlyDriven = true;
         }
-        this.setPinPull(arduinoPin, isInput && portBit ? 1 : 0);
+        if (this.setPinPull(arduinoPin, isInput && portBit ? 1 : 0)) placed |= mask;
         this.reportPad(
           arduinoPin,
           isInput ? 'z' : portBit ? 'high' : 'low',
@@ -228,6 +237,9 @@ export class PinManager {
           if (callbacks) callbacks.forEach((cb) => cb(arduinoPin, resolved));
           continue;
         }
+        // On any other pin the simulator has said it: the pull's level, or the
+        // circuit's where the circuit holds the pad and the pull moves nothing.
+        if (placed & mask) continue;
 
         this.pinStates.set(arduinoPin, newState);
         // Only mark as MCU-output if DDR bit is set (or DDR unknown → legacy).
@@ -372,17 +384,19 @@ export class PinManager {
    * enables it — closing the boot window where INPUT_PULLUP read LOW until
    * the first SPICE solve (~400 ms): 8/8 setup() reads plus the first two
    * loop() passes returned 0 in the deterministic repro, which is exactly
-   * the phantom emergency-stop latch of the 2026-07 audit. */
-  onPullChange: ((pin: number, pull: 0 | 1 | 2) => void) | null = null;
+   * the phantom emergency-stop latch of the 2026-07 audit. Answers whether it
+   * has put the pad at the level it has with that pull. */
+  onPullChange: ((pin: number, pull: 0 | 1 | 2) => boolean) | null = null;
 
-  setPinPull(pin: number, pull: 0 | 1 | 2): void {
+  /** The answer of onPullChange, and false for a pull that was on already. */
+  setPinPull(pin: number, pull: 0 | 1 | 2): boolean {
     const prev = this.pinPulls.get(pin) ?? 0;
     if (pull === 0) this.pinPulls.delete(pin);
     else this.pinPulls.set(pin, pull);
-    if (prev !== pull) {
-      this.onPullChange?.(pin, pull);
-      this.fireConfig(pin);
-    }
+    if (prev === pull) return false;
+    const placed = this.onPullChange?.(pin, pull) ?? false;
+    this.fireConfig(pin);
+    return placed;
   }
 
   /**
