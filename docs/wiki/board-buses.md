@@ -577,7 +577,11 @@ other is a **slave port** in its binding:
 
 ```ts
 interface PeripheralPort {
-  guest: { seconds(): number; run(seconds: number): void };  // the program of the slave
+  guest: {                    // the program of the slave
+    seconds(): number;
+    run(seconds: number): void;
+    keepTo?(left): void;      // its frames go by the master's clock, not by the one on the wall
+  };
   onChange(listener): void;   // its pins moved, or its program set the unit up another way
   linked?(): void;            // a master's bus has it now
 }
@@ -612,7 +616,16 @@ next frame does not. A master whose engine offers `GuestClock.onSlice` (the
 ATmega and the in-browser STM32: a call every 20 us or so of the guest's time)
 takes its slaves along between the events too, and theirs after them. Two boards
 stand to each other in one way for all the buses between them, so each may be a
-slave of the other. Three things go with it:
+slave of the other.
+
+A slave's own frames take it to its master's present and no further
+(`PeripheralGuest.keepTo`: the engine asks at the start of each frame how long it
+is). So the two keep one pace on a host that is too slow for real time, and what
+the slave would have run ahead goes to the master. The slave goes by the wall
+clock again beside a master that is stopped, and between two boards that are each
+other's slaves neither waits for the other.
+
+Three things go with it:
 
 - The bus drives the SS pad of its slave itself, at the moment of each edge
   (`padDriver`); the interconnect and the circuit solve leave that pad alone.

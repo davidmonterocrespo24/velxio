@@ -7,8 +7,10 @@
  * (pro boards/__tests__/slave-board-transactions.test.ts), where the images of
  * the sketches are.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import type { AVRSimulator } from '../simulation/AVRSimulator';
+import { getBoardSimulator, useSimulatorStore } from '../store/useSimulatorStore';
 import { unoPairs } from './helpers/unoPairs';
 
 const { pair, show, notes } = unoPairs();
@@ -66,6 +68,33 @@ describe('an Uno as the SPI slave of another, frame by frame', () => {
     expect(notes).toEqual([]);
     expect(master.out()).toMatch(/sent=5 back=104/);
     expect(slave.out()).toMatch(/got=5 n=5/);
+  });
+});
+
+describe('an Uno that is the slave of another, on a host that is too slow', () => {
+  afterEach(() => (getBoardSimulator('arduino-uno') as AVRSimulator).setSpeed(1)); // the store keeps it
+
+  const cycles = ({ sim }: { sim: { getCurrentCycles(): number } }) => sim.getCurrentCycles();
+
+  it('keeps to the pace of its master, and to its own once that is stopped', async () => {
+    const { master, slave } = await pair('i2c_slave_master', 'i2c_slave_responder', ['A4', 'A5']);
+    await show(10);
+    master.sim.setSpeed(0.25); // what the host has left for it
+    const [m, s] = [cycles(master), cycles(slave)];
+    await show(60);
+    const ran = (cycles(slave) - s) / 16_000;
+    expect((cycles(master) - m) / 16_000).toBeCloseTo((60 * 16) / 4, -1);
+    expect(Math.abs(ran - (60 * 16) / 4)).toBeLessThan(17); // a frame, at most
+    const errors = [...master.out().matchAll(/ err=(\d+) got=(\d+)/g)].map((r) =>
+      r.slice(1).join(),
+    );
+    expect(new Set(errors)).toEqual(new Set(['0,2']));
+
+    useSimulatorStore.getState().stopBoard(master.id);
+    await show(10); // held for a moment, for all it knows
+    const alone = cycles(slave);
+    await show(30);
+    expect((cycles(slave) - alone) / 16_000).toBeCloseTo(30 * 16, -1);
   });
 });
 

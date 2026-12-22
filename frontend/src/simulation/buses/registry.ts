@@ -295,6 +295,8 @@ export class BusRegistry {
   private followers = new Map<string, SlaveLink[]>();
   /** The board that takes its slaves along right now (lead). */
   private leading: string | null = null;
+  /** The boards that are slaves now, which keep to their masters (left). */
+  private kept = new Set<PeripheralGuest>();
   private relinking = false;
   private relinkAgain = false;
 
@@ -340,6 +342,10 @@ export class BusRegistry {
     for (const [id, f] of this.fabrics) {
       f.clock?.onSlice?.(this.followers.has(id) ? () => this.lead(id) : null);
     }
+    const slaves = new Map([...this.slaveLinks.values()].map((l) => [l.port.guest, l.slave]));
+    for (const guest of this.kept) if (!slaves.has(guest)) guest.keepTo?.(null);
+    for (const [guest, id] of slaves) guest.keepTo?.(() => this.left(id));
+    this.kept = new Set(slaves.keys());
   }
 
   private linksFrom(master: string): SlaveLink[] {
@@ -368,6 +374,22 @@ export class BusRegistry {
     } finally {
       this.leading = null;
     }
+  }
+
+  /**
+   * How long the next frame of a slave's own is (PeripheralGuest.keepTo): to
+   * the furthest of its masters. One that is a slave of this board too, through
+   * however many others, is none to wait for: it waits for this one, and each
+   * takes the other along.
+   */
+  private left(slave: string): number | null {
+    const times = new Set<SlaveTime>(); // one for all the buses between two boards
+    for (const l of this.slaveLinks.values()) {
+      if (l.slave === slave && !this.followers.get(slave)?.some((f) => f.slave === l.master))
+        times.add(l.time);
+    }
+    const left = [...times].map((t) => t.left()).filter((s) => s !== null);
+    return left.length > 0 ? Math.max(...left) : null;
   }
 
   /** Every slave whose lines reach a master, by owner. */

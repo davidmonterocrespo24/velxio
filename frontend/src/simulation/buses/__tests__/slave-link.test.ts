@@ -197,6 +197,49 @@ describe('SlaveTime', () => {
   });
 });
 
+describe('a frame of the slave', () => {
+  const us = (seconds: number | null) => (seconds === null ? null : Math.round(seconds * 1e6));
+
+  it('goes to where its master is, and no further', () => {
+    const { master, slave, time } = boards();
+    expect(time.left()).toBeNull(); // nothing between them yet
+    time.catchUp();
+    master.cycle += 700;
+    expect(us(time.left())).toBe(700);
+    slave.at += 700e-6;
+    master.cycle += 40;
+    expect(us(time.left())).toBe(40);
+    slave.at += 90e-6; // its interrupt ran on
+    expect(us(time.left())).toBe(0);
+  });
+
+  it('is of 50 ms at the most, and what the slave did not run it does not make up for', () => {
+    const { master, slave, time } = boards();
+    time.catchUp();
+    master.cycle += 3 * HZ; // the tab was hidden, say, and the master in a worker went on
+    expect(us(time.left())).toBe(50_000);
+    slave.at += 0.05;
+    expect(us(time.left())).toBe(0);
+    master.cycle += 16_000;
+    expect(us(time.left())).toBe(16_000);
+  });
+
+  it('is its own beside a master that is stopped, and not beside one that is held for a moment', () => {
+    const { master, slave, time } = boards();
+    time.catchUp();
+    master.cycle += 100;
+    for (let i = 0; i < 10; i++) expect(us(time.left())).toBe(100);
+    expect(time.left()).toBeNull();
+    slave.at += 3;
+    master.cycle += 20; // it runs again
+    expect(time.left()).toBeNull();
+    time.catchUp(); // and here they stand together
+    master.cycle += 20;
+    expect(us(time.left())).toBe(20);
+    expect(slave.runs).toEqual([]);
+  });
+});
+
 describe("two boards that are each other's slaves", () => {
   function pair() {
     const board = () => {

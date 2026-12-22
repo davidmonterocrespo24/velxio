@@ -233,6 +233,7 @@ function i2cBoard(address?: number) {
   let bus: I2cTransactionHandler | null = null;
   let slice: (() => void) | null = null;
   const time = { cycle: 0, ran: 0, held: false };
+  let left: (() => number | null) | null = null;
   const says = (what: string) => {
     heard.push(what);
     return true;
@@ -259,6 +260,7 @@ function i2cBoard(address?: number) {
             time.cycle += seconds * 1e6;
             slice?.();
           },
+          keepTo: (cb) => void (left = cb),
         },
         addresses: () => (address === undefined ? [] : [address]),
         onChange: () => {},
@@ -295,6 +297,11 @@ function i2cBoard(address?: number) {
       slice?.();
     },
     led: () => slice !== null,
+    /** How long its next frame may be, in us; null: by the wall clock. */
+    frame: () => {
+      const seconds = left?.() ?? null;
+      return seconds === null ? null : Math.round(seconds * 1e6);
+    },
   };
 }
 
@@ -347,6 +354,26 @@ describe('boards on one I2C bus', () => {
     expect(reg.aheadOf('m', 'a')).toBe(0);
     expect(reg.aheadOf('a', 'm')).toBeCloseTo(50e-6, 9);
     expect(reg.aheadOf('a', 'x')).toBeNull();
+  });
+
+  it('keep to the board that is the master of them alone, and go by the wall clock once they are off its bus', () => {
+    const { m, a, b, reg, wires } = three();
+    for (let i = 0; i < 2; i++) m.goOn();
+    m.time.cycle += 7; // the slice that is under way
+    // a and b, with an address each, may be the master of each other
+    expect([m.frame(), a.frame(), b.frame()]).toEqual([null, 7, 7]);
+    wires.nets = [];
+    reg.netlistChanged();
+    expect([a.frame(), b.frame()]).toEqual([null, null]);
+  });
+
+  it('wait for none of their masters in a ring of slaves', () => {
+    const boards = { m: i2cBoard(8), a: i2cBoard(9) };
+    bus(boards, all([SDA, SCL], 'm', 'a'));
+    const { m, a } = boards;
+    for (let i = 0; i < 3; i++) m.goOn();
+    m.time.cycle += 7;
+    expect([m.frame(), a.frame()]).toEqual([null, null]);
   });
 
   it("go on with the slaves of a slave, and a slave that is its master's master only with itself", () => {

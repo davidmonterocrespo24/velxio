@@ -2572,7 +2572,12 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   private readonly guest: PeripheralGuest = {
     seconds: () => this.getCurrentCycles() / AVR_CPU_HZ,
     run: (seconds) => this.lend(seconds * AVR_CPU_HZ),
+    keepTo: (left) => {
+      this.keepTo = left;
+    },
   };
+  /** How long the next frame is, for a board that keeps to its master (PeripheralGuest.keepTo). */
+  private keepTo: (() => number | null) | null = null;
   /** Cycles run for a master since the last frame, which the next has less to do. */
   private lent = 0;
   /** An instruction is under way: the board that asks is one this one waits for, as the master of another bus. */
@@ -2695,8 +2700,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       // time on the guest clock every frame (1.297 cycles per instruction on
       // a Blink, 2 on a tight loop): delay(1000) lasted 0.77 s of wall time
       // (velxio/velxio-prod#139).
+      // The slave of a master on another board goes as far as that has come.
       const cpu = this.cpu;
-      const budget = CYCLES_PER_MS * deltaMs * this.speed + cycleCarry - this.lent;
+      const left = this.keepTo?.() ?? null;
+      const budget =
+        left === null ? CYCLES_PER_MS * deltaMs * this.speed + cycleCarry - this.lent : left * CPU_HZ;
       this.lent = 0;
       const startCycles = cpu.cycles;
       const targetCycles = startCycles + Math.floor(budget);

@@ -666,6 +666,14 @@ export interface PeripheralGuest {
    * is the master of its caller on other wires).
    */
   run(seconds: number): void;
+  /**
+   * Optional: `left` says how long the next frame of the board's own is, in
+   * seconds: to where its master is, or null when it goes by the clock on the
+   * wall. The engine asks at the start of each. The two keep one pace so on a
+   * host that cannot run the master at its own, and the master gets the time of
+   * the host that the slave would have run ahead in.
+   */
+  keepTo?(left: (() => number | null) | null): void;
 }
 
 /** A unit of the SoC as the slave of a master on another board (BusRegistry.relinkSlaves). */

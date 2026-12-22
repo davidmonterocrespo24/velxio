@@ -10,7 +10,8 @@
  * the master's first runs the slave on to the master's present. A master that
  * says when it has gone on a little (GuestClock.onSlice) takes the slave along
  * between its events too, and then a level the slave puts on another wire finds
- * the master where it was made, not at the end of its frame.
+ * the master where it was made, not at the end of its frame. The slave's own
+ * frames take it to its master's present and no further.
  */
 
 import { reverseBits } from './spiBus';
@@ -24,9 +25,9 @@ import type {
 } from './types';
 
 /**
- * In seconds: the most an event runs the slave for (it stood still for longer,
- * and does not make up for it), and the furthest ahead of its master its own
- * frames take it while the two keep the same pace.
+ * In seconds: the most an event or a frame of its own runs the slave for (it
+ * stood still for longer, and does not make up for it), and the furthest ahead
+ * of its master its own frames take it while the two keep the same pace.
  */
 const APART = 0.05;
 
@@ -39,6 +40,9 @@ const NEAR = 50e-6;
 
 /** Less than an instruction of any board, in seconds. */
 const BLINK = 1e-9;
+
+/** A master whose clock stands for so many frames of its slave is stopped, not held for a moment. */
+const STOPPED = 10;
 
 /** The time of a slave, held to that of its master from one event to the next. */
 export class SlaveTime {
@@ -56,6 +60,9 @@ export class SlaveTime {
   private meetings = 0;
   /** The master takes the slave along (follow). */
   private led = false;
+  /** The master's clock at the slave's last frame, and how many frames it has stood there (left). */
+  private seen = -1;
+  private still = 0;
   private readonly master: GuestClock;
   private readonly slave: PeripheralGuest;
 
@@ -124,6 +131,23 @@ export class SlaveTime {
   lands(): number | null {
     const ahead = this.led ? this.ahead() : null;
     return ahead !== null && ahead <= APART ? Math.max(0, ahead + NEAR) : null;
+  }
+
+  /**
+   * How long the next frame of the slave's own is, in seconds: to its master's
+   * present. Null while it goes by itself: before their first event, and beside
+   * a master that is stopped. Where they stand to each other then is for the
+   * next event to say.
+   */
+  left(): number | null {
+    const now = this.master.now();
+    this.still = now === this.seen ? this.still + 1 : 0;
+    this.seen = now;
+    if (this.still >= STOPPED) this.cycles = null;
+    const ahead = this.ahead();
+    if (ahead === null) return null;
+    this.slaveAt += Math.min(0, ahead + APART);
+    return Math.min(APART, Math.max(0, -ahead));
   }
 
   /** The master's clock begins again. */
