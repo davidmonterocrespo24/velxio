@@ -75,6 +75,8 @@ export interface NetResolver {
    * without it reports as the circuit changes.
    */
   running?(boardId: string): boolean;
+  /** Whether two pins of one board are on one node (a jumper from MOSI to MISO). */
+  joined?(boardId: string, a: number, b: number): boolean;
 }
 
 // ── SPI ─────────────────────────────────────────────────────────────────────

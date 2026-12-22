@@ -30,7 +30,7 @@ import { controllerOf, getBoardPinFunctions } from './pinFunctions';
 import { SoftI2cDecoder } from './softI2c';
 import { SoftSpiDecoder } from './softSpi';
 import { SoftUartDecoder, SoftUartEmitter } from './softUart';
-import { SpiBus, type DiagnosticSink } from './spiBus';
+import { drives, SpiBus, type DiagnosticSink } from './spiBus';
 import type {
   BoardPins,
   EngineBinding,
@@ -61,6 +61,8 @@ interface PortSlot {
    * is placed on the bus by them, never called miswired against them.
    */
   assumed?: boolean;
+  /** MOSI and MISO are one node, by a wire: asked once for a routing and a circuit. */
+  jumper?: boolean;
 }
 
 interface I2cSlot {
@@ -114,6 +116,7 @@ export class BoardBusFabric {
   private readonly report: DiagnosticSink;
   private readonly i2cChanged: () => void;
   private readonly uartChanged: () => void;
+  private readonly joined: (a: number, b: number) => boolean;
 
   /**
    * `onI2cChange` hears every change that can move what a remote worker must
@@ -121,7 +124,8 @@ export class BoardBusFabric {
    * decided again, a controller bound or rerouted. It may fire more often than
    * the published map really changes; the listener compares. `onUartChange`
    * is the same for the UART map (an endpoint on or off a net, a controller
-   * bound or rerouted).
+   * bound or rerouted). `joined` says whether two of the board's pins are one
+   * node (NetResolver.joined).
    */
   constructor(
     boardId: string,
@@ -129,12 +133,14 @@ export class BoardBusFabric {
     report: DiagnosticSink,
     onI2cChange?: () => void,
     onUartChange?: () => void,
+    joined?: (a: number, b: number) => boolean,
   ) {
     this.boardId = boardId;
     this.kind = kind;
     this.report = report;
     this.i2cChanged = onI2cChange ?? (() => {});
     this.uartChanged = onUartChange ?? (() => {});
+    this.joined = joined ?? (() => false);
   }
 
   get pins(): BoardPins | null {
@@ -187,14 +193,21 @@ export class BoardBusFabric {
       this.slots = binding.spi.map((port) => ({ port, bus: null, cs: [] }));
       for (const slot of this.slots) {
         const { port } = slot;
-        port.setFrameHandler((mosi, bits) => (slot.bus ? slot.bus.frame(mosi, bits) : 0xff));
+        port.setFrameHandler((mosi, bits) => {
+          const miso = slot.bus ? slot.bus.frame(mosi, bits) : 0xff;
+          return this.loopedBack(slot) ? mosi : miso;
+        });
         port.setBlockHandler?.((mosi, miso) => {
           if (slot.bus) slot.bus.block(mosi, miso);
           else if (miso) miso.fill(0xff);
+          if (miso && this.loopedBack(slot)) miso.set(mosi);
         });
         port.setHardwareCsHandler?.((index, active) => this.onHardwareCs(slot, index, active));
         port.setRoutingChangeHandler?.(() => this.route());
-        port.setIdleMisoQuery?.(() => (slot.bus ? slot.bus.idleMisoIfUndriven() : 0xff));
+        port.setIdleMisoQuery?.(() => {
+          if (this.loopedBack(slot)) return null;
+          return slot.bus ? slot.bus.idleMisoIfUndriven() : 0xff;
+        });
         port.setBusQuery?.(() => slot.bus);
       }
       for (const bus of this.spiBuses.values()) this.ensureDecoder(bus);
@@ -236,6 +249,18 @@ export class BoardBusFabric {
     this.route();
     // Chip-select watches live on the board's pins, which just changed.
     for (const cb of this.bindListeners) cb();
+  }
+
+  /** MOSI is wired to MISO, and no chip answers on it now: the board reads back what it sends. */
+  private loopedBack(slot: PortSlot): boolean {
+    const { mosi, miso } = slot;
+    slot.jumper ??= mosi !== undefined && miso !== undefined && this.joined(mosi, miso);
+    return slot.jumper && !slot.bus?.selected().some(drives);
+  }
+
+  /** The circuit changed: what was asked about its wires is asked again. */
+  circuitChanged(): void {
+    for (const slot of this.slots) slot.jumper = undefined;
   }
 
   /** Called after every bind (the registry re-watches chip selects). */
@@ -748,6 +773,7 @@ export class BoardBusFabric {
   // ── Controller routing ────────────────────────────────────────────────────
 
   private routingOf(slot: PortSlot): void {
+    slot.jumper = undefined;
     const r: SpiRouting | 'static' = slot.port.routing();
     if (r === 'static') {
       const kind = this.kind();

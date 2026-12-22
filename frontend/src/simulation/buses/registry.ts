@@ -237,6 +237,7 @@ export class BusRegistry {
     const present = new Set(this.resolver.boards());
     for (const [id, f] of this.fabrics) {
       if (!present.has(id) && !f.bound) this.dropFabric(id);
+      else f.circuitChanged();
     }
     // A board that just started runs its firmware against the circuit as it
     // is NOW, so what was said about it on an earlier run is forgotten and
@@ -414,6 +415,7 @@ export class BusRegistry {
         (d) => (d.code === 'bus-remote-responder-missing' ? this.emitWiring(d) : this.emit(d)),
         () => this.i2cMapChanged(boardId),
         () => this.uartMapChanged(boardId),
+        (a, b) => this.resolver.joined?.(boardId, a, b) ?? false,
       );
       const fab = f;
       const hooks = [
