@@ -325,7 +325,9 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'stm32-bluepill-f103cb': stm32Group(STM32_PIN_DRIVE.F103),
   'stm32-blackpill': stm32Group(STM32_PIN_DRIVE.F411),
   'stm32-blackpill-f401': stm32Group(STM32_PIN_DRIVE.F401),
-  'stm32-f4-discovery': stm32Group(STM32_PIN_DRIVE.F407),
+  // A diode follows its 3.3 V regulator, and "the 5V and 3V pins deliver a 5 V
+  // or 3 V power supply" (UM1472 rev 9, 7.4): the chip's VDD and VDDA are 3.0 V.
+  'stm32-f4-discovery': { ...stm32Group(STM32_PIN_DRIVE.F407), vcc: 3 },
   'stm32-olimex-h405': {
     ...stm32Group(STM32_PIN_DRIVE.F405),
     // R8, 10 kOhm, beside the chip's 40 (STM32-H405 rev. C schematic). TRST

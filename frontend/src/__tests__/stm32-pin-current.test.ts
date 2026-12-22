@@ -14,6 +14,7 @@
  * what all the pins may carry together.
  */
 import { describe, it, expect } from 'vitest';
+import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
 import { buildInputFromStore } from '../simulation/spice/storeAdapter';
 import type { PinSourceState } from '../simulation/spice/types';
@@ -74,11 +75,12 @@ function checkOf(kind: string, currents: Record<string, number>) {
 
 describe('an STM32 pin in the solve', () => {
   it.each(BOARDS)('%s: at 8 mA it holds the levels its data sheet gives, and nothing is said', async (kind) => {
-    // 3.3 V / (50 + 362.5) ohms = 8 mA.
-    const sourcing = await run(kind, { PA1: HIGH }, [resistor('r', 362.5)], [wire('a', 'b:PA1', 'r:1'), wire('c', 'r:2', 'b:GND')]);
-    expect(sourcing.volts('PA1')).toBeCloseTo(2.9, 4);
+    const { vcc } = boardPinGroupFor(kind);
+    const load = resistor('r', vcc / 0.008 - 49.99); // with the pin's own 50 ohms, a hair under 8 mA
+    const sourcing = await run(kind, { PA1: { type: 'digital', v: vcc } }, [load], [wire('a', 'b:PA1', 'r:1'), wire('c', 'r:2', 'b:GND')]);
+    expect(sourcing.volts('PA1')).toBeCloseTo(vcc - 0.4, 4);
     expect(sourcing.findings).toEqual([]);
-    const sinking = await run(kind, { PA1: LOW }, [resistor('r', 362.5)], [wire('a', 'b:PA1', 'r:1'), wire('c', 'r:2', 'b:3V3')]);
+    const sinking = await run(kind, { PA1: LOW }, [load], [wire('a', 'b:PA1', 'r:1'), wire('c', 'r:2', 'b:3V3')]);
     expect(sinking.volts('PA1')).toBeCloseTo(0.4, 4);
     expect(sinking.findings).toEqual([]);
   });

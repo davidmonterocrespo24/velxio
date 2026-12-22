@@ -19,6 +19,7 @@ import { PinManager } from '../simulation/PinManager';
 import { ExternalPinScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
+import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
 import { seedPull } from '../simulation/pullSeeds';
 import { ledcSignalForChannel } from '../simulation/esp32-signals';
 import type { Wire, WireInProgress, WireEndpoint } from '../types/wire';
@@ -395,6 +396,11 @@ export class Esp32BridgeShim {
    */
   setResetPin(level: boolean): void {
     (this.bridge as { setResetPin?: (level: boolean) => void }).setResetPin?.(level);
+  }
+
+  /** The board's supply, in volts, which its ADC converts against (partUtils.analogRailVolts). */
+  get analogRail(): number {
+    return boardPinGroupFor(this.bridge.boardKind).vcc;
   }
 
   /**
