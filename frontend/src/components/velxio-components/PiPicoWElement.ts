@@ -8,7 +8,12 @@
  * carries the CYW43439 wireless module and its antenna at the far end from
  * the USB port. `velxio-pi-pico` draws the Pico, `velxio-pi-pico-w` the
  * Pico W. Until 2026-12 both kinds drew the Pico W (issue #429).
+ *
+ * Only the Pico lights its LED: GP25 drives it. The Pico W's hangs from the
+ * wireless chip, which no sketch's GP25 reaches.
  */
+import type { BoardLedVisuals } from '../../types/board';
+import { lightLedDot } from './ledVisual';
 
 const PICO_ART = {
   'pico-w': { src: '/boards/pi-pico-w.svg', alt: 'Raspberry Pi Pico W' },
@@ -70,6 +75,9 @@ const PINS_PI_PICO_W = [
   { name: 'GP25', x: 40, y: 14 },
 ];
 
+/** The Pico's LED, on the body its picture draws above the "LED" silk. */
+const PICO_LED = { x: 23.7, y: 32.9, size: 6, color: '#3ddc6a' };
+
 class PiPicoWElement extends HTMLElement {
   /** Which board this element draws (the subclass below draws the Pico). */
   protected get art(): (typeof PICO_ART)[keyof typeof PICO_ART] {
@@ -93,7 +101,7 @@ class PiPicoWElement extends HTMLElement {
     if (!this.shadowRoot) return;
     this.shadowRoot.innerHTML = `
       <style>
-        :host { display: inline-block; line-height: 0; }
+        :host { display: inline-block; line-height: 0; position: relative; }
         img   { display: block; }
       </style>
       <img
@@ -107,10 +115,38 @@ class PiPicoWElement extends HTMLElement {
   }
 }
 
-/** The Pico: same pads, its own picture (no wireless module). */
+/** The Pico: same pads, its own picture (no wireless module), and its LED. */
 class PiPicoElement extends PiPicoWElement {
+  private _leds: BoardLedVisuals = {};
+  private dot: HTMLElement | null = null;
+
   protected override get art(): (typeof PICO_ART)[keyof typeof PICO_ART] {
     return PICO_ART.pico;
+  }
+
+  override connectedCallback() {
+    super.connectedCallback();
+    const { x, y, size } = PICO_LED;
+    this.dot = document.createElement('div');
+    this.dot.dataset.onboardLed = 'led';
+    this.dot.style.cssText =
+      `position:absolute;left:${x - size / 2}px;top:${y - size / 2}px;width:${size}px;height:${size}px;` +
+      'border-radius:50%;opacity:0;transition:opacity 40ms linear;pointer-events:none;';
+    this.shadowRoot?.appendChild(this.dot);
+    this.applyLeds();
+  }
+
+  /** What the canvas worked out for the LED, as on the ESP32's element. */
+  set onboardLeds(v: BoardLedVisuals | undefined) {
+    this._leds = v ?? {};
+    this.applyLeds();
+  }
+  get onboardLeds(): BoardLedVisuals {
+    return this._leds;
+  }
+
+  private applyLeds() {
+    if (this.dot) lightLedDot(this.dot, this._leds.led, PICO_LED.size, PICO_LED.color);
   }
 }
 

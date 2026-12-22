@@ -398,10 +398,9 @@ export const BOARD_ONBOARD_LEDS: Record<BoardKind, readonly OnboardLed[]> = {
   'arduino-nano': [{ id: 'led', kind: 'gpio', pin: 13, activeLow: false }],
   'arduino-mega': [{ id: 'led', kind: 'gpio', pin: 13, activeLow: false }],
   // GP25 on the Pico. The Pico W's LED hangs off the CYW43's own GPIO, not
-  // the RP2040's, so this row is only right for the plain Pico; both keep
-  // the pin the canvas has always watched, and the Pico element draws no LED
-  // yet, so nothing is visible either way. When it learns to, the W needs
-  // its own path.
+  // the RP2040's, so this row is only right for the plain Pico, whose element
+  // draws it. The W keeps the pin the canvas has always watched and shows
+  // nothing: lighting its LED needs a path of its own.
   'raspberry-pi-pico': [{ id: 'led', kind: 'gpio', pin: 25, activeLow: false }],
   'pi-pico-w': [{ id: 'led', kind: 'gpio', pin: 25, activeLow: false }],
   // A Pi's ACT LED is driven by the kernel's LED class, not by the user's

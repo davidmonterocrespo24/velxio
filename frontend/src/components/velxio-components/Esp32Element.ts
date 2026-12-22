@@ -14,7 +14,7 @@
  */
 
 import type { OnboardLedVisual } from '../../types/board';
-import { ledVisualColor, ledVisualOpacity } from './ledVisual';
+import { ledVisualColor, lightLedDot } from './ledVisual';
 
 export { ledVisualColor, type OnboardLedVisual };
 
@@ -522,22 +522,7 @@ class Esp32Element extends HTMLElement {
     if (!footprints || !this.shadowRoot) return;
     for (const [id, fp] of Object.entries(footprints)) {
       const el = this.shadowRoot.getElementById(`led-${id}`);
-      if (!el) continue;
-      const visual = this._leds[id];
-      const color = ledVisualColor(visual, fp.color);
-      if (!color) {
-        el.style.opacity = '0';
-        continue;
-      }
-      // A white-hot core inside the LED's colour and a halo around the
-      // body: at the zoom people work at (0.5 to 1) the body alone is a few
-      // px and reads as "slightly different grey", the halo is what says
-      // lit. The halo never shrinks below an 8 px body's, so a 0603 (the
-      // SuperMini's, the XIAO's) glows as wide as the DevKit V1's.
-      const glow = Math.max(8, fp.size);
-      el.style.background = `radial-gradient(circle, #ffffff 0%, ${color} 45%, ${color} 100%)`;
-      el.style.boxShadow = `0 0 ${glow}px ${Math.round(glow / 2)}px ${color}`;
-      el.style.opacity = String(ledVisualOpacity(visual));
+      if (el) lightLedDot(el, this._leds[id], fp.size, fp.color);
     }
   }
 
