@@ -793,7 +793,7 @@ const AVR8JS_FAST_PWM = 3;
 type CompareChannel = 'A' | 'B' | 'C';
 
 /**
- * The parts of an avr8js 0.21.0 AVRTimer that chipFastPwm reaches. Its
+ * The parts of an avr8js 0.21.1 AVRTimer that chipFastPwm reaches. Its
  * typings declare them private, so the timer is seen through this shape.
  */
 interface AvrTimerInternals {
