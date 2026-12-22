@@ -25,7 +25,10 @@
  *
  * A pad on a level shifter's channel is left alone. The netlist joins the two
  * sides (breadboardNets, shiftsLevel), and read as one line the part that
- * keeps the 5 V off the pad would be what puts it there.
+ * keeps the 5 V off the pad would be what puts it there. So is a line that only
+ * a module's own pull-up takes there (simulation/modulePulls): the pad's
+ * clamp has a fraction of a milliamp of it, which is how every LCD fed at 5 V
+ * runs on an ESP32.
  */
 import type { BuildNetlistInput } from '../spice/types';
 import { boardSupplyAt, buildNetlist, outranksSupply, type BoardSupply } from '../spice/NetlistBuilder';
@@ -35,6 +38,7 @@ import { breadboardGroupKey, hasInternalNets, shiftsLevel } from '../../utils/br
 import { esp32ChipOf } from '../../types/boardOptions';
 import { isInputOnlyPad } from '../../utils/boardPinMapping';
 import { boardPinGroupFor } from '../spice/boardPinGroups';
+import { modulePulls } from '../modulePulls';
 import type { BoardKind } from '../../types/board';
 
 type Board = BuildNetlistInput['boards'][number];
@@ -130,6 +134,20 @@ function levelShiftedNets(
     if (metadataId && shiftsLevel(metadataId, key.slice(at + 1))) nets.add(net);
   }
   return nets;
+}
+
+/** The nets the pull-up of a module's own board is on. */
+function modulePulledNets(
+  components: ReadonlyArray<{ id: string; metadataId: string }>,
+  pinNetMap: ReadonlyMap<string, string>,
+): Set<string | undefined> {
+  return new Set(
+    components.flatMap((c) =>
+      modulePulls(c)
+        .filter(({ pull }) => pull === 'up')
+        .map(({ pad }) => pinNetMap.get(`${c.id}:${pad}`)),
+    ),
+  );
 }
 
 /** The pins wires reference, per component or board id. */
@@ -244,6 +262,7 @@ export async function gpioOverVoltages(
       ...input,
       boards: input.boards.map((b) => ({ ...b, pins: {} })),
       analysis: { kind: 'op' },
+      modulePulls: false,
     };
     let nodeVoltages: Record<string, number> | null = null;
     let pinNetMap: Map<string, string> | null = null;
@@ -285,7 +304,8 @@ export async function gpioOverVoltages(
  * raised, reached the pad unwarned. The run's monitor (parts/runtimeBurnout)
  * feeds it each solve, as it does pinCurrentFindings. A pad the sketch drives
  * sits at its own level in that solve, so only what the circuit forces on an
- * input shows.
+ * input shows. That solve has the modules' pull-ups, and cannot tell a line
+ * they hold from one a supply does: theirs are left to the check before Run.
  */
 export function solvedGpioOverVoltages(
   boards: ReadonlyArray<{ id: string; boardKind: string }>,
@@ -295,6 +315,7 @@ export function solvedGpioOverVoltages(
 ): GpioOverVoltage[] {
   const out: GpioOverVoltage[] = [];
   const shiftedNets = levelShiftedNets(components, pinNetMap);
+  let pulled: Set<string | undefined> | undefined;
   for (const b of boards) {
     const board = { id: b.id, boardKind: b.boardKind, vcc: boardPinGroupFor(b.boardKind).vcc, pins: {} } as Board;
     const limit = gpioInputLimit(board);
@@ -306,6 +327,7 @@ export function solvedGpioOverVoltages(
       if (!isGpio(board, pin)) continue;
       const v = nodeVoltages[net];
       if (v === undefined || !Number.isFinite(v) || v <= limit.volts + 0.01) continue;
+      if ((pulled ??= modulePulledNets(components, pinNetMap)).has(net)) continue;
       const pad = padName(board, pin);
       out.push({
         boardId: board.id,

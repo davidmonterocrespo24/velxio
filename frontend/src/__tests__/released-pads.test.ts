@@ -332,6 +332,23 @@ describe('a digital input a chip is on', () => {
     return { pill, nets, withoutR1, chip: chipOn(pill, PB0) };
   }
 
+  it('hears from a solve of the level its module gives it only after another', () => {
+    const pill = place();
+    cleanups.push(connectDigitalInputsToMcu());
+    put({ chip: 'custom-chip' });
+    draw([pill.pad('PB0'), 'chip:OUT']);
+    const nets = { [pill.pad('PB0')]: 'n1', 'chip:OUT': 'n1' };
+    chipOn(pill, PB0).pull('up');
+    expect(pill.told()).toEqual([`${PB0} high`]);
+    // The worker of a QEMU board may have the chip, which drives the line meanwhile.
+    solve(nets, { n1: 3.3 });
+    expect(pill.told()).toEqual([]);
+    solve(nets, { n1: 0 });
+    expect(pill.told()).toEqual([`${PB0} low`]);
+    solve(nets, { n1: 3.3 });
+    expect(pill.told()).toEqual([`${PB0} high`]);
+  });
+
   it('has the level the chip drives, whatever a solve without the chip says', () => {
     const { pill, nets, withoutR1, chip } = beside();
     chip.high();

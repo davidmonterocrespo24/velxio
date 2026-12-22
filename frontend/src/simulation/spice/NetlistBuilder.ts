@@ -30,6 +30,7 @@ import {
 import { auxRailNetName, isAuxRailNet, logicRailNetName } from './boardPinGroups';
 import { hasInternalNets, breadboardGroupKey, isBreadboard } from '../../utils/breadboardNets';
 import { isJunction } from '../../utils/junction';
+import { MODULE_PULL_OHMS, modulePulls } from '../modulePulls';
 import { isChipLikePad } from '../customChips/chipLikePads';
 import { CUSTOM_CHIP_ID } from '../customChips/chipBackedParts';
 import type {
@@ -624,6 +625,27 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     }
   }
 
+  // The modules' own resistors (simulation/modulePulls), each to the supply or
+  // the ground its module is wired to. The line has a source if that pad does.
+  const modulePulled: Array<{ net: string; rail: string }> = [];
+  for (const comp of input.modulePulls === false ? [] : components) {
+    const pulls = modulePulls(comp);
+    if (pulls.length === 0) continue;
+    const wired = pinsReferencedByWires(comp.id, wires);
+    const railPad = {
+      up: wired.find((p) => /^v(cc|dd|in)$/i.test(p)) ?? wired.find((p) => VCC_PIN_RE.test(p)),
+      down: wired.find((p) => GROUND_PIN_RE.test(p)),
+    };
+    for (const { pad, pull, ohms = MODULE_PULL_OHMS } of pulls) {
+      const net = netLookup(comp.id, pad);
+      const rail = railPad[pull] && netLookup(comp.id, railPad[pull]);
+      if (!net || !rail || isRailNet(net) || net === rail) continue;
+      cards.push(`R_${`${comp.id}_${pad}`.replace(/\W/g, '_')}_pull ${net} ${rail} ${ohms}`);
+      modulePulled.push({ net, rail });
+      partNets.push({ nets: [net, rail].filter((n) => !isRailNet(n)), reactive: false });
+    }
+  }
+
   // A pin that loads its net inside the chip (BoardForSpice.pinLoads): an
   // ATmega's AREF, the 32 kOhm input of its ADC reference. Only where a wire
   // lands on it; a rail is held by its own source.
@@ -732,6 +754,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     sourcedNets.add(b);
     partNets.push({ nets: [a, b].filter((n) => !isRailNet(n)), reactive: false });
   }
+  for (const { net, rail } of modulePulled) if (sourcedNets.has(rail)) sourcedNets.add(net);
 
   // ── 6.6. Board pads that drive a static load ──────────────────────────────
   // A pad's network is every net it reaches through the parts wired to it. A
