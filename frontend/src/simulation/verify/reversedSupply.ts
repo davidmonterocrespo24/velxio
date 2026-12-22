@@ -15,7 +15,7 @@
  */
 import { breadboardGroupKey, hasInternalNets } from '../../utils/breadboardNets';
 import { UnionFind } from '../spice/unionFind';
-import type { BuildNetlistInput } from '../spice/types';
+import type { BoardForSpice, BuildNetlistInput } from '../spice/types';
 import type { CircuitWarning } from './circuitVerifier';
 import type { PowerPins } from './partPowerPins';
 
@@ -38,13 +38,22 @@ export interface ReversedSupplyFinding {
 }
 
 /**
- * What a pad of a board gives the wire on it, by its name: 5V, 3V3.2, +5V and
- * VIN.M are supplies; an enable (3V3_EN), a reference (AREF, ADC_VREF) and a
- * GPIO are neither.
+ * What a pad of a board gives the wire on it. The board's own table says it
+ * first: the pads its netlist holds at ground or on a rail, whatever a maker
+ * printed beside them. The name says it of what the table leaves out: an
+ * Uno's VIN is on no rail there and feeds a part as its 5V does. An enable
+ * (3V3_EN), an analog reference (AREF) and a GPIO are neither.
  */
-export function boardPadRole(pad: string): 'supply' | 'ground' | null {
+export function boardPadRole(
+  board: Pick<BoardForSpice, 'groundPinNames' | 'vccPinNames' | 'auxPinNames'>,
+  pad: string,
+): 'supply' | 'ground' | null {
+  if (board.groundPinNames?.includes(pad)) return 'ground';
+  if (board.vccPinNames?.includes(pad) || board.auxPinNames?.includes(pad)) return 'supply';
   if (/^a?gnd(\d+|\.[0-9a-z]+)?$/i.test(pad)) return 'ground';
-  return /^\+?(3v3|3\.3v|3v|5v|vcc|vdd|vbus|vin|vsys|vusb|vbat|bat)(\.[0-9a-z]+)?$/i.test(pad) ? 'supply' : null;
+  return /^\+?(3v3|3\.3v|3v|5v|vcc|vdd|vdda|vbus|vin|vsys|vusb|vbat|bat|ioref|adc_vref)(\.[0-9a-z]+)?$/i.test(pad)
+    ? 'supply'
+    : null;
 }
 
 export function reversedSupplies(
@@ -52,7 +61,7 @@ export function reversedSupplies(
   powerPinsOf: PowerPinsLookup,
 ): ReversedSupplyFinding[] {
   if (input.boards.length === 0) return [];
-  const boards = new Set(input.boards.map((b) => b.id));
+  const boards = new Map(input.boards.map((b) => [b.id, b] as const));
   const metaOf = new Map(input.components.map((c) => [c.id, c.metadataId] as const));
   const uf = new UnionFind();
   const nodeOf = (id: string, pin: string): string => {
@@ -70,7 +79,8 @@ export function reversedSupplies(
   for (const w of input.wires) {
     for (const end of [w.start, w.end]) {
       (wired.get(end.componentId) ?? wired.set(end.componentId, new Set()).get(end.componentId)!).add(end.pinName);
-      const role = boards.has(end.componentId) ? boardPadRole(end.pinName) : null;
+      const board = boards.get(end.componentId);
+      const role = board ? boardPadRole(board, end.pinName) : null;
       if (!role) continue;
       const net = uf.find(nodeOf(end.componentId, end.pinName));
       const at = pads.get(net) ?? pads.set(net, {}).get(net)!;

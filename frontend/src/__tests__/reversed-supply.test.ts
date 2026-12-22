@@ -72,6 +72,18 @@ describe('a part fed the wrong way round', () => {
     expect(powerPinsOf('a-sensor-of-a-private-build', pins)).toEqual({ supply: ['VCC'], ground: ['GND'] });
   });
 
+  it("a board's own table names its supply pads, whatever is printed beside them", () => {
+    const wires: Array<[string, string]> = [['p1:VCC', 'b:GD'], ['p1:GND', 'b:V3']];
+    const on = (board: Record<string, unknown>) =>
+      reversedSupplies(
+        { ...circuit('dht22', wires), boards: [{ id: 'b', boardKind: 'a-board-of-a-private-build', ...board }] } as never,
+        powerPinsOfPart,
+      ).map((f) => f.kind);
+    expect(on({ groundPinNames: ['GD'], vccPinNames: ['V3'] })).toEqual(['swapped']);
+    expect(on({ groundPinNames: ['GD'], auxPinNames: ['V3'], auxVolts: 5 })).toEqual(['swapped']);
+    expect(on({})).toEqual([]);
+  });
+
   it("an LCD's I2C backpack has other pins, and they are the ones judged", () => {
     const swapped: Array<[string, string]> = [['p1:VCC', 'uno:GND.1'], ['p1:GND', 'uno:5V']];
     expect(said('lcd1602', swapped, { pins: 'i2c' })).toEqual(['swapped']);
