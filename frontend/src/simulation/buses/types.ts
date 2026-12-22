@@ -632,6 +632,18 @@ export interface GuestClock {
    */
   scheduleEdge(pin: number, level: boolean, atCycle: number): void;
   /**
+   * Optional: a whole frame of a serial line, its edges in order and the cycle
+   * the line is free again. An engine that is ahead of this clock (in a worker)
+   * takes every edge late. Edges on their own keep their distances there, all
+   * moved by what the latest of them needed; a frame needs no more than the end
+   * of the one before it, so what was late once keeps none of the next waiting.
+   */
+  scheduleFrame?(
+    pin: number,
+    edges: ReadonlyArray<readonly [level: boolean, atCycle: number]>,
+    endCycle: number,
+  ): void;
+  /**
    * Run `cb` when the guest reaches `atCycle`; returns a cancel. A decoder
    * needs it because a byte whose last bits are ones ends with no edge at
    * all: the only way to know the frame is over is the clock reaching its

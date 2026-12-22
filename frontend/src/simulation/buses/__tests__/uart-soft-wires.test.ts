@@ -292,6 +292,22 @@ describe('what a UART sends', () => {
     }
   });
 
+  it('goes to a clock that takes frames as whole ones, each with the end of its line', () => {
+    const { a } = bench([`a:${TX1}`, 'a:5']);
+    const frames: unknown[] = [];
+    a.binding.clock.scheduleFrame = (...frame) => void frames.push(frame);
+    a.uart[1].say(0x0f);
+    a.uart[1].say(0xff);
+    const at = (bits: number) => Math.round((bits * HZ) / 9600);
+    const first = [0, 1, 5, 9].map((bits, i) => [i % 2 === 1, at(bits)]);
+    const second = [10, 11].map((bits, i) => [i % 2 === 1, at(bits)]);
+    expect(frames).toEqual([
+      [5, first, at(10)],
+      [5, second, at(20)],
+    ]);
+    expect(a.edges).toEqual([]);
+  });
+
   it('comes back once by a wire to an RX of its board, its own or the other', () => {
     const { a, notes } = bench([`a:${TX}`, `a:${RX}`], [`a:${TX1}`, `a:${RX1}`]);
     a.uart[0].say(0x41);
