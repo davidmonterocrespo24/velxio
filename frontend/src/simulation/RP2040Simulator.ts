@@ -32,7 +32,7 @@ import type {
   UartControllerPort,
   UartRouting,
 } from './buses/types';
-import { boardPinsFromPinManager } from './buses/boardPins';
+import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 
 /**
  * RP2040Simulator — Emulates Raspberry Pi Pico (RP2040) using rp2040js
@@ -863,7 +863,13 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
       new RpUartPort(1, () => this.rp2040?.uart[1] ?? null, () => this.uartRouting[1], (b) => this.queueUartByte(1, b)),
     ];
     this.busBinding = {
-      pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.busDriveInput(pin, level)),
+      pins: {
+        ...boardPinsFromPinManager(this.pinManager, (pin, level) => this.busDriveInput(pin, level)),
+        releaseInput: (pin) => {
+          this.busHeldLow.delete(pin);
+          inputDoors(this).releaseInput(pin);
+        },
+      },
       spi: this.spiPorts,
       i2c: this.i2cBuses,
       uart: this.uartPorts,

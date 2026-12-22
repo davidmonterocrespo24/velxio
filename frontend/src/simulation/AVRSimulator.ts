@@ -67,7 +67,7 @@ import { AvrSpiSlave } from './AvrSpiSlave';
 import { hexToUint8Array } from '../utils/hexParser';
 import type { SerialLink } from '../store/serialWire';
 import { I2CBusManager, nullI2CMaster } from './I2CBusManager';
-import { boardPinsFromPinManager } from './buses/boardPins';
+import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
 import { ATMEGA328P_TABLE, ATMEGA2560_TABLE } from './buses/boardPinTables/avr';
 import { seedPull } from './pullSeeds';
@@ -3013,7 +3013,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   getBusBinding(): EngineBinding {
     if (!this.busBinding) {
       this.busBinding = {
-        pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.setPinState(pin, level)),
+        pins: { ...boardPinsFromPinManager(this.pinManager), ...inputDoors(this) },
         spi: this.spiPort ? [this.spiPort] : [],
         spiPeripheral: this.spiPort ? [this.spiPort.slave] : [],
         i2cPeripheral: this.i2cSlavePorts(),

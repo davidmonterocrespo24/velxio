@@ -68,6 +68,21 @@ export interface BoardPinGroup {
    * beside pads that are not, and telling them apart takes per-pin data.
    */
   gpioMax?: GpioPadMax;
+  /** The chip's reset pin, on a board whose simulator can be held in reset. */
+  reset?: ResetPin;
+}
+
+/**
+ * The reset pin of a board's chip, active LOW. The netlist stamps its pull-up
+ * on a wired pad, and the simulator is told the level the circuit gives it
+ * (connectResetPinsToMcu). A board that names none has its reset pad drawn and
+ * nothing behind it.
+ */
+export interface ResetPin {
+  /** The pads that bring it out: one line of the board. */
+  pins: string[];
+  /** What holds it HIGH with nothing wired, ohms to the logic supply: the chip's pull-up, beside the board's resistor where it has one. */
+  pullUpOhms: number;
 }
 
 /** A board's output pins as their datasheet gives them. */
@@ -161,6 +176,13 @@ export const STM32_PIN_DRIVE = {
   F411: stm32Drive('STM32F411', 0.16, 0.12),
 } as const satisfies Record<string, PinDrive>;
 
+/**
+ * NRST of an STM32: 40 kOhm inside the chip on all of them, 30 to 50 ("NRST
+ * pin characteristics": DS5319 table 39, DS8626 table 51, DS6329 table 49,
+ * DS10086 table 57, DS10314 table 56).
+ */
+export const STM32_RESET: ResetPin = { pins: ['NRST', 'NRST.1'], pullUpOhms: 40_000 };
+
 /** A board's GPIO limit (BoardPinGroup.gpioMax). */
 export interface GpioPadMax {
   /** Volts. */
@@ -229,6 +251,7 @@ const stm32Group = (pinDrive: PinDrive): BoardPinGroup => ({
   // The USB 5 V side, which the board's 3.3 V regulator is fed from.
   aux: { volts: 5, pins: ['5V', '5V.1'] },
   pinDrive,
+  reset: STM32_RESET,
 });
 
 /**
@@ -302,8 +325,16 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'stm32-bluepill-f103cb': stm32Group(STM32_PIN_DRIVE.F103),
   'stm32-blackpill': stm32Group(STM32_PIN_DRIVE.F411),
   'stm32-blackpill-f401': stm32Group(STM32_PIN_DRIVE.F401),
-  'stm32-f4-discovery': stm32Group(STM32_PIN_DRIVE.F407),
-  'stm32-olimex-h405': stm32Group(STM32_PIN_DRIVE.F405),
+  // A diode follows its 3.3 V regulator, and "the 5V and 3V pins deliver a 5 V
+  // or 3 V power supply" (UM1472 rev 9, 7.4): the chip's VDD and VDDA are 3.0 V.
+  'stm32-f4-discovery': { ...stm32Group(STM32_PIN_DRIVE.F407), vcc: 3 },
+  'stm32-olimex-h405': {
+    ...stm32Group(STM32_PIN_DRIVE.F405),
+    // R8, 10 kOhm, beside the chip's 40 (STM32-H405 rev. C schematic). TRST
+    // (PB4) is a line of its own: the R-T jumper that joins the two is open as
+    // the board ships (user's manual, 6.4.2).
+    reset: { ...STM32_RESET, pullUpOhms: 8_000 },
+  },
   'stm32-netduino-plus2': stm32Group(STM32_PIN_DRIVE.F405),
   'stm32-netduino2': stm32Group(STM32_PIN_DRIVE.F205),
 

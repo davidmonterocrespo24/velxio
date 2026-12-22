@@ -280,6 +280,19 @@ export function boardPinHeld(
   return { level: v === '1', driven: strength >= Strength.STRONG };
 }
 
+/**
+ * What the rest of the board makes of `pin` when a bus that wrote the guest's
+ * input itself (a bit-banged SPI's MISO) lets go of it: the level its chips
+ * drive, the solved circuit's, or that of a module's resistor. Undefined for a
+ * pad left to its own pull, and for one the guest drives.
+ */
+export function boardPinRest(host: BoardPinHost, pin: number): boolean | undefined {
+  if (padDrive(host, pin).strength === Strength.STRONG || isReportedOutput(host, pin)) return undefined;
+  const held = boardPinHeld(host, pin);
+  if (held?.driven) return held.level;
+  return circuitLevels.get(host)?.get(pin) ?? held?.level;
+}
+
 /** The MCU's pad as a driver of its own pin: strong while it drives, a pull
  *  while released with one, nothing while released and floating. A pad the
  *  engine never reported on has not been touched by the guest: floating,

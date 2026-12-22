@@ -191,9 +191,10 @@ Where the chip select comes from (`registry.ts`, `csSource`):
 | a pin of another board | `spi-cross-board`, treated as unconnected |
 | nothing | `csWhenFloating`: `'selected'` means the chip pulls it active itself; anything else is deselected plus `spi-cs-floating` |
 
-The idle level of MISO is `0xFF` on every host (D-012). D-012 also foresaw
-`0x00` when the canvas has a pull-down on that net; that half is not in the
-code today.
+The idle level of MISO is `0xFF` for a controller of every host (D-012). D-012
+also foresaw `0x00` when the canvas has a pull-down on that net; that half is
+in the code only for a [software bus](#software-buses), which has the pad
+itself to read.
 
 **I2C** (`i2cBus.ts`). The address phase is an ACK vote: every clocked target
 that has the address sees the START, and the controller reads an ACK if any
@@ -226,6 +227,9 @@ it that feeds the same device contract (D-005):
   real chip shifts its answer out while the master is still clocking the
   byte in, so the decoder asks the selected device what it will send next
   (`peekMiso`) and puts each bit on the MISO pin ahead of the sampling edge.
+  It has the pin only while a device drives the line: at the deselect, or at
+  an answer of `null`, it lets go of it (`releaseInput`), and the pin is again
+  at the level of the circuit, or at its own pull.
 - `SoftI2cDecoder`: START, STOP, repeated START and ACK from SDA and SCL
   edges. The ATtiny85's USI in two-wire mode is served this way on PB0/PB2.
 - `SoftUartDecoder` and `SoftUartEmitter`: a bit-banged TX decoded from the
@@ -414,7 +418,7 @@ A simulator exposes its buses by implementing one method
 getBusBinding(): EngineBinding | null;
 
 interface EngineBinding {
-  pins: BoardPins;              // onPinChange, peekPinState, peekPad?, onPadChange?, driveInput?
+  pins: BoardPins;              // onPinChange, peekPinState, peekPad?, onPadChange?, driveInput?, releaseInput?
   spi: SpiControllerPort[];     // every SPI controller of the SoC
   i2c?: I2cControllerPort[];    // every I2C controller
   uart?: UartControllerPort[];  // every UART controller
@@ -775,7 +779,7 @@ interface SpiDevice {
   select?(): void;                              // CS went active: a transaction starts
   deselect?(): void;                            // CS went inactive: frame state resets
   transfer(mosi: number, bits: number): number | null;  // the MISO for this frame, or null (high impedance)
-  peekMiso?(): number | null;                   // what the NEXT frame will shift out, without consuming
+  peekMiso?(): number | null;                   // what the NEXT frame will shift out, without consuming, or null
   transferBlock?(mosi: Uint8Array): void;       // fast path for sinks: a whole block, as if byte by byte with null
   boardReset?(): void;                          // the MCU was reset: protocol state, not data
 }

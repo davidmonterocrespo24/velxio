@@ -7,11 +7,15 @@
  * fine and analogRead() said 0. Only the parts that write their own pad (a
  * potentiometer, an NTC module) read right.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { useSimulatorStore, getBoardPinManager, getBoardSimulator } from '../store/useSimulatorStore';
 import { useElectricalStore } from '../store/useElectricalStore';
 import { connectAnalogInputsToMcu } from '../simulation/spice/connectAnalogInputsToMcu';
+import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+import '../simulation/parts/ComplexParts'; // registers the knobs
+import { Esp32Bridge } from '../simulation/Esp32Bridge';
 import { stm32PinNameToLinear } from '../simulation/Stm32Bridge';
+import { installStm32EngineFactory } from '../simulation/Stm32EngineFactory';
 import { resolveProbe } from '../simulation/probeResolve';
 
 const boards: string[] = [];
@@ -70,6 +74,51 @@ describe('the solved circuit reaches an STM32 ADC', () => {
     } as never);
     connectAnalogInputsToMcu()();
     expect(waves).toEqual([[17, [2048, 4095, 2048, 0, 2048], 20_000_000]]);
+  });
+});
+
+/**
+ * Before the first solve a knob writes its pad itself, as a share of the
+ * supply. The converter's full scale is that same supply (RM0090 13.2, VREF+):
+ * 3.0 V on the Discovery (UM1472 rev 9, 7.4), 3.3 V on the others. Only an
+ * engine in the tab has an ADC to write to: QEMU's STM32 takes no voltage.
+ */
+describe.each([
+  ['stm32-bluepill', 3.3],
+  ['stm32-f4-discovery', 3],
+])('a knob on an analog pad of %s, before a solve', (kind, supply) => {
+  beforeEach(() => installStm32EngineFactory((id, boardKind) => new Esp32Bridge(id, boardKind)));
+  afterEach(() => installStm32EngineFactory(null));
+
+  /** The volts a part puts on PA0 with its `pin` there, as it is attached and after each change. */
+  function writes(part: string, pin: string, start: object, ...changes: object[]) {
+    const { id, volts } = place(kind);
+    const el = Object.assign(new EventTarget(), start);
+    const detach = PartSimulationRegistry.get(part)!.attachEvents!(
+      el as never,
+      getBoardSimulator(id) as never,
+      (name) => (name === pin ? 0 : null),
+      'knob',
+    );
+    for (const change of changes) {
+      Object.assign(el, change);
+      el.dispatchEvent(new Event('input'));
+    }
+    detach();
+    expect(volts.map(([pad]) => pad)).toEqual(volts.map(() => 0));
+    return volts.map(([, v]) => v / supply);
+  }
+
+  it('a potentiometer', () => {
+    expect(writes('potentiometer', 'SIG', { value: '0' }, { value: '1023' }, { value: '341' })).toEqual([0, 1, 341 / 1023]);
+  });
+
+  it('a slide potentiometer', () => {
+    expect(writes('slide-potentiometer', 'SIG', { min: 0, max: 100, value: 50 }, { value: 100 })).toEqual([0.5, 1]);
+  });
+
+  it('a joystick', () => {
+    expect(writes('analog-joystick', 'VERT', { xValue: 0 }, { xValue: 1 }, { xValue: -1 })).toEqual([0.5, 1, 0]);
   });
 });
 

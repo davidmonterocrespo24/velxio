@@ -252,9 +252,10 @@ export interface SpiDevice {
    * What the chip will shift out on its NEXT frame, without consuming
    * anything. A real chip puts its MISO bits on the wire before it has seen the
    * byte the master is clocking in, so a software (bit-banged) master reads
-   * them bit by bit ahead of time. Responders implement it; write-only sinks
-   * leave it out (their MISO is high impedance). Hardware controllers never
-   * need it: the engine exchanges the whole frame in one call.
+   * them bit by bit ahead of time. Responders implement it, and answer null
+   * for a frame they leave the line in high impedance in; write-only sinks
+   * leave it out (their MISO always is). Hardware controllers never need it:
+   * the engine exchanges the whole frame in one call.
    */
   peekMiso?(): number | null;
   /**
@@ -650,6 +651,9 @@ export interface BoardPins {
   onPadChange?(pin: number, cb: () => void): () => void;
   /** Drive a pin as an INPUT to the MCU (a device answering on MISO/SDA/RX). */
   driveInput?(pin: number, level: boolean): void;
+  /** Let go of such a pin: it has again what the rest of the board puts on it,
+   *  or its own pull, or it floats. */
+  releaseInput?(pin: number): void;
   /**
    * The board's PinManager as a board-pin net sees it (customChips/busNets),
    * for a bus that is a line with drivers and pull resistors on it rather

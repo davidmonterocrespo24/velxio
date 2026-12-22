@@ -18,7 +18,7 @@ import type { Wire } from '../../types/wire';
 import { analogScopeWantsTransient } from './analogScopeFeed';
 import type { BoardKind } from '../../types/board';
 import { boardPinGroupFor } from './boardPinGroups';
-import { samePads } from './collectPinStates';
+import { samePads, wiredPadLoads } from './collectPinStates';
 import { parseValueWithUnits } from './valueParser';
 import { PASSIVE_PRESETS, isHandSwitch, partSettleS, periodicSourceHz } from './componentToSpice';
 
@@ -296,8 +296,11 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
 
   const boards: BoardForSpice[] = snap.boards.map((b) => {
     const group = boardPinGroupFor(b.boardKind);
-    const wired = wires.flatMap((w) => [w.start, w.end]).filter((end) => end.componentId === b.id);
-    const twice = samePads(b.boardKind, wired.map((end) => end.pinName));
+    const wired = wires
+      .flatMap((w) => [w.start, w.end])
+      .filter((end) => end.componentId === b.id)
+      .map((end) => end.pinName);
+    const twice = samePads(b.boardKind, wired);
     return {
       id: b.id,
       boardKind: b.boardKind,
@@ -311,6 +314,8 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
       pinLoads: group.pinLoads,
       pinOutputOhms: group.pinDrive?.ohms,
       ...(twice.length ? { samePads: twice } : {}),
+      reset: group.reset,
+      padLoads: wiredPadLoads(b.boardKind, wired),
     };
   });
 

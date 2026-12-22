@@ -19,6 +19,7 @@ import { PinManager } from '../simulation/PinManager';
 import { BridgeScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
+import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
 import { seedPull } from '../simulation/pullSeeds';
 import { ledcSignalForChannel } from '../simulation/esp32-signals';
 import type { Wire, WireInProgress, WireEndpoint } from '../types/wire';
@@ -121,6 +122,7 @@ import {
   RemoteSpiLane,
   type HardwareBusSignal,
 } from '../simulation/buses';
+import { inputDoors } from '../simulation/buses/boardPins';
 import { RemoteI2cLane } from '../simulation/buses/remoteI2c';
 import { RemoteUartLane } from '../simulation/buses/remoteUart';
 import { I2cEchoListeners } from '../simulation/buses/i2cEchoListeners';
@@ -391,6 +393,19 @@ export class Esp32BridgeShim {
     const pull = pullLevel(this.pinManager, pin);
     this.bridge.releasePinEvent?.(pin, pull);
     if (pull !== undefined) this.reportExternalLevel(pin, pull);
+  }
+
+  /**
+   * The level the circuit has on the board's reset pad: LOW holds the chip in
+   * reset. A bridge whose engine has the pin takes it, running or not.
+   */
+  setResetPin(level: boolean): void {
+    (this.bridge as { setResetPin?: (level: boolean) => void }).setResetPin?.(level);
+  }
+
+  /** The board's supply, in volts, which its ADC converts against (partUtils.analogRailVolts). */
+  get analogRail(): number {
+    return boardPinGroupFor(this.bridge.boardKind).vcc;
   }
 
   /**
@@ -925,7 +940,7 @@ export class Esp32BridgeShim {
     const pins: import('../simulation/buses').BoardPins = {
       onPinChange: (pin, cb) => this.pinManager.onPinChange(pin, cb),
       peekPinState: (pin) => this.pinManager.peekPinState(pin),
-      driveInput: (pin, level) => this.setPinState(pin, level),
+      ...inputDoors(this),
       // The net a software I2C bus puts its pull-ups on (softI2c.ts): an
       // ESP32 says it released a line on the direction channel only.
       pinHost: this.pinManager,
@@ -1450,7 +1465,7 @@ class Stm32BridgeShim {
       ...this.remoteLane.binding({
         onPinChange: (pin, cb) => this.pinManager.onPinChange(pin, cb),
         peekPinState: (pin) => this.pinManager.peekPinState(pin),
-        driveInput: (pin, level) => this.setPinState(pin, level),
+        ...inputDoors(this),
       }),
       i2c: this.i2cLane.ports,
       uart: this.uartLane.ports,

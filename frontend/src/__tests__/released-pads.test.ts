@@ -25,7 +25,12 @@ import type { RP2040Simulator } from '../simulation/RP2040Simulator';
 import { PinManager } from '../simulation/PinManager';
 import { ChipInstance } from '../simulation/customChips/ChipRuntime';
 import { HIGHZ_DRIVE, Strength } from '../simulation/customChips/busLogic';
-import { clearBusDriversForChip, setBoardPinDrive, setBoardPinPull } from '../simulation/customChips/busNets';
+import {
+  clearBusDriversForChip,
+  setBoardPinDrive,
+  setBoardPinPull,
+  setCircuitLevels,
+} from '../simulation/customChips/busNets';
 import { dropPadVolts, holdPadVolts } from '../simulation/customChips/chipPadVolts';
 import { claimPartPin, clearPartPinOwnership, releasePartPins } from '../simulation/partPinOwnership';
 import { setAdcVoltage } from '../simulation/parts/partUtils';
@@ -728,6 +733,48 @@ describe('on the simulators', () => {
     expect(pico.mcu.adc.channelValues).toEqual(fresh);
   });
 
+  it.each([
+    ['an Uno', bootUno, ''],
+    ['a Pico', bootPico, 'GP'],
+  ] as const)('%s has a MISO pad back from a bus that is clocked by hand', (_board, boot, prefix) => {
+    const board = boot();
+    const [MISO, CS, SCK] = [2, 3, 4];
+    const pin = (n: number) => ({ kind: 'board', boardId: board.id, pin: n }) as const;
+    const pins = getBoardPinManager(board.id)!;
+    cleanups.push(connectDigitalInputsToMcu());
+    pins.triggerPinChange(CS, true, 'mcu');
+    let bit = 1;
+    const part = busRegistry.attachSpi(
+      { owner: 'part', pins: { sck: pin(SCK), miso: pin(MISO), cs: pin(CS) } },
+      { transfer: () => null, peekMiso: () => 0xff * bit },
+    );
+    cleanups.push(() => part.dispose());
+    /** What the sketch reads on MISO with the part selected, and after. */
+    const around = (): number[] => {
+      pins.triggerPinChange(CS, false, 'mcu');
+      const selected = board.reads(MISO);
+      pins.triggerPinChange(CS, true, 'mcu');
+      return [selected, board.reads(MISO)];
+    };
+    const pull = (up: boolean) =>
+      'mcu' in board ? board.pull(MISO, up ? PUE : 0) : board.cpu.writeData(PORTD, up ? 1 << MISO : 0);
+    pull(false);
+    const pad = `${board.id}:${prefix}${MISO}`;
+    solve({ [pad]: '0' });
+    expect(around()).toEqual([1, 0]);
+    bit = 0;
+    expect(around()).toEqual([0, 0]);
+    solve({ [pad]: 'n1' }, { n1: 5 });
+    expect(around()).toEqual([0, 1]);
+    // and the bus keeps no hold of it: the pull-up has it when the wire goes
+    solve({ [pad]: '0' });
+    around();
+    pull(true);
+    solve({});
+    expect(board.reads(MISO)).toBe(1);
+    expect(around()).toEqual([0, 1]);
+  });
+
   it('a conversion follows the wire while the store holds a signal that repeats', () => {
     const uno = bootUno();
     cleanups.push(connectAnalogInputsToMcu());
@@ -780,6 +827,18 @@ describe('through a bridge', () => {
     expect(scope).toEqual([[PB0, false], [PB0, true], [PB1, false]]);
     expect(pins.getPinState(PB0)).toBe(true);
     expect(pins.getOutputPins().size).toBe(0);
+  });
+
+  it('a bus lets go of a pad with the level of the circuit, or as the circuit does', () => {
+    const { shim, pins, said } = shimmed();
+    const { releaseInput } = shim.getBusBinding().pins;
+    setCircuitLevels(pins, new Map([[PB0, false]]));
+    releaseInput!(PB0);
+    releaseInput!(PB1);
+    expect(said).toEqual([
+      ['sendPinEvent', PB0, false],
+      ['releasePinEvent', PB1, undefined],
+    ]);
   });
 
   it.each([

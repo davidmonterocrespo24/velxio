@@ -237,8 +237,43 @@ it('a bench supply on the 5V pad of a Raspberry Pi powers it, as on any 3.3 V bo
   expect([...errors, ...warnings].map((w) => w.message)).toEqual([]);
 });
 
+/**
+ * The STM32F4 Discovery's 3.3 V regulator feeds the chip through a diode: "the
+ * 5V and 3V pins deliver a 5 V or 3 V power supply" (UM1472 rev 9, 7.4).
+ */
+describe.each(bothOrders(PILL, ['disco', 'stm32-f4-discovery', { PD1: PULL_UP }]))('an STM32F4 Discovery beside a Blue Pill, %s', (_name, boards) => {
+  const LOADS = [resistor('r1', 1000), resistor('r2', 1000), resistor('r3', 1e9)];
+
+  it('has 3.0 V on its 3V pads and its pull-ups, and the Blue Pill its own 3.3 V', async () => {
+    const at = await volts(boards, LOADS, [
+      'disco:GND pill:GND', 'disco:3V3 r1:1', 'r1:2 disco:GND', 'pill:3V3 r2:1', 'r2:2 pill:GND', 'disco:PD1 r3:1', 'r3:2 disco:GND',
+    ]);
+    expect(at('disco:3V3')).toBeCloseTo(3, 6);
+    expect(at('disco:PD1')).toBeCloseTo(3, 2);
+    expect(at('pill:3V3')).toBeCloseTo(3.3, 6);
+  });
+
+  it("takes the Blue Pill's 3.3 V on that pad, with nothing to report", async () => {
+    const wires = ['disco:GND pill:GND', 'disco:3V3 pill:3V3', 'pill:3V3 r1:1', 'r1:2 pill:GND'];
+    expect((await volts(boards, LOADS, wires))('disco:3V3')).toBeCloseTo(3.3, 6);
+    expect(await overVoltage(boards, LOADS, wires)).toEqual([]);
+  });
+});
+
+it('a pin an STM32F4 Discovery drives HIGH is at 3.0 V', async () => {
+  useSimulatorStore.getState().addBoard('stm32-f4-discovery' as BoardKind, 0, 0, 'disco');
+  getBoardPinManager('disco')!.triggerPinChange(48, true, 'mcu'); // PD0
+  const pins = collectPinStates('disco', 'stm32-f4-discovery' as BoardKind, [
+    { start: { componentId: 'disco', pinName: 'PD0' }, end: { componentId: 'r1', pinName: '1' } },
+  ]);
+  useSimulatorStore.getState().removeBoard('disco');
+  const at = await volts([['disco', 'stm32-f4-discovery', pins]], [resistor('r1', 1e6)], ['disco:PD0 r1:1', 'r1:2 disco:GND']);
+  expect(at('disco:PD0')).toBeCloseTo(3, 3);
+});
+
 it.each(Object.keys(BOARD_PIN_GROUPS).filter((kind) => kind !== 'default'))('%s drives its pins at the voltage of its logic supply', (kind) => {
-  expect(boardPinGroupFor(kind).vcc).toBe(getBoardLogicFamily(kind).vcc);
+  // The Discovery's 3.0 V is at the low end of the 3.3 V family's supply, 3.0 V to 3.6 V.
+  expect(boardPinGroupFor(kind).vcc).toBe(kind === 'stm32-f4-discovery' ? 3 : getBoardLogicFamily(kind).vcc);
 });
 
 /** A pad the group leaves out is on no rail: 0 V, or the first board's rail where a part's VCC pin is wired to it. */

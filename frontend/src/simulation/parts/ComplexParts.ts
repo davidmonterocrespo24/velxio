@@ -223,10 +223,7 @@ PartSimulationRegistry.register('potentiometer', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pin = getArduinoPinHelper('SIG');
 
-    // Determine reference voltage based on board type
-    const isRP2040 = simulator instanceof RP2040Simulator;
-    const isESP32 = typeof (simulator as any).setAdcVoltage === 'function';
-    const refVoltage = isRP2040 || isESP32 ? 3.3 : 5.0;
+    const refVoltage = analogRailVolts(simulator);
 
     const onInput = () => {
       const rawStr = (element as any).value ?? '0';
@@ -254,9 +251,7 @@ PartSimulationRegistry.register('slide-potentiometer', {
     const arduinoPin = getArduinoPinHelper('SIG') ?? getArduinoPinHelper('OUT');
 
     const el = element as any;
-    const isRP2040 = avrSimulator instanceof RP2040Simulator;
-    const isESP32 = typeof (avrSimulator as any).setAdcVoltage === 'function';
-    const refVoltage = isRP2040 || isESP32 ? 3.3 : 5.0;
+    const refVoltage = analogRailVolts(avrSimulator);
 
     const onInput = () => {
       const min = Number(el.min ?? 0);
@@ -446,10 +441,7 @@ PartSimulationRegistry.register('analog-joystick', {
     // arrow-zone clicks call mousedown(e, dx, dy) where dx,dy ∈ {-1, 0, +1};
     // mouseup snaps back to 0.  Map that tri-state to an ADC voltage:
     //   -1 → 0 V   |   0 → VCC/2 (center)   |   +1 → VCC
-    // AVR uses 5 V; everything else (RP2040, ESP32, ESP32-S3, …) runs at 3.3 V.
-    const isAvr = !(avrSimulator instanceof RP2040Simulator)
-      && typeof (avrSimulator as any).setAdcVoltage !== 'function';
-    const vcc = isAvr ? 5.0 : 3.3;
+    const vcc = analogRailVolts(avrSimulator);
     const centerV = vcc / 2;
     const dirToVolts = (d: number) => ((Math.max(-1, Math.min(1, d)) + 1) / 2) * vcc;
 
