@@ -26,6 +26,7 @@
  */
 
 import { I2cBus } from './i2cBus';
+import { nameOf } from './nameOf';
 import { controllerOf, getBoardPinFunctions } from './pinFunctions';
 import { SoftI2cDecoder } from './softI2c';
 import { SoftSpiDecoder } from './softSpi';
@@ -145,12 +146,12 @@ export class BoardBusFabric {
     return this.binding !== null;
   }
 
-  /** The board's SPI slave ports while an engine is bound (BusRegistry.relinkSpiSlaves). */
+  /** The board's SPI slave ports while an engine is bound (BusRegistry.relinkSlaves). */
   get spiPeripherals(): SpiPeripheralPort[] {
     return this.binding?.spiPeripheral ?? [];
   }
 
-  /** The board's I2C slave ports while an engine is bound (BusRegistry.relinkI2cSlaves). */
+  /** The board's I2C slave ports while an engine is bound (BusRegistry.relinkSlaves). */
   get i2cPeripherals(): I2cPeripheralPort[] {
     return this.binding?.i2cPeripheral ?? [];
   }
@@ -418,7 +419,7 @@ export class BoardBusFabric {
             boardId: this.boardId,
             owners: [m.owner],
             message:
-              `${m.owner}: SDA and SCL are crossed (its SDA is on pin ${bus.sdaPin}, which ` +
+              `${nameOf(m.desc)}: SDA and SCL are crossed (its SDA is on pin ${bus.sdaPin}, which ` +
               `${slot.port.name} uses as SCL). Swap the two wires.`,
           });
         }
@@ -872,7 +873,7 @@ export class BoardBusFabric {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: MOSI and MISO are crossed (its MOSI is on pin ${m.mosiPin}, which ` +
+            `${nameOf(m.desc)}: MOSI and MISO are crossed (its MOSI is on pin ${m.mosiPin}, which ` +
             `${s.port.name} uses as MISO). Swap the two wires.`,
         });
         continue;
@@ -884,7 +885,7 @@ export class BoardBusFabric {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: its MOSI is on pin ${m.mosiPin} but ${s.port.name} drives MOSI on pin ` +
+            `${nameOf(m.desc)}: its MOSI is on pin ${m.mosiPin} but ${s.port.name} drives MOSI on pin ` +
             `${s.mosi}; the chip will not receive the controller's data.`,
         });
       }
@@ -895,7 +896,7 @@ export class BoardBusFabric {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: its MISO is on pin ${m.misoPin} but ${s.port.name} reads MISO on pin ` +
+            `${nameOf(m.desc)}: its MISO is on pin ${m.misoPin} but ${s.port.name} reads MISO on pin ` +
             `${s.miso}; the controller will not see the chip's answers.`,
         });
       }

@@ -18,6 +18,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardKind } from '../types/board';
 import type { AVRSimulator } from '../simulation/AVRSimulator';
+import { busRegistry } from '../simulation/buses/registry';
 import type { RP2040Simulator } from '../simulation/RP2040Simulator';
 import { PinManager } from '../simulation/PinManager';
 import { claimPartPin, clearPartPinOwnership, releasePartPins } from '../simulation/partPinOwnership';
@@ -240,6 +241,19 @@ describe('a digital input', () => {
     const pill = place();
     cleanups.push(connectDigitalInputsToMcu());
     solve({ [pill.pad('PB0')]: '0', [pill.pad('GND')]: '0' });
+    expect(pill.told()).toEqual([`${PB0} low`]);
+  });
+
+  it('is left to the bus that drives it, and told again of the circuit after', () => {
+    const pill = wired();
+    const bus = vi.spyOn(busRegistry, 'padDriver').mockImplementation((_board, pin) => (pin === PB0 ? 'uno' : null));
+    const nets = { [pill.pad('PB0')]: 'n1', 'r1:1': 'n1', [pill.pad('PB1')]: 'n2', 'r2:1': 'n2' };
+    solve(nets, { n1: 3.3, n2: 0 });
+    expect(pill.told()).toEqual([`${PB1} low`]);
+    solve(nets, { n1: 0, n2: 0 });
+    expect(pill.told()).toEqual([]);
+    bus.mockReturnValue(null);
+    solve(nets, { n1: 0, n2: 0 });
     expect(pill.told()).toEqual([`${PB0} low`]);
   });
 

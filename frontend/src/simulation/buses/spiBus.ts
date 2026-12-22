@@ -15,6 +15,7 @@
  * frame, so the per-frame cost is one call to the selected device.
  */
 
+import { nameOf } from './nameOf';
 import type {
   BitOrder,
   BusDiagnostic,
@@ -185,7 +186,7 @@ export class SpiBus {
         boardId: this.boardId,
         owners: [m.owner],
         message:
-          `${m.owner} answers on MISO, but this board's processor runs in the backend and the ` +
+          `${nameOf(m.desc)} answers on MISO, but this board's processor runs in the backend and the ` +
           `part has no portable model to run there with it, so the board reads an idle bus ` +
           `instead of the chip. Run this board on an in-browser engine, or use a part that ` +
           `carries a model.`,
@@ -200,16 +201,17 @@ export class SpiBus {
     const ctl = this.controller;
     if (!ctl) return;
     const cfg = ctl.config();
+    // A controller that names no order hands the bits over as they go on the wire.
     const wantOrder: BitOrder = m.desc.bitOrder ?? 'msb';
-    if (cfg.bitOrder && cfg.bitOrder !== wantOrder) {
-      m.reverse = true;
+    m.reverse = (cfg.bitOrder ?? 'msb') !== wantOrder;
+    if (m.reverse && cfg.bitOrder) {
       this.report({
         code: 'spi-bit-order',
         bus: 'spi',
         boardId: this.boardId,
         owners: [m.owner],
         message:
-          `${ctl.name} shifts ${cfg.bitOrder.toUpperCase()} first but ${m.owner} expects ` +
+          `${ctl.name} shifts ${cfg.bitOrder.toUpperCase()} first but ${nameOf(m.desc)} expects ` +
           `${wantOrder.toUpperCase()} first; the chip receives every byte bit-reversed.`,
       });
     }
@@ -220,7 +222,7 @@ export class SpiBus {
         boardId: this.boardId,
         owners: [m.owner],
         message:
-          `${ctl.name} runs in SPI ${MODE_NAMES[cfg.mode]} but ${m.owner} only accepts ` +
+          `${ctl.name} runs in SPI ${MODE_NAMES[cfg.mode]} but ${nameOf(m.desc)} only accepts ` +
           `${m.desc.modes.map((x) => MODE_NAMES[x]).join(', ')}; on hardware the data would be shifted.`,
       });
     }
@@ -252,7 +254,7 @@ export class SpiBus {
     }
     let drivers = 0;
     let miso = this.idleMiso;
-    const driving: string[] = [];
+    const driving: SpiMember[] = [];
     for (let i = 0; i < n; i++) {
       const m = sel[i];
       if (!m.checked) this.check(m);
@@ -264,7 +266,7 @@ export class SpiBus {
         : m.device.transfer(mosi, bits);
       if (r === null || !drives(m)) continue;
       drivers++;
-      driving.push(m.owner);
+      driving.push(m);
       miso = drivers === 1 ? r : miso & r;
     }
     if (drivers > 1) {
@@ -272,9 +274,12 @@ export class SpiBus {
         code: 'spi-contention',
         bus: 'spi',
         boardId: this.boardId,
-        owners: driving.sort(),
+        owners: driving.map((m) => m.owner).sort(),
         message:
-          `${driving.join(' and ')} drive MISO at the same time; the master reads the ` +
+          `${driving
+            .map((m) => nameOf(m.desc))
+            .sort()
+            .join(' and ')} drive MISO at the same time; the master reads the ` +
           `wired-AND of both, which is what two push-pull outputs fighting look like.`,
       });
     }

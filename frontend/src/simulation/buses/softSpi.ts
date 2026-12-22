@@ -83,6 +83,9 @@ export class SoftSpiDecoder {
     const leading = level !== cpol;
     const sampleEdge = leading !== cpha;
     if (sampleEdge) {
+      // With CPHA = 0 the first bit went out at the select, or at the last edge
+      // of the frame before: a chip that has loaded its byte since sends that.
+      if (this.count === 0 && !cpha) this.driveBit(m);
       const mosiPin = m.mosiPin;
       const bit = mosiPin !== undefined && this.pins.peekPinState(mosiPin) === true ? 1 : 0;
       if (this.msbFirst(m)) this.shiftIn = ((this.shiftIn << 1) | bit) & 0xff;

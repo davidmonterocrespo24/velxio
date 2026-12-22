@@ -17,6 +17,7 @@
  * Addresses are indexed when membership changes, never searched per byte.
  */
 
+import { nameOf } from './nameOf';
 import type { DiagnosticSink } from './spiBus';
 import type { I2cTarget, I2cTargetDescriptor, I2cTransactionHandler } from './types';
 import { WORKER_I2C_MODELS } from './workerI2cModels';
@@ -120,7 +121,7 @@ export class I2cBus implements I2cTransactionHandler {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: its SDA is on pin ${this.sdaPin} but its SCL is on pin ${m.sclPin}, ` +
+            `${nameOf(m.desc)}: its SDA is on pin ${this.sdaPin} but its SCL is on pin ${m.sclPin}, ` +
             `while this bus is clocked on pin ${this.sclPin}; the chip never sees the clock and ` +
             `never answers.`,
         });
@@ -163,7 +164,7 @@ export class I2cBus implements I2cTransactionHandler {
         boardId: this.boardId,
         owners: [m.owner],
         message:
-          `${m.owner} is on the I2C bus whose SDA is pin ${this.sdaPin}, but this board's ` +
+          `${nameOf(m.desc)} is on the I2C bus whose SDA is pin ${this.sdaPin}, but this board's ` +
           `processor runs in the backend and has no model of the part to answer with, so the ` +
           `board finds nothing at ${m.addresses.map(hex).join(', ')}. Run this board on an ` +
           `in-browser engine, or use a part the backend models.`,
@@ -173,14 +174,13 @@ export class I2cBus implements I2cTransactionHandler {
 
   private conflict(address: number, list: readonly I2cMember[]): void {
     if (address === 0) return; // the general call is for every chip that takes it
-    const owners = list.map((m) => m.owner).sort();
     this.report({
       code: 'i2c-address-conflict',
       bus: 'i2c',
       boardId: this.boardId,
-      owners,
+      owners: list.map((m) => m.owner).sort(),
       message:
-        `${owners.join(' and ')} all answer at address ${hex(address)} on the bus whose SDA is ` +
+        `${list.map((m) => nameOf(m.desc)).sort().join(' and ')} all answer at address ${hex(address)} on the bus whose SDA is ` +
         `pin ${this.sdaPin}: every one of them ACKs, and a read returns the wired-AND of their ` +
         `bytes. Give one of them another address, or move it to another bus.`,
     });

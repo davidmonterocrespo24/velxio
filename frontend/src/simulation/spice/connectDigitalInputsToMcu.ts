@@ -39,6 +39,7 @@
  * it back to the pad's own pull (`releasePinState`; see releasedPads.ts).
  */
 import { useSimulatorStore, getBoardSimulator, getBoardPinManager } from '../../store/useSimulatorStore';
+import { busRegistry } from '../buses/registry';
 import { isPartOwnedPin } from '../partPinOwnership';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { isStm32BoardKind } from '../../types/board';
@@ -127,6 +128,14 @@ export function connectDigitalInputsToMcu(): () => void {
         if (sources.has(`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase())) {
           lastLevel.delete(`${board.id}:${gpio}`);
           live.add(gpio);
+          continue;
+        }
+        // The select line of a board that is the SPI slave of another has every
+        // edge from the bus, at its moment; a solve has it a frame late.
+        if (busRegistry.padDriver(board.id, gpio) !== null) {
+          lastLevel.delete(`${board.id}:${gpio}`);
+          live.add(gpio);
+          fed.add(sim, gpio);
           continue;
         }
         // A part that models this line ITSELF (an HC-SR04's ECHO pulse, a

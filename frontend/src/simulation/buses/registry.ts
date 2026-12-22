@@ -25,6 +25,8 @@
 
 import { BoardBusFabric, type HardwareBusSignal } from './fabric';
 import type { I2cBus, I2cMember } from './i2cBus';
+import { nameOf } from './nameOf';
+import { I2cSlaveLink, SlaveTime, SpiSlaveLink } from './slaveLink';
 import { hasRemoteModel, type SpiBus, type SpiMember } from './spiBus';
 import type {
   BusDiagnostic,
@@ -32,14 +34,17 @@ import type {
   BusHandle,
   DevicePin,
   EngineBinding,
+  I2cPeripheralPort,
   I2cTarget,
   I2cTargetDescriptor,
   NetResolver,
+  PeripheralPort,
   PinRef,
   RemoteSpiModel,
   ResolvedPin,
   SpiDevice,
   SpiDeviceDescriptor,
+  SpiPeripheralPort,
   UartEndpoint,
   UartEndpointDescriptor,
   UartHandle,
@@ -106,6 +111,23 @@ interface UartEntry {
   tx: UartLeg | null;
   /** Identity of the placement, to skip no-op recomputes. */
   key: string;
+}
+
+type BoardPin = Extract<ResolvedPin, { kind: 'board' }>;
+
+/** A board on the bus of a master on another (relinkSlaves). */
+interface SlaveLink {
+  port: PeripheralPort;
+  slave: string;
+  master: string;
+  /** Where its lines go, and how its program set the unit up: a link lasts while this does. */
+  key: string;
+  time: SlaveTime;
+  /** The slave's select pad, which the bus drives (padDriver), or -1. */
+  ss: number;
+  attach(): BusHandle;
+  /** Its place on the bus, once it has one. */
+  handle?: BusHandle;
 }
 
 export type DiagnosticListener = (d: BusDiagnostic) => void;
@@ -260,139 +282,206 @@ export class BusRegistry {
     // A wire between two boards' UART pins carries no endpoint, so nothing
     // above notices it: the links are recomputed here as well.
     this.relinkUart();
-    // Nor does one between two boards' SPI pins: see relinkSpiSlaves.
-    this.relinkSpiSlaves();
-    this.relinkI2cSlaves();
+    // Nor does one between two boards' SPI or I2C pins.
+    this.relinkSlaves();
   }
 
-  // ── Board-to-board SPI ────────────────────────────────────────────────────
+  // ── One board the slave of another ────────────────────────────────────────
 
-  /** Slave links currently attached, by owner. */
-  private readonly spiSlaveLinks = new Map<string, { key: string; handle: BusHandle }>();
-  private relinkingSpiSlaves = false;
+  /** The links in force, by the owner each has on its master's bus. */
+  private readonly slaveLinks = new Map<string, SlaveLink>();
+  private relinking = false;
+  private relinkAgain = false;
 
   /**
-   * Two boards wired SPI pin to SPI pin, one of them an SPI slave (an ATmega
-   * with SPE set and MSTR clear): the slave sits on the master's bus as one
-   * more device, whose chip select is the master's pin on the slave's SS net.
-   * Every frame the master clocks while that pin is low reaches the slave's
-   * SpiPeripheralPort, which answers with the byte its guest loaded into SPDR.
-   * Whether a board IS a slave is the guest's choice at run time, so the link
-   * is placed for every bound board with a slave port, and a guest that is not
-   * a slave just leaves MISO released (exchange returns null).
+   * Two boards wired SPI pin to SPI pin, or SDA to SDA and SCL to SCL, and the
+   * program of one of them has set its unit up as a slave: that board is one
+   * more device on the bus of the other, whatever engine is under each. An
+   * engine hands over the port of the unit (EngineBinding.spiPeripheral,
+   * i2cPeripheral) and the master finds it there as it finds a sensor. Being a
+   * slave, and at what address, is the guest's choice at run time, so a port
+   * tells of every change and the links are worked out again.
    */
-  private relinkSpiSlaves(): void {
-    if (this.relinkingSpiSlaves) return;
-    this.relinkingSpiSlaves = true;
+  private relinkSlaves(): void {
+    this.relinkAgain = true;
+    if (this.relinking) return; // a link made or cut may change a port: once more after it
+    this.relinking = true;
     try {
-      const want = new Map<string, { key: string; desc: SpiDeviceDescriptor; device: SpiDevice }>();
-      const all = this.resolver.resolveAll?.bind(this.resolver);
-      if (all) {
-        for (const [slaveId, f] of this.fabrics) {
-          f.spiPeripherals.forEach((port, index) => {
-            const others = (pin: number) =>
-              all({ kind: 'board', boardId: slaveId, pin }).filter(
-                (r): r is { kind: 'board'; boardId: string; pin: number } =>
-                  r.kind === 'board' && r.boardId !== slaveId,
-              );
-            for (const sck of others(port.pins.sck)) {
-              const on = (pin: number) => others(pin).find((r) => r.boardId === sck.boardId);
-              const mosi = on(port.pins.mosi);
-              const miso = on(port.pins.miso);
-              const cs = on(port.pins.ss);
-              // An ATmega slave listens only while its SS pin is low, and an
-              // unwired SS floats: without that wire there is no link.
-              if (!cs) continue;
-              const owner = `spi-slave:${slaveId}:${index}@${sck.boardId}`;
-              const desc: SpiDeviceDescriptor = {
-                owner,
-                pins: {
-                  sck,
-                  ...(mosi ? { mosi } : {}),
-                  ...(miso ? { miso } : {}),
-                  cs,
-                },
-                // An ATmega slave's SS has no pull of its own: a master that
-                // never drives it never selects it.
-                csWhenFloating: 'deselected',
-              };
-              const key = [sck.pin, mosi?.pin, miso?.pin, cs.pin].join(',');
-              want.set(owner, {
-                key,
-                desc,
-                device: { transfer: (m: number, bits: number) => port.exchange(m, bits) },
-              });
-            }
+      while (this.relinkAgain) {
+        this.relinkAgain = false;
+        this.linkSlaves(this.wantedSlaves());
+      }
+    } finally {
+      this.relinking = false;
+    }
+  }
+
+  private linkSlaves(want: Map<string, SlaveLink>): void {
+    for (const [owner, link] of this.slaveLinks) {
+      if (want.get(owner)?.key === link.key) continue;
+      this.slaveLinks.delete(owner);
+      link.handle?.dispose();
+    }
+    for (const [owner, link] of want) {
+      if (this.slaveLinks.has(owner)) continue;
+      this.slaveLinks.set(owner, link); // first: its SS is the bus's from here on
+      link.handle = link.attach();
+      link.port.linked?.();
+    }
+  }
+
+  /** Every slave whose lines reach a master, by owner. */
+  private wantedSlaves(): Map<string, SlaveLink> {
+    const want = new Map<string, SlaveLink>();
+    if (!this.resolver.resolveAll) return want;
+    for (const [id, f] of this.fabrics) {
+      f.spiPeripherals.forEach((port, i) => this.wantSpiSlave(want, id, port, i));
+      f.i2cPeripherals.forEach((port, i) => this.wantI2cSlave(want, id, port, i));
+    }
+    return want;
+  }
+
+  /** What the net of a board's pin reaches beyond the board itself. */
+  private netBeyond(boardId: string, pin: number): { pins: BoardPin[]; rail: 'gnd' | 'vcc' | null } {
+    const pins: BoardPin[] = [];
+    let rail: 'gnd' | 'vcc' | null = null;
+    if (pin >= 0) {
+      for (const r of this.resolver.resolveAll!({ kind: 'board', boardId, pin })) {
+        if (r.kind === 'rail') rail = r.rail;
+        else if (r.kind === 'board' && r.boardId !== boardId) pins.push(r);
+      }
+    }
+    return { pins, rail };
+  }
+
+  private wantSpiSlave(want: Map<string, SlaveLink>, id: string, port: SpiPeripheralPort, index: number): void {
+    const { enabled, mode, bitOrder } = port.config();
+    if (!enabled) return;
+    const lines = port.pins;
+    const mosiNet = this.netBeyond(id, lines.mosi).pins;
+    const misoNet = this.netBeyond(id, lines.miso).pins;
+    const ssNet = this.netBeyond(id, lines.ss);
+    // Selected for good: by its program, or by a wire to ground.
+    const always = lines.ss < 0 || (ssNet.pins.length === 0 && ssNet.rail === 'gnd');
+    // Another slave on the clock's net clocks nothing.
+    const masters = this.netBeyond(id, lines.sck).pins.filter((m) => !this.isSpiSlave(m));
+    const label = `${this.boardName(id)} (SPI slave)`;
+    let selected = always;
+    for (const sck of masters) {
+      const on = (net: BoardPin[]) => net.find((p) => p.boardId === sck.boardId);
+      const mosi = on(mosiNet);
+      const miso = on(misoNet);
+      const cs = on(ssNet.pins) ?? ssNet.pins.find((p) => !masters.some((m) => m.boardId === p.boardId));
+      if (!always && !cs) continue;
+      selected = true;
+      const master = this.fabric(sck.boardId);
+      const select = cs?.boardId === sck.boardId ? cs.pin : null;
+      const drive = (level: boolean) => this.fabric(id).pins?.driveInput?.(lines.ss, level);
+      const owner = `spi-slave:${id}:${index}@${sck.boardId}`;
+      const desc: SpiDeviceDescriptor = {
+        owner,
+        label,
+        pins: { sck, ...(mosi && { mosi }), ...(miso && { miso }), ...(cs && { cs }) },
+        // A master that never drives the line never selects the slave.
+        csWhenFloating: 'deselected',
+        ...(mode !== undefined && { modes: [mode] }),
+        ...(bitOrder && { bitOrder }),
+      };
+      const time = new SlaveTime(master.targetClock, port.guest);
+      want.set(owner, {
+        port,
+        slave: id,
+        master: sck.boardId,
+        key: [sck.pin, mosi?.pin, miso?.pin, cs?.boardId, cs?.pin, lines.ss, mode, bitOrder].join(),
+        time,
+        ss: select === null ? -1 : lines.ss,
+        attach: () => {
+          if (select !== null && master.level(select)) drive(true); // high already: no edge tells
+          const link = new SpiSlaveLink(port, time, {
+            hz: () => {
+              const c = master.spiBuses.get(sck.pin)?.controller?.config();
+              return c?.enabled ? (c.hz ?? 1_000_000) : 0;
+            },
+            mosi: mosi !== undefined,
+            lsbFirst: bitOrder === 'lsb',
+            ss: select === null ? undefined : drive,
           });
-        }
-      }
-      for (const [owner, link] of this.spiSlaveLinks) {
-        if (want.get(owner)?.key === link.key) continue;
-        link.handle.dispose();
-        this.spiSlaveLinks.delete(owner);
-      }
-      for (const [owner, w] of want) {
-        if (this.spiSlaveLinks.has(owner)) continue;
-        this.spiSlaveLinks.set(owner, { key: w.key, handle: this.attachSpi(w.desc, w.device) });
-      }
-    } finally {
-      this.relinkingSpiSlaves = false;
+          return this.attachSpi(desc, link);
+        },
+      });
+    }
+    if (selected || masters.length === 0) return;
+    this.emitWiring({
+      code: 'spi-cs-floating',
+      bus: 'spi',
+      boardId: id,
+      owners: [`spi-slave:${id}:${index}`],
+      message:
+        `${label}: its SS is wired to no pin of the board that clocks it, so it is never selected. ` +
+        `Wire SS to a GPIO of that board, or to GND if it is the only device on the bus.`,
+    });
+  }
+
+  private isSpiSlave({ boardId, pin }: BoardPin): boolean {
+    const ports = this.fabrics.get(boardId)?.spiPeripherals ?? [];
+    return ports.some((p) => p.config().enabled && p.pins.sck === pin);
+  }
+
+  private wantI2cSlave(want: Map<string, SlaveLink>, id: string, port: I2cPeripheralPort, index: number): void {
+    const addresses = [...port.addresses()];
+    if (addresses.length === 0) return;
+    const sclNet = this.netBeyond(id, port.pins.scl).pins;
+    for (const sda of this.netBeyond(id, port.pins.sda).pins) {
+      const scl = sclNet.find((p) => p.boardId === sda.boardId);
+      if (!scl) continue;
+      const owner = `i2c-slave:${id}:${index}@${sda.boardId}`;
+      const time = new SlaveTime(this.fabric(sda.boardId).targetClock, port.guest);
+      want.set(owner, {
+        port,
+        slave: id,
+        master: sda.boardId,
+        key: `${addresses.join()}|${sda.pin}|${scl.pin}`,
+        time,
+        ss: -1,
+        attach: () =>
+          this.attachI2c(
+            { owner, label: `${this.boardName(id)} (I2C slave)`, pins: { sda, scl }, addresses },
+            new I2cSlaveLink(port, time),
+          ),
+      });
     }
   }
 
-  // ── Board-to-board I2C ────────────────────────────────────────────────────
-
-  /** Slave links currently attached, by owner. */
-  private readonly i2cSlaveLinks = new Map<string, { key: string; handle: BusHandle }>();
-  private relinkingI2cSlaves = false;
+  private boardName(boardId: string): string {
+    return this.resolver.boardName?.(boardId) ?? boardId;
+  }
 
   /**
-   * Two boards wired SDA to SDA and SCL to SCL, one of them an I2C slave (an
-   * ATmega after Wire.begin(address)): the slave is a target at that address
-   * on the master's bus, its I2cPeripheralPort serving every transaction. The
-   * address is the guest's to set at run time, so a port reports changes and
-   * the link is placed again under the new address.
+   * The master whose bus drives this pad of another board, or null: the SS of
+   * an SPI slave has each edge of the select from there at its moment, through
+   * whatever the line goes, and nothing else is to write it meanwhile.
    */
-  private relinkI2cSlaves(): void {
-    if (this.relinkingI2cSlaves) return;
-    this.relinkingI2cSlaves = true;
-    try {
-      const want = new Map<string, { key: string; desc: I2cTargetDescriptor; target: I2cTarget }>();
-      const all = this.resolver.resolveAll?.bind(this.resolver);
-      for (const [slaveId, f] of this.fabrics) {
-        f.i2cPeripherals.forEach((port, index) => {
-          port.onAddressChange(() => this.relinkI2cSlaves());
-          const addresses = port.addresses();
-          if (addresses.length === 0 || !all) return;
-          const others = (pin: number) =>
-            all({ kind: 'board', boardId: slaveId, pin }).filter(
-              (r): r is { kind: 'board'; boardId: string; pin: number } =>
-                r.kind === 'board' && r.boardId !== slaveId,
-            );
-          for (const sda of others(port.pins.sda)) {
-            const scl = others(port.pins.scl).find((r) => r.boardId === sda.boardId);
-            if (!scl) continue;
-            const owner = `i2c-slave:${slaveId}:${index}@${sda.boardId}`;
-            want.set(owner, {
-              key: `${addresses.join()}|${sda.pin}|${scl.pin}`,
-              desc: { owner, pins: { sda, scl }, addresses: [...addresses] },
-              target: port.target,
-            });
-          }
-        });
+  padDriver(boardId: string, pin: number): string | null {
+    for (const l of this.slaveLinks.values()) if (l.slave === boardId && l.ss === pin) return l.master;
+    return null;
+  }
+
+  /**
+   * How far ahead of `to`'s present that of `from` is, in seconds, for a level
+   * that goes down another wire between them; null when no bus holds the two
+   * together. Boards run in turn, a frame each, and nothing says more of the
+   * clocks of two of them; but a slave is run on to its master's present at
+   * every event of their bus.
+   */
+  aheadOf(from: string, to: string): number | null {
+    for (const l of this.slaveLinks.values()) {
+      if (l.master === from && l.slave === to) {
+        l.time.catchUp();
+        return 0;
       }
-      for (const [owner, link] of this.i2cSlaveLinks) {
-        if (want.get(owner)?.key === link.key) continue;
-        link.handle.dispose();
-        this.i2cSlaveLinks.delete(owner);
-      }
-      for (const [owner, w] of want) {
-        if (this.i2cSlaveLinks.has(owner)) continue;
-        this.i2cSlaveLinks.set(owner, { key: w.key, handle: this.attachI2c(w.desc, w.target) });
-      }
-    } finally {
-      this.relinkingI2cSlaves = false;
+      if (l.slave === from && l.master === to) return l.time.ahead();
     }
+    return null;
   }
 
   // ── Boards ────────────────────────────────────────────────────────────────
@@ -420,8 +509,8 @@ export class BusRegistry {
         f.onBind(() => {
           this.rewatch(fab);
           // A board that binds (Run) may be the slave or the master of a link.
-          this.relinkSpiSlaves();
-          this.relinkI2cSlaves();
+          for (const port of [...fab.spiPeripherals, ...fab.i2cPeripherals]) port.onChange(() => this.relinkSlaves());
+          this.relinkSlaves();
         }),
         f.onReset(() => this.rewatch(fab)),
       ];
@@ -586,7 +675,7 @@ export class BusRegistry {
         boardId: board,
         owners: [desc.owner],
         message:
-          `${desc.owner}: its MISO is not wired to the board, so the chip can clock bytes in ` +
+          `${nameOf(desc)}: its MISO is not wired to the board, so the chip can clock bytes in ` +
           `but never answers. Wire it to the controller's MISO pin.`,
       });
     }
@@ -636,7 +725,7 @@ export class BusRegistry {
           boardId: board,
           owners: [desc.owner],
           message:
-            `${desc.owner}: its clock comes from one board and its chip select from another; ` +
+            `${nameOf(desc)}: its clock comes from one board and its chip select from another; ` +
             `the chip select is treated as unconnected.`,
         });
         return this.floating(desc, board);
@@ -657,7 +746,7 @@ export class BusRegistry {
       boardId: board,
       owners: [desc.owner],
       message:
-        `${desc.owner}: its chip select is not connected, so the chip never answers. Wire CS to ` +
+        `${nameOf(desc)}: its chip select is not connected, so the chip never answers. Wire CS to ` +
         `a GPIO, or to GND if it is the only device on the bus.`,
     });
     return { kind: 'const', active: false };
@@ -788,9 +877,9 @@ export class BusRegistry {
         owners: [desc.owner],
         message:
           sda.kind === 'board' && scl.kind === 'board'
-            ? `${desc.owner}: its SDA goes to ${sda.boardId} and its SCL to ${scl.boardId}; ` +
+            ? `${nameOf(desc)}: its SDA goes to ${sda.boardId} and its SCL to ${scl.boardId}; ` +
               `a chip can only be on one board's bus, so it does not answer.`
-            : `${desc.owner}: its SDA ${describePin(sda)} and its SCL ${describePin(scl)}, so the ` +
+            : `${nameOf(desc)}: its SDA ${describePin(sda)} and its SCL ${describePin(scl)}, so the ` +
               `chip does not answer. Wire both to the board's I2C pins (or to any two GPIOs for ` +
               `software I2C).`,
       });

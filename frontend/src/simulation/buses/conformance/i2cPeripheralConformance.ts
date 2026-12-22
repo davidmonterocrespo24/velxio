@@ -7,7 +7,7 @@
  * __tests__/fixtures/i2c_slave_responder built for the board. It answers at
  * address 8: onReceive() keeps the sum of the bytes and counts the writes, and
  * onRequest() writes both. The suite is the master: it calls the port as
- * BusRegistry.relinkI2cSlaves has a master's bus call it, so a board that
+ * BusRegistry.relinkSlaves has a master's bus call it, so a board that
  * passes answers any other board, whatever engine is under each.
  *
  * Not a *.test.ts: an engine's test file calls defineI2cPeripheralConformance()
@@ -61,7 +61,7 @@ export function defineI2cPeripheralConformance(name: string, make: () => Promise
       const told = vi.fn();
       for (const p of ports) {
         expect(p.addresses()).toEqual([]); // no program has set one
-        p.onAddressChange(told);
+        p.onChange(told);
       }
       await rig.start();
       await rig.run(30);
@@ -120,7 +120,7 @@ export function defineI2cPeripheralConformance(name: string, make: () => Promise
       expect(port.addresses()).toEqual([]);
       expect(port.target.start(ADDRESS, false)).toBe(false);
       const told = vi.fn();
-      port.onAddressChange(told);
+      port.onChange(told);
       await rig.start();
       await rig.run(30);
       expect(told).toHaveBeenCalled();

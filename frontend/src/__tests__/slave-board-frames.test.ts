@@ -1,0 +1,83 @@
+/**
+ * Two Unos in the app, one the SPI or I2C slave of the other: the real store,
+ * wires, interconnect and frame loops. A whole transaction of the master's goes
+ * by in one of its frames, so the bus has to run the slave on in the middle of
+ * it. Transactions of several bytes and a line beside the bus are the overlay's
+ * to test (pro boards/__tests__/slave-board-transactions.test.ts), where the
+ * images of the sketches are.
+ */
+import { describe, expect, it } from 'vitest';
+
+import { unoPairs } from './helpers/unoPairs';
+
+const { pair, show, notes } = unoPairs();
+const BUS = ['13', '12', '11'];
+
+/** `sent=n back=m` of the master: the slave answers each byte + 100 with the next one. */
+const rounds = (out: string) =>
+  [...out.matchAll(/^sent=(\d+) back=(\d+)\r$/gm)].map((m) => m.slice(1).map(Number));
+
+describe('an Uno as the SPI slave of another, frame by frame', () => {
+  it('answers each byte with the next one, and is not run faster than the screen for it', async () => {
+    const { master, slave } = await pair('spi_slave_master', 'spi_slave_responder', [...BUS, '10']);
+    await show(10);
+    const before = slave.sim.getCurrentCycles();
+    await show(25);
+    const ms = (slave.sim.getCurrentCycles() - before) / 16_000;
+    expect(ms).toBeGreaterThan(395);
+    expect(ms).toBeLessThan(416); // a frame over, at most
+    const all = rounds(master.out());
+    expect(all.length).toBeGreaterThan(50);
+    for (const [sent, back] of all.slice(1)) expect(back).toBe((sent - 1 + 100) & 0xff);
+    expect(notes).toEqual([]);
+  });
+
+  it('is selected through a resistor', async () => {
+    const { master } = await pair('spi_slave_master', 'spi_slave_responder', BUS, {
+      part: 'resistor',
+      to: 'master',
+      pin: '10',
+    });
+    await show(20);
+    expect(notes).toEqual([]);
+    expect(master.out()).toMatch(/sent=5 back=104/);
+  });
+
+  it.each([
+    ['unwired', undefined],
+    ['tied to a supply', { to: 'slave', pin: '5V' } as const],
+  ])('is never selected with its SS %s, and its monitor says so', async (_what, ss) => {
+    const { master, slave } = await pair('spi_slave_master', 'spi_slave_responder', BUS, ss);
+    await show(20);
+    expect(notes.map((n) => [n.code, n.boardId])).toEqual([['spi-cs-floating', slave.id]]);
+    expect(notes[0].message).toMatch(/SPI slave.*its SS is wired to no pin/);
+    expect(new Set(rounds(master.out()).map(([, back]) => back))).toEqual(new Set([255]));
+    expect(slave.out()).not.toMatch(/got=/);
+  });
+
+  it.each([
+    ['a wire', undefined],
+    ['a resistor', 'resistor'],
+  ] as const)('is always selected with its SS tied to ground by %s', async (_what, part) => {
+    const ss = { part, to: 'slave', pin: 'GND' } as const;
+    const { master, slave } = await pair('spi_slave_master', 'spi_slave_responder', BUS, ss);
+    await show(20);
+    expect(notes).toEqual([]);
+    expect(master.out()).toMatch(/sent=5 back=104/);
+    expect(slave.out()).toMatch(/got=5 n=5/);
+  });
+});
+
+describe('an Uno as the I2C slave of another, frame by frame', () => {
+  it('has worked out its answer to a write when the read comes', async () => {
+    const { master } = await pair('i2c_slave_master', 'i2c_slave_responder', ['A4', 'A5']);
+    await show(20);
+    const line = /^n=(\d+) err=(\d+) got=(\d+) a=(-?\d+) b=(-?\d+)\r$/gm;
+    const all = [...master.out().matchAll(line)].map((m) => m.slice(1).map(Number));
+    expect(all.length).toBeGreaterThan(10);
+    for (const [n, err, got, sum, writes] of all) {
+      expect([err, got, sum, writes]).toEqual([0, 2, (3 * n + 3) & 0xff, n]);
+    }
+    expect(notes).toEqual([]);
+  });
+});

@@ -52,10 +52,10 @@ import type {
   SpiControllerConfig,
   SpiControllerPort,
   SpiMode,
-  SpiPeripheralPort,
   SpiRouting,
   I2cPeripheralPort,
   I2cTarget,
+  PeripheralGuest,
   UartConfig,
   UartControllerPort,
   UartRouting,
@@ -63,6 +63,7 @@ import type {
 import { ExternalPinScopeFeed } from './externalPinScope';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
+import { AvrSpiSlave } from './AvrSpiSlave';
 import { hexToUint8Array } from '../utils/hexParser';
 import type { SerialLink } from '../store/serialWire';
 import { I2CBusManager, nullI2CMaster } from './I2CBusManager';
@@ -769,6 +770,9 @@ const TINY85_DDRB = 0x37;
 /** Every AVR variant here runs at 16 MHz. */
 const AVR_CPU_HZ = 16_000_000;
 
+/** The most a frame owes for what a master on another board has run of the guest: 0.2 s. */
+const MAX_LENT_CYCLES = AVR_CPU_HZ / 5;
+
 /** SREG's data address and its global interrupt enable bit. */
 const SREG = 0x5f;
 const SREG_I = 0x80;
@@ -1373,7 +1377,6 @@ const UCSRB_UDRIE = 0x20;
 
 // SPCR bits (the same on every ATmega here).
 const SPCR_SPE = 0x40;
-const SPCR_MSTR = 0x10;
 const SPCR_CPOL = 0x08;
 const SPCR_CPHA = 0x04;
 
@@ -1401,13 +1404,21 @@ class AvrSpiPort implements SpiControllerPort {
   private handler: ((mosi: number, bits: number) => number) | null = null;
   /** Hears every frame with its answer, to draw it on the scope (busScope.ts). */
   scopeFrame: ((mosi: number, miso: number) => void) | null = null;
+
+  /** The same unit for a master on another board. */
+  readonly slave: AvrSpiSlave;
+
+  constructor(slave: AvrSpiSlave) {
+    this.slave = slave;
+  }
+
   /** The CPU was (re)built: take over its SPI peripheral. */
   attach(engine: AVRSPI, cpu: CPU, config: SPIConfig): void {
     this.engine = engine;
     this.cpu = cpu;
     this.spcr = config.SPCR;
-    this.resetSlave();
     engine.onByte = (mosi) => this.frame(engine, cpu, mosi);
+    this.slave.attach(engine, cpu, config);
   }
 
   private frame(engine: AVRSPI, cpu: CPU, mosi: number): void {
@@ -1416,13 +1427,9 @@ class AvrSpiPort implements SpiControllerPort {
       engine.completeTransfer(0xff);
       return;
     }
-    // In slave mode (SPE set, MSTR clear) a write to SPDR clocks nothing: it
-    // only loads the shift register with the byte the next frame from a
-    // master will shift out on MISO (ATmega328P datasheet, 19.3.2). avr8js
-    // starts a transfer on every write, so the frame is cancelled here and
-    // the byte waits for slaveExchange().
-    if ((cpu.data[this.spcr] & (SPCR_SPE | SPCR_MSTR)) === SPCR_SPE) {
-      this.slaveTx = mosi & 0xff;
+    // A slave's write clocks nothing: it waits for the master's next frame.
+    if (this.slave.on) {
+      this.slave.load(mosi);
       engine.reset();
       return;
     }
@@ -1439,36 +1446,6 @@ class AvrSpiPort implements SpiControllerPort {
 
   setFrameHandler(handler: ((mosi: number, bits: number) => number) | null): void {
     this.handler = handler;
-  }
-
-  /**
-   * The byte the slave shifts out on the next frame. After a frame the shift
-   * register holds the byte just received, so a slave that writes nothing new
-   * answers with it, as the chip does.
-   */
-  private slaveTx = 0;
-
-  /**
-   * One frame clocked into this ATmega as an SPI SLAVE by a master on another
-   * board (BusRegistry wires the two). Returns the MISO byte, or null while
-   * the guest is not an enabled slave, so the line stays released. The byte
-   * the master sent lands in SPDR with SPIF set, which runs ISR(SPI_STC_vect)
-   * when SPIE is on, exactly as a completed hardware transfer does.
-   */
-  slaveExchange(mosi: number): number | null {
-    const engine = this.engine;
-    const cpu = this.cpu;
-    if (!engine || !cpu) return null;
-    if ((cpu.data[this.spcr] & (SPCR_SPE | SPCR_MSTR)) !== SPCR_SPE) return null;
-    const miso = this.slaveTx;
-    this.slaveTx = mosi & 0xff;
-    engine.completeTransfer(mosi & 0xff);
-    return miso;
-  }
-
-  /** A new CPU (load, reset, Stop) starts with an empty shift register. */
-  resetSlave(): void {
-    this.slaveTx = 0;
   }
 
   config(): SpiControllerConfig {
@@ -1506,7 +1483,7 @@ const TWS_ST_DATA_NACK = 0xc0;
 
 /**
  * The ATmega's TWI as an I2C SLAVE, for a master on another board
- * (BusRegistry.relinkI2cSlaves). avr8js models the master only: the slave
+ * (BusRegistry.relinkSlaves). avr8js models the master only: the slave
  * status codes never occur, so here they are raised by hand. Each event of the
  * master's transaction sets TWDR and TWSR with TWINT, then runs this CPU until
  * the guest's ISR(TWI_vect) clears TWINT, which is what Wire's slave code does
@@ -1526,10 +1503,10 @@ class AvrTwiSlave implements I2cTarget {
   private answers = 0;
   private lastTwcr = 0;
 
-  /** Steps this board's CPU until done() or max instructions. */
-  private readonly run: (done: () => boolean, max: number) => void;
+  /** Runs this board's CPU while more() says so. */
+  private readonly run: (more: () => boolean) => void;
 
-  constructor(run: (done: () => boolean, max: number) => void) {
+  constructor(run: (more: () => boolean) => void) {
     this.run = run;
   }
 
@@ -1566,7 +1543,7 @@ class AvrTwiSlave implements I2cTarget {
     return a === 0 ? [] : [a];
   }
 
-  onAddressChange(listener: (() => void) | null): void {
+  onChange(listener: (() => void) | null): void {
     this.listener = listener;
   }
 
@@ -1588,7 +1565,8 @@ class AvrTwiSlave implements I2cTarget {
     if (data !== undefined) cpu.data[cfg.TWDR] = data & 0xff;
     const before = this.answers;
     (twi as unknown as { updateStatus(value: number): void }).updateStatus(status);
-    this.run(() => this.answers !== before, 200_000);
+    let left = 200_000; // instructions
+    this.run(() => this.answers === before && left-- > 0);
     return this.answers !== before;
   }
 
@@ -1762,13 +1740,13 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     this.boardVariant = boardVariant;
     // The ATtiny85's USI is not an SPI controller avr8js can report frames for
     // (see getBusBinding), so that variant keeps no port.
-    this.spiPort = boardVariant === 'tiny85' ? null : new AvrSpiPort();
-    this.twiSlave =
+    const spiPins =
+      boardVariant === 'mega' ? { sck: 52, mosi: 51, miso: 50, ss: 53 } : { sck: 13, mosi: 11, miso: 12, ss: 10 };
+    this.spiPort =
       boardVariant === 'tiny85'
         ? null
-        : new AvrTwiSlave((done, max) => {
-            for (let i = 0; i < max && this.cpu && !done(); i++) this.step();
-          });
+        : new AvrSpiPort(new AvrSpiSlave(spiPins, this.guest, () => this.mcuDrives(spiPins.miso)));
+    this.twiSlave = boardVariant === 'tiny85' ? null : new AvrTwiSlave((more) => this.lend(more));
     // One port per USART of the variant; the ATtiny85 has none (its core's
     // Serial is a software UART on two pins, which the fabric decodes there).
     this.uartPorts = this.usartDefs().map(
@@ -1992,6 +1970,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       this.boardVariant === 'mega' ? 8448 : this.boardVariant === 'tiny85' ? 512 : 8192;
     const cpu = new AvrCpu(this.program, sramBytes);
     this.cpu = cpu;
+    this.lent = this.overrun = 0;
+    this.failed = false;
 
     if (this.boardVariant === 'tiny85') {
       // ATtiny85: PORTB only (PB0-PB5). Timer0 powers millis()/delay() in
@@ -2452,6 +2432,46 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     return this.holds > 0;
   }
 
+  /** This board as the slave of a master on another, whose bus runs it (buses/slaveLink.ts). */
+  private readonly guest: PeripheralGuest = {
+    seconds: () => this.getCurrentCycles() / AVR_CPU_HZ,
+    run: (seconds) => {
+      const until = this.getCurrentCycles() + seconds * AVR_CPU_HZ - this.overrun;
+      this.lend(() => this.getCurrentCycles() < until);
+      this.overrun = Math.max(0, this.getCurrentCycles() - until);
+    },
+  };
+  /** Cycles the last instruction of such a run went past its end: the next run has them behind it. */
+  private overrun = 0;
+  /** Cycles run for a master since the last frame, which the next has less to do. */
+  private lent = 0;
+  /** An instruction is under way: the board that asks is one this one waits for, as the master of another bus. */
+  private executing = false;
+  /** The simulation of this CPU failed: nobody runs it any more. */
+  private failed = false;
+
+  /** Run the CPU outside its frames while more() says so. */
+  private lend(more: () => boolean): void {
+    const cpu = this.cpu;
+    if (!cpu || this.executing || this.failed) return;
+    const start = cpu.cycles;
+    try {
+      for (let i = 0; this.cpu === cpu && this.holds === 0 && more(); i++) {
+        this.step();
+        if ((i & 0xff) === 0) this.pollPwmRegisters();
+      }
+    } catch (error) {
+      this.fail(error);
+    }
+    if (this.cpu === cpu) this.lent += cpu.cycles - start;
+  }
+
+  private fail(error: unknown): void {
+    console.error('Simulation error:', error);
+    this.failed = true;
+    this.stop();
+  }
+
   /**
    * Start simulation loop
    */
@@ -2484,8 +2504,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     let frameCount = 0;
     // What the last frame left of its budget: the fraction of a cycle the
     // budget does not round to, less the few cycles its last instruction (and
-    // an interrupt entry) ran past the target. Carried into the next frame so
-    // that a second of frames is a second of guest time, exactly.
+    // an interrupt entry) ran past the target, or those a master on another
+    // board had run of it already. Carried into the next frame so that a
+    // second of frames is a second of guest time, exactly.
     let cycleCarry = 0;
 
     const execute = (timestamp: number) => {
@@ -2515,12 +2536,14 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       // a Blink, 2 on a tight loop): delay(1000) lasted 0.77 s of wall time
       // (velxio/velxio-prod#139).
       const cpu = this.cpu;
-      const budget = CYCLES_PER_MS * deltaMs * this.speed + cycleCarry;
+      const budget = CYCLES_PER_MS * deltaMs * this.speed + cycleCarry - this.lent;
+      this.lent = 0;
       const startCycles = cpu.cycles;
       const targetCycles = startCycles + Math.floor(budget);
 
       try {
         let i = 0;
+        this.executing = true;
         // A CPU rebuilt under the loop (a firmware load) starts its own count:
         // the frame ends there rather than run the new one to the old target.
         while (cpu.cycles < targetCycles && this.cpu === cpu && this.holds === 0) {
@@ -2535,9 +2558,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           if ((i & 0xff) === 0) this.pollPwmRegisters();
           i++;
         }
+        this.executing = false;
         cycleCarry =
           this.cpu === cpu && this.holds === 0
-            ? Math.max(-16, Math.min(1, budget - (cpu.cycles - startCycles)))
+            ? Math.max(-MAX_LENT_CYCLES, Math.min(1, budget - (cpu.cycles - startCycles)))
             : 0;
 
         // Final poll at the frame edge to catch the last change.
@@ -2563,8 +2587,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           console.log(`[CPU] Frame ${frameCount}, PC: ${this.cpu.pc}, Cycles: ${this.cpu.cycles}`);
         }
       } catch (error) {
-        console.error('Simulation error:', error);
-        this.stop();
+        this.executing = false;
+        this.fail(error);
         return;
       }
 
@@ -2638,9 +2662,14 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    *  apply every scheduled pin edge that came due. */
   step(): void {
     if (!this.cpu) return;
-    avrInstruction(this.cpu);
-    this.cpu.tick();
-    if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+    this.executing = true;
+    try {
+      avrInstruction(this.cpu);
+      this.cpu.tick();
+      if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+    } finally {
+      this.executing = false;
+    }
   }
 
   /**
@@ -2806,20 +2835,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     const slave = this.twiSlave;
     if (!slave) return [];
     const pins = this.boardVariant === 'mega' ? { sda: 20, scl: 21 } : { sda: 18, scl: 19 };
+    const { guest } = this;
     return [
-      { pins, target: slave, addresses: () => slave.addresses(), onAddressChange: (l) => slave.onAddressChange(l) },
+      { pins, guest, target: slave, addresses: () => slave.addresses(), onChange: (l) => slave.onChange(l) },
     ];
-  }
-
-  /** The SPI pins of this family as a slave: Uno/Nano 13/11/12/10, Mega 52/51/50/53. */
-  private spiSlavePorts(): SpiPeripheralPort[] {
-    const port = this.spiPort;
-    if (!port) return [];
-    const pins =
-      this.boardVariant === 'mega'
-        ? { sck: 52, mosi: 51, miso: 50, ss: 53 }
-        : { sck: 13, mosi: 11, miso: 12, ss: 10 };
-    return [{ pins, exchange: (mosi) => port.slaveExchange(mosi) }];
   }
 
   getBusBinding(): EngineBinding {
@@ -2827,7 +2846,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       this.busBinding = {
         pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.setPinState(pin, level)),
         spi: this.spiPort ? [this.spiPort] : [],
-        spiPeripheral: this.spiSlavePorts(),
+        spiPeripheral: this.spiPort ? [this.spiPort.slave] : [],
         i2cPeripheral: this.i2cSlavePorts(),
         i2c: this.boardVariant === 'tiny85' ? [] : [this.i2cBus],
         uart: this.uartPorts,
