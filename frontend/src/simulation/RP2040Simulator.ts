@@ -4,10 +4,11 @@ import { PinManager } from './PinManager';
 import { ExternalPinScopeFeed } from './externalPinScope';
 import { I2CBusManager, wireRpI2cToBus, nullI2CMaster } from './I2CBusManager';
 import type { I2CDevice } from './I2CBusManager';
-import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
+import { I2cScopeSynth, SpiScopeSynth, UartScopeSynth, type ScopeSink } from './busScope';
 import { bootromB1 } from './rp2040-bootrom';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
+import { seedPull } from './pullSeeds';
 import { requestElectricalResolve } from './spice/electricalResolveHook';
 import {
   USB_CDC_LINK,
@@ -31,7 +32,7 @@ import type {
   UartControllerPort,
   UartRouting,
 } from './buses/types';
-import { boardPinsFromPinManager } from './buses/boardPins';
+import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 
 /**
  * RP2040Simulator — Emulates Raspberry Pi Pico (RP2040) using rp2040js
@@ -762,8 +763,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     this.busHeldLow.clear();
     this.pinManager.hardResetPinStates();
     // The new SoC's clock starts over, and the buses' cursors with it.
-    for (const scope of this.i2cScopes) scope.reset();
-    for (const scope of this.spiScopes) scope.reset();
+    for (const scope of this.scopes) scope.reset();
     this.refreshSpiRouting(0);
     this.refreshSpiRouting(1);
     this.refreshI2cRouting(0);
@@ -781,14 +781,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   public onPinChangeWithTime: ((pin: number, state: boolean, timeMs: number) => void) | null = null;
 
   /**
-   * Track whether the first byte has been transmitted on each UART since
-   * the firmware booted.  Used to seed the oscilloscope baseline at idle
-   * HIGH the first time a frame goes out, mirroring how real silicon
-   * idles the TX line HIGH once UARTEN is asserted.
-   */
-  private uartTxSeeded: [boolean, boolean] = [false, false];
-
-  /**
    * One `I2CBusManager` per hardware I2C controller (RP2040 has two:
    * I2C0/Wire and I2C1/Wire1).  Constructed up-front in the
    * simulator's constructor with a placeholder master so that the bus
@@ -799,14 +791,17 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   private i2cBuses: [I2CBusManager, I2CBusManager];
 
   /**
-   * Wire/Wire1 and SPI/SPI1 on the scope (velxio/velxio-prod#160): rp2040js
-   * moves no pin for an I2C or SPI transfer, so each controller's steps are
-   * drawn on the pads funcsel routes it to, for the scope only
-   * (busScope.ts). Every step completes at once on this engine, so the
-   * synthesizers keep their own bus-busy cursor.
+   * Wire/Wire1, SPI/SPI1 and Serial1/Serial2 on the scope
+   * (velxio/velxio-prod#160): rp2040js moves no pin for a transfer, so each
+   * controller's steps are drawn on the pads funcsel routes it to, for the
+   * scope only (busScope.ts). Every step completes at once on this engine, so
+   * the synthesizers keep their own bus-busy cursor.
    */
   private readonly i2cScopes: [I2cScopeSynth, I2cScopeSynth];
   private readonly spiScopes: [SpiScopeSynth, SpiScopeSynth];
+  private readonly uartScopes: [UartScopeSynth, UartScopeSynth];
+  /** All of them, for what a frame, a stop, a reset and a pad's own edge ask of each. */
+  private readonly scopes: ReadonlyArray<I2cScopeSynth | SpiScopeSynth | UartScopeSynth>;
   constructor(pinManager: PinManager) {
     this.pinManager = pinManager;
     // Each manager is also that controller's port for the bus fabric, with
@@ -851,12 +846,30 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         config: () => this.spiPorts[unit].config(),
       });
     this.spiScopes = [spiScope(0), spiScope(1)];
+    const uartScope = (unit: 0 | 1) =>
+      new UartScopeSynth({
+        sink,
+        tx: () => this.uartRouting[unit].tx,
+        nowMs,
+        line: () => {
+          const uart = this.rp2040?.uart[unit];
+          return uart ? rpUartLink(uart as unknown as RpUartLike) : null;
+        },
+      });
+    this.uartScopes = [uartScope(0), uartScope(1)];
+    this.scopes = [...this.i2cScopes, ...this.spiScopes, ...this.uartScopes];
     this.uartPorts = [
       new RpUartPort(0, () => this.rp2040?.uart[0] ?? null, () => this.uartRouting[0], (b) => this.queueUartByte(0, b)),
       new RpUartPort(1, () => this.rp2040?.uart[1] ?? null, () => this.uartRouting[1], (b) => this.queueUartByte(1, b)),
     ];
     this.busBinding = {
-      pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.busDriveInput(pin, level)),
+      pins: {
+        ...boardPinsFromPinManager(this.pinManager, (pin, level) => this.busDriveInput(pin, level)),
+        releaseInput: (pin) => {
+          this.busHeldLow.delete(pin);
+          inputDoors(this).releaseInput(pin);
+        },
+      },
       spi: this.spiPorts,
       i2c: this.i2cBuses,
       uart: this.uartPorts,
@@ -1405,87 +1418,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   }
 
   /**
-   * Resolve the GPIO index currently routed to a given UART's TX line.
-   *
-   * The RP2040 GPIO function-select register decides which signal each pad
-   * carries; UART has FUNCSEL == 2.  Per datasheet, UART0_TX can land on
-   * GP0 / GP12 / GP16 / GP28 and UART1_TX on GP4 / GP8 / GP20 / GP24.  We
-   * walk the candidates and pick the first whose function select is UART.
-   * If none is mapped (rare — the firmware hasn't called `Serial.begin()`
-   * properly) fall back to the default for that UART (GP0 / GP4).
-   */
-  private rp2040UartTxPin(uartIdx: 0 | 1): number {
-    const FUNCTION_UART = 2;
-    const candidates = uartIdx === 0 ? [0, 12, 16, 28] : [4, 8, 20, 24];
-    if (this.rp2040) {
-      for (const g of candidates) {
-        const pin = this.rp2040.gpio[g];
-        if (
-          pin &&
-          (pin as unknown as { functionSelect: number }).functionSelect === FUNCTION_UART
-        ) {
-          return g;
-        }
-      }
-    }
-    return uartIdx === 0 ? 0 : 4;
-  }
-
-  /**
-   * Synthesize a bit-level UART frame on the TX pin so the oscilloscope
-   * sees a real waveform during `Serial.print` / `Serial1.print`.
-   *
-   * rp2040js's UART peripheral fires `onByte(value)` per transmitted byte
-   * but never toggles the corresponding GPIO — the same gap closed in
-   * AVRSimulator.emitUartTxFrame().  Here we do the same: build the frame
-   * (start LOW + data LSB-first + stop HIGH) using the UART's live
-   * `baudRate` and `bitsPerChar`, then push one transition per bit-change
-   * through `onPinChangeWithTime` so the scope draws the waveform at the
-   * actual silicon-equivalent baud rate.
-   *
-   * Time is taken from the RP2040 clock (nanos counter), matching the
-   * existing GPIO-listener path in `setupGpioListeners()` — UART
-   * waveforms therefore stack consistently with any other pin trace.
-   */
-  private emitUartTxFrame(uartIdx: 0 | 1, byte: number): void {
-    if (!this.rp2040 || !this.onPinChangeWithTime) return;
-    const uart = this.rp2040.uart[uartIdx];
-    if (!uart) return;
-    const baud = uart.baudRate;
-    if (!baud || baud <= 0) return;
-
-    const txPin = this.rp2040UartTxPin(uartIdx);
-    const dataBits = uart.bitsPerChar;
-    const clk = (this.rp2040 as unknown as { clock?: { nanos: number } }).clock;
-    const startMs = clk ? clk.nanos / 1_000_000 : 0;
-    const bitMs = 1000 / baud;
-
-    // First frame after boot: seed an explicit idle HIGH one bit-period
-    // before the start bit so the scope has a HIGH baseline to draw the
-    // start-bit transition against.  Subsequent frames inherit the HIGH
-    // baseline from the previous frame's stop bit.
-    if (!this.uartTxSeeded[uartIdx]) {
-      this.onPinChangeWithTime(txPin, true, Math.max(0, startMs - bitMs));
-      this.uartTxSeeded[uartIdx] = true;
-    }
-
-    const bits: boolean[] = [false]; // start bit
-    for (let i = 0; i < dataBits; i++) {
-      bits.push(((byte >> i) & 1) !== 0);
-    }
-    bits.push(true); // stop bit (rp2040js doesn't expose 2-stop-bit selection
-    // cleanly; default to 1 — same behaviour as 8N1 sketches)
-
-    let prevState = true;
-    for (let i = 0; i < bits.length; i++) {
-      if (bits[i] !== prevState) {
-        this.onPinChangeWithTime(txPin, bits[i], startMs + i * bitMs);
-        prevState = bits[i];
-      }
-    }
-  }
-
-  /**
    * Point a freshly built SoC's UARTs at the ports. Called by every path that
    * creates an RP2040, so the port bound before is the one the new SoC
    * shifts into. A new SoC starts with a quiet line: whatever the previous
@@ -1521,7 +1453,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     if (this.onSerialData && (unit === 1 || !this.micropythonMode)) {
       this.onSerialData(String.fromCharCode(byte), unit);
     }
-    this.emitUartTxFrame(unit, byte);
+    this.uartScopes[unit].frame(byte);
   }
 
   /**
@@ -1653,7 +1585,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
             state === GPIOPinState.InputPullUp ? 1 : state === GPIOPinState.InputPullDown ? 2 : 0;
           this.pinManager.setPinPull(pin, pull);
           // Seed the idle level the pull alone would produce (rp2040js does not
-          // auto-apply the pad pull to the readable input register). The
+          // auto-apply the pad pull to the readable input register), or the
+          // circuit's where it holds the pad whatever the pull (seedPull). The
           // connector overrides this whenever the pin's net is actually sourced
           // (rail / button / divider); an unwired pulled input keeps this level.
           // Into the input register and to the scope, which has to see this
@@ -1670,8 +1603,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
           // loses to it, as on the wire. Without this the master letting SDA
           // go for the ACK slot erased the ACK it was about to read.
           if (this.busHeldLow.has(pin)) this.seedInputLevel(pin, false);
-          else if (pull === 1) this.seedInputLevel(pin, true);
-          else if (pull === 2) this.seedInputLevel(pin, false);
+          else if (pull !== 0) this.seedInputLevel(pin, seedPull(this, pin, pull === 1));
           requestElectricalResolve();
           // The pad was RELEASED. This is the event the level channel above
           // cannot carry (no level moved, so `triggerPinChange` must stay
@@ -1833,24 +1765,22 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   }
 
   /**
-   * Hand the scope the Wire and SPI edges drawn so far (busScope.ts), reached
-   * by the clock or not: the run stopped, or a caller that steps the CPU
-   * itself is about to read the scope.
+   * Hand the scope the bus edges drawn so far (busScope.ts), reached by the
+   * clock or not: the run stopped, or a caller that steps the CPU itself is
+   * about to read the scope.
    */
   flushScopeEdges(): void {
-    for (const scope of this.i2cScopes) scope.flush();
-    for (const scope of this.spiScopes) scope.flush();
+    for (const scope of this.scopes) scope.flush();
   }
 
-  /** Hand the scope the Wire and SPI edges the clock has reached: once a frame. */
+  /** Hand the scope the bus edges the clock has reached: once a frame. */
   releaseScopeEdges(): void {
-    for (const scope of this.i2cScopes) scope.release();
-    for (const scope of this.spiScopes) scope.release();
+    for (const scope of this.scopes) scope.release();
   }
 
   /**
    * The scope slot for a pad's own edges (the core driving it, the level the
-   * circuit or a pull puts on it). A Wire or SPI drawing on that pad gives
+   * circuit or a pull puts on it). The drawing of a bus on that pad gives
    * way first, so the scope gets the pad's samples in time order: arduino-pico
    * bit-bangs its address probes on the I2C pads while the drawing of the
    * transfer before is still ahead of the clock (busScope.ts).
@@ -1858,8 +1788,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   private readonly padScope = (pin: number, state: boolean, timeMs: number): void => {
     const sink = this.onPinChangeWithTime;
     if (!sink) return;
-    for (const scope of this.i2cScopes) scope.padEdge(pin, timeMs);
-    for (const scope of this.spiScopes) scope.padEdge(pin, timeMs);
+    for (const scope of this.scopes) scope.padEdge(pin, timeMs);
     sink(pin, state, timeMs);
   };
 
@@ -1924,10 +1853,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
       cancelAnimationFrame(this.animationFrame);
       this.animationFrame = null;
     }
-    // Force a new idle-HIGH seed on the next byte: the scope buffer is
-    // typically cleared on stop/start, so the previous run's "seeded"
-    // flag would suppress the baseline sample for the next session.
-    this.uartTxSeeded = [false, false];
     this.lastTimestamp = 0;
     this.idleDetector.reset();
     this.flushScopeEdges();
@@ -2118,6 +2043,18 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   }
 
   /**
+   * Nothing outside drives the pad any more (its wire was deleted): it goes
+   * back to its own pull, and with none (or both, a bus keeper) stays where it
+   * was. Not under a bus target holding the line low, which outlives the
+   * solve. Asked for by connectDigitalInputsToMcu.
+   */
+  releasePinState(pin: number): void {
+    const gpio = this.rp2040?.gpio[pin];
+    if (!gpio || gpio.outputEnable || this.busHeldLow.has(pin)) return;
+    if (gpio.pullupEnabled !== gpio.pulldownEnabled) this.setPinState(pin, gpio.pullupEnabled);
+  }
+
+  /**
    * Type into the console. In MicroPython mode that is the USB CDC port
    * alone. On a compiled firmware it is UART0 RX and, once the guest has
    * opened its USB CDC port, that port too: which of the two the sketch's
@@ -2213,6 +2150,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     if (channel >= 0 && channel < 5) {
       this.rp2040.adc.channelValues[channel] = Math.max(0, Math.min(4095, value));
     }
+  }
+
+  /** Nothing feeds this ADC pad any more: back to the middle of the range, where a new chip starts. */
+  clearAdcVoltage(pin: number): void {
+    if (pin >= 26 && pin <= 29) this.setADCValue(pin - 26, 2048);
   }
 
   // ── Generic sensor registration (board-agnostic API) ──────────────────────

@@ -23,19 +23,28 @@
  * single solver-error warning and the rest of the rules are skipped.
  */
 import { lineGaps } from '../line/requestLine';
-import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
+import {
+  GROUND_PIN_RE,
+  VCC_PIN_RE,
+  boardSupplyAt,
+  buildNetlist,
+  connectionPairs,
+  outranksSupply,
+  sanitizeSpiceId,
+  type BoardSupply,
+} from '../spice/NetlistBuilder';
 import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, isSpiceMapped, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
 import { outputStageNodes } from '../spice/outputStage';
-import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
+import { BOARD_PIN_GROUPS, auxRailNetName, logicRailNetName, railVolts } from '../spice/boardPinGroups';
 import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
-import type { BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
+import type { BoardForSpice, BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
 import { formatFieldValue, readValueField, unreadableValues } from '../spice/valueFields';
 import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
-import { COMPONENT_RATINGS } from './componentRatings';
+import { boardRatingFor, COMPONENT_RATINGS, ratedSupplyPin } from './componentRatings';
 import { chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
 import { hasChipLikePads } from '../customChips/chipLikePads';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
@@ -45,6 +54,8 @@ import { SEVEN_SEGMENT_PINS, sevenSegmentDigits, sevenSegmentSenseKey, sevenSegm
 import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
 import { reversedSupplyWarnings, type PowerPinsLookup } from './reversedSupply';
 import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
+import { BOARD_KIND_LABELS } from '../../types/board';
+import type { BoardKind } from '../../types/board';
 import { flagProperty } from '../../utils/flagProperty';
 import type { TimeWaveforms } from '../spice/types';
 
@@ -435,6 +446,17 @@ export async function verifyCircuit(
   const sourceOf = (comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null =>
     sourceInfo(comp, wiredPins.get(comp.id) ?? NO_PINS);
 
+  // The boards' own supply that holds each net, and the pad it is on.
+  const boardSupplyOn = new Map<string, { supply: BoardSupply; board: BoardForSpice; pin: string }>();
+  for (const board of input.boards) {
+    for (const pin of wiredPins.get(board.id) ?? []) {
+      const net = pinNetMap.get(`${board.id}:${pin}`);
+      const supply = boardSupplyAt(board, pin);
+      if (net === undefined || net === '0' || !supply) continue;
+      if (outranksSupply(supply, boardSupplyOn.get(net)?.supply)) boardSupplyOn.set(net, { supply, board, pin });
+    }
+  }
+
   // ── Board over-voltage (graph-based, no solve) ─────────────────────────
   // Runs BEFORE the solve so it still reports even when an external source on
   // a board's vcc rail makes the .op singular. A board's supply pins collapse
@@ -446,7 +468,7 @@ export async function verifyCircuit(
   const boardWarned = new Set<string>();
   for (const board of input.boards) {
     if (!board.boardKind) continue;
-    const rating = COMPONENT_RATINGS[board.boardKind];
+    const rating = boardRatingFor(board.boardKind);
     if (!rating) continue;
     for (const wire of input.wires) {
       if (boardWarned.has(board.id)) break;
@@ -455,7 +477,7 @@ export async function verifyCircuit(
         [wire.end, wire.start],
       ] as const) {
         if (boardEnd.componentId !== board.id) continue;
-        const sp = rating.supplyPins.find((p) => p.name === boardEnd.pinName);
+        const sp = ratedSupplyPin(rating, boardEnd.pinName);
         if (!sp) continue;
         const src = input.components.find((c) => c.id === srcEnd.componentId);
         if (!src) continue;
@@ -467,7 +489,8 @@ export async function verifyCircuit(
             severity: 'warning',
             code: 'over-voltage',
             componentId: board.id,
-            message: `${rating.label} ${board.id} has ${formatVolts(info.volts)} wired to its ${sp.name} pin — above its ${formatVolts(
+            message: `${rating.label} ${board.id} has ${formatVoltsAgainst(info.volts, sp.absMaxVoltage)} wired to its ${boardEnd.pinName} pin — above its ${formatVoltsAgainst(
+              sp.absMaxVoltage,
               sp.absMaxVoltage,
             )} maximum. Real hardware would likely be damaged. Use the correct supply voltage (a regulator or level shifter).`,
             metric: info.volts,
@@ -475,6 +498,36 @@ export async function verifyCircuit(
           break;
         }
       }
+    }
+  }
+
+  // ── A board supply pin on a higher one (graph-based, no solve) ─────────
+  // Two boards' supplies joined, or one board's 5V and 3V3. A pad no rating
+  // names (most boards have none yet) is held to the voltage it carries.
+  for (const board of input.boards) {
+    if (!board.boardKind || boardWarned.has(board.id)) continue;
+    const rating = boardRatingFor(board.boardKind);
+    for (const pin of wiredPins.get(board.id) ?? []) {
+      const from = boardSupplyOn.get(pinNetMap.get(`${board.id}:${pin}`) ?? '0');
+      if (!from) continue;
+      const { volts } = from.supply;
+      const max = rating && ratedSupplyPin(rating, pin)?.absMaxVoltage;
+      const own = boardSupplyAt(board, pin)?.volts;
+      const limit = max ?? (own === undefined ? undefined : own * 1.1);
+      if (limit === undefined || volts <= limit) continue;
+      const label = rating?.label ?? BOARD_KIND_LABELS[board.boardKind as BoardKind] ?? board.boardKind;
+      const whose = from.board.id === board.id ? 'its own' : `${from.board.id}'s`;
+      const against = max === undefined ? `a ${formatVolts(own!)} supply` : `above its ${formatVolts(max)} maximum`;
+      warnings.push({
+        severity: 'warning',
+        code: 'over-voltage',
+        componentId: board.id,
+        message:
+          `${label} ${board.id} has ${whose} ${from.pin} pin (${formatVolts(volts)}) wired to its ${pin} pin, ` +
+          `${against}. Real hardware would likely be damaged. Wire together only supply pins of the same voltage.`,
+        metric: volts,
+      });
+      break;
     }
   }
 
@@ -603,7 +656,6 @@ export async function verifyCircuit(
   // flagged a potentiometer wired with its power pins swapped, whose 10 kOhm
   // track sits between the rails and shorts nothing (velxio/velxio-prod#21).
   // Blocking error.
-  const VCC_PIN_RE = /^(vcc|vdd|vcc_rail|5v|3v3|3\.3v)$/i;
   powerShort: for (const board of input.boards) {
     const supplyPins = new Set([
       ...(board.vccPinNames ?? []),
@@ -811,6 +863,7 @@ export async function verifyCircuit(
       // Aux rails (VIN / 5V on 3.3 V boards, 3V3 on 5 V boards) are board
       // -driven positive supplies too — Rule A1 must see them as sources.
       for (const b of input.boards) {
+        positiveSourceNets.add(logicRailNetName(b, input.boards[0]));
         if (b.auxVolts !== undefined) positiveSourceNets.add(auxRailNetName(b.auxVolts));
       }
     }
@@ -955,6 +1008,7 @@ export async function verifyCircuit(
       // Aux rails carry their own nominal voltage (a relay coil fed from VIN
       // sees 5 V, not the board's 3.3 V logic rail).
       for (const b of input.boards) {
+        if (nets.has(logicRailNetName(b, input.boards[0]))) consider(b.vcc);
         if (b.auxVolts !== undefined && nets.has(auxRailNetName(b.auxVolts))) {
           consider(b.auxVolts);
         }
@@ -982,7 +1036,7 @@ export async function verifyCircuit(
           const net = netOf(b.id, pinName);
           if (!net || returnNets.has(net) || !nets.has(net)) continue;
           const state = b.pins[pinName];
-          consider(state?.type === 'digital' ? state.v : b.vcc);
+          consider(boardSupplyOn.get(net)?.supply.volts ?? (state?.type === 'digital' ? state.v : b.vcc));
         }
       }
       return best;
@@ -2003,6 +2057,30 @@ function boardRailsOf(netlist: string): BoardRails {
   return { fold: (net) => uf.find(net), rails };
 }
 
+/** The most a board's pad takes, V, or undefined where no rating names it. */
+function padMaximum(board: BuildNetlistInput['boards'][number], pinName: string): number | undefined {
+  const rating = boardRatingFor(board.boardKind);
+  return rating && ratedSupplyPin(rating, pinName)?.absMaxVoltage;
+}
+
+/**
+ * Where to wire a supply of `volts` so that it powers the board, as the end
+ * of a sentence that says what else to do with it, or '' where no pin takes
+ * it: the pins the board declares (BoardForSpice.powerInputs), each with its
+ * range, else the VIN / 5V side of a 3.3 V board, less the pins rated below
+ * `volts`.
+ */
+function powerInputHint(board: BuildNetlistInput['boards'][number], volts: number): string {
+  const v = (x: number) => formatQuantity(x, 'V');
+  let pins = Object.entries(board.powerInputs ?? {}).map(([pin, r]) => `${pin} (${v(r.min)} to ${v(r.max)})`);
+  if (pins.length === 0 && board.auxVolts !== undefined && board.auxVolts > board.vcc) {
+    pins = (board.auxPinNames ?? []).filter(
+      (p) => !/\.\d+$/.test(p) && volts <= (padMaximum(board, p) ?? Number.POSITIVE_INFINITY),
+    );
+  }
+  return pins.length ? `, or wire it to ${board.id}'s ${pins.join(' or ')} pin, where it powers the board` : '';
+}
+
 /**
  * The warning for a power supply that sits at its limit because a board's own
  * rail holds the pin it is wired to, or null when no rail does, or when the
@@ -2077,7 +2155,7 @@ function supplyOnRailWarning(
     const held =
       `the simulation runs ${board.id} from its own ${v(rail.volts)} and holds that pin there, so the supply ` +
       `sits at its ${amps} current limit and its own current reading means nothing`;
-    const absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
+    const absMax = padMaximum(board, pinName);
     const setIt = `Set it between ${v(runsFrom.min)} and ${v(runsFrom.max)}.`;
     let message: string;
     if (!onPos) {
@@ -2112,12 +2190,10 @@ function supplyOnRailWarning(
   let absMax: number | undefined;
   if (board && pinName !== undefined) {
     where = `the ${pinName} pin of ${board.id}, ${holder}`;
-    absMax = COMPONENT_RATINGS[board.boardKind ?? '']?.supplyPins.find((p) => p.name === pinName)?.absMaxVoltage;
-    // A 3.3 V board takes power in on its VIN / 5V side.
-    if (!rail.input && board.auxVolts !== undefined && board.auxVolts > board.vcc && board.auxPinNames?.length) {
-      const pins = board.auxPinNames.filter((p) => !/\.\d+$/.test(p));
-      inputHint = `, or wire it to ${board.id}'s ${pins.join(' or ')} pin, where it powers the board`;
-    }
+    absMax = padMaximum(board, pinName);
+    // On an input rail the pin is where the board takes power in, unless the
+    // board declares other pins for that.
+    if (!rail.input || board.powerInputs) inputHint = powerInputHint(board, set);
   }
 
   const reading =
@@ -2140,7 +2216,8 @@ function supplyOnRailWarning(
     message =
       `Power supply ${src.id} is set to ${v(set)} and wired to ${where} and holds the pin above that. ` +
       `A bench supply cannot sink current, so on hardware it would deliver nothing while the board has ` +
-      `USB power; ${reading}. Set it above ${v(rail.volts)} to power the board from it, or remove it.`;
+      `USB power; ${reading}. ` +
+      (inputHint ? `Remove it${inputHint}.` : `Set it above ${v(rail.volts)} to power the board from it, or remove it.`);
   } else {
     message =
       `Power supply ${src.id} is set to ${v(set)} and wired to ${where}, above its setting. A bench supply ` +

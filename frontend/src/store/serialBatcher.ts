@@ -30,7 +30,7 @@ export type BatchFlush = (perBoard: Map<string, string>) => void;
 
 export interface SerialBatcher {
   append(boardId: string, ch: string): void;
-  /** Immediately flush any pending bytes. Exposed for tests. */
+  /** Immediately flush any pending bytes. */
   flushNow(): void;
 }
 

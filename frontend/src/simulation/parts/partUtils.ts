@@ -131,10 +131,12 @@ export function partTimeout(simulator: AnySimulator, cb: () => void, ms: number)
  * 25 C, and pins at full scale for everything below ~11 C — issue #233.)
  *
  * The split matches setAdcVoltage's own branches: AVR converts against a 5 V
- * reference, RP2040 and the ESP32 bridge against 3.3 V.
+ * reference, RP2040 and the ESP32 bridge against 3.3 V. A simulator whose board
+ * runs at another voltage says which (`analogRail`: an STM32F4 Discovery, 3.0 V).
  */
 export function analogRailVolts(simulator: AnySimulator): number {
-  if (typeof (simulator as any).setAdcVoltage === 'function') return 3.3; // ESP32 bridge
+  const bridge = simulator as { setAdcVoltage?: unknown; analogRail?: number };
+  if (typeof bridge.setAdcVoltage === 'function') return bridge.analogRail ?? 3.3; // ESP32 bridge
   if (simulator instanceof RP2040Simulator) return 3.3;
   return 5.0; // AVR
 }

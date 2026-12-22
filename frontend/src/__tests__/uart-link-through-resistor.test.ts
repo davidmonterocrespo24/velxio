@@ -136,6 +136,49 @@ describe('resolveAll walks a UART net across resistors', () => {
   });
 });
 
+describe('resolveAll with every pad of the node', () => {
+  const uno = (wires: ReturnType<typeof w>[], components: object[] = [], everyPad = true) => {
+    const state = {
+      boards: [board('uno', 'arduino-uno'), board('esp', 'esp32')],
+      components,
+      wires,
+    };
+    const r = createStoreNetResolver(() => state as never);
+    return boardsOf(r.resolveAll!({ kind: 'board', boardId: 'uno', pin: 1 }, everyPad));
+  };
+
+  it('names the pins of one board that a wire joins, on a breadboard too', () => {
+    const jumper = [w('a', ['uno', '1'], ['uno', '5'])];
+    expect(uno(jumper)).toEqual(['uno:1', 'uno:5']);
+    expect(uno(jumper, [], false)).toEqual(['uno:1']);
+    const row = [
+      w('a', ['uno', '1'], ['bb', '5t.a']),
+      w('b', ['uno', '5'], ['bb', '5t.c']),
+      w('c', ['esp', '16'], ['bb', '5t.e']),
+    ];
+    expect(uno(row, [part('bb', 'breadboard', '')])).toEqual(['esp:16', 'uno:1', 'uno:5']);
+  });
+
+  it('but not the ones a resistor or an LED lies between: they are other lines', () => {
+    const ladder = [
+      w('a', ['uno', '1'], ['r1', '1']),
+      w('b', ['r1', '2'], ['r2', '1']),
+      w('c', ['r2', '2'], ['uno', '0']),
+    ];
+    const legs = [part('r1', 'resistor', '20k'), part('r2', 'resistor', '20k')];
+    expect(uno(ladder, legs)).toEqual(['uno:1']);
+    const led = [w('a', ['uno', '1'], ['led', 'A']), w('b', ['led', 'C'], ['uno', '5'])];
+    expect(uno(led, [part('led', 'led', '')])).toEqual(['uno:1']);
+    // across it, another board is reached as ever, by the pads of its node
+    const series = [
+      w('a', ['uno', '1'], ['r1', '1']),
+      w('b', ['r1', '2'], ['esp', '16']),
+      w('c', ['esp', '16'], ['esp', '4']),
+    ];
+    expect(uno(series, [part('r1', 'resistor', '1k')])).toEqual(['esp:16', 'esp:4', 'uno:1']);
+  });
+});
+
 // ── The fabric end to end: the byte crosses the divider ────────────────────
 
 class Port implements UartControllerPort {

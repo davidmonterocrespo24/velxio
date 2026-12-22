@@ -99,12 +99,13 @@ describe('boardPadVolts', () => {
     expect(boardPadVolts(state, 'esp', 'GND.3')).toBe(0);
   });
 
-  it('puts every VCC pad at the first board\'s rail, as the netlist does', () => {
+  it("puts a VCC pad at its own board's volts, as the netlist does", () => {
     const state = canvas([], [
       { id: 'esp', boardKind: 'esp32' },
       { id: UNO, boardKind: UNO },
     ]);
-    expect(boardPadVolts(state, UNO, '5V')).toBe(3.3);
+    expect(boardPadVolts(state, UNO, '5V')).toBe(5);
+    expect(boardPadVolts(state, 'esp', '3V3')).toBe(3.3);
   });
 });
 

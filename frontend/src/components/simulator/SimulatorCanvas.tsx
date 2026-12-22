@@ -1666,8 +1666,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         const isSelfEnd = w.end.componentId === component.id;
         if (!isSelfStart && !isSelfEnd) return false;
         const otherEndpoint = isSelfStart ? w.end : w.start;
-        if (!isBoardComponent(otherEndpoint.componentId)) return false;
         const boardInstance = boards.find((b) => b.id === otherEndpoint.componentId);
+        if (!boardInstance && !isBoardComponent(otherEndpoint.componentId)) return false;
         const lookupKey = boardInstance ? boardInstance.boardKind : otherEndpoint.componentId;
         return boardPinToNumber(lookupKey, otherEndpoint.pinName) === -1;
       });
@@ -1827,13 +1827,13 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         const isStartSelf = wire.start.componentId === component.id;
         const otherEndpoint = isStartSelf ? wire.end : wire.start;
 
-        if (!isBoardComponent(otherEndpoint.componentId)) return;
-
         const boardId = otherEndpoint.componentId;
+        const boardInstance = boards.find((b) => b.id === boardId);
+        if (!boardInstance && !isBoardComponent(boardId)) return;
+
         const bridge = getEsp32Bridge(boardId);
         if (!bridge) return; // not an ESP32 board
 
-        const boardInstance = boards.find((b) => b.id === boardId);
         const lookupKey = boardInstance ? boardInstance.boardKind : boardId;
         const gpioPin = boardPinToNumber(lookupKey, otherEndpoint.pinName);
         // boardPinToNumber returns -1 (not null) for power/ground pins, so a `=== null`

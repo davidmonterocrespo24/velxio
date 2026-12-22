@@ -8,8 +8,9 @@
  * the controller takes into the edges the pads would show, for the scope
  * ONLY: they go to the board's scope feed (`onPinChangeWithTime`), never to
  * the PinManager or the bus fabric, where a software-I2C decoder on the same
- * pads would read every byte a second time. The UART TX frames are drawn the
- * same way (AVRSimulator.emitUartTxFrame).
+ * pads would read every byte a second time. A UART's TX is drawn the same way
+ * (UartScopeSynth; the AVR, whose USARTs take the time of their frames, draws
+ * its own in AVRSimulator.emitUartTxFrame).
  *
  * Timing. A step starts at the board clock or where the previous one ended,
  * whichever is later: the synthesizer keeps its own bus-busy cursor. On the
@@ -21,6 +22,12 @@
  * the picture whole (an I2C transaction from START to STOP, an SPI frame)
  * until the clock catches up. What is drawn is a complete, correctly timed
  * transfer, unless a pad cuts it short (below).
+ *
+ * An engine that tells of a step once it is over on the wire (stm32js) says
+ * so (`toldAtEnd`), and the step is drawn ending at the clock: drawn from it,
+ * the last byte of a transfer was still going out after its chip select rose.
+ * What a UART is given to send at once (a FIFO, or a model with no limit)
+ * goes out one frame after the other, as any other step.
  *
  * Order. The scope stores each line's samples in the order it gets them, and
  * the pads' own edges (the GPIO path, the levels the circuit puts on a pad)
@@ -118,6 +125,8 @@ class Line {
   pendingPin = -1;
   /** The level of the last sample the scope was handed on this line. */
   handedLevel: boolean | null = null;
+  /** When the pad last moved by itself: a step told at its end draws nothing before it. */
+  movedMs = -Infinity;
   /** The pad the line is routed to now. */
   readonly pin: () => number | undefined;
   constructor(pin: () => number | undefined) {
@@ -155,6 +164,7 @@ class Drawing {
     }
     if (line.level === level) return;
     line.level = level;
+    if (at < line.movedMs) at = line.movedMs;
     if (this.sink !== sink || (line.chunks.length > 0 && line.pendingPin !== pin)) this.flush();
     this.sink = sink;
     line.pendingPin = pin;
@@ -166,6 +176,11 @@ class Drawing {
     last.push({ timeMs: at, state: level });
     this.count++;
     this.drawnSinceSettle++;
+  }
+
+  /** Samples drawn that the scope has not been handed yet. */
+  get waiting(): boolean {
+    return this.count > 0;
   }
 
   /** Put `line` back to `level` at `at` where the drawing left it at the other level. */
@@ -269,6 +284,19 @@ class Drawing {
 const watches = (sink: ScopeSink, pin: number | undefined): boolean =>
   pin !== undefined && sink.wants !== undefined && sink.wants(pin);
 
+/** The pad `pin` moved by itself at `t`: whichever of `lines` is routed to it knows. */
+const moved = (pin: number, t: number, ...lines: Line[]): void => {
+  for (const line of lines) if (line.pin() === pin) line.movedMs = t;
+};
+
+/** The MCU was reset, and with it the clock: nothing is known of the levels of `lines`. */
+const forget = (...lines: Line[]): void => {
+  for (const line of lines) {
+    line.level = null;
+    line.movedMs = -Infinity;
+  }
+};
+
 // ── I2C ─────────────────────────────────────────────────────────────────────
 
 /** SCL's LOW and HIGH time, in ms. */
@@ -287,6 +315,8 @@ export interface I2cScopeOptions {
   nowMs: () => number;
   /** SCL's timing now, or null when the controller has none to give. */
   timing: () => I2cScopeTiming | null;
+  /** Each step is over when it is told, not beginning. */
+  toldAtEnd?: boolean;
 }
 
 type I2cDraw = (
@@ -323,9 +353,13 @@ export class I2cScopeSynth implements I2cScopeTap {
     this.drawing = new Drawing([this.sdaLine, this.sclLine]);
   }
 
-  /** Hand the scope the edges the board clock has reached (the engine's frame ended). */
-  release(): void {
+  /**
+   * Hand the scope the edges the board clock has reached (the engine's frame
+   * ended). Returns whether some it has not reached wait on.
+   */
+  release(): boolean {
     this.drawing.flush(this.opts.nowMs());
+    return this.drawing.waiting;
   }
 
   /** Hand the scope every edge drawn so far, reached or not (the run stopped). */
@@ -346,6 +380,7 @@ export class I2cScopeSynth implements I2cScopeTap {
    * cut short where the probe starts.
    */
   padEdge(pin: number, t: number): void {
+    moved(pin, t, this.sdaLine, this.sclLine);
     const onSda = pin === this.sdaLine.pendingPin;
     if (!onSda && pin !== this.sclLine.pendingPin) return;
     const d = this.drawing;
@@ -365,8 +400,7 @@ export class I2cScopeSynth implements I2cScopeTap {
     this.cursorMs = 0;
     this.open = false;
     this.skipping = false;
-    this.sdaLine.level = null;
-    this.sclLine.level = null;
+    forget(this.sdaLine, this.sclLine);
   }
 
   start(): void {
@@ -458,8 +492,9 @@ export class I2cScopeSynth implements I2cScopeTap {
     const timing = this.opts.timing();
     if (!timing || !(timing.lowMs > 0) || !(timing.highMs > 0)) return;
     const now = this.opts.nowMs();
-    const t0 = Math.max(now, this.cursorMs);
-    this.cursorMs = t0 + periods * (timing.lowMs + timing.highMs);
+    const length = periods * (timing.lowMs + timing.highMs);
+    const t0 = Math.max(this.opts.toldAtEnd ? now - length : now, this.cursorMs);
+    this.cursorMs = t0 + length;
     const d = this.drawing;
     draw(
       t0,
@@ -483,6 +518,8 @@ export interface SpiScopeOptions {
   nowMs: () => number;
   /** The controller's mode, bit order and clock now (SpiControllerPort.config). */
   config: () => SpiControllerConfig;
+  /** Each frame is over when it is told, not beginning. */
+  toldAtEnd?: boolean;
 }
 
 /** The SCK, MOSI and MISO edges of a hardware SPI controller, one frame at a time. */
@@ -504,9 +541,13 @@ export class SpiScopeSynth {
     this.drawing = new Drawing([this.sckLine, this.mosiLine, this.misoLine]);
   }
 
-  /** Hand the scope the edges the board clock has reached (the engine's frame ended). */
-  release(): void {
+  /**
+   * Hand the scope the edges the board clock has reached (the engine's frame
+   * ended). Returns whether some it has not reached wait on.
+   */
+  release(): boolean {
     this.drawing.flush(this.opts.nowMs());
+    return this.drawing.waiting;
   }
 
   /** Hand the scope every edge drawn so far, reached or not (the run stopped). */
@@ -521,6 +562,7 @@ export class SpiScopeSynth {
    * where an SPI pad rests that no frame drives.
    */
   padEdge(pin: number, t: number): void {
+    moved(pin, t, this.sckLine, this.mosiLine, this.misoLine);
     const line =
       pin === this.sckLine.pendingPin
         ? this.sckLine
@@ -540,9 +582,7 @@ export class SpiScopeSynth {
   reset(): void {
     this.drawing.flush();
     this.cursorMs = 0;
-    this.sckLine.level = null;
-    this.mosiLine.level = null;
-    this.misoLine.level = null;
+    forget(this.sckLine, this.mosiLine, this.misoLine);
   }
 
   /**
@@ -578,11 +618,12 @@ export class SpiScopeSynth {
     const mode = cfg.mode ?? 0;
     const cpol = (mode & 2) !== 0;
     const cpha = (mode & 1) !== 0;
-    let t0 = Math.max(now, this.cursorMs);
     // SCK settles at its idle level (CPOL) half a period before the first
     // clock when it is not there already: a new mode, or the first frame.
     const settle = this.sckLine.level !== cpol;
-    this.cursorMs = t0 + (settle ? P / 2 : 0) + n * P;
+    const length = (settle ? P / 2 : 0) + n * P;
+    let t0 = Math.max(this.opts.toldAtEnd ? now - length : now, this.cursorMs);
+    this.cursorMs = t0 + length;
 
     const lsb = cfg.bitOrder === 'lsb';
     const d = this.drawing;
@@ -615,6 +656,118 @@ export class SpiScopeSynth {
         sck(ti + P / 2, cpol);
       }
     }
+    d.settle(now);
+  }
+}
+
+// ── UART ────────────────────────────────────────────────────────────────────
+
+/**
+ * How many characters the drawing of a UART may run ahead of the clock where
+ * that is longer than MAX_LEAD_MS: a program hands an ESP32's FIFO 128 at
+ * once, which take 133 ms on the wire at 9600 baud and 4 s at 300.
+ */
+export const MAX_LEAD_CHARACTERS = 128;
+
+/** What a UART's frames are made of. */
+export interface UartScopeLine {
+  baud: number;
+  dataBits: number;
+  parity: 'none' | 'even' | 'odd';
+  stopBits: number;
+}
+
+export interface UartScopeOptions {
+  sink: () => ScopeSink | null;
+  /** The pad TX is routed to now. */
+  tx: () => number | undefined;
+  nowMs: () => number;
+  /** The line settings now, or null while the UART has no rate. */
+  line: () => UartScopeLine | null;
+  /** Each frame is over when it is told, not beginning. */
+  toldAtEnd?: boolean;
+}
+
+/**
+ * The edges of a UART's TX, one frame at a time: the start bit LOW, the data
+ * LSB first, the parity bit, the stop bits HIGH, as the line rests.
+ */
+export class UartScopeSynth {
+  private readonly opts: UartScopeOptions;
+  private readonly line: Line;
+  private readonly drawing: Drawing;
+  private cursorMs = 0;
+  /** Frames left out so far (see MAX_LEAD_CHARACTERS), for whoever asks. */
+  skippedFrames = 0;
+
+  constructor(opts: UartScopeOptions) {
+    this.opts = opts;
+    this.line = new Line(opts.tx);
+    this.drawing = new Drawing([this.line]);
+  }
+
+  /** As I2cScopeSynth.release. */
+  release(): boolean {
+    this.drawing.flush(this.opts.nowMs());
+    return this.drawing.waiting;
+  }
+
+  /** Hand the scope every edge drawn so far, reached or not (the run stopped). */
+  flush(): void {
+    this.drawing.flush();
+  }
+
+  /** The pad `pin` moved by itself at `t`: as I2cScopeSynth.padEdge. */
+  padEdge(pin: number, t: number): void {
+    moved(pin, t, this.line);
+    if (pin !== this.line.pendingPin) return;
+    if (this.drawing.dropAfter(t) && this.cursorMs > t) this.cursorMs = t;
+    this.drawing.flush(t);
+    this.line.level = null;
+  }
+
+  /** The MCU was reset: the cursor starts over. */
+  reset(): void {
+    this.drawing.flush();
+    this.cursorMs = 0;
+    forget(this.line);
+  }
+
+  /** A character the UART sends. */
+  frame(value: number): void {
+    const sink = this.opts.sink();
+    if (!sink) return;
+    const pin = this.line.pin();
+    if (pin === undefined || !watches(sink, pin)) {
+      this.line.level = null;
+      return;
+    }
+    const line = this.opts.line();
+    if (!line || !(line.baud > 0)) return;
+    const { dataBits, parity, stopBits } = line;
+    const T = 1000 / line.baud;
+    const beforeStop = 1 + dataBits + (parity === 'none' ? 0 : 1);
+    const length = (beforeStop + stopBits) * T;
+    const now = this.opts.nowMs();
+    if (this.cursorMs - now > Math.max(MAX_LEAD_MS, MAX_LEAD_CHARACTERS * length)) {
+      this.skippedFrames++;
+      return;
+    }
+    const t0 = Math.max(this.opts.toldAtEnd ? now - length : now, this.cursorMs);
+    this.cursorMs = t0 + length;
+    const d = this.drawing;
+    const put = (at: number, level: boolean) => d.put(sink, this.line, pin, true, at, level);
+    // At rest before the first frame, for its start bit to be seen to fall.
+    if (this.line.level === null) put(Math.max(t0 - T, 0), true);
+    put(t0, false);
+    let odd = false;
+    for (let i = 0; i < dataBits; i++) {
+      const bit = ((value >> i) & 1) !== 0;
+      if (bit) odd = !odd;
+      put(t0 + (1 + i) * T, bit);
+    }
+    if (parity !== 'none') put(t0 + (1 + dataBits) * T, parity === 'even' ? odd : !odd);
+    put(t0 + beforeStop * T, true);
     d.settle(now);
   }
 }

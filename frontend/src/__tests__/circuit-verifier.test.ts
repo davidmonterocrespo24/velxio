@@ -9,6 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { verifyCircuit } from '../simulation/verify/circuitVerifier';
 import { BOARD_PIN_GROUPS } from '../simulation/spice/boardPinGroups';
+import { registerProBoards, type ProBoardDef } from '../lib/proBoardRegistry';
 import type { BoardForSpice, BuildNetlistInput } from '../simulation/spice/types';
 
 // ── Building blocks ──────────────────────────────────────────────────────
@@ -348,6 +349,78 @@ describe('verifyCircuit — board over-voltage (graph-based)', () => {
       };
       const result = await verifyCircuit(input);
       expect(result.warnings.map((w) => w.code)).not.toContain('over-voltage');
+    },
+  );
+
+  /** What the check says of a supply of `volts` wired straight to `pin`. */
+  async function overVoltageAt(boardKind: string, pin: string, volts: number): Promise<string[]> {
+    const result = await verifyCircuit({
+      components: [pwr('ps', volts)],
+      wires: [w('w1', ['ps', 'SIG'], ['b', pin]), w('w2', ['b', 'GND'], ['ps', 'GND'])],
+      boards: [board('b', boardKind)],
+      analysis: { kind: 'op' },
+    });
+    return result.warnings.filter((x) => x.code === 'over-voltage' && x.componentId === 'b').map((x) => x.message);
+  }
+
+  it(
+    "a further pad of a rail is that rail: 9 V on a Discovery's 3V3.1 is flagged by the 3V3 rating",
+    { timeout: 30_000 },
+    async () => {
+      // The Discovery brings VDD out on five pads and the 5 V on two, the
+      // Olimex VDD on four. Only the pad with the bare name was rated, so the
+      // same supply one hole further on passed (velxio/velxio-prod#447).
+      const pads: Array<[string, string, number]> = [
+        ['stm32-f4-discovery', '3V3.1', 4],
+        ['stm32-f4-discovery', '5V.1', 6],
+        ['stm32-olimex-h405', '3V3.3', 4],
+      ];
+      for (const [kind, pad, max] of pads) {
+        const said = await overVoltageAt(kind, pad, 9);
+        expect(said, `${kind} ${pad}`).toHaveLength(1);
+        // The pad the wire is on, not the one the rating is written under.
+        expect(said[0]).toContain(`9.0 V wired to its ${pad} pin`);
+        expect(said[0]).toContain(`above its ${max}.0 V maximum`);
+      }
+      expect(await overVoltageAt('stm32-f4-discovery', '5V.1', 5)).toEqual([]);
+      expect(await overVoltageAt('stm32-f4-discovery', '3V3.1', 3.3)).toEqual([]);
+    },
+  );
+
+  it(
+    'a board an overlay registers is checked by the ratings it declares, and one without them is not',
+    { timeout: 30_000 },
+    async () => {
+      const def = (kind: string, extra: Partial<ProBoardDef>): ProBoardDef => ({
+        kind,
+        label: `Test ${kind}`,
+        description: '',
+        fqbn: null,
+        tag: `velxio-${kind}`,
+        size: { w: 10, h: 10 },
+        power: { vcc: 3.3, gnd: ['GND'], vcc_pins: ['3V3'] },
+        ...extra,
+      });
+      registerProBoards([
+        def('rated-overlay-board', {
+          ratings: {
+            label: 'Rated Overlay Board',
+            supplyPins: [
+              { name: '3V3', absMaxVoltage: 4 },
+              { name: 'E5V', absMaxVoltage: 5.25 },
+            ],
+            gndPins: ['GND'],
+          },
+        }),
+        def('unrated-overlay-board', {}),
+      ]);
+      const said = await overVoltageAt('rated-overlay-board', '3V3', 12);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('Rated Overlay Board b has 12.0 V wired to its 3V3 pin');
+      // A limit of 5.25 V is not written "5.3 V", a value it does not allow.
+      expect((await overVoltageAt('rated-overlay-board', 'E5V', 5.5))[0]).toContain('above its 5.25 V maximum');
+      expect(await overVoltageAt('rated-overlay-board', 'E5V', 5)).toEqual([]);
+      expect(await overVoltageAt('unrated-overlay-board', '3V3', 12)).toEqual([]);
     },
   );
 });

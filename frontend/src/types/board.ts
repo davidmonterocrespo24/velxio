@@ -323,7 +323,7 @@ export const BOARD_KIND_FQBN: Record<BoardKind, string | null> = {
   'stm32-f4-discovery': 'STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG',
   'stm32-olimex-h405': 'STMicroelectronics:stm32:GenF4:pnum=GENERIC_F405RGTX',
   'stm32-netduino-plus2': 'STMicroelectronics:stm32:GenF4:pnum=GENERIC_F405RGTX',
-  'stm32-netduino2': 'STMicroelectronics:stm32:GenF2:pnum=GENERIC_F205RGTX',
+  'stm32-netduino2': 'STMicroelectronics:stm32:GenF2:pnum=GENERIC_F205RFTX',
   attiny85: 'ATTinyCore:avr:attinyx5:chip=85,clock=16pll',
 };
 

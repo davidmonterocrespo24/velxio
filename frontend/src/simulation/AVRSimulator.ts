@@ -44,7 +44,7 @@ import type { AVRTimerConfig } from 'avr8js/dist/esm/peripherals/timer';
 import type { AVRInterruptConfig } from 'avr8js/dist/esm/cpu/cpu';
 import type { ADCConfig, ADCMuxConfiguration } from 'avr8js/dist/esm/peripherals/adc';
 import { ADCMuxInputType, ADCReference } from 'avr8js/dist/esm/peripherals/adc';
-import { PinManager } from './PinManager';
+import { PinManager, SLOWEST_PWM_HZ } from './PinManager';
 import type {
   BusCapableSimulator,
   EngineBinding,
@@ -52,10 +52,10 @@ import type {
   SpiControllerConfig,
   SpiControllerPort,
   SpiMode,
-  SpiPeripheralPort,
   SpiRouting,
   I2cPeripheralPort,
   I2cTarget,
+  PeripheralGuest,
   UartConfig,
   UartControllerPort,
   UartRouting,
@@ -63,13 +63,14 @@ import type {
 import { ExternalPinScopeFeed } from './externalPinScope';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
+import { AvrSpiSlave } from './AvrSpiSlave';
 import { hexToUint8Array } from '../utils/hexParser';
 import type { SerialLink } from '../store/serialWire';
 import { I2CBusManager, nullI2CMaster } from './I2CBusManager';
-import { boardPinsFromPinManager } from './buses/boardPins';
+import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
 import { ATMEGA328P_TABLE, ATMEGA2560_TABLE } from './buses/boardPinTables/avr';
-import { notePullSeed } from './pullSeeds';
+import { seedPull } from './pullSeeds';
 
 /**
  * AVRSimulator - Emulates Arduino Uno (ATmega328p) using avr8js
@@ -92,7 +93,7 @@ interface PwmPinDef {
    *  TCCR1 / GTCCR on the ATtiny85) and their mask. Absent: always connected. */
   comAddr?: number;
   comMask?: number;
-  /** The timer the channel belongs to, for the duty its mode gives (pwmDuty); absent on the ATtiny85's Timer1. */
+  /** The timer the channel belongs to, for the duty its mode gives (pwmDuty); absent on the ATtiny85's Timer1 (tinyWave). */
   timer?: PwmTimer;
 }
 
@@ -110,11 +111,15 @@ interface PwmTimer {
   ocrA: number;
   /** ICRn (16-bit timers), TOP in the modes that count to it. */
   icr?: number;
+  /** What CSn2:0 divides the CPU's clock by, where it is not CLOCK_DIVIDERS. */
+  dividers?: readonly number[];
 }
+/** CSn2:0 of every timer but Timer2 (ATmega328P Tables 15-9 and 16-5); 0 is a stopped timer, or one that counts a pin. */
+const CLOCK_DIVIDERS: readonly number[] = [0, 1, 8, 64, 256, 1024, 0, 0];
 
 const TIMER0: PwmTimer = { wide: false, tccrA: 0x44, tccrB: 0x45, ocrA: 0x47 };
 const TIMER1: PwmTimer = { wide: true, tccrA: 0x80, tccrB: 0x81, ocrA: 0x88, icr: 0x86 };
-const TIMER2: PwmTimer = { wide: false, tccrA: 0xb0, tccrB: 0xb1, ocrA: 0xb3 };
+const TIMER2: PwmTimer = { wide: false, tccrA: 0xb0, tccrB: 0xb1, ocrA: 0xb3, dividers: [0, 1, 8, 32, 64, 128, 256, 1024] };
 const TIMER3: PwmTimer = { wide: true, tccrA: 0x90, tccrB: 0x91, ocrA: 0x98, icr: 0x96 };
 const TIMER4: PwmTimer = { wide: true, tccrA: 0xa0, tccrB: 0xa1, ocrA: 0xa8, icr: 0xa6 };
 const TIMER5: PwmTimer = { wide: true, tccrA: 0x120, tccrB: 0x121, ocrA: 0x128, icr: 0x126 };
@@ -124,6 +129,7 @@ const TIMER5: PwmTimer = { wide: true, tccrA: 0x120, tccrB: 0x121, ocrA: 0x128, 
  * the Uno's, so analogWrite on PB0 and PB1 is (OCR + 1)/256 too.
  */
 const TINY85_TIMER0: PwmTimer = { wide: false, tccrA: 0x4a, tccrB: 0x53, ocrA: 0x49 };
+const { TCCR1: TINY85_TCCR1, GTCCR: TINY85_GTCCR, OCR1C: TINY85_OCR1C } = attinyTimer1Config;
 
 /**
  * A waveform generation mode: the PWM it makes (null for Normal, CTC and the
@@ -166,6 +172,60 @@ const WGM_16BIT: readonly WaveMode[] = [
   mode('fast', 'ocra', true),
 ];
 
+/** The mode a timer runs in. */
+const waveOf = (data: Uint8Array, { wide, tccrA, tccrB }: PwmTimer): WaveMode =>
+  wide
+    ? WGM_16BIT[((data[tccrB] & 0x18) >> 1) | (data[tccrA] & 0x03)]
+    : WGM_8BIT[((data[tccrB] & 0x08) >> 1) | (data[tccrA] & 0x03)];
+/** OCRnx or ICRn, two bytes on a 16-bit timer. */
+const readCompare = (data: Uint8Array, timer: PwmTimer, addr: number): number =>
+  timer.wide ? data[addr] | (data[addr + 1] << 8) : data[addr];
+const topOf = (data: Uint8Array, timer: PwmTimer, { top }: WaveMode): number =>
+  typeof top === 'number' ? top : readCompare(data, timer, top === 'ocra' ? timer.ocrA : (timer.icr ?? 0));
+/** COMnx1:0 of the channel whose bits `mask` picks from TCCRnA. */
+const comOf = (data: Uint8Array, timer: PwmTimer, mask: number): number =>
+  (data[timer.tccrA] & mask) >> (mask === 0xc0 ? 6 : mask === 0x30 ? 4 : 2);
+
+/**
+ * A compare output of the ATtiny85's Timer1 (ATtiny25/45/85 datasheet 2586Q,
+ * chapter 12): CTC1 and the clock, the CPU's over 2^(CS13:0 - 1), are in TCCR1,
+ * and a channel's PWM1x and COM1x1:0 in one register, TCCR1 for A and GTCCR
+ * for B. The counter starts over after OCR1C with CTC1 or in the PWM of either
+ * channel, after 255 with neither.
+ */
+function tinyWave(data: Uint8Array, def: PwmPinDef) {
+  const tccr1 = data[TINY85_TCCR1];
+  const control = data[def.comAddr!];
+  const toOcr1c = (tccr1 & 0xc0) !== 0 || (data[TINY85_GTCCR] & 0x40) !== 0;
+  return {
+    cs: tccr1 & 15,
+    pwm: (control & 0x40) !== 0,
+    com: (control >> 4) & 3,
+    top: toOcr1c ? data[TINY85_OCR1C] : 0xff,
+  };
+}
+
+/**
+ * The frequency of the wave a compare output makes, Hz, 0 where its timer is
+ * stopped or counts a pin. A period of fast PWM is TOP + 1 ticks and one of
+ * phase correct PWM twice TOP (datasheet 15.7.3, 15.7.4): 977 Hz on an Uno's
+ * D5 and D6, 490 Hz on its other four. A pin that toggles on the match takes
+ * two of them for a wave.
+ */
+function pwmHz(data: Uint8Array, def: PwmPinDef, clockHz: number): number {
+  const { timer, comMask = 0 } = def;
+  if (!timer) {
+    const { cs, pwm, top } = tinyWave(data, def);
+    return cs > 0 ? clockHz / (2 ** (cs - 1) * (top + 1) * (pwm ? 1 : 2)) : 0;
+  }
+  const divider = (timer.dividers ?? CLOCK_DIVIDERS)[data[timer.tccrB] & 7];
+  const wave = waveOf(data, timer);
+  const top = topOf(data, timer, wave);
+  const ticks = wave.pwm === 'phase' ? 2 * top : top + 1;
+  const waves = comOf(data, timer, comMask) === 1 ? 2 : 1;
+  return divider > 0 && ticks > 0 ? clockHz / (divider * ticks * waves) : 0;
+}
+
 /**
  * The share of the period a compare output holds its pin HIGH, from the
  * timer's live registers (velxio/velxio-prod#155); 0 while the channel is
@@ -180,32 +240,45 @@ const WGM_16BIT: readonly WaveMode[] = [
  * The circuit used OCR / 255 for every timer: right for the Uno's
  * phase-correct pins (3, 9, 10, 11), slightly low for Timer0's fast PWM pins
  * (5 and 6; 4 and 13 on the Mega), and blind to the 16-bit timers' TOP and
- * high bytes. Normal and CTC modes, which are not PWM, keep that old figure.
+ * high bytes. In Normal and CTC, which are not PWM, a pin that toggles on the
+ * match is a 50 % wave too; one the match clears or sets (tables 15-2 and
+ * 16-2) moves once and stays, which is no wave.
+ *
+ * The ATtiny85's Timer1 is HIGH for OCR1x of OCR1C, its three COM1x values
+ * all PWM and the last one inverting: LOW for good at 0 and HIGH at OCR1C (its
+ * datasheet's tables 12-1 and 12-2).
  */
 function pwmDuty(data: Uint8Array, def: PwmPinDef): number {
   const timer = def.timer;
-  if (!timer || def.comMask === undefined) {
-    const connected = def.comAddr === undefined || (data[def.comAddr] & (def.comMask ?? 0)) !== 0;
-    return connected ? data[def.ocrAddr] / 255 : 0;
+  if (!timer) {
+    const { pwm, com, top } = tinyWave(data, def);
+    if (com === 0) return 0;
+    if (!pwm) return com === 1 ? 0.5 : 0;
+    const high = top > 0 ? Math.min(1, data[def.ocrAddr] / top) : 1;
+    return com === 3 ? 1 - high : high;
   }
-  const shift = def.comMask === 0xc0 ? 6 : def.comMask === 0x30 ? 4 : 2;
-  const com = (data[timer.tccrA] & def.comMask) >> shift;
+  if (def.comMask === undefined) return data[def.ocrAddr] / 255;
+  const com = comOf(data, timer, def.comMask);
   if (com === 0) return 0;
-  const tccrA = data[timer.tccrA];
-  const tccrB = data[timer.tccrB];
-  const wave = timer.wide
-    ? WGM_16BIT[((tccrB & 0x18) >> 1) | (tccrA & 0x03)]
-    : WGM_8BIT[((tccrB & 0x08) >> 1) | (tccrA & 0x03)];
-  if (!wave.pwm) return data[def.ocrAddr] / 255;
-  if (com === 1) return shift === 6 && wave.toggleA ? 0.5 : 0;
-  const read = (addr: number) => (timer.wide ? data[addr] | (data[addr + 1] << 8) : data[addr]);
-  const top =
-    wave.top === 'ocra' ? read(timer.ocrA) : wave.top === 'icr' ? read(timer.icr ?? 0) : wave.top;
-  const ocr = read(def.ocrAddr);
+  const wave = waveOf(data, timer);
+  if (!wave.pwm) return com === 1 ? 0.5 : 0;
+  if (com === 1) return def.comMask === 0xc0 && wave.toggleA ? 0.5 : 0;
+  const top = topOf(data, timer, wave);
+  const ocr = readCompare(data, timer, def.ocrAddr);
   const high =
     wave.pwm === 'fast' ? Math.min(1, (ocr + 1) / (top + 1)) : top > 0 ? Math.min(1, ocr / top) : 1;
   return com === 3 ? 1 - high : high;
 }
+
+/**
+ * Whether a wave of `hz` is told as a duty, which the parts and the circuit
+ * take as an average. One the eye follows (SLOWEST_PWM_HZ) is not, nor the one
+ * of a timer with no clock, which stands still: the pin's edges and its level
+ * tell those. avr8js gives no edges for the ATtiny85's Timer1 in PWM, and
+ * there the duty is all there is.
+ */
+const isAveraged = (data: Uint8Array, def: PwmPinDef, hz: number): boolean =>
+  hz >= SLOWEST_PWM_HZ || (hz > 0 && !def.timer && tinyWave(data, def).pwm);
 
 // OCR register addresses → Arduino pin mapping for PWM (ATmega328P / Uno / Nano).
 // comAddr/comMask: the channel's COMnx bits in TCCRnA. While they are 0 the
@@ -303,7 +376,7 @@ const MEGA_PIN_TO_PORT = (() => {
 // was, as on the Uno; without them the last duty stuck (velxio/velxio-prod#141).
 // They also decide which of PB1's two channels (OC0B, OC1A) drives it.
 // Timer0's channels take the duty of its mode (pwmDuty), as on the ATmega;
-// Timer1's PWM is its own (TOP in OCR1C) and keeps OCR/255.
+// Timer1 is its own (tinyWave).
 const PWM_PINS_TINY85: PwmPinDef[] = [
   { ocrAddr: 0x49, pin: 0, label: 'OCR0A', comAddr: 0x4a, comMask: 0xc0, timer: TINY85_TIMER0 }, // Timer0A → PB0
   { ocrAddr: 0x48, pin: 1, label: 'OCR0B', comAddr: 0x4a, comMask: 0x30, timer: TINY85_TIMER0 }, // Timer0B → PB1
@@ -738,6 +811,12 @@ const TINY85_DDRB = 0x37;
 /** Every AVR variant here runs at 16 MHz. */
 const AVR_CPU_HZ = 16_000_000;
 
+/** The most a frame owes for what a master on another board has run of the guest: 0.2 s. */
+const MAX_LENT_CYCLES = AVR_CPU_HZ / 5;
+
+/** How long an interrupt that answers such a master may take, held at a conversion, before it is taken to wait for it: 0.2 ms. */
+const MAX_HELD_ANSWER_CYCLES = AVR_CPU_HZ / 5000;
+
 /** SREG's data address and its global interrupt enable bit. */
 const SREG = 0x5f;
 const SREG_I = 0x80;
@@ -791,6 +870,13 @@ class AvrCpu extends CPU {
 const AVR8JS_FAST_PWM = 3;
 
 type CompareChannel = 'A' | 'B' | 'C';
+
+/** The ATtiny85's Timer1. OCR1C comes out of reset at 0xFF (datasheet 12.3.6), and avr8js has it at 0. */
+function tinyTimer1(cpu: CPU): ATtinyTimer1 {
+  const timer = new ATtinyTimer1(cpu, attinyTimer1Config);
+  cpu.writeData(TINY85_OCR1C, 0xff);
+  return timer;
+}
 
 /**
  * The parts of an avr8js 0.21.0 AVRTimer that chipFastPwm reaches. Its
@@ -1342,7 +1428,6 @@ const UCSRB_UDRIE = 0x20;
 
 // SPCR bits (the same on every ATmega here).
 const SPCR_SPE = 0x40;
-const SPCR_MSTR = 0x10;
 const SPCR_CPOL = 0x08;
 const SPCR_CPHA = 0x04;
 
@@ -1370,13 +1455,21 @@ class AvrSpiPort implements SpiControllerPort {
   private handler: ((mosi: number, bits: number) => number) | null = null;
   /** Hears every frame with its answer, to draw it on the scope (busScope.ts). */
   scopeFrame: ((mosi: number, miso: number) => void) | null = null;
+
+  /** The same unit for a master on another board. */
+  readonly slave: AvrSpiSlave;
+
+  constructor(slave: AvrSpiSlave) {
+    this.slave = slave;
+  }
+
   /** The CPU was (re)built: take over its SPI peripheral. */
   attach(engine: AVRSPI, cpu: CPU, config: SPIConfig): void {
     this.engine = engine;
     this.cpu = cpu;
     this.spcr = config.SPCR;
-    this.resetSlave();
     engine.onByte = (mosi) => this.frame(engine, cpu, mosi);
+    this.slave.attach(engine, cpu, config);
   }
 
   private frame(engine: AVRSPI, cpu: CPU, mosi: number): void {
@@ -1385,13 +1478,9 @@ class AvrSpiPort implements SpiControllerPort {
       engine.completeTransfer(0xff);
       return;
     }
-    // In slave mode (SPE set, MSTR clear) a write to SPDR clocks nothing: it
-    // only loads the shift register with the byte the next frame from a
-    // master will shift out on MISO (ATmega328P datasheet, 19.3.2). avr8js
-    // starts a transfer on every write, so the frame is cancelled here and
-    // the byte waits for slaveExchange().
-    if ((cpu.data[this.spcr] & (SPCR_SPE | SPCR_MSTR)) === SPCR_SPE) {
-      this.slaveTx = mosi & 0xff;
+    // A slave's write clocks nothing: it waits for the master's next frame.
+    if (this.slave.on) {
+      this.slave.load(mosi);
       engine.reset();
       return;
     }
@@ -1408,36 +1497,6 @@ class AvrSpiPort implements SpiControllerPort {
 
   setFrameHandler(handler: ((mosi: number, bits: number) => number) | null): void {
     this.handler = handler;
-  }
-
-  /**
-   * The byte the slave shifts out on the next frame. After a frame the shift
-   * register holds the byte just received, so a slave that writes nothing new
-   * answers with it, as the chip does.
-   */
-  private slaveTx = 0;
-
-  /**
-   * One frame clocked into this ATmega as an SPI SLAVE by a master on another
-   * board (BusRegistry wires the two). Returns the MISO byte, or null while
-   * the guest is not an enabled slave, so the line stays released. The byte
-   * the master sent lands in SPDR with SPIF set, which runs ISR(SPI_STC_vect)
-   * when SPIE is on, exactly as a completed hardware transfer does.
-   */
-  slaveExchange(mosi: number): number | null {
-    const engine = this.engine;
-    const cpu = this.cpu;
-    if (!engine || !cpu) return null;
-    if ((cpu.data[this.spcr] & (SPCR_SPE | SPCR_MSTR)) !== SPCR_SPE) return null;
-    const miso = this.slaveTx;
-    this.slaveTx = mosi & 0xff;
-    engine.completeTransfer(mosi & 0xff);
-    return miso;
-  }
-
-  /** A new CPU (load, reset, Stop) starts with an empty shift register. */
-  resetSlave(): void {
-    this.slaveTx = 0;
   }
 
   config(): SpiControllerConfig {
@@ -1465,6 +1524,7 @@ class AvrSpiPort implements SpiControllerPort {
 // TWCR bits and the slave status codes of TWSR (ATmega328P datasheet, 22.7.4).
 const TWCR_TWINT = 0x80;
 const TWCR_TWEA = 0x40;
+const TWCR_TWSTA = 0x20;
 const TWCR_TWEN = 0x04;
 const TWS_SR_SLA_ACK = 0x60;
 const TWS_SR_DATA_ACK = 0x80;
@@ -1473,15 +1533,31 @@ const TWS_ST_SLA_ACK = 0xa8;
 const TWS_ST_DATA_ACK = 0xb8;
 const TWS_ST_DATA_NACK = 0xc0;
 
+/** The board around its TWI, to the slave side of it. */
+interface TwiSlaveBoard {
+  /** Runs the CPU while more() says so. */
+  run(more: () => boolean): void;
+  /** The CPU cannot be run now: it is in the middle of an instruction. */
+  busy(): boolean;
+  /** The board has a transaction of its own under way. */
+  mastering(): boolean;
+  /** The unit was switched off: such a transaction ends there. */
+  off(): void;
+}
+
 /**
  * The ATmega's TWI as an I2C SLAVE, for a master on another board
- * (BusRegistry.relinkI2cSlaves). avr8js models the master only: the slave
+ * (BusRegistry.relinkSlaves). avr8js models the master only: the slave
  * status codes never occur, so here they are raised by hand. Each event of the
  * master's transaction sets TWDR and TWSR with TWINT, then runs this CPU until
  * the guest's ISR(TWI_vect) clears TWINT, which is what Wire's slave code does
  * for every byte. The ACK the master needs is TWEA as the ISR left it, and the
  * byte it reads is the TWDR the ISR loaded. One object per simulator, pointed
  * at every new AVRTWI like AvrSpiPort.
+ *
+ * The unit is the board's own master as well, and there is one bus: from
+ * another's START to its STOP its own START waits, and in a transaction of its
+ * own it is nobody's slave.
  */
 class AvrTwiSlave implements I2cTarget {
   readonly mayNak = true;
@@ -1494,20 +1570,20 @@ class AvrTwiSlave implements I2cTarget {
   /** TWCR writes by the guest that clear TWINT (it answered an event), and the last value. */
   private answers = 0;
   private lastTwcr = 0;
+  /** Another master has the bus. */
+  private taken = false;
 
-  /** Steps this board's CPU until done() or max instructions. */
-  private readonly run: (done: () => boolean, max: number) => void;
+  private readonly board: TwiSlaveBoard;
 
-  constructor(run: (done: () => boolean, max: number) => void) {
-    this.run = run;
+  constructor(board: TwiSlaveBoard) {
+    this.board = board;
   }
 
   attach(twi: AVRTWI, cpu: CPU, cfg: TWIConfig): void {
     this.twi = twi;
     this.cpu = cpu;
     this.cfg = cfg;
-    this.mode = 'idle';
-    this.sent = 0;
+    this.boardReset();
     // avr8js clears TWINT when the TWI interrupt is taken, where the chip
     // keeps it set until the ISR writes TWCR with TWINT. That write is the
     // guest's answer, so it is what an event waits for.
@@ -1517,6 +1593,7 @@ class AvrTwiSlave implements I2cTarget {
         this.answers++;
         this.lastTwcr = value;
       }
+      if (!(value & TWCR_TWEN)) this.board.off();
       return twcrHook ? twcrHook(value, oldValue, addr, mask) : undefined;
     };
     // Wire.begin(address) writes TWAR: the address the bus should route here.
@@ -1528,15 +1605,14 @@ class AvrTwiSlave implements I2cTarget {
     this.listener?.();
   }
 
-  /** The 7-bit address the guest answers now, or null. */
-  address(): number | null {
+  /** The 7-bit address the guest answers now, or none. */
+  addresses(): number[] {
     const { cpu, cfg } = this;
-    if (!cpu || !cfg) return null;
-    const a = cpu.data[cfg.TWAR] >> 1;
-    return a === 0 ? null : a;
+    const a = cpu && cfg ? cpu.data[cfg.TWAR] >> 1 : 0;
+    return a === 0 ? [] : [a];
   }
 
-  onAddressChange(listener: (() => void) | null): void {
+  onChange(listener: (() => void) | null): void {
     this.listener = listener;
   }
 
@@ -1558,8 +1634,37 @@ class AvrTwiSlave implements I2cTarget {
     if (data !== undefined) cpu.data[cfg.TWDR] = data & 0xff;
     const before = this.answers;
     (twi as unknown as { updateStatus(value: number): void }).updateStatus(status);
-    this.run(() => this.answers !== before, 200_000);
+    let left = 200_000; // instructions
+    this.board.run(() => this.answers === before && left-- > 0);
     return this.answers !== before;
+  }
+
+  /**
+   * Its CPU is in the middle of an instruction, further up the call: the board
+   * waits for the one that asks, as the master of another bus. Or it is the
+   * master of this one.
+   */
+  holds(): boolean {
+    return this.board.busy() || this.board.mastering();
+  }
+
+  busy(): void {
+    this.taken = true;
+  }
+
+  /**
+   * The START of the board's own transaction (22.9.2): while the bus is not
+   * free the unit waits for a STOP, and TWCR written without TWSTA meanwhile,
+   * as Wire's interrupt writes it when the board is addressed, takes it back.
+   */
+  startNow(): 'go' | 'wait' | 'gone' {
+    const { cpu, cfg, twi } = this;
+    const asked = TWCR_TWEN | TWCR_TWSTA;
+    if (cpu && cfg && (cpu.data[cfg.TWCR] & asked) !== asked) {
+      (twi as unknown as { busy: boolean }).busy = false;
+      return 'gone';
+    }
+    return this.taken ? 'wait' : 'go';
   }
 
   /** Close what the previous transaction left open (a repeated START). */
@@ -1571,6 +1676,7 @@ class AvrTwiSlave implements I2cTarget {
   }
 
   start(address: number, read: boolean): boolean {
+    if (this.holds()) return false; // to a master that does not wait
     this.finish();
     if (!this.enabled()) return false;
     if (read) {
@@ -1597,12 +1703,14 @@ class AvrTwiSlave implements I2cTarget {
   }
 
   stop(): void {
+    this.taken = false;
     this.finish();
   }
 
   boardReset(): void {
     this.mode = 'idle';
     this.sent = 0;
+    this.taken = false;
   }
 }
 
@@ -1704,6 +1812,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   private lastDdr: Map<string, number> = new Map();
   /** The duty last reported per PWM channel (pwmPins order). */
   private lastPwmDuties: number[] = [];
+  private lastPwmHz: number[] = [];
   /**
    * Last known TXEN bit value per USART, used to detect 0→1 transitions and
    * seed the TX pin baseline at idle HIGH the moment the firmware enables the
@@ -1731,12 +1840,20 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     this.boardVariant = boardVariant;
     // The ATtiny85's USI is not an SPI controller avr8js can report frames for
     // (see getBusBinding), so that variant keeps no port.
-    this.spiPort = boardVariant === 'tiny85' ? null : new AvrSpiPort();
+    const spiPins =
+      boardVariant === 'mega' ? { sck: 52, mosi: 51, miso: 50, ss: 53 } : { sck: 13, mosi: 11, miso: 12, ss: 10 };
+    this.spiPort =
+      boardVariant === 'tiny85'
+        ? null
+        : new AvrSpiPort(new AvrSpiSlave(spiPins, this.guest, () => this.mcuDrives(spiPins.miso)));
     this.twiSlave =
       boardVariant === 'tiny85'
         ? null
-        : new AvrTwiSlave((done, max) => {
-            for (let i = 0; i < max && this.cpu && !done(); i++) this.step();
+        : new AvrTwiSlave({
+            run: (more) => this.lend(Infinity, more),
+            busy: () => this.executing,
+            mastering: () => this.i2cBus.mastering,
+            off: () => this.i2cBus.release(),
           });
     // One port per USART of the variant; the ATtiny85 has none (its core's
     // Serial is a software UART on two pins, which the fabric decodes there).
@@ -1756,6 +1873,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     this.i2cBus = new I2CBusManager(nullI2CMaster(), {
       unit: 0,
       name: boardVariant === 'tiny85' ? 'USI' : 'TWI',
+      startNow: () => this.twiSlave?.startNow() ?? 'go',
     });
     // The TWI spends bus time on every step (velxio/velxio-prod#159): each
     // address or data packet is nine SCL periods (ATmega328P datasheet,
@@ -1772,23 +1890,24 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       }
       const sclCycles = this.twiSclCycles(cpu);
       cpu.addClockEvent(complete, phase === 'byte' ? 9 * sclCycles : sclCycles);
-    });
+    }, () => (this.cpu ? (9 * this.twiSclCycles(this.cpu)) / AVR_CPU_HZ : 0));
     if (boardVariant !== 'tiny85') this.attachBusScopes(boardVariant);
     // Seed the input register to the pull's resting level the instant the
     // firmware enables it (INPUT_PULLUP -> HIGH). Real silicon does this in
     // nanoseconds; without the seed, digitalRead returned 0 from pinMode
     // until the first SPICE solve (~400 ms) — long enough for setup()-time
     // button checks and emergency-stop latches to fire spuriously (2026-07
-    // audit, reproduced deterministically). The SPICE connector overrides
-    // with the solved level on sourced nets right after, so a button held
-    // at boot still reads pressed within one solve.
+    // audit, reproduced deterministically). A pad the circuit holds whatever
+    // the pull is put at the circuit's level instead (seedPull), so a button
+    // held at boot reads pressed; the SPICE connector overrides with the
+    // solved level on the other sourced nets right after.
     pinManager.onPullChange = (pin, pull) => {
-      if (pull === 0) return;
-      if (pinManager.getOutputPins().has(pin)) return;
+      if (pull === 0) return false;
+      if (pinManager.getOutputPins().has(pin)) return false;
       // The connector's next solve decides a level inside the hysteresis
       // band from where the pin was, not from this seed (#259).
-      if (pull === 1) notePullSeed(this, pin);
-      this.setPinState(pin, pull === 1);
+      this.setPinState(pin, seedPull(this, pin, pull === 1));
+      return true;
     };
   }
 
@@ -1961,6 +2080,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       this.boardVariant === 'mega' ? 8448 : this.boardVariant === 'tiny85' ? 512 : 8192;
     const cpu = new AvrCpu(this.program, sramBytes);
     this.cpu = cpu;
+    this.lent = 0;
+    this.failed = false;
 
     if (this.boardVariant === 'tiny85') {
       // ATtiny85: PORTB only (PB0-PB5). Timer0 powers millis()/delay() in
@@ -1982,7 +2103,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       this.usart = null;
       this.peripherals = [
         chipFastPwm(new AVRTimer(cpu, attiny85Timer0Config)),
-        new ATtinyTimer1(cpu, attinyTimer1Config),
+        tinyTimer1(cpu),
         // The ATtiny85 also has no hardware TWI: TinyWireM / Tiny4kOLED drive
         // I2C through the USI peripheral in two-wire mode, PB0 (SDA) / PB2
         // (SCL). The USI shifts the bits out through PORTB, so the whole
@@ -2065,6 +2186,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     this.lastPortDValue = 0;
     this.lastDdr.clear();
     this.lastPwmDuties = new Array(this.pwmPins.length).fill(0);
+    this.lastPwmHz = new Array(this.pwmPins.length).fill(0);
     this.lastTxEnable = this.uartPorts.map(() => false);
 
     this.setupPinHooks();
@@ -2376,6 +2498,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    */
   private pollPwmRegisters(): void {
     if (!this.cpu) return;
+    const clockHz = this.getClockHz();
     // Precise simulated time of this poll (sub-frame). Parts that schedule
     // audio use it to recover the real onset time instead of the frame edge.
     const timeMs = this.cpu.cycles / 16_000;
@@ -2383,37 +2506,135 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     const data = this.cpu.data;
     for (let i = 0; i < pins.length; i++) {
       const def = pins[i] as PwmPinDef;
-      const duty = pwmDuty(data, def);
-      if (duty !== this.lastPwmDuties[i]) {
+      let duty = pwmDuty(data, def);
+      let hz = this.lastPwmHz[i];
+      if (duty > 0) {
+        const now = pwmHz(data, def, clockHz);
+        if (isAveraged(data, def, now)) hz = now;
+        else duty = 0;
+      }
+      if (duty !== this.lastPwmDuties[i] || hz !== this.lastPwmHz[i]) {
         this.lastPwmDuties[i] = duty;
+        this.lastPwmHz[i] = hz;
+        // Before the duty: who hears of it reads the note with it.
+        this.pinManager.setPwmFreq(def.pin, hz);
         this.pinManager.updatePwm(def.pin, duty, timeMs);
       }
     }
   }
 
+  /**
+   * Whether an edge of `pin` is of a wave its duty tells. The duty is polled
+   * and comes up to 256 instructions late; this reads the registers.
+   */
+  timerDrives(pin: number): boolean {
+    const data = this.cpu?.data;
+    if (!data) return false;
+    const drives = (def: PwmPinDef) =>
+      def.pin === pin && pwmDuty(data, def) > 0 && isAveraged(data, def, pwmHz(data, def, this.getClockHz()));
+    return this.pwmPins.some(drives);
+  }
+
   /** Holds on the guest (holdGuest): while any is on, no cycle runs. */
   private holds = 0;
+  /** The first of them came in an interrupt, or with interrupts off. */
+  private heldInside = false;
+  /** What ends a hold at once. */
+  private readonly unhold = new Set<() => void>();
 
   /**
    * Stop the guest where it is until the returned release is called: the
    * frame loop runs no cycle, so the guest's clock stands still, and a frame
    * that is under way ends after the instruction that asked. An ADC hook
    * holds its guest at a conversion whose input is still being solved
-   * (edgeSolveHold.ts, velxio/velxio-prod#299).
+   * (edgeSolveHold.ts, velxio/velxio-prod#299). `now` is called when a master
+   * on another board waits for what this one cannot tell it held: it does
+   * what the hold is for with the circuit as it is, and releases it.
    */
-  holdGuest(): () => void {
-    this.holds++;
+  holdGuest(now?: () => void): () => void {
+    if (this.holds++ === 0) this.heldInside = this.cpu?.interruptsEnabled === false;
+    if (now) this.unhold.add(now);
     let released = false;
     return () => {
       if (released) return;
       released = true;
       this.holds--;
+      if (now) this.unhold.delete(now);
     };
   }
 
   /** True while a hold is on (holdGuest). */
   get guestHeld(): boolean {
     return this.holds > 0;
+  }
+
+  /** This board as the slave of a master on another, whose bus runs it (buses/slaveLink.ts). */
+  private readonly guest: PeripheralGuest = {
+    seconds: () => this.getCurrentCycles() / AVR_CPU_HZ,
+    run: (seconds) => this.lend(seconds * AVR_CPU_HZ),
+    keepTo: (left) => {
+      this.keepTo = left;
+    },
+  };
+  /** How long the next frame is, for a board that keeps to its master (PeripheralGuest.keepTo). */
+  private keepTo: (() => number | null) | null = null;
+  /** Cycles run for a master since the last frame, which the next has less to do. */
+  private lent = 0;
+  /** An instruction is under way: the board that asks is one this one waits for, as the master of another bus. */
+  private executing = false;
+  /** The simulation of this CPU failed: nobody runs it any more. */
+  private failed = false;
+  /** Who goes on with this board as it runs (GuestClock.onSlice). */
+  private onSlice: (() => void) | null = null;
+
+  /** Every 256 instructions of a run, 20 us or so, between two of them. */
+  private slice(): void {
+    this.pollPwmRegisters();
+    if (!this.onSlice) return;
+    this.executing = false; // a board run from there may have this one answer
+    this.onSlice();
+    this.executing = true;
+  }
+
+  /** Run the CPU outside its frames, for so many cycles, or for an answer: while more() says so. */
+  private lend(cycles: number, more?: () => boolean): void {
+    const cpu = this.cpu;
+    if (!cpu || this.executing || this.failed) return;
+    const { lent } = this;
+    const start = cpu.cycles;
+    const end = start + cycles;
+    this.executing = true;
+    try {
+      for (let i = 0; cpu.cycles < end && this.cpu === cpu && (!more || more()); i++) {
+        if (this.holds > 0 && !this.runsHeld(cpu, more && cpu.cycles - start)) break;
+        avrInstruction(cpu);
+        cpu.tick();
+        if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+        if ((i & 0xff) === 0) this.slice();
+      }
+    } catch (error) {
+      this.fail(error);
+    }
+    this.executing = false;
+    if (this.cpu === cpu) this.lent = lent + cpu.cycles - start;
+  }
+
+  /**
+   * A guest held at a conversion still takes its interrupts, as while the chip
+   * converts. One that needs the conversion in the interrupt has the master
+   * wait for it (`waited` cycles so far): it gets it now.
+   */
+  private runsHeld(cpu: CPU, waited: number | undefined): boolean {
+    if (cpu.interruptsEnabled) return cpu.nextInterrupt >= 0;
+    if (waited === undefined) return !this.heldInside;
+    if (this.heldInside || waited > MAX_HELD_ANSWER_CYCLES) for (const now of [...this.unhold]) now();
+    return true;
+  }
+
+  private fail(error: unknown): void {
+    console.error('Simulation error:', error);
+    this.failed = true;
+    this.stop();
   }
 
   /**
@@ -2448,8 +2669,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     let frameCount = 0;
     // What the last frame left of its budget: the fraction of a cycle the
     // budget does not round to, less the few cycles its last instruction (and
-    // an interrupt entry) ran past the target. Carried into the next frame so
-    // that a second of frames is a second of guest time, exactly.
+    // an interrupt entry) ran past the target, or those a master on another
+    // board had run of it already. Carried into the next frame so that a
+    // second of frames is a second of guest time, exactly.
     let cycleCarry = 0;
 
     const execute = (timestamp: number) => {
@@ -2465,7 +2687,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       // Held (holdGuest): the guest's clock stands still, and the wall time
       // that passes meanwhile is not made up afterwards.
       if (this.holds > 0) {
-        cycleCarry = 0;
+        cycleCarry = this.lent = 0;
         this.animationFrame = requestAnimationFrame(execute);
         return;
       }
@@ -2478,13 +2700,18 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       // time on the guest clock every frame (1.297 cycles per instruction on
       // a Blink, 2 on a tight loop): delay(1000) lasted 0.77 s of wall time
       // (velxio/velxio-prod#139).
+      // The slave of a master on another board goes as far as that has come.
       const cpu = this.cpu;
-      const budget = CYCLES_PER_MS * deltaMs * this.speed + cycleCarry;
+      const left = this.keepTo?.() ?? null;
+      const budget =
+        left === null ? CYCLES_PER_MS * deltaMs * this.speed + cycleCarry - this.lent : left * CPU_HZ;
+      this.lent = 0;
       const startCycles = cpu.cycles;
       const targetCycles = startCycles + Math.floor(budget);
 
       try {
         let i = 0;
+        this.executing = true;
         // A CPU rebuilt under the loop (a firmware load) starts its own count:
         // the frame ends there rather than run the new one to the old target.
         while (cpu.cycles < targetCycles && this.cpu === cpu && this.holds === 0) {
@@ -2496,12 +2723,14 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           // 16ms frame) aren't merged or lost at the frame boundary. That is
           // far finer than any audible pulse yet light enough not to perturb
           // frame pacing.
-          if ((i & 0xff) === 0) this.pollPwmRegisters();
+          if ((i & 0xff) === 0) this.slice();
           i++;
         }
+        this.executing = false;
+        this.lent = 0; // run in the middle of the frame, for a slave of this board: the frame has them
         cycleCarry =
           this.cpu === cpu && this.holds === 0
-            ? Math.max(-16, Math.min(1, budget - (cpu.cycles - startCycles)))
+            ? Math.max(-MAX_LENT_CYCLES, Math.min(1, budget - (cpu.cycles - startCycles)))
             : 0;
 
         // Final poll at the frame edge to catch the last change.
@@ -2527,8 +2756,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           console.log(`[CPU] Frame ${frameCount}, PC: ${this.cpu.pc}, Cycles: ${this.cpu.cycles}`);
         }
       } catch (error) {
-        console.error('Simulation error:', error);
-        this.stop();
+        this.executing = false;
+        this.fail(error);
         return;
       }
 
@@ -2602,9 +2831,14 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    *  apply every scheduled pin edge that came due. */
   step(): void {
     if (!this.cpu) return;
-    avrInstruction(this.cpu);
-    this.cpu.tick();
-    if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+    this.executing = true;
+    try {
+      avrInstruction(this.cpu);
+      this.cpu.tick();
+      if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+    } finally {
+      this.executing = false;
+    }
   }
 
   /**
@@ -2669,6 +2903,22 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     // wire then.
     this.pinManager.triggerPinChange(arduinoPin, state, 'external');
     this.externalScope.emit(this.padScope, arduinoPin, state);
+  }
+
+  /**
+   * Nothing outside drives the pad any more (its wire was deleted): it goes
+   * back to its pull-up when the sketch turned it on, and otherwise floats
+   * where it was. Asked for by connectDigitalInputsToMcu.
+   */
+  releasePinState(pin: number): void {
+    if (!this.mcuDrives(pin) && this.pinManager.getPinPull(pin) === 1) this.setPinState(pin, true);
+  }
+
+  /** Nothing feeds this ADC pad any more: its channel reads what one never fed does, 0 V. */
+  clearAdcVoltage(pin: number): void {
+    const values = this.adc?.channelValues;
+    const channel = pin - (this.boardVariant === 'mega' ? 54 : 14);
+    if (values && channel >= 0 && channel < values.length) values[channel] = undefined;
   }
 
   /**
@@ -2754,28 +3004,18 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     const slave = this.twiSlave;
     if (!slave) return [];
     const pins = this.boardVariant === 'mega' ? { sda: 20, scl: 21 } : { sda: 18, scl: 19 };
+    const { guest } = this;
     return [
-      { pins, target: slave, address: () => slave.address(), onAddressChange: (l) => slave.onAddressChange(l) },
+      { pins, guest, target: slave, addresses: () => slave.addresses(), onChange: (l) => slave.onChange(l) },
     ];
-  }
-
-  /** The SPI pins of this family as a slave: Uno/Nano 13/11/12/10, Mega 52/51/50/53. */
-  private spiSlavePorts(): SpiPeripheralPort[] {
-    const port = this.spiPort;
-    if (!port) return [];
-    const pins =
-      this.boardVariant === 'mega'
-        ? { sck: 52, mosi: 51, miso: 50, ss: 53 }
-        : { sck: 13, mosi: 11, miso: 12, ss: 10 };
-    return [{ pins, exchange: (mosi) => port.slaveExchange(mosi) }];
   }
 
   getBusBinding(): EngineBinding {
     if (!this.busBinding) {
       this.busBinding = {
-        pins: boardPinsFromPinManager(this.pinManager, (pin, level) => this.setPinState(pin, level)),
+        pins: { ...boardPinsFromPinManager(this.pinManager), ...inputDoors(this) },
         spi: this.spiPort ? [this.spiPort] : [],
-        spiPeripheral: this.spiSlavePorts(),
+        spiPeripheral: this.spiPort ? [this.spiPort.slave] : [],
         i2cPeripheral: this.i2cSlavePorts(),
         i2c: this.boardVariant === 'tiny85' ? [] : [this.i2cBus],
         uart: this.uartPorts,
@@ -2800,6 +3040,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       now: () => this.getCurrentCycles(),
       clockHz: () => this.getClockHz(),
       scheduleEdge: (pin, level, atCycle) => this.schedulePinChange(pin, level, atCycle),
+      onSlice: (cb) => {
+        this.onSlice = cb;
+      },
       at: (atCycle, cb) => {
         const cpu = this.cpu;
         if (!cpu) return () => {};
