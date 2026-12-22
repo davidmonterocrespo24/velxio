@@ -19,6 +19,7 @@ import { PinManager } from '../simulation/PinManager';
 import { ExternalPinScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
+import { seedPull } from '../simulation/pullSeeds';
 import { ledcSignalForChannel } from '../simulation/esp32-signals';
 import type { Wire, WireInProgress, WireEndpoint } from '../types/wire';
 import type { BoardKind, BoardInstance, LanguageMode, WifiStatus } from '../types/board';
@@ -1197,7 +1198,8 @@ function makePinPullHandler(boardId: string) {
     // pinNetMap, so connectDigitalInputsToMcu never drives it and the
     // guest read 0 forever. On wired+sourced nets the connector overrides
     // with the solved level right after, so the "mis-wired button still
-    // works" bug does NOT come back: the solve remains authoritative.
+    // works" bug does NOT come back: the solve remains authoritative. A pad
+    // wired to ground or to a supply has nothing to wait for (seedPull).
     // An engine that says it reads its own pulls (`readsOwnPulls`) needs none
     // of it, and loses by it: a pull that comes and goes inside one pinMode
     // would leave its level behind, and so would the one a 10 kohm resistor
@@ -1209,7 +1211,7 @@ function makePinPullHandler(boardId: string) {
       const sim = simulatorMap.get(boardId) as
         | { setPinState?: (pin: number, state: boolean) => void }
         | undefined;
-      sim?.setPinState?.(gpio, pull === 1);
+      if (sim?.setPinState) sim.setPinState(gpio, seedPull(sim, gpio, pull === 1));
     }
     requestElectricalResolve();
   };

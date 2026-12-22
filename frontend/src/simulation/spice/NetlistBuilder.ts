@@ -43,7 +43,7 @@ import type {
 import { settledStepS, startUpSeconds } from './settleTime';
 
 /** True for any self-driven supply net: ground, the main rail, or an aux rail. */
-function isRailNet(net: string): boolean {
+export function isRailNet(net: string): boolean {
   return net === '0' || net === 'vcc_rail' || isAuxRailNet(net);
 }
 

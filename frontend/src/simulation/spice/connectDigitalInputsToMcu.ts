@@ -55,9 +55,9 @@ import { isStm32BoardKind } from '../../types/board';
 import type { BoardKind } from '../../types/board';
 import { stm32PinNameToLinear } from '../Stm32Bridge';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
-import { sanitizeSpiceId } from './NetlistBuilder';
+import { isRailNet, sanitizeSpiceId } from './NetlistBuilder';
 import { boardInputSwitch } from '../LogicFamilies';
-import { takePullSeed } from '../pullSeeds';
+import { noteStraps, takePullSeed } from '../pullSeeds';
 import { FedPads, hasVoltages, padsNothingDrives } from './releasedPads';
 
 // Each board switches at its own input levels, with a hysteresis band so a
@@ -137,11 +137,16 @@ export function connectDigitalInputsToMcu(): () => void {
       const circuit = new Map<number, boolean>();
       // The pads with a source on them in this solve, their own stale one too.
       const live = new Set<number>();
+      // The pads on a supply or on ground by wires alone (pullSeeds).
+      const straps = new Map<number, boolean>();
       for (const [key, net] of pinNetMap) {
         if (!key.startsWith(prefix)) continue;
         const pinName = key.slice(prefix.length);
         const gpio = gpioOf(pinName);
         if (gpio < 0) continue;
+        // Ground is the deck's reference: a solve has no voltage for it.
+        const v = net === '0' ? 0 : nodeVoltages[net];
+        if (isRailNet(net) && (v >= vHigh || v <= vLow)) straps.set(gpio, v >= vHigh);
         if (driven.has(gpio)) continue; // the MCU drives this pin (digitalWrite)
         // A deck that still carries this pad's OWN source is stale: the pad
         // was an output when the netlist was built and has since been reset
@@ -191,8 +196,6 @@ export function connectDigitalInputsToMcu(): () => void {
         // spiceDrivenInputs on the AVR (which has many such part-driven pins).
         if (!sourcedNets.has(net)) continue;
         live.add(gpio);
-        // Ground is the deck's reference: a solve has no voltage for it.
-        const v = net === '0' ? 0 : nodeVoltages[net];
         if (v == null) continue;
         // A number the solver could not produce is not a level. ngspice hands
         // back NaN / Infinity for a node whose transient step never converged,
@@ -206,12 +209,12 @@ export function connectDigitalInputsToMcu(): () => void {
         if (!Number.isFinite(v)) continue;
         const stateKey = `${board.id}:${gpio}`;
         const prev = lastLevel.get(stateKey);
-        // The simulator set this pin HIGH itself when the pull-up came on
-        // (pullSeeds): the circuit's first word on it is decided from where
-        // the pin was, LOW for a pin with no history (it rises from 0 V), and
-        // pushed even if the memory already says so (#259).
-        const seededHigh = takePullSeed(sim, gpio);
-        const from = seededHigh ? (prev ?? false) : prev;
+        // The simulator set this pin to its pull's level itself when the pull
+        // came on (pullSeeds): the circuit's first word on it is decided from
+        // where the pin was, LOW for a pin with no history (it rises from
+        // 0 V), and pushed even if the memory already says so (#259).
+        const seed = takePullSeed(sim, gpio);
+        const from = seed === undefined ? prev : (prev ?? false);
         let next: boolean;
         if (v >= vHigh) next = true;
         else if (v <= vLow) next = false;
@@ -223,13 +226,14 @@ export function connectDigitalInputsToMcu(): () => void {
         else continue;
         circuit.set(gpio, next);
         if (chip?.driven) continue;
-        if (prev === next && !(seededHigh && !next)) continue;
+        if (prev === next && (seed ?? next) === next) continue;
         lastLevel.set(stateKey, next);
         lastHeld.delete(stateKey);
         fed.add(sim, gpio);
         sim.setPinState(gpio, next);
       }
       if (!solved) continue;
+      noteStraps(sim, straps);
       if (pm) setCircuitLevels(pm, circuit);
       const nothingDrives = padsNothingDrives(
         board.id,
