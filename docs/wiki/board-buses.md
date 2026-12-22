@@ -306,8 +306,18 @@ What follows from it:
 - A **software I2C bus** carries its members' pull-ups itself
   (`softI2c.ts`): on a board whose pins come with the PinManager
   (`BoardPins.pinHost`) it puts a pull-up on SDA and SCL and the target's
-  low as a strong driver of SDA. An I2C part declares no pull of its own.
-  Hardware I2C is served by the controller port and never reads a line.
+  low as a strong driver of SDA. An I2C part has none on the net itself.
+  Hardware I2C is served by the controller port; the STM32's looks at its
+  lines before a START, as the chip does, and takes a low one for a busy bus.
+- **The circuit has the same resistors.** The netlist puts each one between
+  the net of its pad and that of the module's supply or ground
+  (`simulation/modulePulls.ts`), so an idle I2C line solves at the supply, a
+  meter reads it there. It takes the declarations already named here, and
+  those of an I2C module from `registerModulePulls`. A solve that gives a pad
+  the level of this net pushes nothing (`connectDigitalInputsToMcu.ts`), until
+  one has had it at another: a chip in a QEMU worker drives the line without
+  the tab. The checks of what a pad takes leave these resistors out: an LCD
+  fed at 5 V has its bus at 5 V on an ESP32, and runs.
 - A 1-Wire model that owns its line (the DS18B20 of velxio-prod, a DHT line
   model) already answers a released read slot with a timed rise, so it needs
   no declared pull.

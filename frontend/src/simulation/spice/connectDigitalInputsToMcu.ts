@@ -286,6 +286,10 @@ export function connectDigitalInputsToMcu(): () => void {
         circuit.set(gpio, next);
         if (netHold?.get(net) === 'firm') straps.set(gpio, next);
         if (chip?.driven) continue;
+        // The resistor of a module is on the pad's digital net too (busNets), or
+        // in the pad model of the board's worker: the level it gives is news
+        // only to a pad that has had another from here.
+        if (chip?.level === next && !fed.has(sim, gpio)) continue;
         const due = edgesDue(board.id, gpio) || busRegistry.uartFrameDue(board.id, gpio);
         if (due || behindTheLink(board.id, gpio, next)) {
           lastLevel.delete(stateKey);
