@@ -18,6 +18,8 @@
  */
 import type React from 'react';
 import type { ESP32BoardOptions } from '../types/boardOptions';
+import type { PinDrive, PowerInputRange, ResetPin } from '../simulation/spice/boardPinGroups';
+import type { ComponentRating } from '../simulation/verify/componentRatings';
 import {
   BOARD_KIND_LABELS,
   BOARD_KIND_FQBN,
@@ -189,9 +191,27 @@ export interface ProBoardDef {
     gnd: string[];
     vcc_pins: string[];
     aux?: { volts: number; pins: string[] };
+    /**
+     * The pads where an outside supply powers the board, each with the range
+     * it takes (BoardPinGroup.powerInputs). Declare them when they are not
+     * the pads of `aux`: without this the circuit check sends a supply to
+     * those.
+     */
+    powerInputs?: Record<string, PowerInputRange>;
+    /** The output pins' driver and its limits (BoardPinGroup.pinDrive). Absent, a pin is an ideal source. */
+    pinDrive?: PinDrive;
     /** What a GPIO pad takes at most, its chip and its rule (BoardPinGroup.gpioMax). */
     gpioMax?: { volts: number; chip: string; rule: string };
+    /** The chip's reset pin (BoardPinGroup.reset), of a board whose bridge takes `setResetPin`. */
+    reset?: ResetPin;
   };
+  /**
+   * What each supply pad takes at most, with the name the circuit check calls
+   * the board by: the overlay's version of its entry in COMPONENT_RATINGS
+   * (simulation/verify/componentRatings.ts), which can never name a pro board.
+   * Without it a supply above what a pad takes passes the check in silence.
+   */
+  ratings?: ComponentRating;
   /** In-browser simulator factory (e.g. the RP2350/Hazard3 emulator). The pm
    *  argument is the store's PinManager instance. */
   createSimulator?: (pm: unknown) => ProBoardSimulator;
@@ -447,6 +467,30 @@ export function registerBoardLineSupport(kind: string, support: BoardLineSupport
  *  undefined when none — the caller applies its own default. */
 export function getBoardLineSupport(kind: string): BoardLineSupport | undefined {
   return boardLineSupport.get(kind);
+}
+
+// ── Resistors a board has soldered on its own pads ─────────────────────────
+// The pull-ups of an I2C bus, the 1.5 kOhm of a USB D+, the pull-down of a
+// button: a schematic hangs them on a pad beside the chip, and they are in the
+// circuit of whatever is wired there. None unless registered, per kind like
+// the seams above.
+export interface PadLoad {
+  /** The pad's name on the board. */
+  pad: string;
+  /** Where they take the pad with nothing else on it: the board's supply (BoardPinGroup.vcc), 0, or between. */
+  volts: number;
+  /** Through how many ohms. */
+  ohms: number;
+}
+
+const boardPadLoads = new Map<string, readonly PadLoad[]>();
+
+export function registerBoardPadLoads(kind: string, loads: readonly PadLoad[]): void {
+  boardPadLoads.set(kind, loads);
+}
+
+export function getBoardPadLoads(kind: string): readonly PadLoad[] {
+  return boardPadLoads.get(kind) ?? [];
 }
 
 /**

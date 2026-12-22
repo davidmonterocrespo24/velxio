@@ -26,11 +26,12 @@
  */
 
 import { I2cBus } from './i2cBus';
+import { nameOf } from './nameOf';
 import { controllerOf, getBoardPinFunctions } from './pinFunctions';
 import { SoftI2cDecoder } from './softI2c';
 import { SoftSpiDecoder } from './softSpi';
 import { SoftUartDecoder, SoftUartEmitter } from './softUart';
-import { SpiBus, type DiagnosticSink } from './spiBus';
+import { drives, SpiBus, type DiagnosticSink } from './spiBus';
 import type {
   BoardPins,
   EngineBinding,
@@ -45,7 +46,8 @@ import type {
   UartEndpoint,
   UartRouting,
 } from './types';
-import { listenerKey, UartNet, type UartControllerRef, type UartMember } from './uartBus';
+import { listenerKey, uartLine, UartNet, type UartControllerRef, type UartMember } from './uartBus';
+import type { UartByteSink, UartLine } from './uartFrame';
 
 interface PortSlot {
   port: SpiControllerPort;
@@ -61,6 +63,8 @@ interface PortSlot {
    * is placed on the bus by them, never called miswired against them.
    */
   assumed?: boolean;
+  /** MOSI and MISO are one node, by a wire: asked once for a routing and a circuit. */
+  jumper?: boolean;
 }
 
 interface I2cSlot {
@@ -98,8 +102,11 @@ export class BoardBusFabric {
   private readonly i2cDecoders = new Map<number, SoftI2cDecoder>();
   private i2cSlots: I2cSlot[] = [];
   readonly uartNets = new Map<number, UartNet>();
-  /** Software decoders per pin, one per (baud, frame) its listeners use. */
-  private readonly uartDecoders = new Map<number, Map<string, SoftUartDecoder>>();
+  /** Software decoders per pin: one per (baud, frame) the wire's listeners use, one per controller that reads it. */
+  private readonly uartDecoders = new Map<
+    number,
+    Map<string | UartControllerRef, SoftUartDecoder>
+  >();
   private readonly uartEmitters = new Map<number, SoftUartEmitter>();
   private uartSlots: UartSlot[] = [];
   private binding: EngineBinding | null = null;
@@ -114,6 +121,7 @@ export class BoardBusFabric {
   private readonly report: DiagnosticSink;
   private readonly i2cChanged: () => void;
   private readonly uartChanged: () => void;
+  private readonly joined: (a: number, b: number) => boolean;
 
   /**
    * `onI2cChange` hears every change that can move what a remote worker must
@@ -121,7 +129,8 @@ export class BoardBusFabric {
    * decided again, a controller bound or rerouted. It may fire more often than
    * the published map really changes; the listener compares. `onUartChange`
    * is the same for the UART map (an endpoint on or off a net, a controller
-   * bound or rerouted).
+   * bound or rerouted). `joined` says whether two of the board's pins are one
+   * node (NetResolver.joined).
    */
   constructor(
     boardId: string,
@@ -129,12 +138,14 @@ export class BoardBusFabric {
     report: DiagnosticSink,
     onI2cChange?: () => void,
     onUartChange?: () => void,
+    joined?: (a: number, b: number) => boolean,
   ) {
     this.boardId = boardId;
     this.kind = kind;
     this.report = report;
     this.i2cChanged = onI2cChange ?? (() => {});
     this.uartChanged = onUartChange ?? (() => {});
+    this.joined = joined ?? (() => false);
   }
 
   get pins(): BoardPins | null {
@@ -145,12 +156,12 @@ export class BoardBusFabric {
     return this.binding !== null;
   }
 
-  /** The board's SPI slave ports while an engine is bound (BusRegistry.relinkSpiSlaves). */
+  /** The board's SPI slave ports while an engine is bound (BusRegistry.relinkSlaves). */
   get spiPeripherals(): SpiPeripheralPort[] {
     return this.binding?.spiPeripheral ?? [];
   }
 
-  /** The board's I2C slave ports while an engine is bound (BusRegistry.relinkI2cSlaves). */
+  /** The board's I2C slave ports while an engine is bound (BusRegistry.relinkSlaves). */
   get i2cPeripherals(): I2cPeripheralPort[] {
     return this.binding?.i2cPeripheral ?? [];
   }
@@ -187,14 +198,21 @@ export class BoardBusFabric {
       this.slots = binding.spi.map((port) => ({ port, bus: null, cs: [] }));
       for (const slot of this.slots) {
         const { port } = slot;
-        port.setFrameHandler((mosi, bits) => (slot.bus ? slot.bus.frame(mosi, bits) : 0xff));
+        port.setFrameHandler((mosi, bits) => {
+          const miso = slot.bus ? slot.bus.frame(mosi, bits) : 0xff;
+          return this.loopedBack(slot) ? mosi : miso;
+        });
         port.setBlockHandler?.((mosi, miso) => {
           if (slot.bus) slot.bus.block(mosi, miso);
           else if (miso) miso.fill(0xff);
+          if (miso && this.loopedBack(slot)) miso.set(mosi);
         });
         port.setHardwareCsHandler?.((index, active) => this.onHardwareCs(slot, index, active));
         port.setRoutingChangeHandler?.(() => this.route());
-        port.setIdleMisoQuery?.(() => (slot.bus ? slot.bus.idleMisoIfUndriven() : 0xff));
+        port.setIdleMisoQuery?.(() => {
+          if (this.loopedBack(slot)) return null;
+          return slot.bus ? slot.bus.idleMisoIfUndriven() : 0xff;
+        });
         port.setBusQuery?.(() => slot.bus);
       }
       for (const bus of this.spiBuses.values()) this.ensureDecoder(bus);
@@ -209,6 +227,8 @@ export class BoardBusFabric {
           write: (byte) => (slot.bus ? slot.bus.write(byte) : false),
           read: () => (slot.bus ? slot.bus.read() : 0xff),
           stop: () => slot.bus?.stop(),
+          busy: () => slot.bus?.busy(),
+          holds: (seconds) => slot.bus?.holds(seconds) ?? false,
         });
         slot.port.setRoutingChangeHandler?.(() => this.route());
       }
@@ -219,6 +239,7 @@ export class BoardBusFabric {
             unit: port.unit,
             name: port.name,
             remote: port.remote === true,
+            echoesOwnTx: port.echoesOwnTx === true,
             config: () => port.config(),
             receive: (byte) => port.receive(byte),
           },
@@ -236,6 +257,18 @@ export class BoardBusFabric {
     this.route();
     // Chip-select watches live on the board's pins, which just changed.
     for (const cb of this.bindListeners) cb();
+  }
+
+  /** MOSI is wired to MISO, and no chip answers on it now: the board reads back what it sends. */
+  private loopedBack(slot: PortSlot): boolean {
+    const { mosi, miso } = slot;
+    slot.jumper ??= mosi !== undefined && miso !== undefined && this.joined(mosi, miso);
+    return slot.jumper && !slot.bus?.selected().some(drives);
+  }
+
+  /** The circuit changed: what was asked about its wires is asked again. */
+  circuitChanged(): void {
+    for (const slot of this.slots) slot.jumper = undefined;
   }
 
   /** Called after every bind (the registry re-watches chip selects). */
@@ -418,7 +451,7 @@ export class BoardBusFabric {
             boardId: this.boardId,
             owners: [m.owner],
             message:
-              `${m.owner}: SDA and SCL are crossed (its SDA is on pin ${bus.sdaPin}, which ` +
+              `${nameOf(m.desc)}: SDA and SCL are crossed (its SDA is on pin ${bus.sdaPin}, which ` +
               `${slot.port.name} uses as SCL). Swap the two wires.`,
           });
         }
@@ -542,13 +575,24 @@ export class BoardBusFabric {
       return true;
     };
     // Decoders: the MCU may bit-bang this wire only if no controller drives
-    // it, this board's or a peer board's: a wire another board transmits on
-    // is an input to this one, not a pin it wiggles.
+    // it, here or at another pin of it: a wire something else transmits on is
+    // an input to this pin, not one it wiggles. Whoever reads the wire hears
+    // it then, wherever on it they are; the controllers at the rate their
+    // programs have set by the time a frame opens.
     let peerDrives = false;
     for (const p of net.peers) if (p.controllerTx || p.drivers.size > 0) peerDrives = true;
-    const wanted = new Map<string, UartMember>();
+    const wanted = new Map<string | UartControllerRef, () => UartLine | null>();
     if (net.controllerTx === null && !peerDrives) {
-      for (const m of net.listeners.values()) if (soft(m)) wanted.set(listenerKey(m), m);
+      const read = (m: UartMember) => {
+        const line = { baud: m.baud!, spec: m.spec };
+        wanted.set(listenerKey(m), () => line);
+      };
+      for (const m of net.listeners.values()) if (soft(m)) read(m);
+      for (const p of net.peers) {
+        for (const m of p.listeners.values()) if (m.baud !== undefined) read(m);
+        const ctl = p.controllerRx;
+        if (ctl) wanted.set(ctl, () => uartLine(ctl.config()));
+      }
     }
     let decoders = this.uartDecoders.get(pin);
     if (decoders) {
@@ -560,14 +604,10 @@ export class BoardBusFabric {
     }
     if (wanted.size > 0 && pins && clock) {
       if (!decoders) this.uartDecoders.set(pin, (decoders = new Map()));
-      for (const [key, m] of wanted) {
-        if (decoders.has(key)) continue;
-        decoders.set(
-          key,
-          new SoftUartDecoder(pins, clock, pin, m.baud!, m.spec, (byte, errors) =>
-            net.fromWire(key, byte, errors),
-          ),
-        );
+      for (const [to, line] of wanted) {
+        if (decoders.has(to)) continue;
+        const sink: UartByteSink = (byte, errors) => net.fromWire(to, byte, errors);
+        decoders.set(to, new SoftUartDecoder(pins, clock, pin, line, sink));
       }
     }
     if (decoders && decoders.size === 0) this.uartDecoders.delete(pin);
@@ -705,6 +745,13 @@ export class BoardBusFabric {
     return { tx, rx };
   }
 
+  /** A UART of the wire has a frame on its way to `pin`, a pad of plain GPIO: its edges land up to `busyUntil`. */
+  uartFrameDue(pin: number): boolean {
+    const emitter = this.uartEmitters.get(pin);
+    const now = this.binding?.clock?.now();
+    return !!emitter && now !== undefined && now < emitter.busyUntil;
+  }
+
   /**
    * The hardware I2C or SPI line routed to `pin` now, for the oscilloscope: an
    * engine that moves no pin for a transfer, and does not draw one, shows a
@@ -748,6 +795,7 @@ export class BoardBusFabric {
   // ── Controller routing ────────────────────────────────────────────────────
 
   private routingOf(slot: PortSlot): void {
+    slot.jumper = undefined;
     const r: SpiRouting | 'static' = slot.port.routing();
     if (r === 'static') {
       const kind = this.kind();
@@ -872,7 +920,7 @@ export class BoardBusFabric {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: MOSI and MISO are crossed (its MOSI is on pin ${m.mosiPin}, which ` +
+            `${nameOf(m.desc)}: MOSI and MISO are crossed (its MOSI is on pin ${m.mosiPin}, which ` +
             `${s.port.name} uses as MISO). Swap the two wires.`,
         });
         continue;
@@ -884,7 +932,7 @@ export class BoardBusFabric {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: its MOSI is on pin ${m.mosiPin} but ${s.port.name} drives MOSI on pin ` +
+            `${nameOf(m.desc)}: its MOSI is on pin ${m.mosiPin} but ${s.port.name} drives MOSI on pin ` +
             `${s.mosi}; the chip will not receive the controller's data.`,
         });
       }
@@ -895,7 +943,7 @@ export class BoardBusFabric {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: its MISO is on pin ${m.misoPin} but ${s.port.name} reads MISO on pin ` +
+            `${nameOf(m.desc)}: its MISO is on pin ${m.misoPin} but ${s.port.name} reads MISO on pin ` +
             `${s.miso}; the controller will not see the chip's answers.`,
         });
       }

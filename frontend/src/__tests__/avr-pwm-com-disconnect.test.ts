@@ -9,6 +9,7 @@ import { PinManager } from '../simulation/PinManager';
 const EMPTY_HEX = ':00000001FF\n';
 const OCR1AL = 0x88;
 const TCCR1A = 0x80;
+const TCCR1B = 0x81;
 const COM1A1 = 0x80;
 
 describe('AVR PWM duty follows the compare unit, not OCR alone', () => {
@@ -20,6 +21,7 @@ describe('AVR PWM duty follows the compare unit, not OCR alone', () => {
     sim = new AVRSimulator(pm, 'uno');
     sim.loadHex(EMPTY_HEX);
     const cpu = (sim as any).cpu as { data: Uint8Array };
+    cpu.data[TCCR1B] = 0x03; // over 64, as init() leaves it
     const poll = () => (sim as any).pollPwmRegisters();
     return { pm, cpu, poll };
   }
@@ -57,6 +59,7 @@ describe('AVR PWM duty follows the compare unit, not OCR alone', () => {
 // OCR alone. The tiny85 table carried no COM bits, so the last duty stuck
 // (velxio/velxio-prod#141). Data-space addresses are the I/O address + 0x20.
 const TINY_TCCR0A = 0x4a;
+const TINY_TCCR0B = 0x53;
 const TINY_OCR0A = 0x49; // OC0A -> PB0
 const TINY_OCR0B = 0x48; // OC0B -> PB1
 const TINY_TCCR1 = 0x50;
@@ -73,6 +76,9 @@ describe('ATtiny85 PWM duty follows the compare unit, not OCR alone', () => {
     sim = new AVRSimulator(pm, 'tiny85');
     sim.loadHex(EMPTY_HEX);
     const cpu = (sim as any).cpu as { data: Uint8Array };
+    // The clocks of ATTinyCore's init(): Timer0 over 64, Timer1 over 4.
+    cpu.data[TINY_TCCR0B] = 0x03;
+    cpu.data[TINY_TCCR1] = 0x80 | 0x40 | 0x03;
     const poll = () => (sim as any).pollPwmRegisters();
     return { pm, cpu, poll };
   }

@@ -296,6 +296,8 @@ interface OscilloscopeState {
   channels: OscChannel[];
   /** Circular sample buffers keyed by channel id */
   samples: Record<string, OscSample[]>;
+  /** Boards that began a new run while the capture was paused (boardStarted). */
+  startedOver: readonly string[];
 
   // ── Trigger ───────────────────────────────────────────────────────────────
   triggerMode: TriggerMode;
@@ -366,6 +368,15 @@ interface OscilloscopeState {
    */
   resetChannels: () => void;
   removeChannel: (id: string) => void;
+  /**
+   * A board begins a run, and its clock counts from zero again. What its
+   * channels hold of the run before is later than that clock, and the screen
+   * drew it as if it were happening now until the new run had lasted as long:
+   * it goes, and a trigger it held with it. The levels the circuit put on the
+   * pads as the program was loaded (at zero) stay. A paused capture keeps its
+   * picture until it goes on.
+   */
+  boardStarted: (boardId: string) => void;
   /** Push one sample; drops the oldest if the buffer is full */
   pushSample: (channelId: string, timeMs: number, state: boolean) => void;
   /**
@@ -525,20 +536,48 @@ function storedAnalogTrigger(s: {
  * latest sample, which a frame synthesized ahead of the clock can be; and with
  * no clock (no board running, or an engine that keeps none) it is that sample,
  * as before. Analog captures are in the solver's own time and never move it
- * past their end.
+ * past their end. `lags` puts the boards on one line (boardLags).
  */
 export function freeRunWindowEndMs(
   channels: readonly OscChannel[],
   samples: Readonly<Record<string, readonly OscSample[]>>,
   clockMs: number | null,
   windowMs: number,
+  lags: BoardTimes = {},
 ): number {
   let end = clockMs !== null && Number.isFinite(clockMs) ? clockMs : 0;
   for (const ch of channels) {
     const buf = samples[ch.id];
-    if (buf && buf.length > 0) end = Math.max(end, buf[buf.length - 1]!.timeMs);
+    if (buf && buf.length > 0)
+      end = Math.max(end, buf[buf.length - 1]!.timeMs + channelLagMs(ch, lags));
   }
   return Math.max(end, windowMs);
+}
+
+/** A time for each board, by its id, in ms. */
+export type BoardTimes = Readonly<Record<string, number>>;
+
+/**
+ * How far the clock of each board is behind the scope's time line, which is
+ * the clock furthest ahead.
+ *
+ * Every board counts its own time from its own start, and no two start at one
+ * moment: an ESP32 beside an Uno boots half a second after it. On one line
+ * the row of the board behind stood still, its last edge half a second to the
+ * left of a screen of ten milliseconds. Drawn with its lag added, what every
+ * row shows at the right edge is that board's now. A board that `clocks` no
+ * longer has (it stopped) keeps the lag it had `before`.
+ */
+export function boardLags(clocks: BoardTimes, before: BoardTimes = {}): BoardTimes {
+  const lead = Math.max(...Object.values(clocks));
+  const lags: Record<string, number> = { ...before };
+  for (const [id, t] of Object.entries(clocks)) lags[id] = lead - t;
+  return lags;
+}
+
+/** Where `channel`'s own clock is behind the scope's time line (boardLags). */
+export function channelLagMs(channel: OscChannel | undefined, lags: BoardTimes): number {
+  return channel?.kind === 'digital' ? (lags[channel.boardId] ?? 0) : 0;
 }
 
 /** The label an analog channel takes from its net: the net's name, and GND
@@ -623,12 +662,37 @@ function refitHeld(channel: OscAnalogChannel, held: readonly OscSample[] | undef
   return r ? fitAnalogScale(r.lo, r.hi) : null;
 }
 
+/** `samples` in place of what those channels held; a trigger one of them held is gone with it. */
+function replaced(
+  s: OscilloscopeState,
+  samples: Record<string, OscSample[]>,
+): Partial<OscilloscopeState> {
+  const source = resolveTriggerChannelId(s.triggerChannelId, s.channels);
+  return {
+    samples: { ...s.samples, ...samples },
+    ...(source !== null && source in samples
+      ? { triggeredAtMs: null, triggerStatus: s.triggerMode === 'auto' ? 'idle' : 'armed' }
+      : {}),
+  };
+}
+
+/** A paused capture goes on: the boards that began a run meanwhile start with an empty trace. */
+function caughtUp(s: OscilloscopeState): Partial<OscilloscopeState> {
+  if (s.startedOver.length === 0) return {};
+  const samples: Record<string, OscSample[]> = {};
+  for (const c of s.channels) {
+    if (c.kind === 'digital' && s.startedOver.includes(c.boardId)) samples[c.id] = [];
+  }
+  return { ...replaced(s, samples), startedOver: [] };
+}
+
 export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
   open: false,
   running: true,
   timeDivMs: 1,
   channels: [],
   samples: {},
+  startedOver: [],
 
   triggerMode: 'auto',
   triggerChannelId: null,
@@ -641,7 +705,7 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
   toggleOscilloscope: () => set((s) => ({ open: !s.open })),
   openOscilloscope: () => set({ open: true }),
 
-  setCapturing: (running) => set({ running }),
+  setCapturing: (running) => set((s) => ({ ...(running ? caughtUp(s) : {}), running })),
 
   setTimeDivMs: (ms) => set({ timeDivMs: ms }),
 
@@ -745,10 +809,26 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
     set((s) => ({
       channels: [],
       samples: {},
+      startedOver: [],
       triggerChannelId: null,
       triggeredAtMs: null,
       triggerStatus: s.triggerMode === 'auto' ? 'idle' : 'armed',
     })),
+
+  boardStarted: (boardId) => {
+    const s = get();
+    const samples: Record<string, OscSample[]> = {};
+    for (const c of s.channels) {
+      const held = c.kind === 'digital' && c.boardId === boardId ? s.samples[c.id] : undefined;
+      if (!held) continue;
+      let from = held.length;
+      while (from > 0 && held[from - 1]!.timeMs <= 0) from--;
+      if (from > 0) samples[c.id] = held.slice(from);
+    }
+    if (Object.keys(samples).length === 0) return;
+    if (s.running) set(replaced(s, samples));
+    else if (!s.startedOver.includes(boardId)) set({ startedOver: [...s.startedOver, boardId] });
+  },
 
   removeChannel: (id) => {
     set((s) => {
@@ -1038,6 +1118,7 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
     });
     set({
       samples: fresh,
+      startedOver: [],
       triggeredAtMs: null,
       // Clearing samples re-arms whatever mode we're in.
       triggerStatus: get().triggerMode === 'auto' ? 'idle' : 'armed',
@@ -1046,6 +1127,7 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
 
   setTriggerMode: (mode) => {
     set((s) => ({
+      ...(mode === 'auto' ? {} : caughtUp(s)),
       triggerMode: mode,
       // Switching modes is implicitly a re-arm — drop any latched trigger
       // and set the status appropriate to the new mode.
@@ -1093,6 +1175,7 @@ export const useOscilloscopeStore = create<OscilloscopeState>((set, get) => ({
 
   rearmTrigger: () => {
     set((s) => ({
+      ...caughtUp(s),
       triggeredAtMs: null,
       triggerStatus: s.triggerMode === 'auto' ? 'idle' : 'armed',
       running: true,

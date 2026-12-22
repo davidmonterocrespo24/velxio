@@ -22,6 +22,7 @@ import { Attiny85 } from '../velxio-components/Attiny85';
 import { PiPico, PiPicoW } from '../velxio-components/PiPicoW';
 import { Stm32Board } from '../velxio-components/Stm32Board';
 import { PinOverlay } from './PinOverlay';
+import type { PinClick } from '../../utils/wireStartPin';
 
 // The size table lives in utils/boardGeometry (the store needs it too, for
 // rotated pin positions); re-exported for existing importers.
@@ -45,7 +46,7 @@ interface BoardOnCanvasProps {
   onContextMenu?: (e: React.MouseEvent) => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
-  onPinClick: (componentId: string, pinName: string, x: number, y: number) => void;
+  onPinClick: (componentId: string, pinName: string, x: number, y: number, click: PinClick) => void;
   zoom?: number;
 }
 

@@ -12,7 +12,9 @@
  * MISO: a real chip shifts its answer out while the master is still clocking
  * the byte in, so the decoder asks the bus what the selected chip will send
  * NEXT (SpiDevice.peekMiso) and puts each bit on the MISO pin ahead of the
- * sampling edge, the way CPHA says it must be there.
+ * sampling edge, the way CPHA says it must be there. The line is the chip's
+ * only while it answers: once it is deselected, or has nothing to say, the pad
+ * is again what the rest of the board makes of it.
  */
 
 import type { SpiBus, SpiMember } from './spiBus';
@@ -22,6 +24,8 @@ export class SoftSpiDecoder {
   private count = 0;
   private shiftIn = 0;
   private sckLevel: boolean;
+  /** The pad a chip's bit is on now. */
+  private driven: number | undefined;
   private readonly unsub: () => void;
   private readonly pins: BoardPins;
   private readonly bus: SpiBus;
@@ -34,6 +38,7 @@ export class SoftSpiDecoder {
   }
 
   dispose(): void {
+    this.letGo();
     this.unsub();
   }
 
@@ -45,6 +50,7 @@ export class SoftSpiDecoder {
     // CPHA = 0: the first bit must already be on MISO when the first sampling
     // edge arrives, so it goes out on the select edge itself.
     if (m && (this.mode(m) & 1) === 0) this.driveBit(m);
+    else this.letGo();
   }
 
   private active(): SpiMember | undefined {
@@ -61,14 +67,22 @@ export class SoftSpiDecoder {
   }
 
   private driveBit(m: SpiMember): void {
-    const miso = m.misoPin;
-    if (miso === undefined || !this.pins.driveInput) return;
-    const idx = this.msbFirst(m) ? 7 - this.count : this.count;
     // Asked at drive time, never cached: a chip can arm itself after its chip
     // select falls (its own pin watch runs on a different channel than the
     // fabric's), and the bit it puts on the wire is the one it has THEN.
-    const out = this.bus.peekMiso() & 0xff;
-    this.pins.driveInput(miso, ((out >> idx) & 1) === 1);
+    const out = this.bus.peekMiso();
+    const miso = out === null ? undefined : m.misoPin;
+    if (this.driven !== miso) this.letGo();
+    if (out === null || miso === undefined) return;
+    const idx = this.msbFirst(m) ? 7 - this.count : this.count;
+    this.driven = miso;
+    this.pins.driveInput?.(miso, ((out >> idx) & 1) === 1);
+  }
+
+  private letGo(): void {
+    const miso = this.driven;
+    this.driven = undefined;
+    if (miso !== undefined) this.pins.releaseInput?.(miso);
   }
 
   private onSck(level: boolean): void {
@@ -83,6 +97,9 @@ export class SoftSpiDecoder {
     const leading = level !== cpol;
     const sampleEdge = leading !== cpha;
     if (sampleEdge) {
+      // With CPHA = 0 the first bit went out at the select, or at the last edge
+      // of the frame before: a chip that has loaded its byte since sends that.
+      if (this.count === 0 && !cpha) this.driveBit(m);
       const mosiPin = m.mosiPin;
       const bit = mosiPin !== undefined && this.pins.peekPinState(mosiPin) === true ? 1 : 0;
       if (this.msbFirst(m)) this.shiftIn = ((this.shiftIn << 1) | bit) & 0xff;

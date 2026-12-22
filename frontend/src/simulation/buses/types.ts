@@ -55,15 +55,18 @@ export type ResolvedPin =
 export interface NetResolver {
   resolve(ref: PinRef): ResolvedPin;
   /**
-   * Every board pin on the pin's net, one per board it reaches. A net that
-   * runs from one board's SDA to another's carries a chip on it to BOTH
-   * masters, and an I2C target is placed on each of them (F5, the
-   * cross-board case). Optional: a resolver without it reaches one board,
-   * the one `resolve` names.
+   * Every board pin on the pin's net, one per board it reaches, and the rail
+   * when the net is tied to one. A net that runs from one board's SDA to
+   * another's carries a chip on it to BOTH masters, and an I2C target is
+   * placed on each of them (F5, the cross-board case). With `everyPad`, also
+   * the other pins of a board that share the node. Optional: a resolver
+   * without it reaches one board, the one `resolve` names.
    */
-  resolveAll?(ref: PinRef): ResolvedPin[];
+  resolveAll?(ref: PinRef, everyPad?: boolean): ResolvedPin[];
   /** Board kind of a board id, or undefined for a board that is gone. */
   boardKind(boardId: string): string | undefined;
+  /** What the user calls the board, for the notes. */
+  boardName?(boardId: string): string | undefined;
   /** Board ids present in the project, in canvas order. */
   boards(): string[];
   /**
@@ -75,6 +78,8 @@ export interface NetResolver {
    * without it reports as the circuit changes.
    */
   running?(boardId: string): boolean;
+  /** Whether two pins of one board are on one node (a jumper from MOSI to MISO). */
+  joined?(boardId: string, a: number, b: number): boolean;
 }
 
 // ── SPI ─────────────────────────────────────────────────────────────────────
@@ -90,6 +95,8 @@ export interface SpiDeviceDescriptor {
    *  module with two chips on one board (a display and its touch controller)
    *  registers two owners, e.g. '<id>:display' and '<id>:touch'. */
   owner: string;
+  /** What the notes to the user call it. Defaults to `owner`. */
+  label?: string;
   /** Component whose pin names `pins` refers to. Defaults to `owner`. */
   componentId?: string;
   pins: {
@@ -247,9 +254,10 @@ export interface SpiDevice {
    * What the chip will shift out on its NEXT frame, without consuming
    * anything. A real chip puts its MISO bits on the wire before it has seen the
    * byte the master is clocking in, so a software (bit-banged) master reads
-   * them bit by bit ahead of time. Responders implement it; write-only sinks
-   * leave it out (their MISO is high impedance). Hardware controllers never
-   * need it: the engine exchanges the whole frame in one call.
+   * them bit by bit ahead of time. Responders implement it, and answer null
+   * for a frame they leave the line in high impedance in; write-only sinks
+   * leave it out (their MISO always is). Hardware controllers never need it:
+   * the engine exchanges the whole frame in one call.
    */
   peekMiso?(): number | null;
   /**
@@ -331,9 +339,13 @@ export interface SpiControllerPort {
 export interface I2cTargetDescriptor {
   /** Identity, as for SPI: the component id, or 'builtin:<boardId>:<name>'. */
   owner: string;
+  /** What the notes to the user call it. Defaults to `owner`. */
+  label?: string;
   /** Component whose pin names `pins` refers to. Defaults to `owner`. */
   componentId?: string;
   pins: { scl: DevicePin; sda: DevicePin };
+  /** The one board whose bus it is put on, of the boards its lines reach. Default: every one. */
+  onlyOn?: string;
   /**
    * Every 7-bit address the chip answers (an LCD with a separate backlight
    * controller answers two). They all belong to this one registration and all
@@ -368,6 +380,19 @@ export interface I2cTarget {
   read(): number;
   /** STOP on the bus. */
   stop(): void;
+  /**
+   * A START is on the wires, its address still to come: the bus is taken until
+   * the STOP, which a chip that has this hears of every transaction. For a chip
+   * that is a master too, and keeps off the bus meanwhile.
+   */
+  busy?(): void;
+  /**
+   * SCL is held low: the chip cannot have the controller's next event yet,
+   * which takes `seconds` on the wire. A controller that can wait asks before
+   * each event, and again a little later; to one that cannot, the chip answers
+   * as well as it can.
+   */
+  holds?(seconds: number): boolean;
   /** The MCU was reset (Stop/Run, reset, reload). Protocol state, not data. */
   boardReset?(): void;
   /**
@@ -429,6 +454,10 @@ export interface I2cTransactionHandler {
   /** One data byte read by the controller. 0xFF when nobody drives SDA. */
   read(): number;
   stop(): void;
+  /** Optional: the START of a transaction, before its address (I2cTarget.busy). */
+  busy?(): void;
+  /** Optional: SCL is held low, and the next event waits (I2cTarget.holds). */
+  holds?(seconds: number): boolean;
 }
 
 /** Pins an I2C controller is routed to right now, when the engine knows it. */
@@ -548,6 +577,11 @@ export interface UartControllerPort {
   /** A byte arriving at the controller's RX. */
   receive(byte: number): void;
   config(): UartConfig;
+  /**
+   * The engine has its receiver hear what it sends when both are on one pad (a
+   * half-duplex UART): that byte is not handed back to it by the wire.
+   */
+  readonly echoesOwnTx?: boolean;
   /** Live routing, or 'static' when the pins are fixed by the board table. */
   routing(): UartRouting | 'static';
   /** Routing changed (the sketch moved the pins): the fabric recomputes. */
@@ -587,13 +621,25 @@ export interface GuestClock {
    * byte of every message until the next message.
    */
   at(atCycle: number, cb: () => void): () => void;
+  /**
+   * Optional: call `cb` every 20 us or so of the guest's time while the guest
+   * runs, between two instructions, where any board may be run from it, this
+   * one too (null: nobody listens). The boards that are its slaves go on with
+   * it so (BusRegistry). With an engine that leaves this out they go on at the
+   * events of the bus alone.
+   */
+  onSlice?(cb: (() => void) | null): void;
 }
 
 // ── Engine binding ──────────────────────────────────────────────────────────
 
 /** The minimal pin surface the fabric needs from a board. */
 export interface BoardPins {
-  onPinChange(pin: number, cb: (pin: number, level: boolean) => void): () => void;
+  /** `source`: whether the program moved the pin or something outside did, when the board can say. */
+  onPinChange(
+    pin: number,
+    cb: (pin: number, level: boolean, source?: 'mcu' | 'external') => void,
+  ): () => void;
   /** Last level the MCU (or a part) put on the pin, undefined if never set. */
   peekPinState(pin: number): boolean | undefined;
   /**
@@ -607,6 +653,9 @@ export interface BoardPins {
   onPadChange?(pin: number, cb: () => void): () => void;
   /** Drive a pin as an INPUT to the MCU (a device answering on MISO/SDA/RX). */
   driveInput?(pin: number, level: boolean): void;
+  /** Let go of such a pin: it has again what the rest of the board puts on it,
+   *  or its own pull, or it floats. */
+  releaseInput?(pin: number): void;
   /**
    * The board's PinManager as a board-pin net sees it (customChips/busNets),
    * for a bus that is a line with drivers and pull resistors on it rather
@@ -618,36 +667,77 @@ export interface BoardPins {
   pinHost?: BoardPinHost;
 }
 
-/** Everything an engine adapter hands the fabric for one board. */
+/**
+ * The program of a board that is the slave of another, as the bus runs it. A
+ * board runs a frame's worth of its own time in one go, so while the master
+ * clocks a transaction the slave stands still: slaveLink.ts runs it on to the
+ * moment of each event.
+ */
+export interface PeripheralGuest {
+  /** Its own time since it started, in seconds. */
+  seconds(): number;
+  /**
+   * Let it go on for so long; the frames the board runs on its own have that
+   * much less to do. Nothing while it is held, or running already (the slave
+   * is the master of its caller on other wires).
+   */
+  run(seconds: number): void;
+  /**
+   * Optional: `left` says how long the next frame of the board's own is, in
+   * seconds: to where its master is, or null when it goes by the clock on the
+   * wall. The engine asks at the start of each. The two keep one pace so on a
+   * host that cannot run the master at its own, and the master gets the time of
+   * the host that the slave would have run ahead in.
+   */
+  keepTo?(left: (() => number | null) | null): void;
+}
+
+/** A unit of the SoC as the slave of a master on another board (BusRegistry.relinkSlaves). */
+export interface PeripheralPort {
+  readonly guest: PeripheralGuest;
+  /** Told when what links the port may have changed: its pins, how its program set the unit up. */
+  onChange(listener: (() => void) | null): void;
+  /** A master's bus has the port now, and waits for what it answers (a guest in a worker comes to the page). */
+  linked?(): void;
+}
+
 /**
  * The SoC as an SPI SLAVE: a master on another board clocks frames into it
- * through the wires between the two boards' SPI pins (BusRegistry links them).
+ * through the wires between the two boards' SPI pins. What a port has to do is
+ * conformance/spiPeripheralConformance.ts.
  */
-export interface SpiPeripheralPort {
-  /** The board pins of the slave's fixed lines. */
-  pins: { sck: number; mosi: number; miso: number; ss: number };
+export interface SpiPeripheralPort extends PeripheralPort {
+  /** The board pins its lines are on right now (-1: on none). No `ss`: its program selects it, not a line. */
+  readonly pins: { sck: number; mosi: number; miso: number; ss: number };
+  /** How its program set the unit up. `enabled`: as a slave. */
+  config(): SpiControllerConfig;
   /**
-   * One frame clocked in by the master: returns the byte shifted out on MISO,
-   * or null while the guest is not an enabled SPI slave (MISO released).
+   * One frame of the master's, `seconds` long: the guest goes on during it and
+   * has the bits at its end. They are in the order of the wire, the first on
+   * top, and so is what comes back: MISO, or null when the slave leaves it alone.
    */
-  exchange(mosi: number, bits: number): number | null;
+  exchange(mosi: number, bits: number, seconds: number): number | null;
+  /** MISO in the next 8 bits as the program has it now, for a master that clocks bit by bit. */
+  peek(): number | null;
+  /** The master let go of SS: a frame cut short is dropped. */
+  deselect(): void;
 }
 
 /**
  * The SoC as an I2C SLAVE (target): a master on another board addresses it
- * through the wires between the two boards' I2C pins (BusRegistry links them).
+ * through the wires between the two boards' I2C pins. What a port has to do is
+ * conformance/i2cPeripheralConformance.ts.
  */
-export interface I2cPeripheralPort {
-  /** The board pins of the slave's fixed lines. */
-  pins: { sda: number; scl: number };
+export interface I2cPeripheralPort extends PeripheralPort {
+  /** The board pins its lines are on right now (-1: on none). */
+  readonly pins: { sda: number; scl: number };
   /** The protocol side, driven by the master's transactions. */
   target: I2cTarget;
-  /** The 7-bit address the guest answers right now, or null for none. */
-  address(): number | null;
-  /** Told when address() may have changed (the guest wrote its address register). */
-  onAddressChange(listener: (() => void) | null): void;
+  /** The 7-bit addresses the guest answers right now, 0 for the general call. */
+  addresses(): readonly number[];
 }
 
+/** Everything an engine adapter hands the fabric for one board. */
 export interface EngineBinding {
   pins: BoardPins;
   spi: SpiControllerPort[];

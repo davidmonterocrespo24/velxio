@@ -53,22 +53,30 @@ const run = (on: boolean) =>
   useSimulatorStore.setState({ boards: [{ id: 'uno', boardKind: 'arduino-uno', running: on }] } as never);
 
 const OCR2A = 0xb3;
+const TCCR2A = 0xb0;
 const TCCR2B = 0xb1;
-const el = { playing: false };
+const el = { playing: false, hasSignal: false };
 let detach: (() => void) | undefined;
 
 /** An Uno with the buzzer's red lead on D8 and the black one on `other`, as the part attaches.
  *  `clock: false` is a board whose clock the tab cannot read (a backend QEMU);
  *  'run', one whose engine starts with Run and answers -1 before (an ESP32, an STM32). */
-function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true) {
+function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true, element: object = el) {
   const pm = new PinManager();
+  let wave = false;
   const data = new Uint8Array(0x100);
   data[TCCR2B] = 0x04; // Arduino's init(): Timer2 runs, at a 64 prescaler
   useElectricalStore.setState({ pinNetMap: new Map([['bz:1', other === 'gnd' ? '0' : 'vcc_rail'], ['bz:2', 'n0']]) } as never);
   detach = PartSimulationRegistry.get('buzzer')!.attachEvents!(
-    el as never,
+    element as never,
     (clock === true
-      ? { pinManager: pm, cpu: { data }, getCurrentCycles: () => sim * 16000, getClockHz: () => 16_000_000 }
+      ? {
+          pinManager: pm,
+          cpu: { data },
+          getCurrentCycles: () => sim * 16000,
+          getClockHz: () => 16_000_000,
+          timerDrives: () => wave,
+        }
       : clock === 'run'
         ? { pinManager: pm, getGuestMicros: () => (running() ? sim * 1000 : -1) }
         : { pinManager: pm }) as never,
@@ -81,8 +89,16 @@ function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true) {
       pm.updatePwm(8, duty);
     },
     set: (level: boolean) => pm.triggerPinChange(8, level, 'mcu'),
+    /** analogWrite(8, ...) on an AVR: its edges come before the duty, which is polled. */
+    analogWrite(duty: number, level: boolean) {
+      wave = duty > 0;
+      pm.triggerPinChange(8, level, 'mcu');
+      if (wave) pm.setPwmFreq(8, 490);
+      pm.updatePwm(8, duty);
+    },
     /** tone(8, hz): Timer2 in CTC, the pin toggled twice a period. */
     tone(hz: number, ms: number) {
+      data[TCCR2A] = 0x02;
       data[OCR2A] = Math.round(16e6 / (2 * 64 * hz)) - 1;
       const exact = 16e6 / (2 * 64 * (data[OCR2A]! + 1));
       const half = 500 / exact;
@@ -109,6 +125,7 @@ beforeEach(() => {
   stopped = 0;
   sim = 1000;
   el.playing = false;
+  el.hasSignal = false;
   run(true);
 });
 afterEach(() => {
@@ -156,7 +173,7 @@ describe('a buzzer on a pin driven with plain levels', () => {
     pass(60);
     expect(el.playing).toBe(false);
     uno.set(true);
-    pass(10);
+    pass(50);
     expect(started).toEqual([440, 440]);
   });
 
@@ -166,6 +183,7 @@ describe('a buzzer on a pin driven with plain levels', () => {
     pass(100);
     expect(started).toEqual([]);
     uno.set(false);
+    pass(50);
     expect(el.playing).toBe(true);
     uno.set(true);
     pass(60);
@@ -174,9 +192,7 @@ describe('a buzzer on a pin driven with plain levels', () => {
 
   it('a simulation slower than real time does not cut its notes', () => {
     const uno = mount();
-    uno.set(true);
-    sim += 5;
-    uno.set(false);
+    uno.tone(100, 40);
     // 5 ms of the board's time took 200 ms of the wall's: still the same half period.
     sim += 5;
     vi.advanceTimersByTime(200);
@@ -204,9 +220,9 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
     const stm32 = mount('gnd', 'run'); // on the canvas before anything runs
     run(true);
     const hz = stm32.tone(880, 400);
-    // no timer to read: the steady note until three periods agree
-    expect(started).toHaveLength(2);
-    expect(Math.abs(started[1]! - hz)).toBeLessThan(3);
+    // no timer to read: the note starts once two periods agree, on that pitch
+    expect(started).toHaveLength(1);
+    expect(Math.abs(started[0]! - hz)).toBeLessThan(3);
     pass(60);
     expect(el.playing).toBe(false);
   });
@@ -232,7 +248,74 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
     run(true);
     started = [];
     stm32.set(true);
-    expect(started).toHaveLength(1);
+    pass(50);
+    expect(started).toEqual([440]);
+  });
+
+  it("an AVR's levels are heard too once its timer let the pin go", () => {
+    const uno = mount();
+    uno.analogWrite(0.5, true);
+    uno.analogWrite(0, false);
+    const hz = uno.tone(880, 200);
+    expect(started).toEqual([490, hz]);
+    pass(60);
+    expect(el.playing).toBe(false);
+  });
+
+  it('digitalWrite(HIGH) after analogWrite() sounds, in whichever half of the wave it came', () => {
+    for (const half of [true, false]) {
+      started = [];
+      const uno = mount();
+      uno.analogWrite(0.5, half);
+      uno.analogWrite(0, true); // no edge, if it was HIGH
+      pass(50);
+      expect(started).toEqual([490, 440]);
+      expect(el.playing).toBe(true);
+      uno.set(false);
+      pass(60);
+      expect(el.playing).toBe(false);
+      detach?.();
+    }
+  });
+
+  it("the edges of an AVR's PWM start no note of their own", () => {
+    const uno = mount();
+    uno.tone(880, 20); // another pin's from here on: Timer2 stays in CTC
+    pass(100);
+    started = [];
+    uno.analogWrite(0.5, true);
+    expect(started).toEqual([490]);
+  });
+
+  it('a melody with rests has its own notes and no other', () => {
+    const pico = mount('gnd', 'run');
+    const melody = [523, 587, 659, 784, 1047, 523].map((hz) => {
+      const exact = pico.tone(hz, 120);
+      pass(60);
+      return exact;
+    });
+    expect(started).toHaveLength(melody.length);
+    started.forEach((hz, i) => expect(Math.abs(hz / melody[i]! - 1)).toBeLessThan(0.01));
+  });
+
+  it('a click shorter than any period is heard, for a moment', () => {
+    const pico = mount('gnd', 'run');
+    pico.set(true);
+    pass(5);
+    pico.set(false);
+    pass(45);
+    expect(started).toEqual([440]);
+    pass(60);
+    expect(el.playing).toBe(false);
+  });
+
+  it('nothing sounds after a Stop that comes before the note', () => {
+    const pico = mount('gnd', 'run');
+    pico.set(true);
+    pass(5);
+    run(false);
+    pass(200);
+    expect(started).toEqual([]);
   });
 
   it('on a board with no clock to read, edges in bursts play one steady note, which ends after the pin rests', () => {
@@ -249,5 +332,103 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
     expect(el.playing).toBe(true);
     pass(500);
     expect(el.playing).toBe(false);
+  });
+});
+
+// The part told the element `playing`, a property the buzzer's drawing does not
+// have: with a board on the canvas the buzzer sounded and showed nothing. What
+// it draws its music note from is `hasSignal` (@wokwi/elements buzzer-element).
+describe('the music note on the drawing of a buzzer beside a board', () => {
+  it('is there while a tone() sounds, and gone after it', () => {
+    const uno = mount();
+    expect(el.hasSignal).toBe(false);
+    uno.tone(880, 400);
+    expect(el.hasSignal).toBe(true);
+    pass(60);
+    expect(el.hasSignal).toBe(false);
+  });
+
+  it('stays through a change of pitch', () => {
+    const uno = mount();
+    uno.tone(440, 300);
+    uno.tone(660, 300);
+    expect(started).toHaveLength(2);
+    expect(el.hasSignal).toBe(true);
+  });
+
+  it("follows an alarm's plain levels", () => {
+    const uno = mount();
+    uno.set(true);
+    pass(50);
+    expect(el.hasSignal).toBe(true);
+    pass(500);
+    expect(el.hasSignal).toBe(true);
+    uno.set(false);
+    pass(60);
+    expect(el.hasSignal).toBe(false);
+  });
+
+  it("follows the timer's PWM an STM32 or an ESP32 plays its tone() with", () => {
+    const stm32 = mount('gnd', 'run');
+    stm32.pwm(0.5, 1000);
+    expect(el.hasSignal).toBe(true);
+    stm32.pwm(0);
+    expect(el.hasSignal).toBe(false);
+    stm32.pwm(0.5, 2000);
+    expect(el.hasSignal).toBe(true);
+  });
+
+  it('goes with Stop, and with the part', () => {
+    const uno = mount();
+    uno.set(true);
+    pass(50);
+    expect(el.hasSignal).toBe(true);
+    run(false);
+    expect(el.hasSignal).toBe(false);
+    run(true);
+    uno.set(false);
+    uno.set(true);
+    pass(50);
+    expect(el.hasSignal).toBe(true);
+    detach!();
+    detach = undefined;
+    expect(el.hasSignal).toBe(false);
+  });
+
+  it('is not drawn before anything sounds, whatever the project saved', () => {
+    el.hasSignal = true;
+    const uno = mount();
+    expect(started).toEqual([]);
+    expect(el.hasSignal).toBe(false);
+    uno.set(true);
+    pass(50);
+    expect(el.hasSignal).toBe(true);
+  });
+
+  it('is what the real element shows', async () => {
+    await import('@wokwi/elements');
+    const real = document.createElement('wokwi-buzzer') as HTMLElement & { updateComplete: Promise<unknown> };
+    document.body.append(real);
+    const note = async () => {
+      await real.updateComplete;
+      return (real.shadowRoot!.querySelector('.music-note') as SVGElement).style.visibility !== 'hidden';
+    };
+    const uno = mount('gnd', true, real);
+    expect(await note()).toBe(false);
+    uno.set(true);
+    pass(50);
+    expect(await note()).toBe(true);
+    uno.set(false);
+    pass(60);
+    expect(await note()).toBe(false);
+    real.remove();
+  });
+
+  it('is not invented on an element that draws its sound another way', () => {
+    const other = { playing: false };
+    const uno = mount('gnd', true, other);
+    uno.set(true);
+    pass(50);
+    expect(other).toEqual({ playing: true });
   });
 });

@@ -76,3 +76,49 @@ export class ExternalPinScopeFeed {
     this.last.clear();
   }
 }
+
+/**
+ * What the bridge of an engine that runs in this browser adds to its board's
+ * scope. The bridge of a backend has none of it: it stamps the edges it is
+ * sent with the page's clock.
+ */
+export interface BridgeScope {
+  onPinChangeWithTime: PinChangeSink | null;
+  /** The guest's own time since Run, on which the bridge stamps its edges, in ms: a reset does not set it back. Null while it has none. */
+  scopeClockMs?(): number | null;
+  /** The transfers of its hardware I2C and SPI are drawn on their pads (busScope.ts). */
+  readonly scopeDrawsHardwareBuses?: boolean;
+  /** A level the circuit put on `pin` is the scope's next sample, at `timeMs`: a drawing on that pad gives way. */
+  scopePadEdge?(pin: number, timeMs: number): void;
+}
+
+/** The scope of a board whose engine is behind a bridge: its clock, and the levels the circuit puts on its pads. */
+export class BridgeScopeFeed {
+  private readonly bridge: BridgeScope;
+  private readonly levels = new ExternalPinScopeFeed(() => this.clockMs());
+  private sink: PinChangeSink | null = null;
+
+  constructor(bridge: BridgeScope) {
+    this.bridge = bridge;
+  }
+
+  /** The one clock every sample of the board is on: the guest's where the bridge has it, else the page's. */
+  clockMs(): number {
+    return this.bridge.scopeClockMs?.() ?? performance.now();
+  }
+
+  get drawsHardwareBuses(): boolean {
+    return this.bridge.scopeDrawsHardwareBuses === true;
+  }
+
+  /** See ExternalPinScopeFeed.emit. The scope's callback is on the bridge, where the engine's own edges arrive; `own` is a slot of the shim, for whoever fills it. */
+  emit(own: PinChangeSink | null, pin: number, state: boolean): void {
+    this.sink = own ?? this.bridge.onPinChangeWithTime;
+    this.levels.emit(this.pass, pin, state);
+  }
+
+  private readonly pass: PinChangeSink = (pin, state, timeMs) => {
+    this.bridge.scopePadEdge?.(pin, timeMs);
+    this.sink?.(pin, state, timeMs);
+  };
+}

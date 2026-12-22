@@ -12,6 +12,7 @@ import React, { useEffect, useState } from 'react';
 import { useIsCoarsePointer } from '../../utils/useTouchDevice';
 import { rotatePinLocal } from '../../utils/pinPositionCalculator';
 import { readPinInfo } from '../../utils/readPinInfo';
+import type { PinClick } from '../../utils/wireStartPin';
 
 /** Minimum visual pin size in *world* pixels at zoom 1 */
 const PIN_VISUAL = 12;
@@ -37,7 +38,7 @@ interface PinOverlayProps {
   componentId: string;
   componentX: number;
   componentY: number;
-  onPinClick: (componentId: string, pinName: string, x: number, y: number) => void;
+  onPinClick: (componentId: string, pinName: string, x: number, y: number, click: PinClick) => void;
   showPins: boolean;
   /** Extra offset to compensate for wrapper padding (4) + border (2) = 6 on each side. Default 6/6 for component wrappers. Pass 0 when the element has no wrapper (e.g. boards rendered without DynamicComponent). */
   wrapperOffsetX?: number;
@@ -198,6 +199,11 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
               // canvas and pans it — a pin press must never move the canvas.
               e.stopPropagation();
             }}
+            onDoubleClick={(e) => {
+              // On the canvas a double click puts a bend in the wire under it,
+              // and here that is the wire its first click just ended.
+              e.stopPropagation();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               onPinClick(
@@ -205,6 +211,7 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
                 pin.name,
                 componentX + wrapperOffsetX + pinX,
                 componentY + wrapperOffsetY + pinY,
+                e,
               );
             }}
             onTouchEnd={(e) => {
@@ -215,6 +222,7 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
                 pin.name,
                 componentX + wrapperOffsetX + pinX,
                 componentY + wrapperOffsetY + pinY,
+                e,
               );
             }}
             style={{

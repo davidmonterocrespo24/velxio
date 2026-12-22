@@ -14,18 +14,23 @@
  *     damaged, an error;
  *   - the absolute maximum through the VCC and GND pins (200 mA): the sum of
  *     the pins sourcing current, and of those sinking it, an error.
+ * An STM32's gives more (PinDrive): a second current, with relaxed levels,
+ * three pins that carry less than the rest, and on some chips a limit for
+ * all the I/O pins together (velxio/velxio-prod#364).
  *
  * Pure: the run's monitor (parts/runtimeBurnout) feeds it each solve. The
  * pre-flight does not, because it forces every wired pin HIGH and an input
  * closed to GND through a switch would read as a short.
  */
+import { boardInputSwitch } from '../LogicFamilies';
 import { boardPinGroupFor } from '../spice/boardPinGroups';
 import { sanitizeSpiceId } from '../spice/NetlistBuilder';
+import { boardPinToNumber } from '../../utils/boardPinMapping';
 import type { BoardKind } from '../../types/board';
 
 export interface PinCurrentFinding {
   boardId: string;
-  /** The pin, or undefined for the chip's total through VCC or GND. */
+  /** The pin, or undefined for what all the pins carry together. */
   pinName?: string;
   /** The current, A: positive out of the pin (sourcing), negative into it (sinking). */
   amps: number;
@@ -49,60 +54,84 @@ export function pinCurrentFindings(
 ): PinCurrentFinding[] {
   const out: PinCurrentFinding[] = [];
   for (const board of boards) {
-    const drive = boardPinGroupFor(board.boardKind as BoardKind).pinDrive;
+    const { pinDrive: drive, vcc } = boardPinGroupFor(board.boardKind as BoardKind);
     if (!drive) continue;
+    const reads = boardInputSwitch(board.boardKind);
     const prefix = `${board.id}:`;
-    let sourced = 0;
-    let sunk = 0;
+    // A chip pin the board brings out on two pads ('PA5' and 'PA5.1') is a
+    // source on each in the netlist: the pin carries their sum.
+    const pins = new Map<string, { pinName: string; gpio: number | null; amps: number }>();
     for (const key of pinNetMap.keys()) {
       if (!key.startsWith(prefix)) continue;
       const pinName = key.slice(prefix.length);
       const branch = branchCurrents[`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase()];
       if (branch === undefined || !Number.isFinite(branch)) continue;
-      const amps = -branch;
+      const gpio = boardPinToNumber(board.boardKind, pinName);
+      const id = gpio !== null && gpio >= 0 ? String(gpio) : pinName;
+      const pin = pins.get(id);
+      if (pin) pin.amps -= branch;
+      else pins.set(id, { pinName, gpio, amps: -branch });
+    }
+    let sourced = 0;
+    let sunk = 0;
+    for (const { pinName, gpio, amps } of pins.values()) {
       if (amps > 0) sourced += amps;
       else sunk -= amps;
       const size = Math.abs(amps);
-      if (size <= drive.ratedA) continue;
-      const way = amps > 0 ? 'sourcing' : 'sinking';
-      out.push(
-        size > drive.absMaxA
-          ? {
-              boardId: board.id,
-              pinName,
-              amps,
-              severity: 'error',
-              message:
-                `Pin ${pinName} of ${board.id} is ${way} ${mA(amps)}, above the ${drive.chip}'s ` +
-                `${mA(drive.absMaxA)} absolute maximum per I/O pin: on a real board the pin can be ` +
-                `damaged. Add a series resistor, or drive the load through a transistor.`,
-            }
-          : {
-              boardId: board.id,
-              pinName,
-              amps,
-              severity: 'warning',
-              message:
-                `Pin ${pinName} of ${board.id} is ${way} ${mA(amps)}, more than the ${mA(drive.ratedA)} ` +
-                `the ${drive.chip}'s output levels are specified at: the pin sags (its output ` +
-                `resistance is about ${drive.ohms} ohms) and runs above its rated current. A larger ` +
-                `series resistor keeps it below ${mA(drive.ratedA)}.`,
-            },
-      );
+      const weak = gpio !== null && drive.weakPins?.gpios.includes(gpio) ? drive.weakPins : undefined;
+      if (size <= (weak?.maxA ?? drive.ratedA)) continue;
+      const carries = `Pin ${pinName} of ${board.id} is ${amps > 0 ? 'sourcing' : 'sinking'} ${mA(amps)}`;
+      const finding = { boardId: board.id, pinName, amps };
+      if (size > drive.absMaxA) {
+        out.push({
+          ...finding,
+          severity: 'error',
+          message:
+            `${carries}, above the ${drive.chip}'s ${mA(drive.absMaxA)} absolute maximum per I/O pin: on a ` +
+            `real board the pin can be damaged. Add a series resistor, or drive the load through a transistor.`,
+        });
+      } else if (weak) {
+        out.push({
+          ...finding,
+          severity: 'warning',
+          message:
+            `${carries}, above the ${mA(weak.maxA)} the ${drive.chip} allows on ${weak.names}: it feeds them ` +
+            `through its power switch, and they are not made to drive an LED. Use another pin, or drive the ` +
+            `load through a transistor.`,
+        });
+      } else {
+        const drop = size * drive.ohms;
+        const level = amps > 0 ? vcc - drop : drop;
+        const relaxed = drive.relaxedA !== undefined && size <= drive.relaxedA ? drive.relaxedA : undefined;
+        const misread = amps > 0 ? level < reads.rise : level > reads.fall;
+        out.push({
+          ...finding,
+          severity: 'warning',
+          message:
+            `${carries}, more than the ${mA(drive.ratedA)} the ${drive.chip}'s output levels are specified at: ` +
+            `the pin ${amps > 0 ? 'sags' : 'rises'} to about ${level.toFixed(2)} V (its output resistance is about ` +
+            `${drive.ohms} ohms)` +
+            (relaxed === undefined ? ` and runs above its rated current. ` : `. The chip allows up to ${mA(relaxed)}. `) +
+            (misread ? `An input on the same net may no longer read it as ${amps > 0 ? 'HIGH' : 'LOW'}. ` : '') +
+            `A larger series resistor keeps it below ${mA(drive.ratedA)}; a motor or a relay needs a ` +
+            `transistor or a driver.`,
+        });
+      }
     }
-    for (const [total, rail] of [
-      [sourced, 'VCC'],
-      [sunk, 'GND'],
+    const totalMaxA = drive.ioMaxA ?? drive.supplyMaxA;
+    for (const [total, way, rail] of [
+      [sourced, 'sourcing', 'supply'],
+      [sunk, 'sinking', 'ground'],
     ] as const) {
-      if (total <= drive.supplyMaxA) continue;
+      if (total <= totalMaxA) continue;
       out.push({
         boardId: board.id,
-        amps: rail === 'VCC' ? total : -total,
+        amps: way === 'sourcing' ? total : -total,
         severity: 'error',
         message:
-          `The pins of ${board.id} are ${rail === 'VCC' ? 'sourcing' : 'sinking'} ${mA(total)} in total, ` +
-          `above the ${mA(drive.supplyMaxA)} the ${drive.chip}'s ${rail} pins may carry. Drive some of ` +
-          `the loads through transistors.`,
+          `The pins of ${board.id} are ${way} ${mA(total)} in total, above the ${mA(totalMaxA)} the ` +
+          `${drive.chip}'s ${drive.ioMaxA === undefined ? `${rail} pins` : 'I/O pins together'} may carry. ` +
+          `Drive some of the loads through transistors.`,
       });
     }
   }

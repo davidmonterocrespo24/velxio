@@ -37,6 +37,8 @@ velxio-prod checkout under `project/board-buses-2026-09/` (`DESIGN.md`,
   - [Routing](#routing)
   - [The guest clock](#the-guest-clock)
   - [The ports each engine exposes](#the-ports-each-engine-exposes)
+  - [A board as the slave of another](#a-board-as-the-slave-of-another)
+  - [A line between two boards that is no bus](#a-line-between-two-boards-that-is-no-bus)
   - [The conformance kits](#the-conformance-kits)
 - [The device contract](#the-device-contract)
   - [attachSpiDevice](#attachspidevice)
@@ -189,9 +191,10 @@ Where the chip select comes from (`registry.ts`, `csSource`):
 | a pin of another board | `spi-cross-board`, treated as unconnected |
 | nothing | `csWhenFloating`: `'selected'` means the chip pulls it active itself; anything else is deselected plus `spi-cs-floating` |
 
-The idle level of MISO is `0xFF` on every host (D-012). D-012 also foresaw
-`0x00` when the canvas has a pull-down on that net; that half is not in the
-code today.
+The idle level of MISO is `0xFF` for a controller of every host (D-012). D-012
+also foresaw `0x00` when the canvas has a pull-down on that net; that half is
+in the code only for a [software bus](#software-buses), which has the pad
+itself to read.
 
 **I2C** (`i2cBus.ts`). The address phase is an ACK vote: every clocked target
 that has the address sees the START, and the controller reads an ACK if any
@@ -224,6 +227,9 @@ it that feeds the same device contract (D-005):
   real chip shifts its answer out while the master is still clocking the
   byte in, so the decoder asks the selected device what it will send next
   (`peekMiso`) and puts each bit on the MISO pin ahead of the sampling edge.
+  It has the pin only while a device drives the line: at the deselect, or at
+  an answer of `null`, it lets go of it (`releaseInput`), and the pin is again
+  at the level of the circuit, or at its own pull.
 - `SoftI2cDecoder`: START, STOP, repeated START and ACK from SDA and SCL
   edges. The ATtiny85's USI in two-wire mode is served this way on PB0/PB2.
 - `SoftUartDecoder` and `SoftUartEmitter`: a bit-banged TX decoded from the
@@ -232,7 +238,10 @@ it that feeds the same device contract (D-005):
   byte to a plain GPIO put on the pin as edges at exact guest instants
   (`clock.scheduleEdge`). A `SoftwareSerial(4, 3)` on an Uno and a
   `Serial1.begin(9600, SERIAL_8N1, 25, 26)` on an ESP32 (a hardware UART the
-  matrix moved) reach the same module model.
+  matrix moved) reach the same module model. The far end may be another board,
+  or another pin of the same one: what a sketch sends on a pin bit by bit is
+  decoded for every UART on the wire, at the rate each has set, and what a UART
+  sends reaches a plain pin as edges.
 
 The same model of a microSD, a MAX6675 or a custom chip therefore works with
 `SPI.transfer()` and with `shiftIn`/`shiftOut`, as the chip does. The one rule
@@ -275,13 +284,13 @@ What follows from it:
   resolution answers it.
 - A release is heard on the channel the engine reports it on: the pad
   channel on the AVR, RP2040, RP2350 and XIAO ARM engines, the direction and
-  pull channels (`PinManager.onPinConfigChange`) on the ESP32 bridges, whose
-  outputs the resolution treats as strong drives. `setBoardType` and
-  `initSimulator` now wire `onPinDir` as `addBoard` always did.
-- An engine that reports neither pads nor directions (the Pi and STM32
-  bridges) cannot say when the guest lets go of a pin it drove. There a
-  module pull sets the level of a pin the guest has never driven, and
-  nothing else.
+  pull channels (`PinManager.onPinConfigChange`) on the ESP32 and STM32
+  bridges, whose outputs the resolution treats as strong drives.
+  `setBoardType` and `initSimulator` now wire `onPinDir` as `addBoard` always
+  did.
+- An engine that reports neither pads nor directions (the Pi bridge) cannot
+  say when the guest lets go of a pin it drove. There a module pull sets the
+  level of a pin the guest has never driven, and nothing else.
 - An MCU drive that moves only the direction register (the AVR's
   `pinMode(OUTPUT)` over a latch already at 0) is put on the level channel by
   the net when the channel disagrees: the engine reports it on the pad
@@ -297,8 +306,18 @@ What follows from it:
 - A **software I2C bus** carries its members' pull-ups itself
   (`softI2c.ts`): on a board whose pins come with the PinManager
   (`BoardPins.pinHost`) it puts a pull-up on SDA and SCL and the target's
-  low as a strong driver of SDA. An I2C part declares no pull of its own.
-  Hardware I2C is served by the controller port and never reads a line.
+  low as a strong driver of SDA. An I2C part has none on the net itself.
+  Hardware I2C is served by the controller port; the STM32's looks at its
+  lines before a START, as the chip does, and takes a low one for a busy bus.
+- **The circuit has the same resistors.** The netlist puts each one between
+  the net of its pad and that of the module's supply or ground
+  (`simulation/modulePulls.ts`), so an idle I2C line solves at the supply, a
+  meter reads it there. It takes the declarations already named here, and
+  those of an I2C module from `registerModulePulls`. A solve that gives a pad
+  the level of this net pushes nothing (`connectDigitalInputsToMcu.ts`), until
+  one has had it at another: a chip in a QEMU worker drives the line without
+  the tab. The checks of what a pad takes leave these resistors out: an LCD
+  fed at 5 V has its bus at 5 V on an ESP32, and runs.
 - A 1-Wire model that owns its line (the DS18B20 of velxio-prod, a DHT line
   model) already answers a released read slot with a timed rise, so it needs
   no declared pull.
@@ -409,11 +428,13 @@ A simulator exposes its buses by implementing one method
 getBusBinding(): EngineBinding | null;
 
 interface EngineBinding {
-  pins: BoardPins;              // onPinChange, peekPinState, peekPad?, onPadChange?, driveInput?
+  pins: BoardPins;              // onPinChange, peekPinState, peekPad?, onPadChange?, driveInput?, releaseInput?
   spi: SpiControllerPort[];     // every SPI controller of the SoC
   i2c?: I2cControllerPort[];    // every I2C controller
   uart?: UartControllerPort[];  // every UART controller
-  clock?: GuestClock;           // the guest's clock, for the software UART
+  spiPeripheral?: SpiPeripheralPort[];  // the units that can be the slave of another board
+  i2cPeripheral?: I2cPeripheralPort[];
+  clock?: GuestClock;           // the guest's clock: software UART, two boards on one bus
   setResetHandler?(handler: (() => void) | null): void;
 }
 ```
@@ -565,6 +586,117 @@ The ports of the in-browser ESP32 survive Stop/Run, reset, reload and the
 fall-back to QEMU and back, because they belong to the delegating bridge and
 not to the engine instance it holds.
 
+### A board as the slave of another
+
+Two boards wired pin to pin are two ends of one bus, and neither knows what the
+other is. A UART is the same at both ends: the registry links the TX of one
+board to the RX of the other. On SPI and I2C one of them is the master, and the
+other is a **slave port** in its binding:
+
+```ts
+interface PeripheralPort {
+  guest: {                    // the program of the slave
+    seconds(): number;
+    run(seconds: number): void;
+    keepTo?(left): void;      // its frames go by the master's clock, not by the one on the wall
+  };
+  onChange(listener): void;   // its pins moved, or its program set the unit up another way
+  linked?(): void;            // a master's bus has it now
+}
+interface SpiPeripheralPort extends PeripheralPort {
+  pins: { sck; mosi; miso; ss };       // ss -1: its program selects it
+  config(): SpiControllerConfig;       // enabled: as a slave
+  exchange(mosi, bits, seconds): number | null;  // one frame, in the order of the wire
+  peek(): number | null;
+  deselect(): void;
+}
+interface I2cPeripheralPort extends PeripheralPort {
+  pins: { sda; scl };
+  target: I2cTarget;
+  addresses(): readonly number[];
+}
+```
+
+The registry follows the nets of the slave's pins, through resistors too, to
+the pins of other boards, and puts the slave on the bus of any master it finds
+there (`BusRegistry.relinkSlaves`), as one more device beside the sensors and
+the chips. An engine that wants its boards to be slaves supplies the port;
+there is no code for any pair of boards. Today the ATmega does
+(`AvrSpiSlave.ts`, `AvrTwiSlave` in `AVRSimulator.ts`) and so does the
+in-browser STM32 (pro); the other engines model only the master.
+
+Every board runs a frame's worth of its own time in one go, so a whole
+transaction of the master's goes by while its slave stands still, and a slave
+answers from its program: its interrupt takes a byte and loads the next.
+`slaveLink.ts` is the one place that deals with that. It runs the slave on to
+the master's present at each event of the bus, and what it ran the slave's own
+next frame does not. A master whose engine offers `GuestClock.onSlice` (the
+ATmega and the in-browser STM32: a call every 20 us or so of the guest's time)
+takes its slaves along between the events too, and theirs after them. Two boards
+stand to each other in one way for all the buses between them, so each may be a
+slave of the other.
+
+A slave's own frames take it to its master's present and no further
+(`PeripheralGuest.keepTo`: the engine asks at the start of each frame how long it
+is). So the two keep one pace on a host that is too slow for real time, and what
+the slave would have run ahead goes to the master. The slave goes by the wall
+clock again beside a master that is stopped, and between two boards that are each
+other's slaves neither waits for the other.
+
+Three things go with it:
+
+- The bus drives the SS pad of its slave itself, at the moment of each edge
+  (`padDriver`); the interconnect and the circuit solve leave that pad alone.
+- A level on another wire between the two lands by the clocks of the bus, which
+  the interconnect asks for (`aheadOf`). One of the master's (a data/command
+  line) lands at its moment. One of the slave's (a "ready" line, an interrupt, a
+  wave the master times) lands 50 us after it, every one as late. To a master
+  with no `onSlice` it goes as between two boards with no bus: about 20 ms late,
+  at the spacing it had.
+- An I2C slave may hold SCL low (`I2cTarget.holds`), for as long as its
+  interrupt takes to answer. A controller that can wait asks before each step
+  and again an SCL period later. And a board that is a master too hears the START
+  of another (`I2cTarget.busy`), and keeps off the bus until the STOP.
+
+An SPI slave whose SS goes to no pin of its master is never selected, and its
+monitor says so (`spi-cs-floating`); SS to GND selects it for good.
+
+Two boards that are masters alone (`Wire.begin()` with no address) do not hear
+each other. On one bus with a slave board, each has it answer in its own frames:
+one may cut into what the other had open at the end of a frame, and the slave
+runs for both, up to twice as fast as they do.
+
+### A line between two boards that is no bus
+
+A handshake line, a pulse one board times and another makes, a SoftwareSerial at
+both ends: edges, and `Interconnect.ts` carries them. Two pads that are one line
+on the bench are a **route**, whatever joins them: a wire, a breadboard both
+boards are plugged into, a socket (`PinTrace.joinedBoardPads`). A part between
+them, a resistor included, makes two lines, and a line that a supply or ground
+holds has no routes. A route is built once and lives as long as its line, since
+it keeps the spacing of the edges in flight.
+
+An edge lands on the other board about 20 ms late, at the spacing it had: a
+board runs a frame's worth of its time in one go, so the receiver may be past
+the moment already. Between two pads of one board it lands at the next cycle.
+
+The line has a second writer, the circuit's solve, which gives each of its pads
+a level a frame or more after it read the circuit. They share it so:
+
+- The links carry the edges, and the solve says what holds the line at rest: a
+  pull-up, a button, an output that no edge told of.
+- No link passes on a level that a solve wrote (`fromSolve`): every pad of the
+  line has it from the solve.
+- A solve writes no pad that has edges on their way to it, from another pad
+  (`edgesDue`) or from a UART (`uartFrameDue`: in the circuit a UART's TX is at
+  its idle level, and its frames come as edges). `connectDigitalInputsToMcu`
+  looks at the pad again `LINK_MAX_AHEAD_S` later.
+- Nor does it write what the line has left by now: the pad at the other end is
+  an output at another level, or a part without a model drives it.
+
+An engine in a worker keeps the same order: a level the page writes on a pad
+lands after the edges it sent there before.
+
 ### The conformance kits
 
 One suite per bus that every adapter must pass, run against the **real**
@@ -578,7 +710,13 @@ engine test supplies a rig that knows how to make its guest talk.
 defineSpiPortConformance(title, makeRig: () => Promise<SpiConformanceRig | null>, opts?)
 defineI2cPortConformance(title, makeRig: () => Promise<I2cConformanceRig | null>, opts?)
 defineUartPortConformance(title, makeRig: () => Promise<UartConformanceRig | null>, opts?)
+defineSpiPeripheralConformance(title, makeRig: () => Promise<SpiPeripheralRig>)
+defineI2cPeripheralConformance(title, makeRig: () => Promise<I2cPeripheralRig>)
 ```
+
+The last two are for the slave ports: the kit is the master, and the guest is
+`spi_slave_responder` or `i2c_slave_responder`. Two boards that pass their end
+work together.
 
 An `SpiConformanceRig` names the controller `units`, a chip-select GPIO per
 unit, returns the `binding()` (called again after rebuilds), runs a list of
@@ -651,7 +789,7 @@ interface SpiDevice {
   select?(): void;                              // CS went active: a transaction starts
   deselect?(): void;                            // CS went inactive: frame state resets
   transfer(mosi: number, bits: number): number | null;  // the MISO for this frame, or null (high impedance)
-  peekMiso?(): number | null;                   // what the NEXT frame will shift out, without consuming
+  peekMiso?(): number | null;                   // what the NEXT frame will shift out, without consuming, or null
   transferBlock?(mosi: Uint8Array): void;       // fast path for sinks: a whole block, as if byte by byte with null
   boardReset?(): void;                          // the MCU was reset: protocol state, not data
 }
@@ -1009,17 +1147,23 @@ reopened.
 | `buses/registry.ts` | `busRegistry`: attach, placement, chip-select sources, the remote maps, diagnostics |
 | `buses/fabric.ts` | `BoardBusFabric`: ports to buses, routing, software decoders, wiring checks |
 | `buses/spiBus.ts`, `i2cBus.ts`, `uartBus.ts` | arbitration per bus kind |
+| `buses/slaveLink.ts` | a board on the bus of a master on another: the frames, and the time of the slave |
+| `Interconnect.ts`, `PinTrace.ts` | the lines between boards that are no bus: which pads are one line, and the edges between them |
+| `spice/connectDigitalInputsToMcu.ts` | the levels of a solve on the boards' inputs, and when it leaves a pad to the links |
+| `AvrSpiSlave.ts` | the ATmega's SPI unit as a slave |
 | `buses/softSpi.ts`, `softI2c.ts`, `softUart.ts`, `uartFrame.ts` | the software buses and the UART frame maths |
 | `buses/pinFunctions.ts`, `boardPinTables/` | the static routing tables |
 | `buses/storeResolver.ts`, `boardPins.ts` | the store's net resolver and the PinManager adapter |
 | `customChips/busNets.ts` | a board pin as a net with drivers: chips, the MCU's pad, module pulls (`setBoardPinPull`) |
 | `buses/remotePort.ts`, `remoteI2c.ts`, `remoteUart.ts`, `remoteLane.ts`, `remotePulls.ts` | the ports and maps of a board whose CPU is in a worker |
 | `buses/busChips.ts`, `models/` | portable model artifacts; `models/microsd.c` with `build.sh` and `manifest.json` (source sha, checked by the suites) |
-| `buses/conformance/` | the three kits |
+| `buses/conformance/` | the five kits |
 | `backend/app/services/wasm_chip_runtime.py`, `i2c_bus_table.py`, `uart_bus_table.py`, `pad_model.py`, `esp32_worker.py` | the worker side |
 | `pro/backend/app/pro_boards/stm32_worker.py`, `pi_bus_relay.py`, `pi_spi_responders.py` | the STM32 and Pi hosts (velxio-prod) |
 | `buses/__tests__/` | layer 1: arbitration tables, order permutations, decoders, cross-board I2C and UART |
 | `frontend/src/__tests__/board-buses/` | conformance suites, F0 reproduction rows (`board-buses-repro-*`), the F4 to F7 suites, `board-buses-module-pulls.test.ts`, fixtures |
+| `frontend/src/__tests__/slave-board-frames.test.ts` | two Unos on one bus through the store, the wires and the frame loops |
+| `frontend/src/__tests__/interconnect-lines.test.ts`, `solve-behind-the-link.test.ts` | the lines between two boards, and what a solve writes on them |
 | `buses/__tests__/soft-i2c-bus-pullups.test.ts` | SoftwareWire with its pull-ups off, on a real PinManager |
 | `test/backend/unit/test_board_buses_*.py`, `test_wasm_chip_*.py`, `test_microsd_wasm_model.py`, `test_pad_model.py` | the worker, the runtime, the microSD golden table, the pad model |
 | `test/backend/integration/test_esp32_qemu_pads.py`, `test_esp32_qemu_sd_card.py` | the ESP32 and S3 workers on the real libqemu-xtensa with compiled sketches |
