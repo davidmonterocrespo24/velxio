@@ -23,15 +23,15 @@
  * single solver-error warning and the rest of the rules are skipped.
  */
 import { lineGaps } from '../line/requestLine';
-import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
+import { GROUND_PIN_RE, VCC_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
 import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, isSpiceMapped, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
 import { outputStageNodes } from '../spice/outputStage';
-import { BOARD_PIN_GROUPS, auxRailNetName, railVolts } from '../spice/boardPinGroups';
+import { BOARD_PIN_GROUPS, auxRailNetName, logicRailNetName, railVolts } from '../spice/boardPinGroups';
 import { breadboardGroupKey, hasInternalNets, isBreadboard } from '../../utils/breadboardNets';
-import type { BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
+import type { BoardForSpice, BuildNetlistInput, ElectricalSolveResult } from '../spice/types';
 import { formatFieldValue, readValueField, unreadableValues } from '../spice/valueFields';
 import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
@@ -429,6 +429,17 @@ export async function verifyCircuit(
   const sourceOf = (comp: BuildNetlistInput['components'][number]): SupplySourceInfo | null =>
     sourceInfo(comp, wiredPins.get(comp.id) ?? NO_PINS);
 
+  // The highest of the boards' own supplies on each net, and the pad it is on.
+  const boardSupplyOn = new Map<string, { volts: number; board: BoardForSpice; pin: string }>();
+  for (const board of input.boards) {
+    for (const pin of wiredPins.get(board.id) ?? []) {
+      const net = pinNetMap.get(`${board.id}:${pin}`);
+      const volts = boardSupplyVolts(board, pin);
+      if (net === undefined || net === '0' || volts === undefined) continue;
+      if (volts > (boardSupplyOn.get(net)?.volts ?? 0)) boardSupplyOn.set(net, { volts, board, pin });
+    }
+  }
+
   // ── Board over-voltage (graph-based, no solve) ─────────────────────────
   // Runs BEFORE the solve so it still reports even when an external source on
   // a board's vcc rail makes the .op singular. A board's supply pins collapse
@@ -470,6 +481,23 @@ export async function verifyCircuit(
           break;
         }
       }
+    }
+    for (const pin of boardWarned.has(board.id) ? [] : (wiredPins.get(board.id) ?? [])) {
+      const max = ratedSupplyPin(rating, pin)?.absMaxVoltage;
+      const from = boardSupplyOn.get(pinNetMap.get(`${board.id}:${pin}`) ?? '0');
+      if (max === undefined || !from || from.volts <= max) continue;
+      boardWarned.add(board.id);
+      const whose = from.board.id === board.id ? 'its own' : `${from.board.id}'s`;
+      warnings.push({
+        severity: 'warning',
+        code: 'over-voltage',
+        componentId: board.id,
+        message:
+          `${rating.label} ${board.id} has ${whose} ${from.pin} pin (${formatVolts(from.volts)}) wired to its ${pin} pin, ` +
+          `above its ${formatVolts(max)} maximum. Real hardware would likely be damaged. Wire together only supply pins of the same voltage.`,
+        metric: from.volts,
+      });
+      break;
     }
   }
 
@@ -598,7 +626,6 @@ export async function verifyCircuit(
   // flagged a potentiometer wired with its power pins swapped, whose 10 kOhm
   // track sits between the rails and shorts nothing (velxio/velxio-prod#21).
   // Blocking error.
-  const VCC_PIN_RE = /^(vcc|vdd|vcc_rail|5v|3v3|3\.3v)$/i;
   powerShort: for (const board of input.boards) {
     const supplyPins = new Set([
       ...(board.vccPinNames ?? []),
@@ -806,6 +833,7 @@ export async function verifyCircuit(
       // Aux rails (VIN / 5V on 3.3 V boards, 3V3 on 5 V boards) are board
       // -driven positive supplies too — Rule A1 must see them as sources.
       for (const b of input.boards) {
+        positiveSourceNets.add(logicRailNetName(b, input.boards[0]));
         if (b.auxVolts !== undefined) positiveSourceNets.add(auxRailNetName(b.auxVolts));
       }
     }
@@ -950,6 +978,7 @@ export async function verifyCircuit(
       // Aux rails carry their own nominal voltage (a relay coil fed from VIN
       // sees 5 V, not the board's 3.3 V logic rail).
       for (const b of input.boards) {
+        if (nets.has(logicRailNetName(b, input.boards[0]))) consider(b.vcc);
         if (b.auxVolts !== undefined && nets.has(auxRailNetName(b.auxVolts))) {
           consider(b.auxVolts);
         }
@@ -1996,6 +2025,12 @@ function boardRailsOf(netlist: string): BoardRails {
     rails.set(uf.find(pin ?? rail[1]!), { volts: Number(rail[2]), input: pin !== undefined });
   }
   return { fold: (net) => uf.find(net), rails };
+}
+
+/** The volts a board holds one of its own supply pads at, or undefined for any other pad. */
+function boardSupplyVolts(board: BoardForSpice, pin: string): number | undefined {
+  if (board.auxPinNames?.includes(pin)) return board.auxVolts;
+  return board.vccPinNames?.includes(pin) || VCC_PIN_RE.test(pin) ? board.vcc : undefined;
 }
 
 /** The most a board's pad takes, V, or undefined where no rating names it. */

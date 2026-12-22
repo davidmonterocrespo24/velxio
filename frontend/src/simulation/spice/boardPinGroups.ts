@@ -185,9 +185,26 @@ export function auxRailNetName(volts: number): string {
   return `aux_rail_${String(volts).replace('.', 'v')}`;
 }
 
+/**
+ * SPICE net of a board's logic supply. The boards at the first one's voltage
+ * share "vcc_rail"; any other has its regulator's rail to itself, as on the
+ * bench, where two boards share the wires between them and nothing else:
+ * "aux_rail_3v3_b2" for a 3.3 V board beside an Uno.
+ */
+export function logicRailNetName(board: { id: string; vcc: number }, first: { vcc: number } | undefined): string {
+  if (!first || board.vcc === first.vcc) return 'vcc_rail';
+  return `${auxRailNetName(board.vcc)}_${board.id.replace(/[^a-z0-9]/gi, '_').toLowerCase()}`;
+}
+
 /** True if a net name is an aux supply rail (see auxRailNetName). */
 export function isAuxRailNet(net: string): boolean {
   return net.startsWith('aux_rail_');
+}
+
+/** The volts an aux rail's name spells: "aux_rail_3v3", "aux_rail_3v3_b2" -> 3.3. */
+export function auxRailNetVolts(net: string): number | undefined {
+  const m = /^aux_rail_(\d+)(?:v(\d+))?(?:_\w+)?$/.exec(net);
+  return m ? Number(`${m[1]}.${m[2] ?? 0}`) : undefined;
 }
 
 type AllBoardKinds = BoardKind | 'default';
@@ -381,10 +398,11 @@ export function boardPinGroupFor(kind: string): BoardPinGroup {
 
 /**
  * Human form of an aux-rail tag: "5" -> "5 V", "3v3" -> "3.3 V" (the net name
- * spells the dot as "v"). Used by the messages that name a rail to the user.
+ * spells the dot as "v"), "3v3_b2" -> "3.3 V" (logicRailNetName). Used by the
+ * messages that name a rail to the user.
  */
 export function railVolts(tag: string): string {
-  const m = /^(\d+)(?:v(\d+))?$/.exec(tag);
+  const m = /^(\d+)(?:v(\d+))?(?:_\w+)?$/.exec(tag);
   if (!m) return `${tag} V`;
   return m[2] ? `${m[1]}.${m[2]} V` : `${m[1]} V`;
 }
