@@ -22,11 +22,6 @@
  *  - a SOLVE of the canvas with no board pad driven at all, so only the supplies
  *    and the parts set each net: a 5 V supply behind a resistor, a pot or a
  *    divider across VIN, a 5 V-powered part's output.
- *
- * The solve is skipped on a canvas whose boards run at different voltages: the
- * netlist puts every board's main supply pins on one rail at the first board's
- * voltage, so there an ESP32's 3V3 can solve at 5 V and a pull-up to it would
- * read as an over-voltage. The wiring is still read there.
  */
 import type { BuildNetlistInput } from '../spice/types';
 import { boardSupplyAt, buildNetlist, outranksSupply, type BoardSupply } from '../spice/NetlistBuilder';
@@ -219,10 +214,9 @@ export async function gpioOverVoltages(
   }
 
   // ── A solve with no pad driven ──────────────────────────────────────────
-  const mixedSupplies = new Set(input.boards.map((b) => b.vcc)).size > 1;
   const lowest = Math.min(...limited.map((x) => x.limit.volts));
   const anyHighSupply = [...drives.values()].some((list) => list.some((d) => !d.link && d.volts > lowest));
-  if (!mixedSupplies && anyHighSupply) {
+  if (anyHighSupply) {
     const quiet: BuildNetlistInput = {
       ...input,
       boards: input.boards.map((b) => ({ ...b, pins: {} })),

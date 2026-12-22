@@ -122,14 +122,39 @@ describe('5 V on an ESP32 pin (velxio/velxio-prod#175)', () => {
     expect(quiet).toEqual([]);
   });
 
-  it("a pull-up to the ESP32's 3V3 next to an Uno placed first is not mistaken for 5 V", { timeout: 30_000 }, async () => {
-    // The netlist puts every board's main supply on one rail at the first
-    // board's voltage (a known limit), so on a mixed canvas only the wiring is
-    // read, not the solve.
+  it.each([
+    ['before', ['uno', 'esp']],
+    ['after', ['esp', 'uno']],
+  ])('an Uno placed %s the ESP32 hides nothing the solve shows, and adds nothing', { timeout: 60_000 }, async (_where, order) => {
+    const kinds: Record<string, string> = { uno: 'arduino-uno', esp: 'esp32' };
+    const boards = order.map((id) => ({ id, boardKind: kinds[id]! }));
+    const r = (id: string, value: string): Comp => ({ id, metadataId: 'resistor', properties: { value } });
+    const gnd = w('g', ['uno', 'GND.1'], ['esp', 'GND']);
+
+    // 5 V through 1 kOhm, from the bench supply and from the Uno.
+    for (const from of [['psu', '+'], ['uno', '5V']] as [string, string][]) {
+      const found = await overVoltage(
+        [SUPPLY_5V, r('r1', '1k')],
+        [gnd, w('w1', from, ['r1', '1']), w('w2', ['r1', '2'], ['esp', '34']), w('w3', ['psu', '-'], ['esp', 'GND'])],
+        boards,
+      );
+      expect(found.map((f) => f.componentId)).toEqual(['esp']);
+      expect(found[0]!.message).toContain('GPIO34 at 5.0 V');
+    }
+
+    // A divider from the Uno's 5 V, and a pull-up to the ESP32's own 3V3.
     const quiet = await overVoltage(
-      [{ id: 'rp', metadataId: 'resistor', properties: { value: '10k' } }],
-      [w('w1', ['esp', '3V3'], ['rp', '1']), w('w2', ['rp', '2'], ['esp', '4']), w('w3', ['uno', 'GND.1'], ['esp', 'GND'])],
-      [{ id: 'uno', boardKind: 'arduino-uno' }, { id: 'esp', boardKind: 'esp32' }],
+      [r('ra', '10k'), r('rb', '20k'), r('rp', '10k')],
+      [
+        gnd,
+        w('w1', ['uno', '5V'], ['ra', '1']),
+        w('w2', ['ra', '2'], ['rb', '1']),
+        w('w3', ['rb', '2'], ['uno', 'GND.2']),
+        w('w4', ['ra', '2'], ['esp', '35']),
+        w('w5', ['esp', '3V3'], ['rp', '1']),
+        w('w6', ['rp', '2'], ['esp', '4']),
+      ],
+      boards,
     );
     expect(quiet).toEqual([]);
   });
