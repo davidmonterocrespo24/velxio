@@ -5,13 +5,17 @@
  * a driver for each: a bare LED on one pad pulled it to 1.87 V while the other
  * read 3.28 V, and two loads were driven through half the pin's resistance.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
+import type { CircuitSimulationService } from '../simulation/spice/CircuitSimulationService';
 import { samePads } from '../simulation/spice/collectPinStates';
+import { connectMcuEdgesToService } from '../simulation/spice/connectMcuEdgesToService';
 import { buildInputFromStore } from '../simulation/spice/storeAdapter';
 import type { PinSourceState } from '../simulation/spice/types';
 import { pinCurrentFindings } from '../simulation/verify/pinCurrent';
 import { findSourceConflicts } from '../simulation/verify/circuitVerifier';
+import { useElectricalStore } from '../store/useElectricalStore';
+import { getBoardPinManager, useSimulatorStore } from '../store/useSimulatorStore';
 import { solveInput } from './helpers/solveInput';
 
 type Part = { id: string; metadataId: string; properties: Record<string, unknown> };
@@ -139,5 +143,33 @@ describe('a line on two pads in the solve', () => {
     ]);
     expect(volts('PA5')).toBeCloseTo(2.97, 3);
     expect(conflicts).toEqual([]);
+  });
+});
+
+describe('a line on two pads in the running circuit', () => {
+  it('each edge reaches each pad once, however often the netlist was rebuilt, and none after', () => {
+    const service = { handleMcuEdge: vi.fn(), notePadChange: vi.fn(), tick: vi.fn() };
+    useSimulatorStore.getState().addBoard('arduino-nano', 0, 0, 'n');
+    const stop = connectMcuEdgesToService(service as unknown as CircuitSimulationService);
+    for (let i = 0; i < 20; i++) {
+      // A rebuild publishes a new map, and every listener is made again.
+      useElectricalStore.setState({ pinNetMap: new Map([['n:13', 'net0'], ['n:13.2', 'net0'], ['n:7', 'net1']]) });
+    }
+    const pins = getBoardPinManager('n')!;
+    pins.triggerPinChange(13, true, 'mcu');
+    pins.triggerPinChange(13, false, 'mcu');
+    const edges = service.handleMcuEdge.mock.calls.map(([, pad, high]) => `${pad} ${high ? 'high' : 'low'}`);
+    expect(edges.sort()).toEqual(['13 high', '13 low', '13.2 high', '13.2 low']);
+
+    pins.updatePwm(13, 0.5);
+    expect(service.notePadChange).toHaveBeenCalledTimes(1);
+
+    stop();
+    pins.updatePwm(13, 0);
+    pins.triggerPinChange(13, true, 'mcu');
+    expect(service.handleMcuEdge).toHaveBeenCalledTimes(4);
+    expect(service.notePadChange).toHaveBeenCalledTimes(1);
+    useSimulatorStore.getState().removeBoard('n');
+    useElectricalStore.getState().reset();
   });
 });
