@@ -237,6 +237,12 @@ export type BoardType = BoardKind;
 export const DEFAULT_BOARD_POSITION = { x: 50, y: 50 };
 export const ARDUINO_POSITION = DEFAULT_BOARD_POSITION;
 
+/** The level a pad's own pull gives it with nothing outside on it; none when it floats. */
+function pullLevel(pins: PinManager, pin: number): boolean | undefined {
+  const pull = pins.getPinPull(pin);
+  return pull === 0 ? undefined : pull === 1;
+}
+
 // ── Lightweight shim wrapping Esp32Bridge so component simulations (DHT22, etc.)
 // can call setPinState / pinManager just like they would on a local simulator. ──
 // Exported for tests only: the ADC channel map below is chip-specific and was
@@ -369,6 +375,17 @@ export class Esp32BridgeShim {
   setPinState(pin: number, state: boolean): void {
     this.bridge.sendPinEvent(pin, state);
     this.reportExternalLevel(pin, state);
+  }
+
+  /**
+   * Nothing in the circuit drives the pad any more (its wire was deleted): it
+   * goes back to its own pull, or floats. Optional call: a stand-in bridge may
+   * have nothing to let go of.
+   */
+  releasePinState(pin: number): void {
+    const pull = pullLevel(this.pinManager, pin);
+    this.bridge.releasePinEvent?.(pin, pull);
+    if (pull !== undefined) this.reportExternalLevel(pin, pull);
   }
 
   /**
@@ -769,6 +786,23 @@ export class Esp32BridgeShim {
     // (velxio/velxio-prod#171).
     this.bridge.setAdc(channel, voltage * 1000);
     return true;
+  }
+
+  /**
+   * Nothing feeds this ADC pad any more: its voltage goes, and a signal that
+   * repeats with it. An overlay's bridge may have a way to say so (`clearAdc`);
+   * for the QEMU worker it is the 0 V of a channel never fed.
+   */
+  clearAdcVoltage(pin: number): void {
+    const channel = this.adcChannelForPin(pin);
+    if (channel < 0) return;
+    const b = this.bridge as unknown as { clearAdc?: (channel: number) => void };
+    if (typeof b.clearAdc === 'function') {
+      b.clearAdc(channel);
+      return;
+    }
+    this.bridge.clearAdcWaveform(channel);
+    this.bridge.setAdc(channel, 0);
   }
 
   /**
@@ -1268,6 +1302,12 @@ class Stm32BridgeShim {
     // shim above): a chip in this tab watching the pin reads it there.
     this.pinManager.triggerPinChange(pin, state, 'external');
     this.externalScope.emit(this.onPinChangeWithTime ?? this.bridge.onPinChangeWithTime, pin, state);
+  }
+
+  /** Nothing in the circuit drives the pad any more; see Esp32BridgeShim.releasePinState. */
+  releasePinState(pin: number): void {
+    const pull = pullLevel(this.pinManager, pin);
+    if (pull !== undefined) this.setPinState(pin, pull);
   }
 
   /**

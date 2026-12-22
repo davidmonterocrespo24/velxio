@@ -2118,6 +2118,18 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   }
 
   /**
+   * Nothing outside drives the pad any more (its wire was deleted): it goes
+   * back to its own pull, and with none (or both, a bus keeper) stays where it
+   * was. Not under a bus target holding the line low, which outlives the
+   * solve. Asked for by connectDigitalInputsToMcu.
+   */
+  releasePinState(pin: number): void {
+    const gpio = this.rp2040?.gpio[pin];
+    if (!gpio || gpio.outputEnable || this.busHeldLow.has(pin)) return;
+    if (gpio.pullupEnabled !== gpio.pulldownEnabled) this.setPinState(pin, gpio.pullupEnabled);
+  }
+
+  /**
    * Type into the console. In MicroPython mode that is the USB CDC port
    * alone. On a compiled firmware it is UART0 RX and, once the guest has
    * opened its USB CDC port, that port too: which of the two the sketch's
@@ -2213,6 +2225,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     if (channel >= 0 && channel < 5) {
       this.rp2040.adc.channelValues[channel] = Math.max(0, Math.min(4095, value));
     }
+  }
+
+  /** Nothing feeds this ADC pad any more: back to the middle of the range, where a new chip starts. */
+  clearAdcVoltage(pin: number): void {
+    if (pin >= 26 && pin <= 29) this.setADCValue(pin - 26, 2048);
   }
 
   // ── Generic sensor registration (board-agnostic API) ──────────────────────

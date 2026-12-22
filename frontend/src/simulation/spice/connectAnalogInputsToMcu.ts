@@ -55,6 +55,10 @@
  * the passives say, which for an unmodelled sensor output is a phantom 0 V
  * that stomps the part on every solve.
  *
+ * A pad fed here that nothing drives any more (its wire was deleted, or moved
+ * to another pad) loses its voltage once, after a solve that no longer has it
+ * (`clearAdcVoltage`; see releasedPads.ts).
+ *
  * Extracted from the legacy `subscribeToStore.ts::wireElectricalSolver`
  * during Phase 1c step C of the mixed-mode migration.
  */
@@ -65,6 +69,7 @@ import {
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { setAdcVoltage } from '../parts/partUtils';
 import { isPartOwnedPin } from '../partPinOwnership';
+import { FedPads, hasVoltages, nothingDrives } from './releasedPads';
 import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
 import { EDGE_SOLVE_HOLD_MAX_MS, edgeSolvePending, whenEdgeSolvesSettle } from './edgeSolveHold';
 import { isStm32BoardKind, type BoardKind } from '../../types/board';
@@ -345,6 +350,8 @@ export function connectAnalogInputsToMcu(): () => void {
   const clipWarned = new Set<string>();
   let replayStartMs = 0;
   let replayEpochLatched = false;
+  /** The pads whose ADC holds a voltage from here. */
+  const holding = new FedPads();
 
   /**
    * Does a real SPICE element drive `net`? A part with no SPICE model
@@ -363,8 +370,9 @@ export function connectAnalogInputsToMcu(): () => void {
 
   function injectVoltagesIntoADC() {
     const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
-    const { boards } = useSimulatorStore.getState();
-    for (const board of boards) {
+    const canvas = useSimulatorStore.getState();
+    const solved = hasVoltages(nodeVoltages);
+    for (const board of canvas.boards) {
       const adcPins = adcPinsFor(board.boardKind);
       if (!adcPins) continue;
       const sim = getBoardSimulator(board.id);
@@ -373,9 +381,14 @@ export function connectAnalogInputsToMcu(): () => void {
       // The pads this pass writes: a part that writes the same pad steps back
       // while the solve feeds it (solveFedAdcPads.ts).
       const fed = new Set<number>();
+      // The pads with a source on them, whatever its voltage came out as.
+      const live = new Set<number>();
       for (const { pinName, channel } of adcPins) {
         const netName = pinNetMap.get(`${board.id}:${pinName}`);
         if (!netName || !isSourced(netName)) continue;
+        const gpioPin = gpioForBoardPin(board.boardKind, pinName, channel);
+        if (gpioPin < 0) continue;
+        live.add(gpioPin);
         // Ground is the deck's reference: a solve has no voltage for it.
         const v = netName === '0' ? 0 : nodeVoltages[netName];
         if (v == null) continue;
@@ -386,13 +399,25 @@ export function connectAnalogInputsToMcu(): () => void {
         // Same guard as the digital path (issue #333).
         if (!Number.isFinite(v)) continue;
         const clamped = Math.max(0, Math.min(vMax, v));
-        const gpioPin = gpioForBoardPin(board.boardKind, pinName, channel);
-        if (gpioPin < 0) continue;
         // A part drives this channel itself — leave it alone (see above).
         if (isPartOwnedPin(board.id, gpioPin)) continue;
         if (setAdcVoltage(sim, gpioPin, clamped)) fed.add(gpioPin);
       }
       recordSolveFedPads(sim, fed);
+      for (const gpio of fed) holding.add(sim, gpio);
+      if (solved) {
+        const gpioOf = (name: string): number => {
+          const pad = adcPins.find(({ pinName }) => pinName === name);
+          return pad ? gpioForBoardPin(board.boardKind, name, pad.channel) : -1;
+        };
+        for (const gpio of holding.of(sim)) {
+          if (live.has(gpio)) continue;
+          const owned = isPartOwnedPin(board.id, gpio);
+          if (!owned && !nothingDrives(board.id, gpio, gpioOf, pinNetMap, canvas)) continue;
+          holding.delete(sim, gpio);
+          if (!owned) (sim as { clearAdcVoltage?: (pin: number) => void }).clearAdcVoltage?.(gpio);
+        }
+      }
       // The external reference: the solved voltage on AREF, when it is wired.
       const refPad = ADC_REFERENCE_PAD[board.boardKind];
       const refNet = refPad ? pinNetMap.get(`${board.id}:${refPad}`) : undefined;
@@ -592,10 +617,14 @@ export function connectAnalogInputsToMcu(): () => void {
        * one either, since setAdcVoltage refuses those pins.
        */
       const channelToPin = new Map<number, number>();
+      let mapped: Map<string, string> | null = null;
+      /** The nets of the solve the store holds: a wire may have moved since the last conversion. */
       const refreshChannelMap = () => {
+        const { pinNetMap } = useElectricalStore.getState();
+        if (pinNetMap === mapped) return;
+        mapped = pinNetMap;
         channelToNet.clear();
         channelToPin.clear();
-        const { pinNetMap } = useElectricalStore.getState();
         for (const { pinName, channel } of adcPins) {
           const net = pinNetMap.get(`${boardId}:${pinName}`);
           if (!net) continue;
@@ -626,7 +655,7 @@ export function connectAnalogInputsToMcu(): () => void {
         const originalOnADCRead = self.onADCRead.bind(self);
         self.onADCRead = function (channel: number) {
           convertWhenSolved(boardId, sim, () => {
-            if (channelToNet.size === 0) refreshChannelMap();
+            refreshChannelMap();
             const v = circuitVolts(channel);
             if (v != null) {
               const clamped = Math.max(0, Math.min(3.3, v));
@@ -661,7 +690,7 @@ export function connectAnalogInputsToMcu(): () => void {
         convertWhenSolved(boardId, sim, () => convertAvr(input));
       };
       const convertAvr = (input: Parameters<typeof self.onADCRead>[0]): void => {
-        if (channelToNet.size === 0) refreshChannelMap();
+        refreshChannelMap();
         let voltage = 0;
         switch (input.type) {
           case 2: // Constant

@@ -2672,6 +2672,22 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   }
 
   /**
+   * Nothing outside drives the pad any more (its wire was deleted): it goes
+   * back to its pull-up when the sketch turned it on, and otherwise floats
+   * where it was. Asked for by connectDigitalInputsToMcu.
+   */
+  releasePinState(pin: number): void {
+    if (!this.mcuDrives(pin) && this.pinManager.getPinPull(pin) === 1) this.setPinState(pin, true);
+  }
+
+  /** Nothing feeds this ADC pad any more: its channel reads what one never fed does, 0 V. */
+  clearAdcVoltage(pin: number): void {
+    const values = this.adc?.channelValues;
+    const channel = pin - (this.boardVariant === 'mega' ? 54 : 14);
+    if (values && channel >= 0 && channel < values.length) values[channel] = undefined;
+  }
+
+  /**
    * Is the sketch DRIVING this pad right now?
    *
    * Asked of the DDR register rather than `pinManager.getOutputPins()`,
