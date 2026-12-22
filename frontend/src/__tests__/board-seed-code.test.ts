@@ -15,7 +15,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { registerProBoards, getBoardSeedFiles } from '../lib/proBoardRegistry';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
-import { BOARD_ONBOARD_LEDS, isPiBoardKind, type BoardKind } from '../types/board';
+import {
+  BOARD_KIND_FQBN,
+  BOARD_ONBOARD_LEDS,
+  isPiBoardKind,
+  type BoardKind,
+} from '../types/board';
+import { boardPinToNumber } from '../utils/boardPinMapping';
 
 const SEEDED_ARDUINO = '// seeded arduino sketch';
 const SEEDED_MPY = '# seeded micropython';
@@ -137,31 +143,82 @@ describe('addBoard seeds the board’s own code', () => {
   });
 });
 
-// The core of a board with no LED may define no LED_BUILTIN, and then the
-// family's blink does not compile: "'LED_BUILTIN' was not declared in this scope"
-// was the first thing a XIAO ESP32-C3 answered to Run.
-describe('a board with no LED of its own', () => {
+/**
+ * The pin a write to LED_BUILTIN drives in our builds, or the pin it sends an
+ * RGB LED's data to. Read on 2026-12-22 in the variant each FQBN builds with;
+ * the plain `esp32` variant defines none and the builder's CMakeLists gives it 2.
+ */
+const LED_BUILTIN: Partial<Record<BoardKind, number | { rgb: number }>> = {
+  'arduino-uno': 13,
+  'arduino-nano': 13,
+  'arduino-mega': 13,
+  'raspberry-pi-pico': 25,
+  attiny85: 1,
+  esp32: 2,
+  'esp32-devkit-c-v4': 2,
+  'esp32-cam': 2,
+  'wemos-lolin32-lite': 22,
+  'esp32-s3': { rgb: 48 },
+  'xiao-esp32-s3': 21,
+  'arduino-nano-esp32': 48,
+  'esp32-c3': { rgb: 8 },
+  'aitewinrobot-esp32c3-supermini': { rgb: 8 },
+  'stm32-bluepill': 45,
+  'stm32-bluepill-f103cb': 45,
+  'stm32-blackpill': 45,
+  'stm32-blackpill-f401': 45,
+  'stm32-f4-discovery': 60,
+  // The variants of the others define none, or PNUM_NOT_DEFINED.
+};
+
+// A blink that lights nothing is a poor first Run. LED_BUILTIN did not compile on
+// the XIAO ESP32-C3, and on six more boards it compiled and nothing lit.
+describe('a new board opens with a blink that lights something', () => {
   beforeEach(() => {
     for (const b of [...useSimulatorStore.getState().boards]) {
       useSimulatorStore.getState().removeBoard(b.id);
     }
   });
 
-  it('the XIAO ESP32-C3 blinks an LED wired to D10, and its sketch says to wire it', () => {
-    expect(BOARD_ONBOARD_LEDS['xiao-esp32-c3']).toHaveLength(0);
+  // The Pico W's LED hangs from its radio chip and the canvas draws none.
+  const kinds = OWN_KINDS.filter((kind) => BOARD_KIND_FQBN[kind] && kind !== 'pi-pico-w');
+
+  it.each(kinds)('%s', (kind) => {
     // By its kind, whatever its id: an agent names the board it adds.
-    for (const given of [undefined, undefined, 'xiao_esp32_c3_1']) {
-      const id = useSimulatorStore.getState().addBoard('xiao-esp32-c3' as BoardKind, 0, 0, given);
-      const [sketch] = groupFiles(`group-${id}`);
-      expect(sketch.name, id).toBe('sketch.ino');
-      expect(sketch.content, id).not.toContain('LED_BUILTIN');
-      expect(sketch.content, id).toContain('const int LED = D10;');
-      const comments = sketch.content.split('\n').filter((line) => line.startsWith('//'));
-      expect(
-        comments.filter((line) => /\bD10\b/.test(line) && /\bGND\b/.test(line)),
-        id,
-      ).toHaveLength(1);
+    const ids = [undefined, undefined, `my_${kind.replace(/-/g, '_')}`].map((given) =>
+      useSimulatorStore.getState().addBoard(kind, 0, 0, given),
+    );
+    const [sketch, ...others] = ids.map((id) => groupFiles(`group-${id}`)[0]);
+    expect(sketch.name).toBe('sketch.ino');
+    for (const other of others) expect(other.content).toBe(sketch.content);
+
+    const leds = BOARD_ONBOARD_LEDS[kind];
+    if (sketch.content.includes('LED_BUILTIN')) {
+      const builtin = LED_BUILTIN[kind];
+      const lit = leds.some((led) =>
+        typeof builtin === 'number'
+          ? led.kind === 'gpio' && led.pin === builtin
+          : led.kind === 'ws2812' && led.pin === builtin?.rgb,
+      );
+      expect(lit, 'LED_BUILTIN is no LED of this board: give it a sketch in ownBoardSeeds.ts').toBe(true);
+      return;
     }
+    const [, pad] = /const int LED = (\w+);/.exec(sketch.content)!;
+    const pin = boardPinToNumber(kind, pad);
+    const about = sketch.content.split('\n').filter((line) => line.startsWith('// '))[1];
+    const first = /digitalWrite\(LED, (HIGH|LOW)\)/.exec(sketch.content)![1];
+    if (!leds.length) {
+      expect(pin).toBeGreaterThan(0);
+      expect(about).toBe(`// No LED on this board: wire one through a 220R resistor from ${pad} to GND.`);
+      expect(first).toBe('HIGH');
+      return;
+    }
+    const own = leds.find((led) => led.kind === 'gpio' && led.pin === pin);
+    expect(own, `${kind} has no LED on ${pad}`).toBeDefined();
+    const level = own!.kind === 'gpio' && own!.activeLow ? 'LOW' : 'HIGH';
+    const name = /^\d/.test(pad) ? `GPIO${pad}` : pad;
+    expect(about).toMatch(new RegExp(`own (?:red )?LED is ${name}, lit while ${level}\\.$`));
+    expect(first).toBe(level);
   });
 
   it('coming back to Arduino from MicroPython gives the same sketch', () => {
