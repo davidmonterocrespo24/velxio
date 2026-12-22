@@ -38,6 +38,13 @@ export type AnalogCallback = (pin: number, voltage: number) => void;
 // sample-accurate timing instead of the per-frame delivery instant.
 export type PwmCallback = (pin: number, dutyCycle: number, timeMs?: number) => void;
 
+/**
+ * The slowest wave, Hz, that an engine which also plays a timer's edges tells
+ * as a duty. The circuit takes a duty as its average voltage, which is what
+ * the eye sees of an LED down to about here; under it the LED blinks.
+ */
+export const SLOWEST_PWM_HZ = 25;
+
 export class PinManager {
   private listeners: Map<number, Set<PinChangeCallback>> = new Map();
   private pwmListeners: Map<number, Set<PwmCallback>> = new Map();

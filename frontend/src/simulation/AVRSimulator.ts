@@ -44,7 +44,7 @@ import type { AVRTimerConfig } from 'avr8js/dist/esm/peripherals/timer';
 import type { AVRInterruptConfig } from 'avr8js/dist/esm/cpu/cpu';
 import type { ADCConfig, ADCMuxConfiguration } from 'avr8js/dist/esm/peripherals/adc';
 import { ADCMuxInputType, ADCReference } from 'avr8js/dist/esm/peripherals/adc';
-import { PinManager } from './PinManager';
+import { PinManager, SLOWEST_PWM_HZ } from './PinManager';
 import type {
   BusCapableSimulator,
   EngineBinding,
@@ -93,7 +93,7 @@ interface PwmPinDef {
    *  TCCR1 / GTCCR on the ATtiny85) and their mask. Absent: always connected. */
   comAddr?: number;
   comMask?: number;
-  /** The timer the channel belongs to, for the duty its mode gives (pwmDuty); absent on the ATtiny85's Timer1. */
+  /** The timer the channel belongs to, for the duty its mode gives (pwmDuty); absent on the ATtiny85's Timer1 (tinyWave). */
   timer?: PwmTimer;
 }
 
@@ -129,6 +129,7 @@ const TIMER5: PwmTimer = { wide: true, tccrA: 0x120, tccrB: 0x121, ocrA: 0x128, 
  * the Uno's, so analogWrite on PB0 and PB1 is (OCR + 1)/256 too.
  */
 const TINY85_TIMER0: PwmTimer = { wide: false, tccrA: 0x4a, tccrB: 0x53, ocrA: 0x49 };
+const { TCCR1: TINY85_TCCR1, GTCCR: TINY85_GTCCR, OCR1C: TINY85_OCR1C } = attinyTimer1Config;
 
 /**
  * A waveform generation mode: the PWM it makes (null for Normal, CTC and the
@@ -186,6 +187,25 @@ const comOf = (data: Uint8Array, timer: PwmTimer, mask: number): number =>
   (data[timer.tccrA] & mask) >> (mask === 0xc0 ? 6 : mask === 0x30 ? 4 : 2);
 
 /**
+ * A compare output of the ATtiny85's Timer1 (ATtiny25/45/85 datasheet 2586Q,
+ * chapter 12): CTC1 and the clock, the CPU's over 2^(CS13:0 - 1), are in TCCR1,
+ * and a channel's PWM1x and COM1x1:0 in one register, TCCR1 for A and GTCCR
+ * for B. The counter starts over after OCR1C with CTC1 or in the PWM of either
+ * channel, after 255 with neither.
+ */
+function tinyWave(data: Uint8Array, def: PwmPinDef) {
+  const tccr1 = data[TINY85_TCCR1];
+  const control = data[def.comAddr!];
+  const toOcr1c = (tccr1 & 0xc0) !== 0 || (data[TINY85_GTCCR] & 0x40) !== 0;
+  return {
+    cs: tccr1 & 15,
+    pwm: (control & 0x40) !== 0,
+    com: (control >> 4) & 3,
+    top: toOcr1c ? data[TINY85_OCR1C] : 0xff,
+  };
+}
+
+/**
  * The frequency of the wave a compare output makes, Hz, 0 where its timer is
  * stopped or counts a pin. A period of fast PWM is TOP + 1 ticks and one of
  * phase correct PWM twice TOP (datasheet 15.7.3, 15.7.4): 977 Hz on an Uno's
@@ -194,8 +214,10 @@ const comOf = (data: Uint8Array, timer: PwmTimer, mask: number): number =>
  */
 function pwmHz(data: Uint8Array, def: PwmPinDef, clockHz: number): number {
   const { timer, comMask = 0 } = def;
-  // The ATtiny85's Timer1 counts to OCR1C, at the clock over 2^(CS13:0 - 1).
-  if (!timer) return (data[0x50] & 15) > 0 ? clockHz / (2 ** ((data[0x50] & 15) - 1) * (data[0x4d] + 1)) : 0;
+  if (!timer) {
+    const { cs, pwm, top } = tinyWave(data, def);
+    return cs > 0 ? clockHz / (2 ** (cs - 1) * (top + 1) * (pwm ? 1 : 2)) : 0;
+  }
   const divider = (timer.dividers ?? CLOCK_DIVIDERS)[data[timer.tccrB] & 7];
   const wave = waveOf(data, timer);
   const top = topOf(data, timer, wave);
@@ -219,18 +241,27 @@ function pwmHz(data: Uint8Array, def: PwmPinDef, clockHz: number): number {
  * phase-correct pins (3, 9, 10, 11), slightly low for Timer0's fast PWM pins
  * (5 and 6; 4 and 13 on the Mega), and blind to the 16-bit timers' TOP and
  * high bytes. In Normal and CTC, which are not PWM, a pin that toggles on the
- * match is a 50 % wave too; the other two actions keep that old figure.
+ * match is a 50 % wave too; one the match clears or sets (tables 15-2 and
+ * 16-2) moves once and stays, which is no wave.
+ *
+ * The ATtiny85's Timer1 is HIGH for OCR1x of OCR1C, its three COM1x values
+ * all PWM and the last one inverting: LOW for good at 0 and HIGH at OCR1C (its
+ * datasheet's tables 12-1 and 12-2).
  */
 function pwmDuty(data: Uint8Array, def: PwmPinDef): number {
   const timer = def.timer;
-  if (!timer || def.comMask === undefined) {
-    const connected = def.comAddr === undefined || (data[def.comAddr] & (def.comMask ?? 0)) !== 0;
-    return connected ? data[def.ocrAddr] / 255 : 0;
+  if (!timer) {
+    const { pwm, com, top } = tinyWave(data, def);
+    if (com === 0) return 0;
+    if (!pwm) return com === 1 ? 0.5 : 0;
+    const high = top > 0 ? Math.min(1, data[def.ocrAddr] / top) : 1;
+    return com === 3 ? 1 - high : high;
   }
+  if (def.comMask === undefined) return data[def.ocrAddr] / 255;
   const com = comOf(data, timer, def.comMask);
   if (com === 0) return 0;
   const wave = waveOf(data, timer);
-  if (!wave.pwm) return com === 1 ? 0.5 : data[def.ocrAddr] / 255;
+  if (!wave.pwm) return com === 1 ? 0.5 : 0;
   if (com === 1) return def.comMask === 0xc0 && wave.toggleA ? 0.5 : 0;
   const top = topOf(data, timer, wave);
   const ocr = readCompare(data, timer, def.ocrAddr);
@@ -238,6 +269,16 @@ function pwmDuty(data: Uint8Array, def: PwmPinDef): number {
     wave.pwm === 'fast' ? Math.min(1, (ocr + 1) / (top + 1)) : top > 0 ? Math.min(1, ocr / top) : 1;
   return com === 3 ? 1 - high : high;
 }
+
+/**
+ * Whether a wave of `hz` is told as a duty, which the parts and the circuit
+ * take as an average. One the eye follows (SLOWEST_PWM_HZ) is not, nor the one
+ * of a timer with no clock, which stands still: the pin's edges and its level
+ * tell those. avr8js gives no edges for the ATtiny85's Timer1 in PWM, and
+ * there the duty is all there is.
+ */
+const isAveraged = (data: Uint8Array, def: PwmPinDef, hz: number): boolean =>
+  hz >= SLOWEST_PWM_HZ || (hz > 0 && !def.timer && tinyWave(data, def).pwm);
 
 // OCR register addresses → Arduino pin mapping for PWM (ATmega328P / Uno / Nano).
 // comAddr/comMask: the channel's COMnx bits in TCCRnA. While they are 0 the
@@ -335,7 +376,7 @@ const MEGA_PIN_TO_PORT = (() => {
 // was, as on the Uno; without them the last duty stuck (velxio/velxio-prod#141).
 // They also decide which of PB1's two channels (OC0B, OC1A) drives it.
 // Timer0's channels take the duty of its mode (pwmDuty), as on the ATmega;
-// Timer1's PWM is its own (TOP in OCR1C) and keeps OCR/255.
+// Timer1 is its own (tinyWave).
 const PWM_PINS_TINY85: PwmPinDef[] = [
   { ocrAddr: 0x49, pin: 0, label: 'OCR0A', comAddr: 0x4a, comMask: 0xc0, timer: TINY85_TIMER0 }, // Timer0A → PB0
   { ocrAddr: 0x48, pin: 1, label: 'OCR0B', comAddr: 0x4a, comMask: 0x30, timer: TINY85_TIMER0 }, // Timer0B → PB1
@@ -826,6 +867,13 @@ class AvrCpu extends CPU {
 const AVR8JS_FAST_PWM = 3;
 
 type CompareChannel = 'A' | 'B' | 'C';
+
+/** The ATtiny85's Timer1. OCR1C comes out of reset at 0xFF (datasheet 12.3.6), and avr8js has it at 0. */
+function tinyTimer1(cpu: CPU): ATtinyTimer1 {
+  const timer = new ATtinyTimer1(cpu, attinyTimer1Config);
+  cpu.writeData(TINY85_OCR1C, 0xff);
+  return timer;
+}
 
 /**
  * The parts of an avr8js 0.21.0 AVRTimer that chipFastPwm reaches. Its
@@ -1993,7 +2041,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       this.usart = null;
       this.peripherals = [
         chipFastPwm(new AVRTimer(cpu, attiny85Timer0Config)),
-        new ATtinyTimer1(cpu, attinyTimer1Config),
+        tinyTimer1(cpu),
         // The ATtiny85 also has no hardware TWI: TinyWireM / Tiny4kOLED drive
         // I2C through the USI peripheral in two-wire mode, PB0 (SDA) / PB2
         // (SCL). The USI shifts the bits out through PORTB, so the whole
@@ -2388,6 +2436,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    */
   private pollPwmRegisters(): void {
     if (!this.cpu) return;
+    const clockHz = this.getClockHz();
     // Precise simulated time of this poll (sub-frame). Parts that schedule
     // audio use it to recover the real onset time instead of the frame edge.
     const timeMs = this.cpu.cycles / 16_000;
@@ -2395,8 +2444,13 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     const data = this.cpu.data;
     for (let i = 0; i < pins.length; i++) {
       const def = pins[i] as PwmPinDef;
-      const duty = pwmDuty(data, def);
-      const hz = duty > 0 ? pwmHz(data, def, this.getClockHz()) : this.lastPwmHz[i];
+      let duty = pwmDuty(data, def);
+      let hz = this.lastPwmHz[i];
+      if (duty > 0) {
+        const now = pwmHz(data, def, clockHz);
+        if (isAveraged(data, def, now)) hz = now;
+        else duty = 0;
+      }
       if (duty !== this.lastPwmDuties[i] || hz !== this.lastPwmHz[i]) {
         this.lastPwmDuties[i] = duty;
         this.lastPwmHz[i] = hz;
