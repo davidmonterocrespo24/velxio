@@ -87,7 +87,7 @@ import {
   snapToNearest,
 } from '../../utils/wireHitDetection';
 import { useIsCoarsePointer } from '../../utils/useTouchDevice';
-import { isRestOfDoubleClick } from '../../utils/wireStartPin';
+import { isRestOfDoubleClick, type PinClick } from '../../utils/wireStartPin';
 import type { ComponentMetadata } from '../../types/component-metadata';
 import type { BoardKind, BoardInstance } from '../../types/board';
 import { BOARD_KIND_FQBN, boardDisplayName } from '../../types/board';
@@ -2700,7 +2700,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   }, []);
 
   // Wire creation via pin clicks
-  const handlePinClick = (componentId: string, pinName: string, x: number, y: number) => {
+  const handlePinClick = (componentId: string, pinName: string, x: number, y: number, click?: PinClick) => {
     // No making connections while the simulation runs — interact-only.
     if (interactionRunningRef.current) return;
     // Close property dialog when starting wire creation
@@ -2757,7 +2757,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       if (!created) {
         // The pin the wire starts from: no wire. The rest of a double click
         // leaves it in the hand, a later click puts it down.
-        if (!isRestOfDoubleClick(wireInProgress)) cancelWireCreation();
+        if (!isRestOfDoubleClick(wireInProgress, click)) cancelWireCreation();
         return;
       }
       trackCreateWire();
@@ -2778,7 +2778,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         ? (railWireColor(pinName) ??
           WIRE_JUMPER_PALETTE[Math.floor(Math.random() * WIRE_JUMPER_PALETTE.length)])
         : autoWireColor(pinName);
-      startWireCreation({ componentId, pinName, x, y }, color);
+      startWireCreation({ componentId, pinName, x, y }, color, click?.timeStamp);
     }
   };
 

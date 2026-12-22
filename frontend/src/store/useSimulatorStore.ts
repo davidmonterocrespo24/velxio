@@ -2020,7 +2020,8 @@ interface SimulatorState {
   updateWire: (wireId: string, updates: Partial<Wire>) => void;
   setSelectedWire: (wireId: string | null) => void;
   setWires: (wires: Wire[]) => void;
-  startWireCreation: (endpoint: WireEndpoint, color: string) => void;
+  /** `at`: the time stamp of the click that picks it up. */
+  startWireCreation: (endpoint: WireEndpoint, color: string, at?: number) => void;
   updateWireInProgress: (x: number, y: number) => void;
   addWireWaypoint: (x: number, y: number) => void;
   setWireInProgressColor: (color: string) => void;
@@ -5671,7 +5672,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         hydrationSeq: state.hydrationSeq + 1,
       })),
 
-    startWireCreation: (endpoint, color) =>
+    startWireCreation: (endpoint, color, at) =>
       set({
         wireInProgress: {
           startEndpoint: endpoint,
@@ -5679,7 +5680,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           color,
           currentX: endpoint.x,
           currentY: endpoint.y,
-          startedAt: Date.now(),
+          startedAt: at,
         },
       }),
 

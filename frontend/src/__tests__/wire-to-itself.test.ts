@@ -75,13 +75,15 @@ async function pinSquare(part: string, pin: string): Promise<Element> {
   return square;
 }
 
-async function press(kind: 'click' | 'touchend', part: string, pin: string) {
+/** `detail`: the clicks in a row the browser counted. `busy`: how long the page keeps the event waiting, ms. */
+async function press(kind: 'click' | 'touchend', part: string, pin: string, { detail = 0, busy = 0 } = {}) {
   const square = await pinSquare(part, pin);
-  await act(async () => {
-    square.dispatchEvent(
-      kind === 'click' ? new MouseEvent('click', { bubbles: true, cancelable: true }) : touchEvent('touchend', square),
-    );
-  });
+  const event =
+    kind === 'click'
+      ? new MouseEvent('click', { bubbles: true, cancelable: true, detail })
+      : touchEvent('touchend', square);
+  tick(busy);
+  await act(async () => void square.dispatchEvent(event));
 }
 
 beforeEach(async () => {
@@ -141,6 +143,16 @@ for (const kind of ['click', 'touchend'] as const) {
       expect(wires()).toEqual([]);
     });
 
+    it('...also when the page was busy drawing between the two', async () => {
+      // A big circuit takes longer to draw than the hand to click twice.
+      await draw();
+      await press(kind, 'led1', 'A');
+      tick(120);
+      await press(kind, 'led1', 'A', { busy: 2400 });
+      expect(inHand()).toBe('led1.A');
+      expect(wires()).toEqual([]);
+    });
+
     it('a later click on the start pin puts the wire down', async () => {
       store().setWires([
         {
@@ -166,6 +178,19 @@ for (const kind of ['click', 'touchend'] as const) {
   });
 }
 
+it('a slow hand: what the browser counts as a double click is one, however long it took', async () => {
+  // Systems let their owner wait longer for the second click (Windows up to 900 ms).
+  await draw();
+  await press('click', 'led1', 'A', { detail: 1 });
+  tick(800);
+  await press('click', 'led1', 'A', { detail: 2 });
+  expect(inHand()).toBe('led1.A');
+  tick(800);
+  await press('click', 'led1', 'A', { detail: 1 });
+  expect(inHand()).toBeNull();
+  expect(wires()).toEqual([]);
+});
+
 describe('the other ways to pick a pin', () => {
   /** Picks a pin by its label in the inspector of a part, opened with the right button. */
   async function inspectorPin(part: string, pin: string) {
@@ -183,16 +208,14 @@ describe('the other ways to pick a pin', () => {
     await act(async () => label.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
   }
 
-  it("the inspector's pins: picked twice, no wire", async () => {
+  it("the inspector's pins: picked again, the wire is put down", async () => {
     // jsdom lays nothing out, and the inspector draws no pins on a part of no size.
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(80);
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(80);
     await draw();
     await inspectorPin('led1', 'A');
     expect(inHand()).toBe('led1.A');
-    await inspectorPin('led1', 'A');
-    expect(inHand()).toBe('led1.A');
-    tick(2000);
+    // It closed at the first pick: opened again and picked again is no double click.
     await inspectorPin('led1', 'A');
     expect(inHand()).toBeNull();
     expect(wires()).toEqual([]);

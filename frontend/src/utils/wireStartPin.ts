@@ -12,9 +12,21 @@
 import type { WireEndpoint, WireInProgress } from '../types/wire';
 
 /**
- * How long after the first click the second one of a double click may come,
- * ms. The usual figure: what we record of a wire is the moment it was finished,
- * not the moment it was picked up, so our own data cannot say.
+ * A click on the square of a pin, as its event tells it: never the time its
+ * handler runs. With 51 parts and 163 wires on the canvas, a busy machine took
+ * over a second to draw the wire just picked up, and the second click of a
+ * double click waits for that (2026-12-22).
+ */
+export interface PinClick {
+  /** The clicks in a row, as the browser counts them: by the double click the person's own system is set to. A finger has none. */
+  detail: number;
+  timeStamp: number;
+}
+
+/**
+ * How long after the first tap of a finger the second one of a double tap may
+ * come, ms. The usual figure: what we record of a wire is the moment it was
+ * finished, not the moment it was picked up, so our own data cannot say.
  */
 export const DOUBLE_CLICK_MS = 400;
 
@@ -31,10 +43,13 @@ export function isSamePin(
   return a.componentId === b.componentId && a.pinName === b.pinName;
 }
 
-/** Is a click at `now` on the start pin the rest of the double click that picked the wire up? */
-export function isRestOfDoubleClick(
-  wire: Pick<WireInProgress, 'startedAt'>,
-  now: number = Date.now(),
-): boolean {
-  return wire.startedAt !== undefined && now - wire.startedAt <= DOUBLE_CLICK_MS;
+/**
+ * Is this click on the start pin the rest of the double click that picked the
+ * wire up? One with no event of its own is not: the pin was picked from a list
+ * that closes at the first click, so it was opened again on purpose.
+ */
+export function isRestOfDoubleClick(wire: Pick<WireInProgress, 'startedAt'>, click?: PinClick): boolean {
+  if (!click) return false;
+  if (click.detail > 1) return true;
+  return wire.startedAt !== undefined && click.timeStamp - wire.startedAt <= DOUBLE_CLICK_MS;
 }
