@@ -827,7 +827,7 @@ PartSimulationRegistry.register('buzzer', {
     let activeOsc: OscillatorNode | null = null; // the note currently sounding (one per click)
     let activeGain: GainNode | null = null;
     let isSounding = false;
-    // Once the pin is driven by hardware PWM (analogWrite/Timer), the PWM
+    // While the pin is driven by hardware PWM (analogWrite/Timer), the PWM
     // handler owns the audio. The digital HIGH/LOW path is only for tone()
     // (software pin toggling); on a PWM pin its ~490Hz carrier would otherwise
     // fire spurious onsets at the duty edges. This flag mutes that path.
@@ -1138,7 +1138,9 @@ PartSimulationRegistry.register('buzzer', {
     };
     const onLevel = (high: boolean) => {
       if (onBench()) return;
-      if (pwmActive) return; // PWM-driven: the duty handler owns audio
+      // PWM-driven: the duty handler owns audio. An AVR is asked of each edge,
+      // for it polls its duty after them.
+      if ((avrSimulator as any).timerDrives?.(pinSIG) ?? pwmActive) return;
       const now = simMs();
       if (high !== sinksToPin()) {
         restSince = null;
@@ -1185,11 +1187,12 @@ PartSimulationRegistry.register('buzzer', {
             dutyLevel = level;
             startTone(freq, timeMs);
           } else {
-            // The timer let the pin go, and a tone() made of levels may follow.
-            // An AVR's duty is polled, after the edges it made: there the pin
-            // stays the PWM's for the run.
-            pwmActive = !!cpu;
+            // The timer let the pin go, and levels may follow: a tone() made
+            // of them, or a digitalWrite(). One that leaves an AVR's pin where
+            // the wave had it makes no edge.
+            pwmActive = false;
             stopTone(timeMs);
+            if ((avrSimulator as any).timerDrives && isTimed()) onLevel(pinManager.getPinState(pinSIG));
           }
         }),
       );

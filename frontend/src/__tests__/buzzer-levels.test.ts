@@ -63,13 +63,20 @@ let detach: (() => void) | undefined;
  *  'run', one whose engine starts with Run and answers -1 before (an ESP32, an STM32). */
 function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true, element: object = el) {
   const pm = new PinManager();
+  let wave = false;
   const data = new Uint8Array(0x100);
   data[TCCR2B] = 0x04; // Arduino's init(): Timer2 runs, at a 64 prescaler
   useElectricalStore.setState({ pinNetMap: new Map([['bz:1', other === 'gnd' ? '0' : 'vcc_rail'], ['bz:2', 'n0']]) } as never);
   detach = PartSimulationRegistry.get('buzzer')!.attachEvents!(
     element as never,
     (clock === true
-      ? { pinManager: pm, cpu: { data }, getCurrentCycles: () => sim * 16000, getClockHz: () => 16_000_000 }
+      ? {
+          pinManager: pm,
+          cpu: { data },
+          getCurrentCycles: () => sim * 16000,
+          getClockHz: () => 16_000_000,
+          timerDrives: () => wave,
+        }
       : clock === 'run'
         ? { pinManager: pm, getGuestMicros: () => (running() ? sim * 1000 : -1) }
         : { pinManager: pm }) as never,
@@ -82,6 +89,13 @@ function mount(other: 'gnd' | '5v' = 'gnd', clock: boolean | 'run' = true, eleme
       pm.updatePwm(8, duty);
     },
     set: (level: boolean) => pm.triggerPinChange(8, level, 'mcu'),
+    /** analogWrite(8, ...) on an AVR: its edges come before the duty, which is polled. */
+    analogWrite(duty: number, level: boolean) {
+      wave = duty > 0;
+      pm.triggerPinChange(8, level, 'mcu');
+      if (wave) pm.setPwmFreq(8, 490);
+      pm.updatePwm(8, duty);
+    },
     /** tone(8, hz): Timer2 in CTC, the pin toggled twice a period. */
     tone(hz: number, ms: number) {
       data[TCCR2A] = 0x02;
@@ -236,6 +250,41 @@ describe('a buzzer whose pin edges are not timed one by one', () => {
     stm32.set(true);
     pass(50);
     expect(started).toEqual([440]);
+  });
+
+  it("an AVR's levels are heard too once its timer let the pin go", () => {
+    const uno = mount();
+    uno.analogWrite(0.5, true);
+    uno.analogWrite(0, false);
+    const hz = uno.tone(880, 200);
+    expect(started).toEqual([490, hz]);
+    pass(60);
+    expect(el.playing).toBe(false);
+  });
+
+  it('digitalWrite(HIGH) after analogWrite() sounds, in whichever half of the wave it came', () => {
+    for (const half of [true, false]) {
+      started = [];
+      const uno = mount();
+      uno.analogWrite(0.5, half);
+      uno.analogWrite(0, true); // no edge, if it was HIGH
+      pass(50);
+      expect(started).toEqual([490, 440]);
+      expect(el.playing).toBe(true);
+      uno.set(false);
+      pass(60);
+      expect(el.playing).toBe(false);
+      detach?.();
+    }
+  });
+
+  it("the edges of an AVR's PWM start no note of their own", () => {
+    const uno = mount();
+    uno.tone(880, 20); // another pin's from here on: Timer2 stays in CTC
+    pass(100);
+    started = [];
+    uno.analogWrite(0.5, true);
+    expect(started).toEqual([490]);
   });
 
   it('a melody with rests has its own notes and no other', () => {

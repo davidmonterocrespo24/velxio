@@ -2461,6 +2461,18 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     }
   }
 
+  /**
+   * Whether an edge of `pin` is of a wave its duty tells. The duty is polled
+   * and comes up to 256 instructions late; this reads the registers.
+   */
+  timerDrives(pin: number): boolean {
+    const data = this.cpu?.data;
+    if (!data) return false;
+    const drives = (def: PwmPinDef) =>
+      def.pin === pin && pwmDuty(data, def) > 0 && isAveraged(data, def, pwmHz(data, def, this.getClockHz()));
+    return this.pwmPins.some(drives);
+  }
+
   /** Holds on the guest (holdGuest): while any is on, no cycle runs. */
   private holds = 0;
 
