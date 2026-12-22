@@ -17,8 +17,15 @@
  * "Open project" button) route through this dispatcher so the user sees the
  * same behaviour regardless of which button they click — and so we have ONE
  * place to extend if a third format ever shows up.
+ *
+ * An import takes the place of the project that was open and is not that
+ * project: once the file has been read, the open project is let go of (before
+ * any store changes, or an auto-save writes the imported circuit over it) and
+ * the address is the editor's (or a reload opens the old project again).
  */
 
+import { useProjectStore } from '../store/useProjectStore';
+import { showEditorAddress } from './editorAddress';
 import { importVlxFile, VlxParseError } from './vlxFile';
 import { importFromWokwiZip } from './wokwiZip';
 import type { ImportResult } from './wokwiZip';
@@ -52,7 +59,8 @@ export async function importProjectFile(file: File): Promise<ProjectImportResult
 
   if (lower.endsWith('.vlx') || (file.type === 'application/json' && !lower.endsWith('.zip'))) {
     try {
-      await importVlxFile(file);
+      await importVlxFile(file); // lets go of the open project itself
+      showEditorAddress();
       return { kind: 'vlx' };
     } catch (err) {
       // Re-raise with a friendlier prefix.  VlxParseError already has a
@@ -64,6 +72,8 @@ export async function importProjectFile(file: File): Promise<ProjectImportResult
 
   if (lower.endsWith('.zip')) {
     const result = await importFromWokwiZip(file);
+    useProjectStore.getState().clearCurrentProject();
+    showEditorAddress();
     return { kind: 'zip', ...result };
   }
 

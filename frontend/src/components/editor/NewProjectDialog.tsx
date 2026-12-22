@@ -31,7 +31,7 @@ import { useSimulatorStore, DEFAULT_BOARD_POSITION } from '../../store/useSimula
 import { useProjectStore } from '../../store/useProjectStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
-import { getLocaleFromPath, localizedPath } from '../../i18n/path';
+import { showEditorAddress } from '../../utils/editorAddress';
 import { loadExample } from '../../utils/loadExample';
 import type { ExampleProject } from '../../data/examples';
 import { ExampleThumbnail } from '../examples/ExampleThumbnail';
@@ -217,15 +217,8 @@ async function applyStarter(kind: string | 'blank'): Promise<void> {
     }
   }
 
-  // The workspace no longer belongs to whatever project URL we were on —
-  // leaving it would silently reload the OLD project over this fresh
-  // workspace on refresh. replaceState, not pushState (a back-entry at the
-  // stale project URL would remount the project route and reload it).
-  const locale = getLocaleFromPath(window.location.pathname);
-  const editorPath = localizedPath('/editor', locale);
-  if (window.location.pathname !== editorPath) {
-    window.history.replaceState(null, '', editorPath);
-  }
+  // The workspace no longer belongs to whatever project URL we were on.
+  showEditorAddress();
 }
 
 export interface StarterSection {
