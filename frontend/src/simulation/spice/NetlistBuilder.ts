@@ -91,6 +91,38 @@ export const VCC_PIN_RE = /^(vcc|vdd|vcc_rail|5v|3v3|3\.3v)$/i;
 /** The `vcc_rail` node named anywhere in a card: as a terminal or inside V(). */
 const VCC_RAIL_TOKEN = /\bvcc_rail\b/;
 
+/** What a board puts on one of its supply pads. */
+export interface BoardSupply {
+  volts: number;
+  /**
+   * The board takes its power in there and makes none (a bare chip's VCC, in
+   * BoardForSpice.powerInputs): the volts are what it runs at where nothing
+   * else feeds the pad.
+   */
+  takesIn: boolean;
+}
+
+/** The supply on a board's pad, or undefined for a pad that is no supply (a GPIO, a ground, a VIN on no rail). */
+export function boardSupplyAt(board: BoardForSpice, pinName: string): BoardSupply | undefined {
+  const aux = board.auxVolts !== undefined && !!board.auxPinNames?.includes(pinName);
+  if (!aux && !board.vccPinNames?.includes(pinName) && !VCC_PIN_RE.test(pinName)) return undefined;
+  return {
+    volts: aux ? board.auxVolts! : board.vcc,
+    takesIn: board.powerInputs?.[pinName] !== undefined,
+  };
+}
+
+/**
+ * Whether board supply `a` holds a net that `b` is on too. A pad that makes a
+ * supply feeds one that takes it in, whatever their volts: an ATtiny85's VCC
+ * on an ESP32's 3V3 is at 3.3 V. Of two that make one, the higher feeds the
+ * other's regulator backwards: an Uno's 5V on a 3V3 pad is 5 V.
+ */
+export function outranksSupply(a: BoardSupply, b: BoardSupply | undefined): boolean {
+  if (!b) return true;
+  return a.takesIn === b.takesIn ? a.volts > b.volts : b.takesIn;
+}
+
 /** metadataId prefixes of components that must NOT be auto-canonicalized
  *  by the pin-name regex (their pins are just probe labels). */
 function skipCanonicalization(metadataId: string): boolean {
@@ -259,7 +291,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // Aux rails above their board's logic rail: VIN / 5V / VBUS / VSYS of a
   // 3.3 V board, the side the board takes its power in on (step 6).
   const inputRails = new Set<string>();
-  const supplyPads: Array<{ key: string; net: string; volts: number }> = [];
+  const supplyPads: Array<{ key: string; net: string; supply: BoardSupply }> = [];
   for (const board of boards) {
     const auxNet = board.auxVolts !== undefined ? auxRailNetName(board.auxVolts) : null;
     const auxPins = new Set(auxNet ? (board.auxPinNames ?? []) : []);
@@ -268,15 +300,15 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     }
     const logicRail = logicRailNetName(board, boards[0]);
     if (logicRail !== 'vcc_rail') auxRailVolts.set(logicRail, board.vcc);
-    for (const pinName of board.vccPinNames ?? []) {
-      supplyPads.push({ key: pinKey(board.id, pinName), net: logicRail, volts: board.vcc });
-    }
+    const supplyPad = (pinName: string, net: string) => {
+      const supply = boardSupplyAt(board, pinName);
+      if (supply) supplyPads.push({ key: pinKey(board.id, pinName), net, supply });
+    };
+    for (const pinName of board.vccPinNames ?? []) supplyPad(pinName, logicRail);
     if (auxNet) {
       auxRailVolts.set(auxNet, board.auxVolts!);
       if (board.auxVolts! > board.vcc) inputRails.add(auxNet);
-      for (const pinName of auxPins) {
-        supplyPads.push({ key: pinKey(board.id, pinName), net: auxNet, volts: board.auxVolts! });
-      }
+      for (const pinName of auxPins) supplyPad(pinName, auxNet);
     }
     // Fallback: any board pin a wire references whose name looks like a
     // ground pin (GND, GND.1, GND.9, etc.) is canonicalized to "0" even if
@@ -289,16 +321,17 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       if (GROUND_PIN_RE.test(pinName)) {
         uf.setCanonical(pinKey(board.id, pinName), '0');
       } else if (!auxPins.has(pinName) && VCC_PIN_RE.test(pinName)) {
-        supplyPads.push({ key: pinKey(board.id, pinName), net: logicRail, volts: board.vcc });
+        supplyPad(pinName, logicRail);
       }
     }
   }
-  // Supplies of different volts wired together sit at the higher one, which
-  // feeds the other's regulator backwards: an Uno's 5V on a 3V3 pad is 5 V.
-  const highest = new Map<string, number>();
-  for (const { key, volts } of supplyPads) highest.set(uf.root(key), Math.max(volts, highest.get(uf.root(key)) ?? 0));
-  for (const { key, net, volts } of supplyPads) {
-    if (volts === highest.get(uf.root(key))) uf.setCanonical(key, net);
+  // Supply pads wired together are on the net of the one that holds it.
+  const holding = new Map<string, BoardSupply>();
+  for (const { key, supply } of supplyPads) {
+    if (outranksSupply(supply, holding.get(uf.root(key)))) holding.set(uf.root(key), supply);
+  }
+  for (const { key, net, supply } of supplyPads) {
+    if (!outranksSupply(holding.get(uf.root(key))!, supply)) uf.setCanonical(key, net);
   }
   // A part's pin names hint at a rail too, but only on a net no board pin
   // names: a board's supply and ground pins are facts, a part's names are a
@@ -478,6 +511,12 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // reference them: we must still emit their source (step 6) or the pull-up
   // would hang off a dead node and the input would read LOW anyway.
   const railsNeeded = new Set<string>();
+  // Where a board's internal pull-ups go: its own supply, which for a bare
+  // chip is whatever feeds its VCC.
+  const pullUpRail = (board: BoardForSpice): string => {
+    const input = board.vccPinNames?.find((pinName) => board.powerInputs?.[pinName]);
+    return (input && netLookup(board.id, input)) || logicRailNetName(board, boards[0]);
+  };
   // The nodes between a pin's source and its output impedance.
   const padNodes = new Set<string>();
   for (const board of boards) {
@@ -494,7 +533,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
         // or pull (<= 10 kΩ) dominates. An input is never driven otherwise.
         if (state.pull && net && !isRailNet(net) && !pulledLines.has(line)) {
           pulledLines.add(line);
-          const rail = state.pull === 1 ? logicRailNetName(board, boards[0]) : '0';
+          const rail = state.pull === 1 ? pullUpRail(board) : '0';
           if (state.pull === 1) railsNeeded.add(rail);
           cards.push(
             `R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} 45000`,
@@ -562,8 +601,28 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // the rail, no source was emitted, and the op-amp's supply floated: every
   // op-amp example in the analog gallery solved to nonsense
   // (velxio/velxio-prod#126).
+  //
+  // A rail that only a chip taking its power in is on (BoardSupply.takesIn)
+  // gets no source where a connection joins it to a supply that a board makes:
+  // an ATtiny85's VCC behind an ammeter on an ESP32's 3V3 is at 3.3 V too. A
+  // hand switch there counts open as well: open, it turns the chip off.
+  const madeRails = new Set(supplyPads.filter((p) => !p.supply.takesIn).map((p) => p.net));
+  const fedRails = new Set(supplyPads.map((p) => p.net).filter((net) => !madeRails.has(net)));
+  if (fedRails.size > 0) {
+    const joined = new UnionFind();
+    const contacts = cards.map((c) => c.trim().split(/\s+/)).filter(([name]) => handContacts.has(name!.toLowerCase()));
+    for (const [a, b] of [
+      ...partConnections().flatMap((c) => c.pairs),
+      ...contacts.map(([, a, b]) => [a!, b!] as const),
+    ]) {
+      if (a !== '0' && b !== '0') joined.union(a, b);
+    }
+    const supplied = new Set([...madeRails].map((net) => joined.find(net)));
+    for (const net of fedRails) if (!supplied.has(joined.find(net))) fedRails.delete(net);
+  }
   const vccRailEmitted =
-    hasNet(netNames, 'vcc_rail') || railsNeeded.has('vcc_rail') || cards.some((c) => VCC_RAIL_TOKEN.test(c));
+    !fedRails.has('vcc_rail') &&
+    (hasNet(netNames, 'vcc_rail') || railsNeeded.has('vcc_rail') || cards.some((c) => VCC_RAIL_TOKEN.test(c)));
   if (vccRailEmitted) {
     cards.unshift(`V_VCC_RAIL vcc_rail 0 DC ${dominantVcc}`);
   }
@@ -601,7 +660,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   }
   const powered = poweredBy(inputRails, powering, partConnections);
   for (const [auxNet, volts] of auxRailVolts) {
-    if (!hasNet(netNames, auxNet) && !railsNeeded.has(auxNet)) continue;
+    if (fedRails.has(auxNet) || (!hasNet(netNames, auxNet) && !railsNeeded.has(auxNet))) continue;
     const name = `V_${auxNet.toUpperCase()}`;
     if (powered.has(auxNet)) {
       const own = `board_${auxNet}`;

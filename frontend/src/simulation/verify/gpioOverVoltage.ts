@@ -29,13 +29,12 @@
  * read as an over-voltage. The wiring is still read there.
  */
 import type { BuildNetlistInput } from '../spice/types';
-import { buildNetlist } from '../spice/NetlistBuilder';
+import { boardSupplyAt, buildNetlist, outranksSupply, type BoardSupply } from '../spice/NetlistBuilder';
 import { pinNameToArduinoPin } from '../spice/collectPinStates';
 import { UnionFind } from '../spice/unionFind';
 import { breadboardGroupKey, hasInternalNets } from '../../utils/breadboardNets';
 import { esp32ChipOf } from '../../types/boardOptions';
 import { isInputOnlyPad } from '../../utils/boardPinMapping';
-import { getBoardLogicFamily } from '../LogicFamilies';
 import { boardPinGroupFor } from '../spice/boardPinGroups';
 import type { BoardKind } from '../../types/board';
 
@@ -167,28 +166,30 @@ export async function gpioOverVoltages(
     if (list) list.push(d);
     else drives.set(g, [d]);
   };
+  // The boards' supply that holds each wire group, of the pads on it.
+  const supplies = new Map<string, { supply: BoardSupply; key: string; what: string }>();
   for (const board of input.boards) {
     const pins = wired.get(board.id);
     if (!pins) continue;
     for (const pin of pins) {
-      if (board.vccPinNames?.includes(pin)) {
-        addDrive(`${board.id}:${pin}`, { volts: board.vcc, what: `${pin} of ${board.id}`, link: false });
-      } else if (board.auxVolts !== undefined && board.auxPinNames?.includes(pin)) {
-        addDrive(`${board.id}:${pin}`, { volts: board.auxVolts, what: `${pin} of ${board.id}`, link: false });
+      const key = `${board.id}:${pin}`;
+      const supply = boardSupplyAt(board, pin);
+      if (supply) {
+        const g = group(key);
+        if (outranksSupply(supply, supplies.get(g)?.supply)) supplies.set(g, { supply, key, what: `${pin} of ${board.id}` });
       } else if (isGpio(board, pin) && canDrive(board, pin)) {
-        // The level its pins drive, which is not always its supply: a
-        // Raspberry Pi takes 5 V in and drives 3.3 V. Every board's: one
-        // checked itself still drives the others (an Uno's pin on a Pico's),
-        // and its own level never passes what its own pads take.
-        const logic = board.boardKind ? getBoardLogicFamily(board.boardKind).vcc : board.vcc;
-        addDrive(`${board.id}:${pin}`, {
-          volts: logic,
-          what: `pin ${pin} of ${board.id}, a ${volts(logic)} board`,
+        // Every board's: one checked itself still drives the others (an Uno's
+        // pin on a Pico's), and its own level never passes what its own pads
+        // take.
+        addDrive(key, {
+          volts: board.vcc,
+          what: `pin ${pin} of ${board.id}, a ${volts(board.vcc)} board`,
           link: true,
         });
       }
     }
   }
+  for (const { supply, key, what } of supplies.values()) addDrive(key, { volts: supply.volts, what, link: false });
   for (const comp of input.components) {
     const info = sourceVolts(comp);
     const pins = wired.get(comp.id);

@@ -32,14 +32,16 @@ export interface BoardPinGroup {
    * Supply pins where the board, or a bare chip, takes its power in rather
    * than gives it out, with the range of voltages it runs from: a bare
    * chip's VCC, the 5 V pin a board's 3.3 V regulator is fed from. The
-   * netlist holds one that is on a rail there all the same (the simulated MCU
-   * runs at the rail's voltage); the circuit check reads this to say what a
-   * supply wired there does on hardware, and where to wire one that is on
-   * another pin. Every other supply pin is the output of the board's own
-   * regulator or USB supply. A 3.3 V board's VIN / 5V (an `aux` rail above
-   * `vcc`) is an input by that alone and needs no entry, unless the board
-   * takes its power in elsewhere: a Nucleo's 5V pad is an output, and its
-   * inputs, VIN and E5V, are on no rail.
+   * netlist puts one that is on a rail there on another board's supply where
+   * that feeds it, and holds it on its rail otherwise, a battery or a bench
+   * supply on it too (the simulated MCU runs at the rail's voltage); the
+   * circuit check reads this to say what a supply wired there does on
+   * hardware, and where to wire one that is on another pin. Every other
+   * supply pin is the output of the board's own regulator or USB supply. A
+   * 3.3 V board's VIN / 5V (an `aux` rail above `vcc`) is an input by that
+   * alone and needs no entry, unless the board takes its power in elsewhere:
+   * a Nucleo's 5V pad is an output, and its inputs, VIN and E5V, are on no
+   * rail.
    */
   powerInputs?: Record<string, PowerInputRange>;
   /**

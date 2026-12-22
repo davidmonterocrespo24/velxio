@@ -72,22 +72,22 @@ export function levelAtAnySupply(volts: number): boolean | null {
 /**
  * The level a board's rail holds a chip pad at from power-on. Null when the
  * wiring alone does not say: no board rail on the pad's own node, a GPIO
- * there, a rail that is no supply, two rails at different voltages (a short,
+ * there, a rail that is no supply, two rails at different levels (a short,
  * which the solve reports), or a rail whose level depends on the chip's
  * supply (levelAtAnySupply).
  */
 export function railLevelOfPad(state: TraceState, componentId: string, pad: string): boolean | null {
   const { gpio, rails } = boardPadsOnNode(state, componentId, pad);
   if (gpio.length > 0) return null;
-  let volts: number | null = null;
+  let level: boolean | null = null;
   for (const rail of rails) {
     if (!rail.boardId || !rail.railName) return null;
-    const v = boardPadVolts(state, rail.boardId, rail.railName);
-    if (v === null) return null;
-    if (volts !== null && v !== volts) return null;
-    volts = v;
+    const volts = boardPadVolts(state, rail.boardId, rail.railName);
+    const own = volts === null ? null : levelAtAnySupply(volts);
+    if (own === null || (level !== null && own !== level)) return null;
+    level = own;
   }
-  return volts === null ? null : levelAtAnySupply(volts);
+  return level;
 }
 
 /** What seedRailPads needs of a PinManager (the board-less stub has less). */

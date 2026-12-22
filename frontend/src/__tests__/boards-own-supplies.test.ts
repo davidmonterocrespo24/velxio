@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
-import { boardPadVolts } from '../simulation/customChips/chipRailPads';
+import { boardPadVolts, railLevelOfPad } from '../simulation/customChips/chipRailPads';
 import { getBoardLogicFamily } from '../simulation/LogicFamilies';
 import { BOARD_PIN_GROUPS, auxRailNetVolts, boardPinGroupFor, railVolts } from '../simulation/spice/boardPinGroups';
 import { collectPinStates } from '../simulation/spice/collectPinStates';
@@ -25,6 +25,7 @@ const UNO: Board = ['uno', 'arduino-uno'];
 const PILL: Board = ['pill', 'stm32-bluepill'];
 const PULL_UP: PinSourceState = { type: 'input', pull: 1 };
 const resistor = (id: string, ohms: number): Part => ({ id, metadataId: 'resistor', properties: { value: String(ohms) } });
+const relay5V: Part = { id: 'k', metadataId: 'relay', properties: { coil_voltage: 5 } };
 /** Each list of boards as it is, and with the last one placed first. */
 const bothOrders = (...boards: Board[]): Array<[string, Board[]]> => [
   [`${boards[0]![0]} first`, boards],
@@ -115,13 +116,77 @@ describe.each(BOTH_ORDERS)('an Uno and a Blue Pill, %s', (_name, boards) => {
     ]);
   });
 
-  it('a 5 V relay on the 5V pin has the voltage its coil needs', async () => {
-    const relay: Part = { id: 'k', metadataId: 'relay', properties: { coil_voltage: 5 } };
-    const { warnings } = await verifyCircuit(
-      inputOf(boards, [relay], ['uno:GND.1 pill:GND', 'uno:5V k:COIL+', 'k:COIL- uno:GND.1']),
-    );
-    expect(warnings.filter((w) => w.code === 'voltage-mismatch')).toEqual([]);
+  it("a 5 V relay has the voltage its coil needs on the Uno's 5V, and not on its 3.3V", async () => {
+    const on = (pad: string) =>
+      warningsOf('voltage-mismatch', boards, [relay5V], ['uno:GND.1 pill:GND', `uno:${pad} k:COIL+`, 'k:COIL- uno:GND.1']);
+    expect(await on('5V')).toEqual([]);
+    expect(await on('3.3V')).toEqual([expect.stringContaining('fed from a 3.3 V supply')]);
   });
+});
+
+/**
+ * An ATtiny85 is a bare chip: its VCC takes the supply in and makes none. The
+ * netlist runs it at 5 V where nothing feeds it, and that 5 V was a supply
+ * like an Uno's: on a 3.3 V board's 3V3 pin it won, and lifted the whole net.
+ */
+describe.each(bothOrders(['esp', 'esp32'], ['tiny', 'attiny85', { PB1: PULL_UP }]))('an ATtiny85 on the 3V3 of an ESP32, %s', (_name, boards) => {
+  const PARTS = [resistor('r1', 1000), resistor('r2', 1000), resistor('r3', 1e9)];
+  const WIRES = ['esp:GND tiny:GND', 'esp:3V3 tiny:VCC', 'esp:3V3 r1:1', 'r1:2 r2:1', 'r2:2 esp:GND', 'r1:2 esp:34'];
+
+  it('runs from it: 3.3 V on the net, and nothing to report', async () => {
+    const at = await volts(boards, PARTS, WIRES);
+    expect(at('esp:3V3')).toBeCloseTo(3.3, 6);
+    expect(at('tiny:VCC')).toBeCloseTo(3.3, 6);
+    expect(at('esp:34')).toBeCloseTo(1.65, 6);
+    expect(await overVoltage(boards, PARTS, WIRES)).toEqual([]);
+  });
+
+  it('a GPIO strapped to that net is on 3.3 V too', async () => {
+    expect(await overVoltage(boards, PARTS, [...WIRES, 'esp:3V3 esp:4'])).toEqual([]);
+  });
+
+  it('its internal pull-ups go to the supply it runs from', async () => {
+    const at = await volts(boards, PARTS, [...WIRES, 'tiny:PB1 r3:1', 'r3:2 esp:GND']);
+    expect(at('tiny:PB1')).toBeCloseTo(3.3, 2);
+  });
+
+  it('through an ammeter or a switch it is fed from there as well', async () => {
+    const through = async (part: Part, from: string, to: string, pad = '3V3') =>
+      (await volts(boards, [part, resistor('r1', 1000)], [
+        'esp:GND tiny:GND', `esp:${pad} ${from}`, `${to} tiny:VCC`, 'tiny:VCC r1:1', 'r1:2 tiny:GND',
+      ]))('tiny:VCC');
+    const meter: Part = { id: 'm', metadataId: 'instr-ammeter', properties: {} };
+    expect(await through(meter, 'm:A+', 'm:A-')).toBeCloseTo(3.3, 3);
+    expect(await through(meter, 'm:A+', 'm:A-', '5V')).toBeCloseTo(5, 3);
+    const slide = (value: number): Part => ({ id: 's', metadataId: 'slide-switch', properties: { value } });
+    expect(await through(slide(0), 's:1', 's:2')).toBeCloseTo(3.3, 3);
+    expect(await through(slide(1), 's:1', 's:2')).toBeCloseTo(0, 3);
+  });
+
+  it('a 5 V relay on that net is short of its voltage', async () => {
+    expect(await warningsOf('voltage-mismatch', boards, [...PARTS, relay5V], [...WIRES, 'esp:3V3 k:COIL+', 'k:COIL- esp:GND'])).toHaveLength(1);
+  });
+
+  it('a chip pad strapped to that net reads high before the first solve', () => {
+    const state = {
+      boards: boards.map(([id, boardKind]) => ({ id, boardKind })),
+      components: [{ id: 'chip', metadataId: 'custom-chip', properties: {} }],
+      wires: ['chip:A esp:3V3', 'chip:A tiny:VCC'].map((w, i) => {
+        const [start, end] = w.split(' ').map((e) => ({ componentId: e.split(':')[0]!, pinName: e.split(':')[1]! }));
+        return { id: `w${i}`, start, end };
+      }),
+    } as never;
+    expect(railLevelOfPad(state, 'chip', 'A')).toBe(true);
+  });
+});
+
+it("an ATtiny85 with nothing but parts on its VCC, or on an Uno's 5V, is at 5 V", async () => {
+  const load = ['tiny:VCC r1:1', 'r1:2 tiny:GND'];
+  expect((await volts([['tiny', 'attiny85']], [resistor('r1', 1000)], load))('tiny:VCC')).toBeCloseTo(5, 6);
+  const boards: Board[] = [['esp', 'esp32'], ['tiny', 'attiny85'], UNO];
+  const wires = [...load, 'uno:5V tiny:VCC', 'uno:GND.1 tiny:GND'];
+  expect((await volts(boards, [resistor('r1', 1000)], wires))('tiny:VCC')).toBeCloseTo(5, 6);
+  expect(await overVoltage(boards, [resistor('r1', 1000)], wires)).toEqual([]);
 });
 
 /**
@@ -209,6 +274,21 @@ describe('one board, or several of one voltage', () => {
       'STM32 Blue Pill pill has its own 5V pin (5.0 V) wired to its 3V3 pin, above its 4.0 V maximum',
     );
     expect((await volts([UNO], [resistor('r', 1000)], ['uno:5V uno:3.3V', 'uno:3.3V r:1', 'r:2 uno:GND.1']))('uno:3.3V')).toBeCloseTo(5, 6);
+  });
+
+  it('on a board with no ratings too, against the voltage the pad carries', async () => {
+    const wires = ['uno:GND.1 b:GND', 'uno:5V b:3V3', 'b:3V3 r:1', 'r:2 b:GND'];
+    expect(await overVoltage([UNO, ['b', 'esp32-devkit-c-v4']], [resistor('r', 1000)], wires)).toEqual([
+      "ESP32 DevKit C V4 b has uno's 5V pin (5.0 V) wired to its 3V3 pin, a 3.3 V supply. " +
+        'Real hardware would likely be damaged. Wire together only supply pins of the same voltage.',
+    ]);
+    const same = ['uno:GND.1 b:GND', 'uno:5V b:5V', 'uno:3.3V b:3V3', 'b:5V r:1', 'r:2 b:GND'];
+    expect(await overVoltage([UNO, ['b', 'esp32-devkit-c-v4']], [resistor('r', 1000)], same)).toEqual([]);
+  });
+
+  it("a Nano's 3.3V pad has its rating", async () => {
+    const wires = ['n:5V n:3.3V', 'n:3.3V r:1', 'r:2 n:GND.1'];
+    expect((await overVoltage([['n', 'arduino-nano']], [resistor('r', 1000)], wires))[0]).toContain('its 3.3V pin, above its 3.6 V maximum');
   });
 });
 

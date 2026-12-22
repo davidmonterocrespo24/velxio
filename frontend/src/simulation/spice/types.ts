@@ -58,8 +58,8 @@ export interface BoardForSpice {
   auxVolts?: number;
   /**
    * Supply pins where the board or a bare chip takes its power in, with the
-   * voltages it runs from (BoardPinGroup.powerInputs). Read by the circuit
-   * check only; the netlist holds them on their rail.
+   * voltages it runs from (BoardPinGroup.powerInputs). The netlist holds one
+   * on its rail where no other board's supply feeds it (outranksSupply).
    */
   powerInputs?: Record<string, { min: number; max: number }>;
   /**

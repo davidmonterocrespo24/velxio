@@ -172,6 +172,8 @@ export const COMPONENT_RATINGS: Record<string, ComponentRating> = {
     label: 'Arduino Nano',
     supplyPins: [
       { name: '5V', absMaxVoltage: 6 },
+      { name: '3.3V', absMaxVoltage: 3.6 },
+      // The name saved projects may still have for that pad.
       { name: '3V3', absMaxVoltage: 3.6 },
     ],
     gndPins: ['GND.1', 'GND.2', 'GND'],
