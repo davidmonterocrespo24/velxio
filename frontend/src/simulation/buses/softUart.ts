@@ -34,6 +34,8 @@ export class SoftUartDecoder {
    * echo an injected input). Installed by the fabric when the pin has both.
    */
   mutedUntil: () => number = () => 0;
+  /** The pin is high again after a break, `seconds` of it (UartBitDecoder.onBreak). */
+  onBreak: ((seconds: number) => void) | null = null;
   private readonly dec: UartBitDecoder;
   private cancel: (() => void) | null = null;
   private armedAt: number | null = null;
@@ -56,6 +58,7 @@ export class SoftUartDecoder {
     this.pin = pin;
     this.rate = rate;
     this.dec = new UartBitDecoder(DEFAULT_UART_FRAME, 0, sink, this.line());
+    this.dec.onBreak = (low) => this.onBreak?.(low / this.clock.clockHz());
     // What another board or a part puts on the pin is its to be read, on its own pin.
     this.offs.push(
       pins.onPinChange(pin, (_pin, _level, source) => source !== 'external' && this.onChange()),
@@ -150,6 +153,15 @@ export class SoftUartEmitter {
       this.clock.scheduleEdge(this.pin, tr.level, Math.round(t0 + tr.slot * bit));
     }
     this.busyUntil = t0 + frameBitCount(spec) * bit;
+  }
+
+  /** The line low for `seconds`, and high for a tenth of it at least: the bits a break ends with, before the next frame. */
+  emitBreak(seconds: number): void {
+    const low = this.clock.clockHz() * seconds;
+    const t0 = Math.max(this.clock.now(), this.busyUntil);
+    this.clock.scheduleEdge(this.pin, false, Math.round(t0));
+    this.clock.scheduleEdge(this.pin, true, Math.round(t0 + low));
+    this.busyUntil = t0 + 1.1 * low;
   }
 
   /** The MCU was reset: the engine dropped its scheduled edges, so does the wire. */

@@ -15,8 +15,14 @@ import type {
   ResolvedPin,
   UartConfig,
   UartControllerPort,
+  UartRouting,
 } from '../types';
-import { frameBitCount, frameTransitions, parseUartFrame } from '../uartFrame';
+import {
+  frameBitCount,
+  frameTransitions,
+  parseUartFrame,
+  type UartFrameErrors,
+} from '../uartFrame';
 
 const HZ = 16e6;
 const RX = 0;
@@ -57,7 +63,8 @@ class Wires implements NetResolver {
   boards = () => ['a', 'b'];
 }
 
-function board() {
+/** `tells`: its UARTs say what was wrong with a frame, and hear and send breaks. */
+function board(tells = false) {
   const listeners = new Map<number, Set<Parameters<BoardPins['onPinChange']>[1]>>();
   const levels = new Map<number, boolean>();
   let now = 0;
@@ -98,23 +105,42 @@ function board() {
     now = at;
   };
   const uart = [0, 1].map((unit) => {
-    const heard: number[] = [];
+    const heard: Array<number | string> = [];
     let send: ((byte: number) => void) | null = null;
-    const port: UartControllerPort & { set: UartConfig; heard: number[]; say(byte: number): void } =
-      {
-        bus: 'uart',
-        unit,
-        name: `USART${unit}`,
-        set: { baud: 9600, frame: '8N1' },
-        heard,
-        setTxHandler: (h) => void (send = h),
-        receive: (byte) => void heard.push(byte),
-        config() {
-          return this.set;
-        },
-        routing: () => 'static',
-        say: (byte) => send!(byte),
-      };
+    let sendBreak: ((seconds: number) => void) | null = null;
+    const port: UartControllerPort & {
+      set: UartConfig;
+      on: UartRouting | 'static';
+      echoesOwnTx?: boolean;
+      heard: Array<number | string>;
+      say(byte: number): void;
+      /** Holds its line low for `bits` at 9600 baud. */
+      low?(bits: number): void;
+    } = {
+      bus: 'uart',
+      unit,
+      name: `USART${unit}`,
+      set: { baud: 9600, frame: '8N1' },
+      on: 'static',
+      heard,
+      setTxHandler: (h) => void (send = h),
+      receive: (byte) => void heard.push(byte),
+      config() {
+        return this.set;
+      },
+      routing() {
+        return this.on;
+      },
+      say: (byte) => send!(byte),
+      ...(tells && {
+        receiveDamaged: (byte: number, { framing, parity }: UartFrameErrors) =>
+          void heard.push(`${byte}${framing ? ' FE' : ''}${parity ? ' PE' : ''}`),
+        breakEnded: (seconds: number) =>
+          void heard.push(`break of ${Math.round(seconds * 96_000) / 10}`),
+        setBreakHandler: (h: ((seconds: number) => void) | null) => void (sendBreak = h),
+        low: (bits: number) => sendBreak?.(bits / 9600),
+      }),
+    };
     return port;
   });
   return {
@@ -140,17 +166,27 @@ function board() {
         goTo(Math.round(from + frameBitCount(spec) * bit));
       }
     },
+    /** The program holds a pin low for `bits` at 9600 baud, or for good. */
+    hold(pin: number, bits: number) {
+      move(pin, false, 'mcu');
+      goTo(now + Math.round((Math.min(bits, 1000) * HZ) / 9600));
+      if (bits !== Infinity) move(pin, true, 'mcu');
+    },
   };
 }
 
 function bench(...nets: string[][]) {
+  return benchOf(false, nets);
+}
+
+function benchOf(tells: boolean, nets: string[][]) {
   const reg = new BusRegistry();
   const wires = new Wires();
   wires.nets = nets;
   reg.setResolver(wires);
   const notes: string[] = [];
   reg.onDiagnostic((d) => notes.push(d.message));
-  const [a, b] = [board(), board()];
+  const [a, b] = [board(tells), board(tells)];
   reg.bindEngine('a', a.binding);
   reg.bindEngine('b', b.binding);
   reg.netlistChanged();
@@ -262,5 +298,89 @@ describe('what a UART sends', () => {
     a.uart[1].say(0x42);
     expect(a.uart.map((u) => u.heard)).toEqual([[0x41], [0x42]]);
     expect(notes).toEqual([]);
+  });
+});
+
+describe('a damaged frame, and a break', () => {
+  /** Boards whose UARTs say what was wrong with a frame. */
+  const telling = (...nets: string[][]) => benchOf(true, nets);
+
+  it('a byte with a wrong parity bit comes with its error, whoever sends it', () => {
+    const { a, b, notes } = telling(['a:3', `b:${RX}`], [`a:${TX1}`, `b:${RX1}`]);
+    for (const u of b.uart) u.set = { baud: 9600, frame: '8E1' };
+    a.uart[1].set = { baud: 9600, frame: '8O1' };
+    a.bang(3, [0x01], 9600, '8O1');
+    a.bang(3, [0x07], 9600, '8E1');
+    a.uart[1].say(0x03);
+    expect(b.uart.map((u) => u.heard)).toEqual([['1 PE', 0x07], ['3 PE']]);
+    expect(notes).toHaveLength(1); // the two UARTs disagree on the frame
+  });
+
+  it('a pin held low is a byte of zeros at once, and a break when it is let go', () => {
+    const { a, b } = telling(['a:3', `b:${RX}`]);
+    a.hold(3, 13);
+    a.bang(3, [0x55]);
+    expect(b.uart[0].heard).toEqual(['0 FE', 'break of 13', 0x55]);
+    a.hold(3, Infinity);
+    expect(b.uart[0].heard.slice(3)).toEqual(['0 FE']);
+  });
+
+  it('a UART that sends a break is heard at the rate of each that listens', () => {
+    const { a, b, reg } = telling([`a:${TX}`, `b:${RX}`, `b:${RX1}`, 'gps/RX']);
+    b.uart[1].set = { baud: 4800 };
+    const module: number[] = [];
+    reg.attachUart(
+      { owner: 'gps', pins: { rx: 'RX' }, baud: 9600 },
+      { receive: (byte) => void module.push(byte) },
+    );
+    a.uart[0].low!(14);
+    a.uart[0].say(0x42);
+    // seven bits of 4800 baud: a start bit, six zeros and two ones
+    expect(b.uart.map((u) => u.heard.slice(0, 2))).toEqual([
+      ['0 FE', 'break of 14'],
+      [0xc0, ...b.uart[1].heard.slice(1, 2)],
+    ]);
+    expect(module).toEqual([0x00, 0x42]); // as its driver has them
+  });
+
+  it('it is low for as long on a plain pin of the wire, and the next byte waits for a bit of rest', () => {
+    const { a, b } = telling([`a:${TX}`, 'b:5']);
+    a.uart[0].low!(20);
+    a.uart[0].say(0xff);
+    const bit = HZ / 9600;
+    expect(b.edges).toEqual([
+      [5, false, 0],
+      [5, true, Math.round(20 * bit)],
+      [5, false, Math.round(22 * bit)],
+      [5, true, Math.round(23 * bit)],
+    ]);
+  });
+
+  it('comes back by a wire to an RX, and not inside a UART that hears itself anyway', () => {
+    const { a } = telling([`a:${TX}`, `a:${RX}`], [`a:${TX1}`]);
+    a.uart[0].low!(13);
+    expect(a.uart[0].heard).toEqual(['0 FE', 'break of 13']);
+    for (const echoes of [false, true]) {
+      const { a, b, reg } = telling([`a:${TX1}`, `b:${RX}`]);
+      a.uart[1].on = { rx: TX1, tx: TX1 }; // one wire for both ways
+      a.uart[1].echoesOwnTx = echoes;
+      reg.bindEngine('a', a.binding);
+      a.uart[1].low!(13);
+      expect(a.uart[1].heard).toEqual(echoes ? [] : ['0 FE', 'break of 13']);
+      expect(b.uart[0].heard).toEqual(['0 FE', 'break of 13']);
+    }
+  });
+
+  it('for a UART that cannot say, a break is a byte of zeros', () => {
+    const { a, b } = bench(['a:3', `b:${RX}`]);
+    a.hold(3, 13);
+    expect(b.uart[0].heard).toEqual([0x00]);
+  });
+
+  it('a board that is gone sends none', () => {
+    const { a, b, reg } = telling([`a:${TX}`, `b:${RX}`]);
+    reg.bindEngine('a', null);
+    a.uart[0].low!(13);
+    expect(b.uart[0].heard).toEqual([]);
   });
 });

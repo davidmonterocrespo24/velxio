@@ -7,13 +7,15 @@
  * endpoints whose TX leg lands there; the listeners are a controller whose
  * RX is routed there and the endpoints whose RX leg lands there. One TX to
  * several RX is legal and works; two TX on one wire is the contention silicon
- * suffers, and is reported.
+ * suffers, and is reported. A break, a line held low for longer than a frame,
+ * goes the way of a byte.
  *
  * Rates: an endpoint declares the baud it talks at, a controller reports the
  * one the guest configured. When they disagree beyond what a receiver
  * tolerates, the listener gets what silicon would read at its own rate from
- * the sender's frame (see resampleUartFrame), and the mismatch is reported
- * once. A listener that declares no rate takes bytes as they are.
+ * the sender's frame (see hearUartFrame), and the mismatch is reported once. A
+ * controller gets a damaged frame with its errors; a part, as a driver has it
+ * (driverOf). A listener that declares no rate takes bytes as they are.
  *
  * Between boards: a wire from one board's pin to another's is one net on the
  * bench and one UartNet per board here, and the registry links those nets as
@@ -34,9 +36,11 @@ import type { UartConfig, UartEndpoint, UartEndpointDescriptor } from './types';
 import {
   baudsMatch,
   DEFAULT_UART_FRAME,
+  driverOf,
   frameName,
+  hearUartBreak,
+  hearUartFrame,
   parseUartFrame,
-  resampleUartFrame,
   sameFrame,
   validBaud,
   type UartFrameErrors,
@@ -65,8 +69,14 @@ export interface UartControllerRef {
   /** UartControllerPort.echoesOwnTx. */
   readonly echoesOwnTx: boolean;
   config(): UartConfig;
-  /** A byte into the controller's RX (only used through `controllerRx`). */
-  receive(byte: number): void;
+  /**
+   * A byte into the controller's RX (only used through `controllerRx`), and what
+   * was wrong with its frame: UartControllerPort.receiveDamaged, or what a port
+   * without one is given.
+   */
+  receive(byte: number, errors?: UartFrameErrors): void;
+  /** UartControllerPort.breakEnded. */
+  breakEnded(seconds: number): void;
 }
 
 /** A listener's rate and frame, the key its software decoder is shared under. */
@@ -110,6 +120,8 @@ export class UartNet {
    * directly, or when the board cannot time edges.
    */
   emit: ((byte: number, baud: number, spec: UartFrameSpec) => void) | null = null;
+  /** The same of a break: the pin is low for `seconds`. */
+  emitBreak: ((seconds: number) => void) | null = null;
   /**
    * The nets of the wire's other pins (see the header). Maintained by the
    * registry, which relinks every wire between pins whenever the circuit,
@@ -164,6 +176,23 @@ export class UartNet {
     for (const p of this.peers) p.fromPeer(byte, baud, spec, ctl.name);
   }
 
+  /** The controller routed to this pin held its line low for `seconds` and let it go: a break. */
+  breakFromController(ctl: UartControllerRef, seconds: number): void {
+    this.lineWasLow(seconds, ctl);
+    for (const p of this.peers) p.lineWasLow(seconds, null);
+  }
+
+  /** What is on this pin makes of a break `own`, the controller here, sent (null: one on a peer), each at its own rate. */
+  private lineWasLow(seconds: number, own: UartControllerRef | null): void {
+    for (const { baud, spec, endpoint } of this.sortedListeners()) {
+      if (baud !== undefined) hearUartBreak(seconds, { baud, spec }, driverOf((b) => endpoint.receive(b)));
+    }
+    const rx = this.controllerRx;
+    const line = rx && uartLine(rx.config());
+    if (line && !(rx === own && rx.echoesOwnTx)) hearUartBreak(seconds, line, rx);
+    if (!rx && own === null) this.emitBreak?.(seconds);
+  }
+
   /** A byte an endpoint whose TX leg is here transmits. */
   fromEndpoint(m: UartMember, byte: number): void {
     for (const l of this.sortedListeners()) this.deliver(l, byte, m.baud, m.spec, m.owner);
@@ -206,12 +235,11 @@ export class UartNet {
    * A byte the software decoder read off the wire (the MCU bit-banged it) for
    * `to`: a controller at another of its pins, or the listeners on any of them
    * that decode at that key. The decoder ran at their own rate, so a wrong
-   * rate has already produced its garbage; a byte with a parity error is
-   * dropped, as the driver of a hardware receiver drops it.
+   * rate has already produced its garbage.
    */
   fromWire(to: string | UartControllerRef, byte: number, errors: UartFrameErrors): void {
-    if (errors.parity) return;
-    if (typeof to !== 'string') return to.receive(byte & 0xff);
+    if (typeof to !== 'string') return to.receive(byte & 0xff, errors);
+    if (errors.parity) return; // dropped by its driver (driverOf)
     for (const m of [this, ...this.peers].flatMap((n) => n.sortedListeners())) {
       if (listenerKey(m) === to) m.endpoint.receive(byte & 0xff);
     }
@@ -235,7 +263,12 @@ export class UartNet {
       return;
     }
     this.mismatch([m.owner], m.owner, m.baud, m.spec, srcName, srcBaud, spec);
-    for (const out of resampleUartFrame(b, spec, srcBaud, m.spec, m.baud)) m.endpoint.receive(out);
+    hearUartFrame(
+      b,
+      { baud: srcBaud, spec },
+      { baud: m.baud, spec: m.spec },
+      driverOf((out) => m.endpoint.receive(out)),
+    );
   }
 
   private toController(
@@ -260,7 +293,7 @@ export class UartNet {
       return;
     }
     this.mismatch([srcName], ctl.name, baud, spec, srcName, srcBaud, from);
-    for (const out of resampleUartFrame(b, from, srcBaud, spec, baud)) ctl.receive(out);
+    hearUartFrame(b, { baud: srcBaud, spec: from }, { baud, spec }, ctl);
   }
 
   // ── Diagnostics ──────────────────────────────────────────────────────────

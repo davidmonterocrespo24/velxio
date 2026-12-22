@@ -213,9 +213,20 @@ the controller whose RX pin is on that net. Two transmitters on one wire is
 byte. The rate is compared when both sides know theirs: within 3 % they match
 (the AVR's real 117647 against a module at 115200 is not a mismatch), and
 otherwise the receiver gets the garbage the silicon would read
-(`resampleUartFrame`: a byte with a parity error is dropped as HardwareSerial
-drops it, one with only a framing error is delivered) plus
-`uart-baud-mismatch`, once. A side with no rate takes bytes as they come.
+(`hearUartFrame`) plus `uart-baud-mismatch`, once. A controller gets each of
+those bytes with what was wrong with its frame (`receiveDamaged`: the flags a
+chip has beside its data register). A part gets them as a driver has them
+(`driverOf`): one with a parity error is dropped as HardwareSerial drops it,
+one with only a framing error is delivered. A side with no rate takes bytes as
+they come.
+
+A **break**, the line held low for longer than a frame (a LIN or a DMX frame
+begins with one), goes the way of a byte. A controller that can send one says
+how long the line was low (`setBreakHandler`), and each listener makes of it
+what its own rate gives: a byte of zeros with no stop bit, and, for a
+controller that measures breaks, the end of it (`breakEnded`). The ATmega and
+the in-browser STM32 (pro) have the flags, and the STM32 sends and measures
+breaks. A port without these methods gets bytes alone, as a part does.
 
 ### Software buses
 
@@ -240,8 +251,9 @@ it that feeds the same device contract (D-005):
   `Serial1.begin(9600, SERIAL_8N1, 25, 26)` on an ESP32 (a hardware UART the
   matrix moved) reach the same module model. The far end may be another board,
   or another pin of the same one: what a sketch sends on a pin bit by bit is
-  decoded for every UART on the wire, at the rate each has set, and what a UART
-  sends reaches a plain pin as edges.
+  decoded for every UART on the wire, at the rate each has set, with the errors
+  and the breaks that receiver finds, and what a UART sends, breaks too, reaches
+  a plain pin as edges.
 
 The same model of a microSD, a MAX6675 or a custom chip therefore works with
 `SPI.transfer()` and with `shiftIn`/`shiftOut`, as the chip does. The one rule
@@ -511,6 +523,9 @@ interface UartControllerPort {
   readonly bus: 'uart'; readonly unit: number; readonly name: string; readonly remote?: boolean;
   setTxHandler(handler: ((byte: number) => void) | null): void;  // once per byte the guest shifts out
   receive(byte: number): void;                                    // lands in the guest's RX once
+  receiveDamaged?(byte: number, errors: { framing; parity }): void; // the same, with the flags of its frame
+  breakEnded?(seconds: number): void;                             // the RX line was low so long, and is high again
+  setBreakHandler?(handler: ((seconds: number) => void) | null): void; // a break the guest sent, as it ends
   config(): UartConfig;                                           // baud and frame, undefined until the guest set them
   routing(): UartRouting | 'static';
   setRoutingChangeHandler?(handler: (() => void) | null): void;

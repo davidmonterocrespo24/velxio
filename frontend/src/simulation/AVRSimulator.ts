@@ -60,6 +60,7 @@ import type {
   UartControllerPort,
   UartRouting,
 } from './buses/types';
+import type { UartFrameErrors } from './buses/uartFrame';
 import { ExternalPinScopeFeed } from './externalPinScope';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
@@ -1235,7 +1236,10 @@ interface UsartHooks {
  * onRxComplete, which paces them at the configured rate exactly as the wire
  * would. The queue is this port's, per USART, and a rebuild empties it: on a
  * reset the line is quiet, and what the previous run never read is gone
- * (finding avr-rx-queue-stale-and-throttled).
+ * (finding avr-rx-queue-stale-and-throttled). What was wrong with a byte's frame
+ * comes with it: FEn and UPEn in UCSRnA, which "are located in the receive buffer
+ * together with the frame for which they indicate the error status" (ATmega328P
+ * datasheet DS40002061B, section 20.7.4). avr8js has neither.
  *
  * Transmitting: the ATmega's transmitter is double-buffered, and avr8js's is
  * not, so the port takes over the UDR and UCSRA writes (velxio/velxio-prod#161).
@@ -1256,7 +1260,10 @@ class AvrUartPort implements UartControllerPort {
   readonly name: string;
   private usart: AVRUSART | null = null;
   private handler: ((byte: number) => void) | null = null;
+  /** The bytes that wait for the receiver, each with its FE and UPE (bits of UCSRnA) over it. */
   private pending: number[] = [];
+  /** FE and UPE of the byte the receiver is taking. */
+  private arriving = 0;
   private readonly hooks: UsartHooks;
   /** A frame is on the wire (the shift register is busy) until `frameEnd`. */
   private shifting = false;
@@ -1274,6 +1281,7 @@ class AvrUartPort implements UartControllerPort {
   attach(usart: AVRUSART, cpu: CPU, config: USARTConfig): void {
     this.usart = usart;
     this.pending = [];
+    this.arriving = 0;
     this.shifting = false;
     this.buffered = null;
     // A byte avr8js itself reports (nothing in this tree writes UDR around
@@ -1344,7 +1352,17 @@ class AvrUartPort implements UartControllerPort {
       if ((value & UCSRA_U2X) !== (oldValue & UCSRA_U2X)) usart.onConfigurationChange?.();
       return true;
     };
-    usart.onRxComplete = () => this.drain();
+    usart.onRxComplete = () => {
+      const errors = usart.parityEnabled ? this.arriving : this.arriving & ~UCSRA_UPE;
+      cpu.data[config.UCSRA] = (cpu.data[config.UCSRA] & ~UCSRA_RX_ERRORS) | errors;
+      this.drain();
+    };
+    // "This bit is valid until the receive buffer (UDRn) is read."
+    const readData = cpu.readHooks[config.UDR];
+    cpu.readHooks[config.UDR] = (addr) => {
+      cpu.data[config.UCSRA] &= ~UCSRA_RX_ERRORS;
+      return readData(addr);
+    };
     usart.onConfigurationChange = () => {
       this.hooks.configured();
       // Serial.begin turned the receiver on: what arrived before it can go in now.
@@ -1381,6 +1399,12 @@ class AvrUartPort implements UartControllerPort {
     this.drain();
   }
 
+  receiveDamaged(byte: number, errors: UartFrameErrors): void {
+    const flags = (errors.framing ? UCSRA_FE : 0) | (errors.parity ? UCSRA_UPE : 0);
+    this.pending.push((byte & 0xff) | (flags << 8));
+    this.drain();
+  }
+
   /** Stop: the wire empties with the power. */
   dropPending(): void {
     this.pending = [];
@@ -1399,7 +1423,10 @@ class AvrUartPort implements UartControllerPort {
   private drain(): void {
     const usart = this.usart;
     if (!usart || this.pending.length === 0) return;
-    if (usart.writeByte(this.pending[0])) this.pending.shift();
+    const [next] = this.pending;
+    if (!usart.writeByte(next & 0xff)) return;
+    this.arriving = next >> 8;
+    this.pending.shift();
   }
 
   config(): UartConfig {
@@ -1419,10 +1446,14 @@ class AvrUartPort implements UartControllerPort {
 // UCSRnA and UCSRnB bits (the same on every USART here).
 const UCSRA_TXC = 0x40;
 const UCSRA_UDRE = 0x20;
+const UCSRA_FE = 0x10;
+const UCSRA_UPE = 0x04;
 const UCSRA_U2X = 0x02;
 const UCSRA_MPCM = 0x01;
+/** The flags that belong to the byte in the receive buffer. */
+const UCSRA_RX_ERRORS = UCSRA_FE | UCSRA_UPE;
 /** RXC, UDRE, FE, DOR, UPE: the flags of UCSRnA a write does not change (TXC is write-one-to-clear). */
-const UCSRA_READ_ONLY = 0x80 | UCSRA_TXC | UCSRA_UDRE | 0x10 | 0x08 | 0x04;
+const UCSRA_READ_ONLY = 0x80 | UCSRA_TXC | UCSRA_UDRE | UCSRA_RX_ERRORS | 0x08;
 const UCSRB_TXCIE = 0x40;
 const UCSRB_UDRIE = 0x20;
 

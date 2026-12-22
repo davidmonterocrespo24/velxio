@@ -17,6 +17,7 @@
 
 import type { BusKind } from './pinFunctions';
 import type { SpiBus } from './spiBus';
+import type { UartFrameErrors } from './uartFrame';
 import type { BoardPinHost } from '../customChips/busNets';
 
 // ── Pins ────────────────────────────────────────────────────────────────────
@@ -574,6 +575,25 @@ export interface UartControllerPort {
   setTxHandler(handler: ((byte: number) => void) | null): void;
   /** A byte arriving at the controller's RX. */
   receive(byte: number): void;
+  /**
+   * A byte whose frame was damaged as this receiver sampled it: no stop bit where
+   * it looked for one, or a parity bit that does not fit. A chip hands it over
+   * with a flag beside it. A port whose engine cannot leaves this out: a byte
+   * with a parity error is dropped then, as most drivers drop it, and one with
+   * no stop bit comes as any other.
+   */
+  receiveDamaged?(byte: number, errors: UartFrameErrors): void;
+  /**
+   * The line is high again after it was low for `seconds`, longer than a frame
+   * of this receiver: a break, for one that measures it (LIN). The byte the
+   * receiver had of it, zeros with no stop bit, came before (receiveDamaged).
+   */
+  breakEnded?(seconds: number): void;
+  /**
+   * Installed by the fabric like the TX handler, for a controller that can send
+   * a break: called once the line is high again, with how long it was low.
+   */
+  setBreakHandler?(handler: ((seconds: number) => void) | null): void;
   config(): UartConfig;
   /**
    * The engine has its receiver hear what it sends when both are on one pad (a
