@@ -165,11 +165,11 @@ export interface BuildNetlistResult {
   voltageSources: string[];
   /**
    * Nets that are backed by a real electrical source/element — a power rail
-   * ('0' / 'vcc_rail'), a board GPIO V-source, a resistor soldered on a board
-   * when no part is on its line, or any net a componentToSpice mapper emitted a
-   * card for (resistor, button switch, divider, etc.). Excludes purely-floating
-   * nets (which only get the step-7 auto-pull-down), and those only a pin's
-   * internal pull holds. `connectDigitalInputsToMcu` drives an MCU input pin
+   * ('0' / 'vcc_rail'), a board GPIO V-source, a pull of a pin or a resistor
+   * soldered on a board when no part is on its line, or any net a
+   * componentToSpice mapper emitted a card for (resistor, button switch,
+   * divider, etc.). Excludes purely-floating nets (which only get the step-7
+   * auto-pull-down). `connectDigitalInputsToMcu` drives an MCU input pin
    * from the solve ONLY when its net is in here, so event-driven parts with no
    * SPICE model (rotary encoder, keypad, dialer, dip-switch, stepper) keep
    * driving their own pins via the part layer instead of being forced LOW by a
@@ -519,6 +519,21 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     const input = board.vccPinNames?.find((pinName) => board.powerInputs?.[pinName]);
     return (input && netLookup(board.id, input)) || logicRailNetName(board, boards[0]);
   };
+  // A line with no part of the canvas on it (a breadboard and a junction only
+  // join wires) is, to every pad it reaches, at what the resistors of the
+  // boards make of it: the pull a sketch turned on, the pull-up of a reset pin,
+  // one soldered on a pad. The net of a part is sourced by the part's cards
+  // (step 4), or stays unsourced: a part with no model (a rotary encoder, a
+  // keypad) drives it, and the level of a pull must not go over its pulses.
+  const parts = new Set(
+    components.filter((c) => !isBreadboard(c.metadataId) && !isJunction(c.metadataId)).map((c) => c.id),
+  );
+  const netsOfParts = new Set(
+    wires
+      .flatMap(({ start, end }) => [start, end])
+      .filter((end) => parts.has(end.componentId))
+      .map((end) => netLookup(end.componentId, end.pinName)),
+  );
   // The nodes between a pin's source and its output impedance.
   const padNodes = new Set<string>();
   for (const board of boards) {
@@ -540,14 +555,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
           cards.push(
             `R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} 45000`,
           );
-          // NOTE: deliberately do NOT add this net to sourcedNets. An internal
-          // pull ALONE must not make connectDigitalInputsToMcu drive the pin —
-          // else an INPUT_PULLUP pin wired to an event-driven part with no SPICE
-          // model (rotary encoder, keypad, …) would be pinned at the idle pull
-          // level and clobber the part's own pulses. A net counts as
-          // source-backed only when a real component card / rail also touches it
-          // (button switch, divider, cross-board output). The pull resistor is
-          // still stamped so component-driven nets read the correct idle level.
+          if (!netsOfParts.has(net)) sourcedNets.add(net);
         }
         continue;
       }
@@ -583,21 +591,6 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       sourcedNets.add(net); // board GPIO V-source drives this net (e.g. cross-board input)
     }
   }
-
-  // A line with no part of the canvas on it (a breadboard and a junction only
-  // join wires) is, to every pad it reaches, at what a board's own resistors
-  // below make of it: the pull-up of a reset pin, or one soldered on a pad.
-  // The net of a part is sourced by the part's cards (step 4), or stays
-  // unsourced, as beside an internal pull: a part with no model drives it.
-  const parts = new Set(
-    components.filter((c) => !isBreadboard(c.metadataId) && !isJunction(c.metadataId)).map((c) => c.id),
-  );
-  const netsOfParts = new Set(
-    wires
-      .flatMap(({ start, end }) => [start, end])
-      .filter((end) => parts.has(end.componentId))
-      .map((end) => netLookup(end.componentId, end.pinName)),
-  );
 
   // The reset pin's pull-up (BoardForSpice.reset), on the pad a wire lands on:
   // without it an open reset button leaves the line at 0 V.
