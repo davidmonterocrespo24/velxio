@@ -199,6 +199,11 @@ export const PinOverlay: React.FC<PinOverlayProps> = ({
               // canvas and pans it — a pin press must never move the canvas.
               e.stopPropagation();
             }}
+            onDoubleClick={(e) => {
+              // On the canvas a double click puts a bend in the wire under it,
+              // and here that is the wire its first click just ended.
+              e.stopPropagation();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               onPinClick(

@@ -87,7 +87,7 @@ import {
   snapToNearest,
 } from '../../utils/wireHitDetection';
 import { useIsCoarsePointer } from '../../utils/useTouchDevice';
-import { isRestOfDoubleClick, type PinClick } from '../../utils/wireStartPin';
+import { isRestOfDoubleClick, type ClickedPin, type PinClick } from '../../utils/wireStartPin';
 import type { ComponentMetadata } from '../../types/component-metadata';
 import type { BoardKind, BoardInstance } from '../../types/board';
 import { BOARD_KIND_FQBN, boardDisplayName } from '../../types/board';
@@ -2699,10 +2699,18 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Wire creation via pin clicks
+  // The pin clicked last, while no press elsewhere came after it.
+  const lastPinClickRef = useRef<ClickedPin | null>(null);
+
+  // Wire creation via pin clicks. No `click` for a pin picked from a list,
+  // which is never the rest of a double click: the list closes at the first.
   const handlePinClick = (componentId: string, pinName: string, x: number, y: number, click?: PinClick) => {
     // No making connections while the simulation runs — interact-only.
     if (interactionRunningRef.current) return;
+    // The rest of a double click changes nothing: what the first one did stands.
+    const before = lastPinClickRef.current;
+    if (before && click && isRestOfDoubleClick(before, { componentId, pinName }, click)) return;
+    lastPinClickRef.current = { componentId, pinName, timeStamp: click?.timeStamp ?? -Infinity };
     // Close property dialog when starting wire creation
     if (showPropertyDialog) {
       setShowPropertyDialog(false);
@@ -2755,9 +2763,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       // removes the wire; redo re-adds.
       const created = finishWireCreation({ componentId, pinName, x, y });
       if (!created) {
-        // The pin the wire starts from: no wire. The rest of a double click
-        // leaves it in the hand, a later click puts it down.
-        if (!isRestOfDoubleClick(wireInProgress, click)) cancelWireCreation();
+        // The pin the wire starts from: no wire, and the one in the hand is
+        // put down there.
+        cancelWireCreation();
         return;
       }
       trackCreateWire();
@@ -2778,7 +2786,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         ? (railWireColor(pinName) ??
           WIRE_JUMPER_PALETTE[Math.floor(Math.random() * WIRE_JUMPER_PALETTE.length)])
         : autoWireColor(pinName);
-      startWireCreation({ componentId, pinName, x, y }, color, click?.timeStamp);
+      startWireCreation({ componentId, pinName, x, y }, color);
     }
   };
 
@@ -3538,6 +3546,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           tabIndex={0}
           onFocus={() => setEditingPane('circuit')}
           onMouseDownCapture={(event) => {
+            // A press beside the pins: a click on a pin right after it is that
+            // pin's first one, whatever the browser's count says.
+            if (!(event.target as Element).closest('[data-pin-overlay]')) lastPinClickRef.current = null;
             // Parts and drag handles can stop the mouse event before it
             // reaches the canvas, so focus it here, in capture. Not when
             // what was pressed takes focus itself (a control, or a part with

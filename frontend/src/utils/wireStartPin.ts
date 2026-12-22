@@ -1,15 +1,18 @@
 /**
- * A click on the pin a wire starts from.
+ * A second click on a pin.
  *
  * A wire from a pin to itself joins nothing, and until 2026-12 the second
  * click on a pin made one: in the week of 2026-12-15, 1,187 of the 3,516
  * people who laid wires one at a time did it at least once. So such a click
  * never makes a wire. What it means goes by when it comes:
- *   - the second click of a double click: the hand was only fast, the wire
- *     stays in it;
- *   - later: the wire is put down where it was picked up, and is gone.
+ *   - the rest of a double click: the hand was only fast, and what the first
+ *     click did stands. The wire it picked up stays in the hand, the wire it
+ *     ended is made, and no other one is picked up from there: 108 people of
+ *     that week double clicked every pin, start and end;
+ *   - later, on the pin the wire starts from: the wire is put down where it
+ *     was picked up, and is gone.
  */
-import type { WireEndpoint, WireInProgress } from '../types/wire';
+import type { WireEndpoint } from '../types/wire';
 
 /**
  * A click on the square of a pin, as its event tells it: never the time its
@@ -43,13 +46,22 @@ export function isSamePin(
   return a.componentId === b.componentId && a.pinName === b.pinName;
 }
 
+/** The pin clicked last, and when. */
+export interface ClickedPin extends Pick<WireEndpoint, 'componentId' | 'pinName'> {
+  timeStamp: number;
+}
+
 /**
- * Is this click on the start pin the rest of the double click that picked the
- * wire up? One with no event of its own is not: the pin was picked from a list
- * that closes at the first click, so it was opened again on purpose.
+ * Is this click on `pin` the rest of the double click that the click before it
+ * (on a pin, and nowhere else since) began? The browser's count says it
+ * whichever square it fell on: the hand may drift by a pixel or two between
+ * the two, and the pins of a header are ten apart. A finger's taps have to be
+ * on one pin.
  */
-export function isRestOfDoubleClick(wire: Pick<WireInProgress, 'startedAt'>, click?: PinClick): boolean {
-  if (!click) return false;
-  if (click.detail > 1) return true;
-  return wire.startedAt !== undefined && click.timeStamp - wire.startedAt <= DOUBLE_CLICK_MS;
+export function isRestOfDoubleClick(
+  before: ClickedPin,
+  pin: Pick<WireEndpoint, 'componentId' | 'pinName'>,
+  click: PinClick,
+): boolean {
+  return click.detail > 1 || (isSamePin(before, pin) && click.timeStamp - before.timeStamp <= DOUBLE_CLICK_MS);
 }

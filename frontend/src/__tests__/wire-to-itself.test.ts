@@ -2,7 +2,8 @@
 /**
  * A wire from a pin to itself is never made (2026-12-22): clicking the same
  * pin twice made one, and one in three of the people who wire by hand did it
- * within a week.
+ * within a week. Nor does the second click of a double click pick a wire up
+ * from the pin where the first one ended one.
  *
  * On the real canvas, by every way a pin is picked: the square over it, with
  * the mouse and with a finger, the part's inspector, and the list of pins a
@@ -175,8 +176,89 @@ for (const kind of ['click', 'touchend'] as const) {
       await act(async () => store().undo());
       expect(wires()).toEqual(['led1.C > r1.2']);
     });
+
+    /** Two clicks on a pin 150 ms apart, a while after the last ones. */
+    async function twice(part: string, pin: string) {
+      const [one, two] = kind === 'click' ? [{ detail: 1 }, { detail: 2 }] : [{}, {}];
+      tick(900);
+      await press(kind, part, pin, one);
+      tick(150);
+      await press(kind, part, pin, two);
+    }
+
+    it('a double click on every pin, start and end: a wire a pair, and none in the hand', async () => {
+      await draw();
+      await twice('led1', 'A');
+      await twice('r1', '1');
+      expect(wires()).toEqual(['led1.A > r1.1']);
+      expect(inHand()).toBeNull();
+      await twice('r1', '2');
+      await twice('arduino-uno', 'GND.1');
+      expect(wires()).toEqual(['led1.A > r1.1', 'r1.2 > arduino-uno.GND.1']);
+      expect(inHand()).toBeNull();
+      expect(wiresCounted()).toBe(2);
+      // Later that pin gives a wire as always: a chain of grounds is wired so.
+      tick(900);
+      await press(kind, 'arduino-uno', 'GND.1', kind === 'click' ? { detail: 1 } : {});
+      expect(inHand()).toBe('arduino-uno.GND.1');
+    });
+
+    it('a double click that puts a wire down does not pick it up again', async () => {
+      await draw();
+      await press(kind, 'led1', 'A');
+      await twice('led1', 'A');
+      expect(inHand()).toBeNull();
+      expect(wires()).toEqual([]);
+    });
   });
 }
+
+describe('the second click of a double click, by the count of the browser', () => {
+  it('that drifts to the pin beside: the wire stays in the hand, and where it ended', async () => {
+    await draw();
+    await press('click', 'arduino-uno', '13', { detail: 1 });
+    tick(150);
+    await press('click', 'arduino-uno', '12', { detail: 2 });
+    expect(inHand()).toBe('arduino-uno.13');
+    expect(wires()).toEqual([]);
+    tick(900);
+    await press('click', 'led1', 'A', { detail: 1 });
+    tick(150);
+    await press('click', 'led1', 'C', { detail: 2 });
+    expect(wires()).toEqual(['arduino-uno.13 > led1.A']);
+    expect(inHand()).toBeNull();
+  });
+
+  it('after one beside the pin: it is the first on that pin, and counts', async () => {
+    await draw();
+    await press('click', 'arduino-uno', '13', { detail: 1 });
+    tick(900);
+    await press('click', 'led1', 'A', { detail: 1 });
+    tick(900);
+    const board = host.querySelector('[data-board-id="arduino-uno"]')!;
+    await act(async () => {
+      board.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 }));
+      board.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, detail: 1 }));
+    });
+    tick(150);
+    await press('click', 'arduino-uno', '13', { detail: 2 });
+    expect(inHand()).toBe('arduino-uno.13');
+  });
+
+  it('puts no bend in the wire the first one ended', async () => {
+    await draw();
+    await press('click', 'led1', 'A', { detail: 1 });
+    tick(900);
+    await press('click', 'r1', '1', { detail: 1 });
+    const [made] = store().wires;
+    const square = await pinSquare('r1', '1');
+    await act(async () => {
+      square.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true, detail: 2, clientX: made.end.x, clientY: made.end.y }));
+    });
+    expect(store().wires).toEqual([made]);
+  });
+});
 
 it('a slow hand: what the browser counts as a double click is one, however long it took', async () => {
   // Systems let their owner wait longer for the second click (Windows up to 900 ms).
@@ -220,6 +302,17 @@ describe('the other ways to pick a pin', () => {
     expect(inHand()).toBeNull();
     expect(wires()).toEqual([]);
     expect(store().canUndo()).toBe(false);
+  });
+
+  it('a double click on one of them, the second on the square it covered: the wire stays in the hand', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(80);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(80);
+    await draw();
+    await inspectorPin('led1', 'A');
+    tick(150);
+    await press('click', 'led1', 'A', { detail: 2 });
+    expect(inHand()).toBe('led1.A');
+    expect(wires()).toEqual([]);
   });
 
   it("the list a tap on a part opens: the pin the wire starts from makes no wire", async () => {

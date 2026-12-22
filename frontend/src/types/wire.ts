@@ -69,6 +69,4 @@ export interface WireInProgress {
   routedPreview?: { x: number; y: number }[] | null;
   /** Throttle stamp for preview routing (ms epoch). */
   lastRouteAt?: number;
-  /** When the pin it starts from was clicked, by that event's own clock (utils/wireStartPin). None when it was picked from a list. */
-  startedAt?: number;
 }
