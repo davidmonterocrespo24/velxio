@@ -260,6 +260,28 @@ describe('wires that stay allowed', () => {
   });
 });
 
+describe('pads that share one name', () => {
+  // A Raspberry Pi has eight GND, a Blue Pill three: one name, several places.
+  it('are one pin to a wire, which keeps the name alone: no wire between them', async () => {
+    store().addBoard('raspberry-pi-3', 100, 600);
+    await draw();
+    const pi = store().boards.find((b) => b.boardKind === 'raspberry-pi-3')!.id;
+    await pinSquare(pi, 'GND');
+    const body = host.querySelector(`[data-board-id="${pi}"]`)!;
+    const squares = [...body.closest('[data-board-rotation]')!.parentElement!.querySelectorAll('[data-pin-overlay]')]
+      .filter((e) => (e.getAttribute('title') ?? '').split(' ')[0] === 'GND') as HTMLElement[];
+    expect(new Set(squares.map((e) => `${e.style.left} ${e.style.top}`)).size).toBe(8);
+    const click = (square: Element) =>
+      act(async () => void square.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    await click(squares[0]);
+    tick(2000);
+    await click(squares[7]);
+    expect(wires()).toEqual([]);
+    expect(inHand()).toBeNull();
+    expect(store().canUndo()).toBe(false);
+  });
+});
+
 describe('the store', () => {
   const at = (componentId: string, pinName: string) => ({ componentId, pinName, x: 0, y: 0 });
 

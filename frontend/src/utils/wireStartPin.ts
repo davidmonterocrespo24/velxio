@@ -18,7 +18,12 @@ import type { WireEndpoint, WireInProgress } from '../types/wire';
  */
 export const DOUBLE_CLICK_MS = 400;
 
-/** One pin of one part, by name. Two GND pads of a board are two pins. */
+/**
+ * One pin of one part, by name, which is all a wire keeps of its end. GND.1
+ * and GND.2 of an Uno are two pins; the eight pads a Raspberry Pi calls GND
+ * are one, and a wire between two of them would be drawn on the first of them
+ * from end to end, with nothing to see.
+ */
 export function isSamePin(
   a: Pick<WireEndpoint, 'componentId' | 'pinName'>,
   b: Pick<WireEndpoint, 'componentId' | 'pinName'>,
