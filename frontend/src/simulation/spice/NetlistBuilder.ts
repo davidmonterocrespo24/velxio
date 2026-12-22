@@ -595,6 +595,25 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     cards.push(`R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} ${pullUpOhms}`);
   }
 
+  // The board's own resistors on a wired line (BoardForSpice.padLoads): one to
+  // its supply, one to ground, or for a level between the two the pair of them
+  // that gives it. Like an internal pull they leave the net unsourced, to the
+  // part with no model that drives it.
+  for (const board of boards) {
+    for (const { pin, volts, ohms } of board.padLoads ?? []) {
+      const net = netLookup(board.id, pin);
+      if (!net || isRailNet(net)) continue;
+      const name = `R_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pin)}`;
+      const up = volts / board.vcc;
+      if (up > 0) {
+        const rail = pullUpRail(board);
+        railsNeeded.add(rail);
+        cards.push(`${name}_up ${net} ${rail} ${ohms / up}`);
+      }
+      if (up < 1) cards.push(`${name}_down ${net} 0 ${ohms / (1 - up)}`);
+    }
+  }
+
   // A pin that loads its net inside the chip (BoardForSpice.pinLoads): an
   // ATmega's AREF, the 32 kOhm input of its ADC reference. Only where a wire
   // lands on it; a rail is held by its own source.

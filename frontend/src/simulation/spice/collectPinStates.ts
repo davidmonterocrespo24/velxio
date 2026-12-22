@@ -8,12 +8,13 @@
  * doesn't own) the per-board pin-number mapping.
  */
 import { getBoardPinManager } from '../../store/useSimulatorStore';
-import type { PinSourceState } from './types';
+import type { BoardForSpice, PinSourceState } from './types';
 import type { BoardKind } from '../../types/board';
 import { isStm32BoardKind } from '../../types/board';
 import { stm32PinNameToLinear } from '../Stm32Bridge';
 import { boardPinGroupFor } from './boardPinGroups';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
+import { getBoardPadLoads } from '../../lib/proBoardRegistry';
 
 /**
  * Convert a board pin name (e.g. "9", "A0", "GP26", "GPIO32") to the
@@ -90,6 +91,15 @@ export function samePads(boardKind: BoardKind, pinNames: Iterable<string>): stri
     else lines.set(pin, [pinName]);
   }
   return [...lines.values()].filter((pads) => pads.length > 1);
+}
+
+/** The board's own resistors (registerBoardPadLoads) on the lines of `pinNames`, each at the first of those pads. */
+export function wiredPadLoads(boardKind: BoardKind, pinNames: readonly string[]): BoardForSpice['padLoads'] {
+  return getBoardPadLoads(boardKind).flatMap(({ pad, volts, ohms }) => {
+    const pin = pinNameToArduinoPin(pad, boardKind);
+    const wired = pinNames.find((name) => pinNameToArduinoPin(name, boardKind) === pin);
+    return pin >= 0 && wired ? [{ pin: wired, volts, ohms }] : [];
+  });
 }
 
 /**

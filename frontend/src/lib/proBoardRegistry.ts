@@ -468,6 +468,30 @@ export function getBoardLineSupport(kind: string): BoardLineSupport | undefined 
   return boardLineSupport.get(kind);
 }
 
+// ── Resistors a board has soldered on its own pads ─────────────────────────
+// The pull-ups of an I2C bus, the 1.5 kOhm of a USB D+, the pull-down of a
+// button: a schematic hangs them on a pad beside the chip, and they are in the
+// circuit of whatever is wired there. None unless registered, per kind like
+// the seams above.
+export interface PadLoad {
+  /** The pad's name on the board. */
+  pad: string;
+  /** Where they take the pad with nothing else on it: the board's supply (BoardPinGroup.vcc), 0, or between. */
+  volts: number;
+  /** Through how many ohms. */
+  ohms: number;
+}
+
+const boardPadLoads = new Map<string, readonly PadLoad[]>();
+
+export function registerBoardPadLoads(kind: string, loads: readonly PadLoad[]): void {
+  boardPadLoads.set(kind, loads);
+}
+
+export function getBoardPadLoads(kind: string): readonly PadLoad[] {
+  return boardPadLoads.get(kind) ?? [];
+}
+
 /**
  * Seed files for a board kind in a given language mode, or undefined when the
  * board carries no seed of its own (the editor's family default applies).

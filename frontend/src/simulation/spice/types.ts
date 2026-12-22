@@ -79,6 +79,12 @@ export interface BoardForSpice {
   samePads?: string[][];
   /** The chip's reset pin (BoardPinGroup.reset): pulled up on a wired pad. */
   reset?: { pins: string[]; pullUpOhms: number };
+  /**
+   * The board's own resistors on the lines a wire lands on, each at one pad of
+   * its line (wiredPadLoads()): where they take it with nothing else on it,
+   * and through how many ohms.
+   */
+  padLoads?: Array<{ pin: string; volts: number; ohms: number }>;
 }
 
 export type PinSourceState =
