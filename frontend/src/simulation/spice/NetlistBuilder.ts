@@ -214,6 +214,18 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // Breadboards: join wired holes that share an internal strip/rail.
   unionBreadboardGroups(uf, components, wires, pinKey);
 
+  // The pads a board brings one line out on are copper between them.
+  // `lineOf`: each further pad of a line to its first.
+  const lineOf = new Map<string, string>();
+  for (const board of boards) {
+    for (const [first, ...others] of board.samePads ?? []) {
+      for (const pinName of others) {
+        uf.union(pinKey(board.id, first!), pinKey(board.id, pinName));
+        lineOf.set(pinKey(board.id, pinName), first!);
+      }
+    }
+  }
+
   // The wired pads a chip model drives: every pin of a custom chip, and the
   // pads a part registered as chip-like (a chip-backed part's outputs). A
   // part that follows such a pad from its own logic asks whether one is on
@@ -448,14 +460,19 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // The nodes between a pin's source and its output impedance.
   const padNodes = new Set<string>();
   for (const board of boards) {
+    // The lines that have their driver, and their pull: a line on two pads has one of each.
+    const drivenLines = new Set<string>();
+    const pulledLines = new Set<string>();
     for (const [pinName, state] of Object.entries(board.pins)) {
       const net = netLookup(board.id, pinName);
+      const line = lineOf.get(pinKey(board.id, pinName)) ?? pinName;
       if (state.type === 'input') {
         // Internal pull-up / pull-down (INPUT_PULLUP / INPUT_PULLDOWN): a weak
         // resistor to the rail so the idle level is correct. 45 kΩ matches the
         // ESP32 internal pull and is weak enough that any real external driver
         // or pull (<= 10 kΩ) dominates. An input is never driven otherwise.
-        if (state.pull && net && !isRailNet(net)) {
+        if (state.pull && net && !isRailNet(net) && !pulledLines.has(line)) {
+          pulledLines.add(line);
           const rail = state.pull === 1 ? 'vcc_rail' : '0';
           if (state.pull === 1) vccRailNeeded = true;
           cards.push(
@@ -476,6 +493,17 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       const v = state.type === 'digital' ? state.v : state.duty * board.vcc;
       const source = `V_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
       const ohms = board.pinOutputOhms ?? 0;
+      const pad = `pad_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
+      if (ohms === 0 && isRailNet(net)) continue; // already served by a rail source
+      if (drivenLines.has(line)) {
+        // The line's driver is at another of its pads. This pad keeps a source
+        // of its name, which its readers look up and its edges alter, on a
+        // node of its own: it carries nothing.
+        cards.push(`${source} ${pad} 0 DC ${v}`);
+        padNodes.add(pad);
+        continue;
+      }
+      drivenLines.add(line);
       if (ohms > 0) {
         // A real output pin: its driver behind the pin's output impedance
         // (velxio/velxio-prod#140). The source keeps its name, so the
@@ -483,14 +511,12 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
         // current, are unchanged; its own node sits between the two. A pin on
         // a rail gets its driver too: driven HIGH into GND it is the short it
         // is on hardware, which the run checks (verify/pinCurrent).
-        const pad = `pad_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
         cards.push(`${source} ${pad} 0 DC ${v}`);
         cards.push(`R_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}_out ${pad} ${net} ${ohms}`);
         padNodes.add(pad);
         if (!isRailNet(net)) sourcedNets.add(net);
         continue;
       }
-      if (isRailNet(net)) continue; // already served by a rail source
       cards.push(`${source} ${net} 0 DC ${v}`);
       sourcedNets.add(net); // board GPIO V-source drives this net (e.g. cross-board input)
     }

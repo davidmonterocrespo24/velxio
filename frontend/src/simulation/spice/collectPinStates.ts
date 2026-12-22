@@ -74,6 +74,23 @@ export function pinNameToArduinoPin(pinName: string, boardKind: BoardKind): numb
 }
 
 /**
+ * The pads among `pinNames` that are one line of the board, in lists of two or
+ * more: a header pin brought out twice ('PA5' and 'PA5.1' on a Nucleo, 'A4'
+ * and 'A4.2' on an Uno), or one hole with two names ('10' and 'D2' on a XIAO).
+ */
+export function samePads(boardKind: BoardKind, pinNames: Iterable<string>): string[][] {
+  const lines = new Map<number, string[]>();
+  for (const pinName of new Set(pinNames)) {
+    const pin = pinNameToArduinoPin(pinName, boardKind);
+    if (pin < 0) continue;
+    const pads = lines.get(pin);
+    if (pads) pads.push(pinName);
+    else lines.set(pin, [pinName]);
+  }
+  return [...lines.values()].filter((pads) => pads.length > 1);
+}
+
+/**
  * Build the `pinStates` field for a board going into the
  * NetlistBuilder.  Iterates pins that any wire references for this
  * board, asks PinManager for the current digital / PWM value, and

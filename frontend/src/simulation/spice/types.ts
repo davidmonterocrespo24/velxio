@@ -72,6 +72,11 @@ export interface BoardForSpice {
    * the pin's source sits behind it. Absent, the pin is an ideal source.
    */
   pinOutputOhms?: number;
+  /**
+   * The wired pads that are one line of the board, in lists of two or more
+   * (samePads()): one net, with one driver and one internal pull.
+   */
+  samePads?: string[][];
 }
 
 export type PinSourceState =
