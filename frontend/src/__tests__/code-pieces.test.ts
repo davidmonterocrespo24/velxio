@@ -106,11 +106,27 @@ describe('every example', () => {
       }
   });
 
-  it('takes no time, whatever the text', () => {
-    const hostile = ['/*'.repeat(20_000), '"\\'.repeat(20_000), 'R"('.repeat(20_000), "'''".repeat(20_001), '1.'.repeat(20_000), ' '.repeat(40_000), '#include <'.repeat(5_000)];
-    const from = performance.now();
-    for (const text of hostile) for (const file of ['a.ino', 'a.py', 'a.s']) codePieces(file, text);
-    expect(performance.now() - from).toBeLessThan(2_000);
+  it('reads the text once, whatever the text', { timeout: 60_000 }, () => {
+    // Four times the text takes four times the time; a pattern that looks to the
+    // end from every place takes sixteen. The processor's time, not the clock's:
+    // the limit was 2 s for all of these and a loaded machine passed it (2.7 s at
+    // a load of 30), while such a pattern costs 0.6 to 2.6 s and a longer limit
+    // lets it by.
+    const time = (file: string, text: string) => {
+      const from = process.cpuUsage();
+      codePieces(file, text);
+      const { user, system } = process.cpuUsage(from);
+      return (user + system) / 1000;
+    };
+    for (const hostile of ['/*', '"\\', 'R"(', "'''", '1.', '  ', '#include <'])
+      for (const file of ['a.ino', 'a.py', 'a.s']) {
+        const short = hostile.repeat(5_000);
+        const limit = 20 + 8 * Math.min(time(file, short), time(file, short), time(file, short));
+        const long = hostile.repeat(20_000);
+        let took = time(file, long);
+        for (let again = 0; again < 2 && took > limit; again++) took = Math.min(took, time(file, long));
+        expect(took, `${JSON.stringify(hostile)} in ${file}`).toBeLessThan(limit);
+      }
   });
 });
 
