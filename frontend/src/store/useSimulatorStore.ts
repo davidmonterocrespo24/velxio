@@ -2706,10 +2706,12 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   ): void {
     // UART0 only, as in setBoardType: a bridge that names another UART is
     // talking to a peripheral on the header, not to the console. A bridge
-    // whose board has its console on another UART says which one it is.
+    // whose board has its console on another UART says which one it is, and
+    // its UART0 may be such a peripheral's. What names no UART is a line of
+    // Velxio's own.
     const consoleOf = bridge as unknown as { isConsoleUart?: (uart: number) => boolean };
     const serialCallback = (ch: string, uart?: number) => {
-      const shown = uart && consoleOf.isConsoleUart ? consoleOf.isConsoleUart(uart) : !uart;
+      const shown = uart === undefined || (consoleOf.isConsoleUart?.(uart) ?? uart === 0);
       if (shown) appendSerial(id, ch);
     };
     bridge.onSerialData = serialCallback;

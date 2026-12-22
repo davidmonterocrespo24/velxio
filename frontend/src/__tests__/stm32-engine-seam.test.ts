@@ -144,6 +144,17 @@ describe('an STM32 board on an engine in the tab', () => {
     expect(engine.typed).toEqual([[[0x6f, 0x6b], undefined]]);
   });
 
+  // A Nucleo's USB port carries USART2 alone (UM1724 6.8): what the sketch
+  // sends a module on USART1 is not in its terminal.
+  it('leaves USART1 out of the monitor of a board whose console is another, and keeps what names no UART', async () => {
+    const { id, engine } = place();
+    engine.onSerialData!('A', 0);
+    engine.onSerialData!('\r\n[Velxio] a note\r\n');
+    engine.onSerialData!('b', 1);
+    await monitor(id, 'b');
+    expect(boardOf(id).serialOutput).toBe('\r\n[Velxio] a note\r\nb');
+  });
+
   it('gives the board LED and the circuit its levels and PWM', () => {
     const { id, engine } = place();
     const pm = getBoardPinManager(id)!;
