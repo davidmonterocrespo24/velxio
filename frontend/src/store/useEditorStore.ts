@@ -205,9 +205,12 @@ interface EditorState {
   loadFiles: (files: { name: string; content: string }[]) => void;
 
   // File group management
+  /** `boardKind` picks the default file; without it the group's id does, which
+   *  names the kind only on the first board of it. */
   createFileGroup: (
     groupId: string,
     languageModeOrFiles?: string | { name: string; content: string }[],
+    boardKind?: string,
   ) => void;
   deleteFileGroup: (groupId: string) => void;
   setActiveGroup: (groupId: string) => void;
@@ -481,6 +484,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   createFileGroup: (
     groupId: string,
     languageModeOrFiles?: string | { name: string; content: string }[],
+    boardKind?: string,
   ) => {
     set((s) => {
       if (s.fileGroups[groupId]) return s; // already exists
@@ -499,15 +503,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           modified: false,
         }));
       } else {
-        // Determine default file by group name convention or language mode.
+        // Determine default file by the board's kind and the language mode.
         // All QEMU-Linux boards (Pi Zero/1/2/3/4/5 plus overlay piFamily
-        // kinds like the UNIHIKER) default to script.py. Group ids follow
-        // `group-<boardId>`; the first board of a kind uses the kind as its
-        // id, later instances append '-N'. Test the FULL id first — kinds
-        // themselves end in digits ('raspberry-pi-3'), so stripping the
-        // numeric suffix unconditionally would mangle them ('raspberry-pi'
-        // matched nothing and Pis regressed to sketch.ino).
-        const boardIdPart = groupId.replace(/^group-/, '');
+        // kinds like the UNIHIKER) default to script.py. A caller that gives
+        // no kind leaves the group's id, `group-<boardId>`: the first board of
+        // a kind uses the kind as its id, later instances append '-N'. Test
+        // the FULL id first — kinds themselves end in digits
+        // ('raspberry-pi-3'), so stripping the numeric suffix unconditionally
+        // would mangle them ('raspberry-pi' matched nothing and Pis regressed
+        // to sketch.ino). The id is a guess: a second Pico,
+        // 'raspberry-pi-pico-2', opened with the RPi.GPIO script (2026-12-22).
+        const boardIdPart = boardKind ?? groupId.replace(/^group-/, '');
         const isPi =
           isPiBoardKind(boardIdPart) || isPiBoardKind(boardIdPart.replace(/-\d+$/, ''));
         const isMicroPython = languageMode === 'micropython';
@@ -519,7 +525,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         // (m5stack-core, cardputer-adv), and those used to be seeded the Pico's
         // `Pin(25)` blink, a dead pin on both.
         const isEsp32 =
-          groupId.includes('esp32') ||
+          boardIdPart.includes('esp32') ||
           getProBoard(boardIdPart)?.esp32Family !== undefined ||
           getProBoard(boardIdPart.replace(/-\d+$/, ''))?.esp32Family !== undefined;
         if (languageMode === 'espidf') {

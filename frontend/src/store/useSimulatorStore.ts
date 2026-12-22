@@ -3197,11 +3197,17 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // here — the editor's family default is an LED_BUILTIN blink / an
       // RPi.GPIO script, neither of which runs on such a board, so the very
       // first Run on a freshly placed board would fail. QEMU-Linux boards seed
-      // their guest script ('python'); everything else starts in Arduino mode.
-      const seedMode = isPiBoardKind(boardKind) ? 'python' : 'arduino';
+      // their guest script ('python'); the rest start in the language the board
+      // was given above. An ESP32-C5 opened in MicroPython with the Arduino
+      // blink in a sketch.ino, which nothing builds for it.
+      const seedMode = isPiBoardKind(boardKind) ? 'python' : seededLanguage;
       useEditorStore
         .getState()
-        .createFileGroup(`group-${id}`, getBoardSeedFiles(boardKind, seedMode));
+        .createFileGroup(
+          `group-${id}`,
+          getBoardSeedFiles(boardKind, seedMode) ?? seededLanguage,
+          boardKind,
+        );
       // The seed sketch includes the board's vendor library, so declare it in
       // the board's manifest (= the compile resolution scope) right away.
       const seedLibs = getProBoard(boardKind)?.defaultLibraries;
@@ -4432,7 +4438,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         board.boardKind,
         mode === 'micropython' || mode === 'espidf' ? mode : 'arduino',
       );
-      editorStore.createFileGroup(board.activeFileGroupId, modeSeed ?? mode);
+      editorStore.createFileGroup(board.activeFileGroupId, modeSeed ?? mode, board.boardKind);
       editorStore.setActiveGroup(board.activeFileGroupId);
     },
 

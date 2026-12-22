@@ -15,11 +15,14 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { registerProBoards, getBoardSeedFiles } from '../lib/proBoardRegistry';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
-import { BOARD_ONBOARD_LEDS, type BoardKind } from '../types/board';
+import { BOARD_ONBOARD_LEDS, isPiBoardKind, type BoardKind } from '../types/board';
 
 const SEEDED_ARDUINO = '// seeded arduino sketch';
 const SEEDED_MPY = '# seeded micropython';
 const SEEDED_PY = '# seeded guest script';
+
+/** The boards of this repository, before the test boards join the maps. */
+const OWN_KINDS = Object.keys(BOARD_ONBOARD_LEDS) as BoardKind[];
 
 registerProBoards([
   {
@@ -56,6 +59,28 @@ registerProBoards([
     size: { w: 100, h: 100 },
     supportsMicroPython: true,
     esp32Family: 'esp32',
+  },
+  // The ESP32-C5 kits: no Arduino core knows the chip.
+  {
+    kind: 'seed-test-no-arduino',
+    label: 'Seed Test No Arduino',
+    fqbn: null,
+    description: 'test board that opens in MicroPython, with a seed',
+    tag: 'velxio-seed-test-no-arduino',
+    size: { w: 100, h: 100 },
+    supportsMicroPython: true,
+    esp32Family: 'esp32-c5',
+    defaultFiles: { micropython: [{ name: 'main.py', content: SEEDED_MPY }] },
+  },
+  {
+    kind: 'seed-test-no-arduino-plain',
+    label: 'Seed Test No Arduino Plain',
+    fqbn: null,
+    description: 'test board that opens in MicroPython, with no seed of its own',
+    tag: 'velxio-seed-test-no-arduino-plain',
+    size: { w: 100, h: 100 },
+    supportsMicroPython: true,
+    esp32Family: 'esp32-c5',
   },
 ]);
 
@@ -145,6 +170,58 @@ describe('a board with no LED of its own', () => {
     useSimulatorStore.getState().setBoardLanguageMode(id, 'micropython');
     useSimulatorStore.getState().setBoardLanguageMode(id, 'arduino');
     expect(groupFiles(`group-${id}`)[0].content).toBe(first);
+  });
+});
+
+// An ESP32-C5 opened in MicroPython and held the Arduino blink in a sketch.ino:
+// its Run answered that it has no Arduino build. And a second Pico opened with a
+// Raspberry Pi's RPi.GPIO script, taken for one by its id.
+describe('a new board opens with files of the language it is in', () => {
+  beforeEach(() => {
+    for (const b of [...useSimulatorStore.getState().boards]) {
+      useSimulatorStore.getState().removeBoard(b.id);
+    }
+  });
+
+  const ENTRY = { arduino: 'sketch.ino', micropython: 'main.py', espidf: 'main.c' };
+  const open = (kind: string, given?: string) => {
+    const id = useSimulatorStore.getState().addBoard(kind as BoardKind, 0, 0, given);
+    const board = useSimulatorStore.getState().boards.find((b) => b.id === id)!;
+    return { id, mode: board.languageMode ?? 'arduino', files: groupFiles(`group-${id}`) };
+  };
+
+  it.each([...OWN_KINDS, 'seed-test-esp32', 'seed-test-plain'])('%s', (kind) => {
+    // The first, the second, and one an agent named.
+    const boards = [open(kind), open(kind), open(kind, 'board_b')];
+    expect(boards.map(({ files }) => files.map((f) => f.name))).toEqual(
+      boards.map(({ mode }) => [isPiBoardKind(kind as BoardKind) ? 'script.py' : ENTRY[mode]]),
+    );
+    expect(new Set(boards.map(({ files }) => files[0].content)).size).toBe(1);
+  });
+
+  it('the MicroPython blink is the one of its chip, whatever the board is called', () => {
+    for (const [kind, line] of [
+      ['esp32', 'Pin(2, Pin.OUT)'],
+      ['raspberry-pi-pico', 'Pin(25, Pin.OUT)'],
+    ]) {
+      for (const given of [undefined, `board_${line.length}`]) {
+        const { id } = open(kind, given);
+        useSimulatorStore.getState().setBoardLanguageMode(id, 'micropython');
+        expect(groupFiles(`group-${id}`)[0].content, `${kind} as ${id}`).toContain(line);
+      }
+    }
+  });
+
+  it('a board with no Arduino core gets its own main.py, or the family one', () => {
+    const own = open('seed-test-no-arduino');
+    expect([own.mode, own.files.map((f) => f.name), own.files[0].content]).toEqual([
+      'micropython',
+      ['main.py'],
+      SEEDED_MPY,
+    ]);
+    const plain = open('seed-test-no-arduino-plain');
+    expect([plain.mode, plain.files.map((f) => f.name)]).toEqual(['micropython', ['main.py']]);
+    expect(plain.files[0].content).toContain('MicroPython Blink for ESP32');
   });
 });
 
