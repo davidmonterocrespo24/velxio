@@ -240,6 +240,8 @@ export interface BuildNetlistInput {
   extraCards?: string[];
   /** Where the parts with memory start (absent: from scratch). */
   memory?: CircuitMemory;
+  /** False: the circuit without the resistors of the modules' own boards (simulation/modulePulls). */
+  modulePulls?: boolean;
 }
 
 /**
