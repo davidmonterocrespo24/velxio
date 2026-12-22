@@ -241,15 +241,19 @@ export class BoardBusFabric {
             remote: port.remote === true,
             echoesOwnTx: port.echoesOwnTx === true,
             config: () => port.config(),
-            receive: (byte) => port.receive(byte),
+            receive: (byte, errors) => {
+              if (!errors?.framing && !errors?.parity) port.receive(byte);
+              else if (port.receiveDamaged) port.receiveDamaged(byte, errors);
+              else if (!errors.parity) port.receive(byte);
+            },
+            breakEnded: (seconds) => port.breakEnded?.(seconds),
           },
         };
         // Looked up per byte, like the I2C slot's bus: a controller the
         // sketch moves to other pins is followed without re-installing.
-        port.setTxHandler((byte) => {
-          const net = slot.tx !== undefined ? this.uartNets.get(slot.tx) : undefined;
-          net?.fromController(slot.ref, byte);
-        });
+        const wire = () => (slot.tx !== undefined ? this.uartNets.get(slot.tx) : undefined);
+        port.setTxHandler((byte) => wire()?.fromController(slot.ref, byte));
+        port.setBreakHandler?.((seconds) => wire()?.breakFromController(slot.ref, seconds));
         port.setRoutingChangeHandler?.(() => this.route());
         return slot;
       });
@@ -292,6 +296,7 @@ export class BoardBusFabric {
     }
     for (const slot of this.uartSlots) {
       slot.port.setTxHandler(null);
+      slot.port.setBreakHandler?.(null);
       slot.port.setRoutingChangeHandler?.(null);
     }
     this.binding?.setResetHandler?.(null);
@@ -313,7 +318,7 @@ export class BoardBusFabric {
     for (const net of this.uartNets.values()) {
       net.controllerTx = null;
       net.controllerRx = null;
-      net.emit = null;
+      net.emit = net.emitBreak = null;
     }
   }
 
@@ -607,7 +612,9 @@ export class BoardBusFabric {
       for (const [to, line] of wanted) {
         if (decoders.has(to)) continue;
         const sink: UartByteSink = (byte, errors) => net.fromWire(to, byte, errors);
-        decoders.set(to, new SoftUartDecoder(pins, clock, pin, line, sink));
+        const decoder = new SoftUartDecoder(pins, clock, pin, line, sink);
+        if (typeof to !== 'string') decoder.onBreak = (seconds) => to.breakEnded(seconds);
+        decoders.set(to, decoder);
       }
     }
     if (decoders && decoders.size === 0) this.uartDecoders.delete(pin);
@@ -643,9 +650,10 @@ export class BoardBusFabric {
       }
       const e = emitter;
       net.emit = (byte, baud, spec) => e.emit(byte, baud, spec);
+      net.emitBreak = (seconds) => e.emitBreak(seconds);
     } else {
       this.dropUartEmitter(pin);
-      net.emit = null;
+      net.emit = net.emitBreak = null;
     }
     // The emitter's own edges come back as pin changes on engines that echo
     // an injected input; a decoder on the same wire must not read them.

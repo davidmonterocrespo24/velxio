@@ -17,6 +17,7 @@
 
 import type { BusKind } from './pinFunctions';
 import type { SpiBus } from './spiBus';
+import type { UartFrameErrors } from './uartFrame';
 import type { BoardPinHost } from '../customChips/busNets';
 
 // ── Pins ────────────────────────────────────────────────────────────────────
@@ -576,6 +577,25 @@ export interface UartControllerPort {
   setTxHandler(handler: ((byte: number) => void) | null): void;
   /** A byte arriving at the controller's RX. */
   receive(byte: number): void;
+  /**
+   * A byte whose frame was damaged as this receiver sampled it: no stop bit where
+   * it looked for one, or a parity bit that does not fit. A chip hands it over
+   * with a flag beside it. A port whose engine cannot leaves this out: a byte
+   * with a parity error is dropped then, as most drivers drop it, and one with
+   * no stop bit comes as any other.
+   */
+  receiveDamaged?(byte: number, errors: UartFrameErrors): void;
+  /**
+   * The line is high again after it was low for `seconds`, longer than a frame
+   * of this receiver: a break, for one that measures it (LIN). The byte the
+   * receiver had of it, zeros with no stop bit, came before (receiveDamaged).
+   */
+  breakEnded?(seconds: number): void;
+  /**
+   * Installed by the fabric like the TX handler, for a controller that can send
+   * a break: called once the line is high again, with how long it was low.
+   */
+  setBreakHandler?(handler: ((seconds: number) => void) | null): void;
   config(): UartConfig;
   /**
    * The engine has its receiver hear what it sends when both are on one pad (a
@@ -613,6 +633,18 @@ export interface GuestClock {
    * skip must not jump over one (the same rule the line models rely on).
    */
   scheduleEdge(pin: number, level: boolean, atCycle: number): void;
+  /**
+   * Optional: a whole frame of a serial line, its edges in order and the cycle
+   * the line is free again. An engine that is ahead of this clock (in a worker)
+   * takes every edge late. Edges on their own keep their distances there, all
+   * moved by what the latest of them needed; a frame needs no more than the end
+   * of the one before it, so what was late once keeps none of the next waiting.
+   */
+  scheduleFrame?(
+    pin: number,
+    edges: ReadonlyArray<readonly [level: boolean, atCycle: number]>,
+    endCycle: number,
+  ): void;
   /**
    * Run `cb` when the guest reaches `atCycle`; returns a cancel. A decoder
    * needs it because a byte whose last bits are ones ends with no edge at

@@ -34,6 +34,8 @@ export class SoftUartDecoder {
    * echo an injected input). Installed by the fabric when the pin has both.
    */
   mutedUntil: () => number = () => 0;
+  /** The pin is high again after a break, `seconds` of it (UartBitDecoder.onBreak). */
+  onBreak: ((seconds: number) => void) | null = null;
   private readonly dec: UartBitDecoder;
   private cancel: (() => void) | null = null;
   private armedAt: number | null = null;
@@ -56,6 +58,7 @@ export class SoftUartDecoder {
     this.pin = pin;
     this.rate = rate;
     this.dec = new UartBitDecoder(DEFAULT_UART_FRAME, 0, sink, this.line());
+    this.dec.onBreak = (low) => this.onBreak?.(low / this.clock.clockHz());
     // What another board or a part puts on the pin is its to be read, on its own pin.
     this.offs.push(
       pins.onPinChange(pin, (_pin, _level, source) => source !== 'external' && this.onChange()),
@@ -145,11 +148,32 @@ export class SoftUartEmitter {
   /** One frame of `byte` at `baud`, right after whatever is already on the wire. */
   emit(byte: number, baud: number, spec: UartFrameSpec): void {
     const bit = this.clock.clockHz() / baud;
-    const t0 = Math.max(this.clock.now(), this.busyUntil);
-    for (const tr of frameTransitions(byte, spec)) {
-      this.clock.scheduleEdge(this.pin, tr.level, Math.round(t0 + tr.slot * bit));
-    }
-    this.busyUntil = t0 + frameBitCount(spec) * bit;
+    this.put(
+      frameTransitions(byte, spec).map((tr) => [tr.level, tr.slot * bit]),
+      frameBitCount(spec) * bit,
+    );
+  }
+
+  /** The line low for `seconds`, and high for a tenth of it at least: the bits a break ends with, before the next frame. */
+  emitBreak(seconds: number): void {
+    const low = this.clock.clockHz() * seconds;
+    this.put(
+      [
+        [false, 0],
+        [true, low],
+      ],
+      1.1 * low,
+    );
+  }
+
+  /** `edges` from the moment the wire is free, which is theirs for `length` cycles. */
+  private put(edges: Array<[level: boolean, after: number]>, length: number): void {
+    const { clock, pin } = this;
+    const t0 = Math.max(clock.now(), this.busyUntil);
+    this.busyUntil = t0 + length;
+    const timed = edges.map(([level, after]) => [level, Math.round(t0 + after)] as const);
+    if (clock.scheduleFrame) clock.scheduleFrame(pin, timed, Math.round(this.busyUntil));
+    else for (const [level, at] of timed) clock.scheduleEdge(pin, level, at);
   }
 
   /** The MCU was reset: the engine dropped its scheduled edges, so does the wire. */

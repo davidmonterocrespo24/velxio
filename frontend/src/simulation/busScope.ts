@@ -736,12 +736,8 @@ export class UartScopeSynth {
   /** A character the UART sends. */
   frame(value: number): void {
     const sink = this.opts.sink();
-    if (!sink) return;
-    const pin = this.line.pin();
-    if (pin === undefined || !watches(sink, pin)) {
-      this.line.level = null;
-      return;
-    }
+    const pin = this.watchedPin(sink);
+    if (!sink || pin === undefined) return;
     const line = this.opts.line();
     if (!line || !(line.baud > 0)) return;
     const { dataBits, parity, stopBits } = line;
@@ -769,5 +765,29 @@ export class UartScopeSynth {
     if (parity !== 'none') put(t0 + (1 + dataBits) * T, parity === 'even' ? odd : !odd);
     put(t0 + beforeStop * T, true);
     d.settle(now);
+  }
+
+  /** The UART held its line LOW for `ms` and lets go of it now: a break. */
+  low(ms: number): void {
+    const sink = this.opts.sink();
+    const pin = this.watchedPin(sink);
+    if (!sink || pin === undefined) return;
+    const now = this.opts.nowMs();
+    const t0 = Math.max(now - ms, this.cursorMs);
+    this.cursorMs = t0 + ms;
+    const d = this.drawing;
+    const put = (at: number, level: boolean) => d.put(sink, this.line, pin, true, at, level);
+    if (this.line.level === null) put(Math.max(t0 - ms / 10, 0), true);
+    put(t0, false);
+    put(t0 + ms, true);
+    d.settle(now);
+  }
+
+  /** The pad TX is on, if the scope watches it. */
+  private watchedPin(sink: ScopeSink | null): number | undefined {
+    const pin = this.line.pin();
+    if (sink && pin !== undefined && watches(sink, pin)) return pin;
+    if (sink) this.line.level = null;
+    return undefined;
   }
 }

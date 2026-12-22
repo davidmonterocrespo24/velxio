@@ -415,6 +415,30 @@ describe('UART', () => {
     expect(edges.at(-1)!.timeMs).toBeLessThanOrEqual(clock.now);
   });
 
+  it('draws a break, told as it ends, between the bytes around it', () => {
+    const { sink, edges } = sinkFor([TX]);
+    const clock = { now: 5 };
+    const synth = uart(clock, sink, EIGHT_N_ONE, true);
+    const T = 1000 / 9600;
+    synth.frame(0x41);
+    const sent = edges.length; // told ahead of its microtask, as release() below hands the rest over
+    clock.now = 5 + 15 * T;
+    synth.low(13 * T);
+    clock.now = 5 + 26 * T;
+    synth.frame(0x55);
+    synth.release();
+    expect(sent).toBeLessThanOrEqual(edges.length);
+    const falls = edges.filter((e, i) => !e.state && edges[i - 1]?.state);
+    const low = falls.find((e) => Math.abs(e.timeMs - (5 + 2 * T)) < 1e-9)!;
+    const rise = edges.find((e) => e.state && e.timeMs > low.timeMs)!;
+    expect(rise.timeMs - low.timeMs).toBeCloseTo(13 * T, 9);
+    expect(readUart(edges, EIGHT_N_ONE).map((f) => [f.value, f.stop])).toEqual([
+      [0x41, true],
+      [0x00, false],
+      [0x55, true],
+    ]);
+  });
+
   it('draws all that a full FIFO holds, and leaves out, whole, what comes on top of it', () => {
     const { sink, edges } = sinkFor([TX]);
     const synth = uart({ now: 0 }, sink);

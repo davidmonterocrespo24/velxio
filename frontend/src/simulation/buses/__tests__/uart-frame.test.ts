@@ -12,6 +12,8 @@ import {
   frameBits,
   frameName,
   frameTransitions,
+  hearUartBreak,
+  hearUartFrame,
   parseUartFrame,
   resampleUartFrame,
   UartBitDecoder,
@@ -145,6 +147,43 @@ describe('UART frame: the receiver', () => {
     expect(out).toEqual([{ byte: 0x41, errors: { framing: true, parity: true } }]);
   });
 
+  it('a line held low is zeros with no stop bit in time, and a break once it is let go', () => {
+    const out: Array<[at: string, byte: number, errors: UartFrameErrors]> = [];
+    const breaks: number[] = [];
+    let at = '';
+    const dec = new UartBitDecoder(F8N1, 100, (b, errors) => out.push([at, b, errors]));
+    dec.onBreak = (low) => breaks.push(low);
+    dec.edge(0, false);
+    expect(dec.deadline).toBe(950); // the byte does not wait for the line
+    at = 'low';
+    dec.finalize();
+    expect([out, breaks]).toEqual([[['low', 0x00, { framing: true, parity: false }]], []]);
+    dec.edge(1300, true);
+    expect(breaks).toEqual([1300]);
+    // The frame after it is a frame like any other.
+    for (const tr of frameTransitions(0x00, F8N1)) dec.edge(1500 + tr.slot * 100, tr.level);
+    dec.finalize();
+    expect(out[1].slice(1)).toEqual([0x00, { framing: false, parity: false }]);
+    expect(breaks).toHaveLength(1); // nine low bits and a stop bit are no break
+  });
+
+  it('a break is as long as the line was low, wherever in a frame it fell', () => {
+    const out: Array<[number, UartFrameErrors]> = [];
+    const breaks: number[] = [];
+    const dec = new UartBitDecoder(F8N1, 100, (b, errors) => out.push([b, errors]));
+    dec.onBreak = (low) => breaks.push(low);
+    dec.edge(0, false);
+    dec.edge(100, true);
+    dec.edge(400, false); // three ones, and low from there on
+    dec.edge(1600, true);
+    expect(out).toEqual([[0x07, { framing: true, parity: false }]]);
+    expect(breaks).toEqual([1200]);
+    dec.edge(2000, false);
+    dec.reset(false); // the board is gone while the line is low
+    dec.edge(5000, true);
+    expect(breaks).toHaveLength(1);
+  });
+
   it('samples at bit middles, so edges jittered by a fifth of a bit each still read right', () => {
     // Two edges a fifth of a bit off in opposite directions move a sample by
     // two fifths: still inside the bit. A third each would not be, and a real
@@ -207,6 +246,35 @@ describe('UART frame: what a receiver at another rate reads', () => {
     // MSB is 0: parity error, dropped as HardwareSerial drops it.
     expect(resampleUartFrame(0xc3, F8N1, 9600, F7E1, 9600)).toEqual([0x43]);
     expect(resampleUartFrame(0x43, F8N1, 9600, F7E1, 9600)).toEqual([]);
+  });
+
+  it('comes with what was wrong with each byte, for a receiver that can say', () => {
+    const heard = (byte: number, spec: UartFrameSpec, rx: { baud: number; spec: UartFrameSpec }) => {
+      const out: Array<[number, UartFrameErrors]> = [];
+      const receive = (b: number, errors: UartFrameErrors) => void out.push([b, errors]);
+      hearUartFrame(byte, { baud: 9600, spec }, rx, { receive });
+      return out;
+    };
+    expect(heard(0x41, F8N1, { baud: 9600, spec: F8N1 })).toEqual([[0x41, { framing: false, parity: false }]]);
+    expect(heard(0x43, F8N1, { baud: 9600, spec: F7E1 })).toEqual([[0x43, { framing: false, parity: true }]]);
+    // twice as fast: the start bit and bit 0 are nearly four of its bits low, and so on
+    expect(heard(0x00, F8N1, { baud: 19200, spec: F8N1 })[0]).toEqual([0x00, { framing: true, parity: false }]);
+  });
+
+  it('of a break, each receiver has what its own rate makes of it', () => {
+    const heard = (seconds: number, baud: number) => {
+      const out: unknown[] = [];
+      hearUartBreak(seconds, { baud, spec: F8N1 }, {
+        receive: (b, errors) => out.push([b, errors.framing]),
+        breakEnded: (s) => out.push(`${Math.round(s * 1e6)} us`),
+      });
+      return out;
+    };
+    const low = 13 / 9600;
+    expect(heard(low, 9600)).toEqual([[0x00, true], '1354 us']);
+    expect(heard(low, 115200)).toEqual([[0x00, true], '1354 us']);
+    // six and a half of its bits: a start bit, five zeros and a bit on the edge, no break
+    expect(heard(14 / 9600, 4800)).toEqual([[0xc0, false]]);
   });
 
   it('a wrong rate loses most of a message, as a terminal at the wrong speed does', () => {
