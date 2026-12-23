@@ -17,8 +17,14 @@ import {
   __resetMixedModeScheduler,
   __setSchedulerSolverFactoryForTests,
 } from '../../simulation/spice/MixedModeScheduler';
+import { guestMsOf } from '../../simulation/spice/guestClock';
 import { startSimulation } from '../../simulation/spice/start';
-import { getBoardSimulator, useSimulatorStore } from '../../store/useSimulatorStore';
+import {
+  getBoardSimulator,
+  getEsp32Bridge,
+  getStm32Bridge,
+  useSimulatorStore,
+} from '../../store/useSimulatorStore';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import type { BoardKind } from '../../types/board';
 import { installSolverWorker } from './solverWorker';
@@ -38,6 +44,8 @@ export interface BoardBench {
   readonly sim: ReturnType<typeof getBoardSimulator>;
   /** Milliseconds of its own time that the board has run. */
   guestMs(): number;
+  /** Its program stands still, waiting for the levels of its pins. Undefined: the engine is out of sight, in a worker. */
+  readonly held: boolean | undefined;
   /** One frame of the page, without a turn for anybody else. */
   frame(): void;
   /** Run the board for some of its own time, in frames that take no less than the time they stand for. */
@@ -67,12 +75,20 @@ export function clearBench(): void {
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-/** Put a board and its circuit on the canvas, load the program (HEX, or a binary image) and press Run. */
+/** Whether the simulator of an engine of ours says that its program stands still. */
+const simHeld = () => (getBoardSimulator(ID) as { guestHeld?: boolean } | undefined)?.guestHeld;
+
+/**
+ * Put a board and its circuit on the canvas, load the program (HEX, or a
+ * binary image) and press Run. `held`: BoardBench.held, for an engine behind a
+ * bridge.
+ */
 export async function boardBench(
   kind: BoardKind,
   program: string | Uint8Array,
   parts: Part[],
   wires: Array<[End, End]>,
+  held: () => boolean | undefined = simHeld,
 ): Promise<BoardBench> {
   const worker = installSolverWorker();
   cleanups.push(worker.restore);
@@ -120,16 +136,14 @@ export async function boardBench(
   }
 
   let text = '';
-  const listen = () => {
-    const sim = getBoardSimulator(ID) as unknown as { onSerialData: (ch: string) => void };
-    sim.onSerialData = (ch) => {
-      text += ch;
-    };
+  const port = (getStm32Bridge(ID) ?? getEsp32Bridge(ID) ?? getBoardSimulator(ID)) as unknown as {
+    onSerialData: (ch: string, uart?: number) => void;
+    isConsoleUart?: (uart: number) => boolean;
+  };
+  port.onSerialData = (ch, uart) => {
+    if (uart === undefined || (port.isConsoleUart?.(uart) ?? uart === 0)) text += ch;
   };
   store.getState().startBoard(ID);
-  listen();
-  type Guest = { getCurrentCycles(): number; getClockHz(): number; guestHeld?: boolean };
-  const guest = () => getBoardSimulator(ID) as unknown as Guest;
   let wall = 1000;
   const bench: BoardBench = {
     get text() {
@@ -138,8 +152,11 @@ export async function boardBench(
     get sim() {
       return getBoardSimulator(ID);
     },
+    get held() {
+      return held();
+    },
     heldMs: 0,
-    guestMs: () => (guest().getCurrentCycles() / guest().getClockHz()) * 1000,
+    guestMs: () => guestMsOf(getBoardSimulator(ID)) ?? 0,
     frame() {
       for (const cb of frames.splice(0)) cb(wall);
       wall += FRAME_MS;
@@ -150,9 +167,9 @@ export async function boardBench(
         const from = performance.now();
         bench.frame();
         await turn();
-        if (guest().guestHeld) {
+        if (held()) {
           const since = performance.now();
-          while (guest().guestHeld) await turn();
+          while (held()) await turn();
           bench.heldMs += performance.now() - since;
         }
         const left = FRAME_MS - (performance.now() - from);
