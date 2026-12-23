@@ -12,7 +12,7 @@
     "test:e2e": "vitest run test/e2e"
   },
   "devDependencies": {
-    "avr8js": "^0.21.0",
+    "avr8js": "^0.21.1",
     "vitest": "^3.2.6"
   },
   "dependencies": {
