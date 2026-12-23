@@ -49,6 +49,15 @@ import { createStm32Engine } from '../simulation/Stm32EngineFactory';
 import { useEditorStore } from './useEditorStore';
 import { useProjectStore } from './useProjectStore';
 import {
+  boardlessProgram,
+  dropIdleGroup,
+  giveProgramBack,
+  giveProgramToBoard,
+  isProgramFile,
+  programLanguage,
+  takeBoardlessProgram,
+} from '../utils/boardlessSketch';
+import {
   fingerprintSources,
   type BoardBuildSettings,
   type FingerprintFile,
@@ -1888,6 +1897,9 @@ export interface BoardClipboard {
   libraries?: string[];
   files: Array<{ name: string; content: string }>;
   folders: string[];
+  /** The program the canvas had before its first board, while one is there:
+   *  `files` are then the later version of it (pasteClipboard). */
+  programBefore?: ReadonlyArray<object>;
 }
 
 /** A copied component: its part, properties and where it was (the paste
@@ -1909,7 +1921,17 @@ interface SimulatorState {
   boards: BoardInstance[];
   activeBoardId: string | null;
 
-  addBoard: (boardKind: BoardKind, x: number, y: number, explicitId?: string) => string;
+  /** `keepProgram`: a person adds this board, or an assistant for them. On a
+   *  canvas with no board it opens with the program that is there, if any,
+   *  and not with the example of its kind (utils/boardlessSketch.ts). A loader
+   *  or an importer, which brings the board's files, leaves it out. */
+  addBoard: (
+    boardKind: BoardKind,
+    x: number,
+    y: number,
+    explicitId?: string,
+    options?: { keepProgram?: boolean },
+  ) => string;
   /** Recreate an ESP32-family board's simulation bridge + shim through the
    *  Esp32BridgeFactory seam. Called by the pro overlay after it installs a
    *  factory (the overlay loads via async import, so a deep-linked example
@@ -3268,7 +3290,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return true;
     },
 
-    addBoard: (boardKind: BoardKind, x: number, y: number, explicitId?: string) => {
+    addBoard: (
+      boardKind: BoardKind,
+      x: number,
+      y: number,
+      explicitId?: string,
+      options?: { keepProgram?: boolean },
+    ) => {
       let id: string;
       if (explicitId) {
         id = explicitId;
@@ -3300,6 +3328,14 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             ? 'espidf'
             : 'arduino';
 
+      // The first board a person adds takes the program the canvas has, in its
+      // language when it runs it. Any other opens with the example of its kind.
+      const program =
+        options?.keepProgram && get().boards.length === 0 ? takeBoardlessProgram() : null;
+      if (options?.keepProgram) dropIdleGroup(`group-${id}`);
+      const language = program && programLanguage(program.files);
+      const opensOnExample = !program?.files.some((f) => isProgramFile(f.name));
+
       const newBoard: BoardInstance = {
         id,
         boardKind,
@@ -3312,7 +3348,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         serialLink: undefined,
         serialMonitorOpen: false,
         activeFileGroupId: `group-${id}`,
-        languageMode: seededLanguage,
+        languageMode: language?.kinds.has(boardKind) ? language.mode : seededLanguage,
       };
 
       set((s) => {
@@ -3347,16 +3383,19 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // was given above. An ESP32-C5 opened in MicroPython with the Arduino
       // blink in a sketch.ino, which nothing builds for it.
       const seedMode = isPiBoardKind(boardKind) ? 'python' : seededLanguage;
-      useEditorStore
-        .getState()
-        .createFileGroup(
-          `group-${id}`,
-          getBoardSeedFiles(boardKind, seedMode) ?? seededLanguage,
-          boardKind,
-        );
+      if (opensOnExample) {
+        useEditorStore
+          .getState()
+          .createFileGroup(
+            `group-${id}`,
+            getBoardSeedFiles(boardKind, seedMode) ?? seededLanguage,
+            boardKind,
+          );
+      }
+      if (program) giveProgramToBoard(program, `group-${id}`);
       // The seed sketch includes the board's vendor library, so declare it in
       // the board's manifest (= the compile resolution scope) right away.
-      const seedLibs = getProBoard(boardKind)?.defaultLibraries;
+      const seedLibs = opensOnExample ? getProBoard(boardKind)?.defaultLibraries : undefined;
       if (seedLibs?.length) {
         set((s) => ({
           boards: s.boards.map((b) => (b.id === id ? { ...b, libraries: [...seedLibs] } : b)),
@@ -3449,6 +3488,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const nb = get().boards.find((b) => b.id === newActiveId);
         if (nb) useEditorStore.getState().setActiveGroup(nb.activeFileGroupId);
       }
+      if (get().boards.length === 0) giveProgramBack();
       // ── Interconnect: drop board and rebuild routes ──────────────────
       icUnbindBoard(boardId);
       icUpdateWires(get().wires);
@@ -3890,6 +3930,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             libraries: board.libraries ? [...board.libraries] : undefined,
             files: files.map((f) => ({ name: f.name, content: f.content })),
             folders: [...(editor.folderGroups[board.activeFileGroupId] ?? [])],
+            programBefore: editor.programBeforeBoard?.files,
           },
         },
       });
@@ -3985,15 +4026,24 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }
       const x = Math.round(pasted.x);
       const y = Math.round(pasted.y);
-      const id = get().addBoard(clip.boardKind as BoardKind, x, y);
+      // Onto a canvas with a program and no board, that program stays and the
+      // copy's code does not come: it is still in the clipboard. Not when the
+      // copy IS that program, of the board that had taken it and was removed
+      // since.
+      const program = get().boards.length === 0 ? boardlessProgram() : null;
+      const sameProgram = !!program?.files.every((f, i) => f === clip.programBefore?.[i]);
+      const kept = program && !sameProgram ? program.files : [];
+      const codeStays = kept.some((f) => isProgramFile(f.name));
+      const id = get().addBoard(clip.boardKind as BoardKind, x, y, undefined, {
+        keepProgram: !sameProgram,
+      });
       const patch: Partial<BoardInstance> = {
         rotation: clip.rotation || undefined,
-        languageMode: clip.languageMode,
         serialBaudRate: clip.serialBaudRate,
         boardOptions: clip.boardOptions,
         spiffsFiles: clip.spiffsFiles,
         sdFiles: clip.sdFiles,
-        libraries: clip.libraries,
+        ...(codeStays ? {} : { languageMode: clip.languageMode, libraries: clip.libraries }),
       };
       if (clip.name && clip.name.trim()) patch.name = `${clip.name} (copy)`;
       set((s) => ({
@@ -4003,11 +4053,12 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // default sketch; replace it with the copied files and folders.
       const gid = get().boards.find((b) => b.id === id)?.activeFileGroupId ?? `group-${id}`;
       const editor = useEditorStore.getState();
-      if (clip.files.length > 0) {
+      if (!codeStays && clip.files.length > 0) {
+        const brought = clip.files.filter((f) => !kept.some((k) => k.name === f.name));
         editor.deleteFileGroup(gid);
-        editor.createFileGroup(gid, clip.files);
+        editor.createFileGroup(gid, [...brought, ...kept]);
       }
-      if (clip.folders.length > 0) {
+      if (!codeStays && clip.folders.length > 0) {
         useEditorStore.setState((s) => ({
           folderGroups: { ...s.folderGroups, [gid]: [...clip.folders] },
         }));

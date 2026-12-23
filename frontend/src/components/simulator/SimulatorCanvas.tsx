@@ -4320,7 +4320,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           // off-screen) and that kept marching further out as boards were
           // added, even after they had been moved away or removed.
           const { x, y } = nextDropSlot();
-          addBoard(kind, x, y);
+          addBoard(kind, x, y, undefined, { keepProgram: true });
           // file group is created inside addBoard
         }}
       />
