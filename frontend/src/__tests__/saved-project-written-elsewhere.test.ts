@@ -265,6 +265,11 @@ describe('a project whose parts have a type and our places', () => {
       ['arduino-uno:7', 'r1:1', '#e67e22'],
       ['r1:2', 'lamp:A', '#e67e22'],
     ]);
+    // They add that board, once the canvas has settled: the wire goes to its pin.
+    await after(600);
+    await act(async () => void useSimulatorStore.getState().addBoard('arduino-uno', 90, 400));
+    await after(200);
+    expectOnTheirPins();
   });
 });
 
