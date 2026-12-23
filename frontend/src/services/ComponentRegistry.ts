@@ -341,6 +341,9 @@ export class ComponentRegistry {
   getById(id: string): ComponentMetadata | undefined {
     const hit = this.metadata.get(id);
     if (hit) return hit;
+    // A part some program saved without a name is a part we do not have. It
+    // used to throw here, while drawing, and left the page black.
+    if (typeof id !== 'string') return undefined;
     // Brand-prefix fallback: gallery templates and older agent-loaded
     // projects store element tag names ("wokwi-lcd2004") where the registry
     // keys by the bare id ("lcd2004"). Without this, such a component sits
