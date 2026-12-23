@@ -50,6 +50,7 @@ import { busRegistry } from './buses/registry';
 import { railOf } from './buses/storeResolver';
 import { joinedBoardPads, type BoardPad, type TraceState } from './PinTrace';
 import { isPullSeed } from './pullSeeds';
+import { isFromSolve } from './solvedLevels';
 import {
   resolveCrossBoardChipNets,
   type ChipNetState,
@@ -675,7 +676,7 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
     const receiver = runtime?.getBoardSimulator(toBoardId);
     if (receiver?.spiceDrivenInputs) {
       // It has the level of a solve from there, as every pad of the line does.
-      if (solving) return;
+      if (isFromSolve()) return;
       // So it has what a pull makes of the line, which depends on what else
       // holds it. The link takes back only the level it gave.
       if (pulled && sent !== !state) return;
@@ -1155,18 +1156,6 @@ export function updateWires(wires: readonly Wire[]): void {
 // circuit was read. An edge a link carries lands at its moment, so on a line
 // that moves the solve is behind: written over a frame of SoftwareSerial, an
 // old level is one more start bit (one line in thirty was lost to it).
-
-let solving = false;
-
-/** Runs `write`, which puts the levels of a solve on a board's pads: no link passes them on. */
-export function fromSolve(write: () => void): void {
-  solving = true;
-  try {
-    write();
-  } finally {
-    solving = false;
-  }
-}
 
 /** The pads of boards on one line with this one. */
 export function joinedPads(boardId: string, pin: number): readonly BoardPad[] {

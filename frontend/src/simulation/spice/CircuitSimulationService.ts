@@ -27,7 +27,7 @@
  *     — those bindings live in the wiring file (start.ts).
  *   - No SPICE-engine knowledge — that's in the adapters.
  */
-import { buildInputFromStore } from './storeAdapter';
+import { buildInputFromStore, liveParts } from './storeAdapter';
 import { beginEdgeSolve } from './edgeSolveHold';
 import { buildNetlist, sanitizeSpiceId } from './NetlistBuilder';
 import { isGateLoadCard } from './gateLoad';
@@ -1156,13 +1156,22 @@ export class CircuitSimulationService {
    * sketch wrote it, or it is wired to nothing) asks for a rebuild, at
    * most once per HEAL_RETRY_MS: the rebuild reads the live pin states,
    * so it carries the level. See `healRequests` for why not once per deck.
+   *
+   * `solved`: the level is one that a solve of the circuit put on the pad.
+   * That is no news here. Only a source that the deck still has on such a pad
+   * has to follow it, or it would hold the net where the program left it.
    */
   async handleMcuEdge(
-    boardId: string, pinName: string, state: boolean, vcc: number,
+    boardId: string,
+    pinName: string,
+    state: boolean,
+    vcc: number,
     guestMs: number | null = null,
+    solved = false,
   ): Promise<void> {
     if (this.stopped) return;
     const key = `${boardId}|${pinName}`;
+    if (solved && !this.padIndex.has(key)) return;
     const volts = state ? vcc : 0;
     const at = nowMs();
     this.recentLevels.set(key, { volts, at });
@@ -1989,14 +1998,11 @@ export class CircuitSimulationService {
       this.switchMemory = new Map();
       this.nodeMemory = new Map();
     }
-    // P4: a runtime-destroyed part is excluded from the netlist so it actually
-    // goes open — its current stops and anything it fed loses power (cascading
-    // failure), the way real hardware behaves once a component burns out.
-    const burnt = state.burntComponents;
-    const liveComponents =
-      burnt && burnt.size > 0 ? state.components.filter((c) => !burnt.has(c.id)) : state.components;
     const snap = {
-      components: liveComponents,
+      // P4: a runtime-destroyed part is excluded from the netlist so it actually
+      // goes open — its current stops and anything it fed loses power (cascading
+      // failure), the way real hardware behaves once a component burns out.
+      components: liveParts(state),
       wires: state.wires,
       boards: state.boards.map((b) => ({
         id: b.id,

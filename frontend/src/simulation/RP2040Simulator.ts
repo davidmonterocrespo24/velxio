@@ -9,6 +9,13 @@ import { bootromB1 } from './rp2040-bootrom';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
 import { seedPull } from './pullSeeds';
+import type { PadUse } from './readBack/PadReadBack';
+import {
+  PageReadBack,
+  type ReadBackBoard,
+  type ReadBackDesk,
+  type ReadBackSeat,
+} from './readBack/seat';
 import { requestElectricalResolve } from './spice/electricalResolveHook';
 import {
   USB_CDC_LINK,
@@ -339,6 +346,11 @@ const FUNCSEL_I2C = 3;
  * UART1 on 4-11, 20-27 (the same table as boardPinTables/rp2040.ts).
  */
 const FUNCSEL_UART = 2;
+/** GPIO function selects of a pad that is the program's own: F5 (SIO), and none, after a reset. */
+const FUNCSEL_SIO = 5;
+const FUNCSEL_NULL = 0x1f;
+/** GPIOx_STATUS INFROMPAD: the level on the pad, whatever the core drives. */
+const INFROMPAD = 1 << 17;
 /** What an F2 pad carries, by GPIO number mod 4. */
 const UART_PAD_SIGNAL = ['tx', 'rx', 'cts', 'rts'] as const;
 /** PL011 data register: a read pulls one byte out of the RX FIFO. */
@@ -528,7 +540,7 @@ class RpSpiPort implements SpiControllerPort {
   }
 }
 
-export class RP2040Simulator implements LineCapable, BusCapableSimulator {
+export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBackBoard {
   /** Wire and SPI transfers are drawn on the scope (busScope.ts). */
   readonly scopeDrawsHardwareBuses = true;
   // Drive digital INPUT pins from the solved circuit (connectDigitalInputsToMcu)
@@ -822,6 +834,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     // put back by the target itself (the fabric restarts its decoders below).
     this.busHeldLow.clear();
     this.pinManager.hardResetPinStates();
+    this.readBack?.restart();
     // The new SoC's clock starts over, and the buses' cursors with it.
     for (const scope of this.scopes) scope.reset();
     this.refreshSpiRouting(0);
@@ -1719,6 +1732,55 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     return this.holds > 0;
   }
 
+  // ── What the program reads through the circuit (readBack/) ─────────────────
+
+  /** None while no pin of this board reaches another one through the circuit. */
+  private readBack: PageReadBack | null = null;
+  /** The cycles that a hold left of a frame. */
+  private restOfFrame = 0;
+
+  seatReadBack(desk: ReadBackDesk): ReadBackSeat {
+    this.readBack = new PageReadBack(this.pinManager, desk, {
+      use: (pin) => this.padUse(pin),
+      put: (pin, level, volts) => {
+        const gpio = this.rp2040?.gpio[pin];
+        if (!gpio) return;
+        if (volts !== null && pin >= 26) {
+          this.rp2040!.adc.channelValues[pin - 26] = Math.round(
+            (Math.max(0, Math.min(3.3, volts)) / 3.3) * 4095,
+          );
+        }
+        // A level that is there already would latch the edge it came with again.
+        if (level !== null && level !== ((gpio.status & INFROMPAD) !== 0)) this.putPad(pin, level);
+      },
+      hold: () => this.holdGuest(),
+      resume: () => {
+        if (this.running && this.holds === 0 && this.restOfFrame > 0)
+          this.runCycles(this.restOfFrame);
+      },
+    });
+    return this.readBack;
+  }
+
+  /** What the chip does with a pin; null while a peripheral or a PIO has it. */
+  private padUse(pin: number): PadUse | null {
+    const gpio = this.rp2040?.gpio[pin];
+    if (!gpio || (gpio.functionSelect !== FUNCSEL_SIO && gpio.functionSelect !== FUNCSEL_NULL))
+      return null;
+    switch (gpio.value) {
+      case GPIOPinState.Low:
+        return 'l';
+      case GPIOPinState.High:
+        return 'h';
+      case GPIOPinState.InputPullUp:
+        return 'u';
+      case GPIOPinState.InputPullDown:
+        return 'd';
+      default:
+        return 'z';
+    }
+  }
+
   start(): void {
     if (this.running || !this.rp2040) {
       console.warn('[RP2040] Already running or not initialized');
@@ -1763,13 +1825,20 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    * real-time scheduler can be driven deterministically in tests without rAF.
    */
   runFrameForTime(deltaMs: number): { cyclesAdvanced: number; instructionsExecuted: number } {
-    if (!this.rp2040 || this.holds > 0) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
     // Guard against NaN/negative deltas and clamp the upper bound so a single
     // frame never simulates more than MAX_DELTA_MS of CPU time (a paused or
     // backgrounded tab must not trigger a multi-second catch-up burst).
     let dt = deltaMs > 0 ? deltaMs : 1000 / FPS;
     if (dt > MAX_DELTA_MS) dt = MAX_DELTA_MS;
-    const cyclesTarget = Math.max(1, Math.floor(CYCLES_PER_MS * dt * this.speed));
+    return this.runCycles(Math.max(1, Math.floor(CYCLES_PER_MS * dt * this.speed)));
+  }
+
+  private runCycles(cyclesTarget: number): {
+    cyclesAdvanced: number;
+    instructionsExecuted: number;
+  } {
+    this.restOfFrame = 0;
+    if (!this.rp2040 || this.holds > 0) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
     // A byte that waited for the guest to open its UART goes now.
     this.pumpUart(0);
     this.pumpUart(1);
@@ -1833,7 +1902,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         cyclesDone += this.execOne(core, clock, pioDiv);
         instructionsExecuted++;
       }
+      if (this.readBack?.due) this.readBack.settle();
     }
+    if (this.holds > 0) this.restOfFrame = cyclesTarget - cyclesDone;
     // The Wire and SPI edges the clock reached this frame go to the scope
     // in one go; the ones drawn ahead of it wait (busScope.ts).
     this.releaseScopeEdges();
@@ -2123,7 +2194,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    *  the scope, never the wire's level channel (see the pad listener). */
   private seedInputLevel(pin: number, level: boolean): void {
     const gpio = this.rp2040?.gpio[pin];
-    if (!gpio) return;
+    if (!gpio || this.readBack?.serves(pin)) return;
     gpio.setInputValue(level);
     if (gpio.outputEnable) return;
     this.externalScope.emit(this.padScope, pin, level);
@@ -2134,6 +2205,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    * GPIO n = Arduino D(n) for Raspberry Pi Pico.
    */
   setPinState(arduinoPin: number, state: boolean): void {
+    if (this.readBack?.serves(arduinoPin)) return;
+    this.putPad(arduinoPin, state);
+  }
+
+  private putPad(arduinoPin: number, state: boolean): void {
     if (!this.rp2040) return;
     const gpio = this.rp2040.gpio[arduinoPin];
     if (!gpio) return;
@@ -2236,6 +2312,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     const cycles: number = core.executeInstruction();
     if (clock) clock.tick(cycles * CYCLE_NANOS);
     this.totalCycles += cycles;
+    if (this.readBack?.due) this.readBack.settle();
     return cycles;
   }
 
