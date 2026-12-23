@@ -65,6 +65,23 @@ const MEGA_PORTA_HEX = ':080000000FEF01B902B9FFCFB7\n' + ':00000001FF\n';
 //
 const MEGA_PORTA_PIN22_HEX = ':0A0000000FEF01B901E002B9FFCFD4\n' + ':00000001FF\n';
 
+// MEGA_OVER_64K_HEX — a program that goes on past its first 64 KB, with the
+// type 02 record avr-objcopy puts there: "from byte 0x10000 on".
+//   at 0x00000:  LDI r17, 0x80   ; 10 E8  — bit 7 = pin 13 on Mega
+//                JMP 0x10000     ; 0C 94 00 80
+//   at 0x10000:  LDI r16, 0xFF   ; 0F EF
+//                OUT DDRB, r16   ; 04 B9
+//                RCALL .+2       ; 01 D0  — 0x10008, so there and back
+//                RJMP .-2        ; FF CF
+//                OUT PORTB, r17  ; 15 B9
+//                RET             ; 08 95
+//
+const MEGA_OVER_64K_HEX =
+  ':0600000010E80C940080E2\n' +
+  ':020000021000EC\n' +
+  ':0C0000000FEF04B901D0FFCF15B908952F\n' +
+  ':00000001FF\n';
+
 // Empty HEX — minimal valid file, no-op program
 const EMPTY_HEX = ':00000001FF\n';
 
@@ -99,6 +116,14 @@ describe('AVRSimulator Mega — initialisation', () => {
     sim.loadHex(EMPTY_HEX);
     const prog = (sim as any).program as Uint16Array;
     expect(prog.length).toBe(131_072);
+  });
+
+  it('runs what a program has past its first 64 KB', () => {
+    const cb = vi.fn();
+    pm.onPinChange(13, cb);
+    sim.loadHex(MEGA_OVER_64K_HEX);
+    runCycles(sim, 20);
+    expect(cb).toHaveBeenCalledWith(13, true);
   });
 
   it('11 Mega ports are initialised (PORTA through PORTL, no PORTI)', () => {
