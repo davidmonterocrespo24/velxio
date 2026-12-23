@@ -233,4 +233,21 @@ describe('an I2C target on a net that reaches two boards', () => {
     // `shared`: the chip is on another board's bus too (that guest changes it as well).
     expect(map).toEqual([{ owner: 'chip', bus_id: null, sda: 4, scl: 5, addresses: [0x76], shared: true }]);
   });
+
+  it('the bus map says which chips may refuse a byte: a worker has to ask for those', () => {
+    const { reg } = rig(busRegistry, true);
+    const chip = Object.assign(new Regs(1), { mayNak: true });
+    reg.attachI2c({ owner: 'chip', pins: { sda: 'SDA', scl: 'SCL' }, addresses: [0x76] }, chip);
+    expect(new RemoteI2cLane('b', 'esp32').publication()).toEqual([
+      {
+        owner: 'chip',
+        bus_id: null,
+        sda: 4,
+        scl: 5,
+        addresses: [0x76],
+        shared: true,
+        may_nak: true,
+      },
+    ]);
+  });
 });
