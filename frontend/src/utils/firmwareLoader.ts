@@ -5,9 +5,11 @@
  * - AVR boards expect Intel HEX text
  * - RP2040 boards expect base64-encoded raw binary
  * - ESP32 boards expect base64-encoded binary (merged flash image or raw app)
+ * - STM32 boards take an ELF whole, in base64, as a compile leaves it
  */
 
-import type { BoardKind } from '../types/board';
+import { BOARD_KIND_FQBN, isStm32BoardKind, type BoardKind } from '../types/board';
+import { esp32ChipOf } from '../types/boardOptions';
 
 // ── Format detection ─────────────────────────────────────────────────────────
 
@@ -88,6 +90,28 @@ export function detectArchitectureFromElf(bytes: Uint8Array): ElfInfo | null {
   }
 
   return { machine, is32bit, isLittleEndian, suggestedBoard, architectureName };
+}
+
+/** The processors an Arduino core builds for, by the core's architecture (the second field of an FQBN). */
+const CORE_MACHINES: Record<string, readonly number[]> = {
+  avr: [EM_AVR],
+  nrf52: [EM_ARM],
+  renesas_uno: [EM_ARM],
+  // The RP2350 has cores of both kinds.
+  rp2040: [EM_ARM, EM_RISCV],
+  samd: [EM_ARM],
+  silabs: [EM_ARM],
+  stm32: [EM_ARM],
+};
+
+/** Whether an ELF is for the kind of processor the board has. A board nothing here knows takes any. */
+export function elfFitsBoard(elf: ElfInfo, boardKind: BoardKind): boolean {
+  const esp32 = esp32ChipOf(boardKind);
+  if (esp32) {
+    return elf.machine === (esp32 === 'esp32' || esp32 === 'esp32-s3' ? EM_XTENSA : EM_RISCV);
+  }
+  const machines = CORE_MACHINES[BOARD_KIND_FQBN[boardKind]?.split(':')[1] ?? ''];
+  return machines === undefined || machines.includes(elf.machine);
 }
 
 // ── ELF program extraction ───────────────────────────────────────────────────
@@ -286,6 +310,15 @@ export async function readFirmwareFile(
     case 'elf': {
       elfInfo = detectArchitectureFromElf(bytes);
       const archName = elfInfo?.architectureName ?? 'unknown';
+
+      if (isStm32BoardKind(boardKind)) {
+        // Its segments say where in the flash each part goes, which the flat
+        // image below does not: a program linked behind a bootloader would
+        // run from the wrong place.
+        program = arrayBufferToBase64(buffer);
+        message = `Loaded ELF firmware (${archName}, ${(file.size / 1024).toFixed(1)} KB)`;
+        break;
+      }
 
       // Extract loadable segments
       const loadData = extractLoadSegmentsFromElf(bytes);
