@@ -208,15 +208,15 @@ export class Esp32Bridge {
   wifiEnabled = false;
 
   /**
-   * Base64 FAT16 image for the BOARD's own microSD slot, set before connect().
-   * Undefined for a board with no slot.
+   * The FAT16 image of the card in the BOARD's own microSD slot, set before
+   * connect(). Undefined for a board with no slot.
    *
    * It is not sent to the worker any more (project board-buses-2026-09, F4):
    * the slot is a device of the bus fabric, and the card that answers the
    * guest is the portable model the bus map carries. This is what the shim
    * builds that card from, on every engine.
    */
-  sdImageB64: string | undefined = undefined;
+  sdImage: Uint8Array | undefined = undefined;
 
   // Callbacks wired up by useSimulatorStore
   onSerialData: ((char: string, uart?: number) => void) | null = null;
@@ -866,10 +866,15 @@ export class Esp32Bridge {
    * until it is let go — and the guest's own writes never reach the wire again.
    * The QEMU worker has no such ownership (a host injection just writes the
    * GPIO_IN register, and the guest's GPIO_OUT is reported independently), so
-   * the default does nothing; an overlay bridge with an engine overrides it.
+   * for a pad the guest takes as an output there is nothing to do; an overlay
+   * bridge with an engine overrides it.
+   *
+   * `pull` is the level of the pad's own pull, given when the circuit lets go
+   * of an input (Esp32BridgeShim.releasePinState). The worker has no pulls
+   * either: what the register was last told stays in it, so it is told that.
    */
-  releasePinEvent(_gpioPin: number): void {
-    /* no host-held pad on the QEMU path — see the doc comment */
+  releasePinEvent(gpioPin: number, pull?: boolean): void {
+    if (pull !== undefined) this.sendPinEvent(gpioPin, pull);
   }
 
   /**

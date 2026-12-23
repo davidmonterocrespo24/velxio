@@ -319,6 +319,32 @@ _KEYPAD_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Keypad\.h[>"]', re
 _INPUT_PULLUP_DEFINED = re.compile(r"^[ \t]*#[ \t]*define[ \t]+INPUT_PULLUP\b", re.MULTILINE)
 
 
+# What a project can hold that the STM32 core includes nothing from.
+_NOT_FOR_THE_STM32_CORE = frozenset(
+    (".ino", ".pde", ".c", ".cpp", ".cc", ".cxx", ".md", ".txt", ".json", ".csv", ".html")
+)
+
+
+def stm32_core_reads_the_project(names) -> bool:
+    """Whether a file of the project can end up inside the compiled core.
+
+    The STM32 core is compiled with the sketch's folder first on its include
+    path: a hal_conf_extra.h there sets its serial buffers and HAL modules, and
+    any header with a name the core includes is found before the core's own.
+    arduino-cli keeps the compiled core for the board's next build, and tells
+    one core from another by the board and its options, not by what went into
+    it. So one project's settings went into the next one's program: with bigger
+    serial buffers in the first, a sketch with a serial port of its own
+    (`Uart Port2(PA3, PA2)`) printed nothing. In the other order the settings
+    were left out of the core.
+
+    Such a project is built with a core of its own, which takes a few seconds
+    more. It goes by the kind of file, not by a list of the core's headers:
+    that list changes with each release of the core.
+    """
+    return any(Path(name).suffix.lower() not in _NOT_FOR_THE_STM32_CORE for name in names)
+
+
 def prepare_stm32_sketch(sketch_dir: Path, sources: dict[str, str]) -> list[str]:
     """Put the empty header in a sketch for an STM32, unless it has its own.
 
@@ -990,6 +1016,10 @@ class ArduinoCLIService:
                         build_notes += prepare_stm32_sketch(
                             sketch_dir, {f["name"]: f["content"] for f in files},
                         )
+                        if stm32_core_reads_the_project(f["name"] for f in files):
+                            compile_env["ARDUINO_BUILD_CACHE_PATH"] = str(
+                                Path(temp_dir) / "build-cache"
+                            )
                     cmd = [self.cli_path, "compile", "--fqbn", board_fqbn,
                            "--output-dir", str(build_dir),
                            str(sketch_dir)]

@@ -13,7 +13,7 @@ import { useOscilloscopeStore } from '../store/useOscilloscopeStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { useVfsStore } from '../store/useVfsStore';
 import { serverProvidesGalleryLibraries } from '../services/galleryLibrariesGate';
-import { isBoardComponent } from './boardPinMapping';
+import { isBoardComponent, withoutCopyNumber } from './boardPinMapping';
 import { getInstalledLibraries, installLibrary } from '../services/libraryService';
 import { trackOpenExample } from './analytics';
 import { exampleIsBoardless, stripBrandPrefix } from './exampleToBuildNetlistInput';
@@ -442,14 +442,22 @@ export async function loadExample(
       useElectricalStore.getState().setPaused(hasCustomChip);
     }
 
-    // After possibly removing every board, re-read activeBoardId.
-    const liveActiveBoardId = useSimulatorStore.getState().activeBoardId;
+    // After possibly removing every board, re-read the boards and the active one.
+    const { boards: liveBoards, activeBoardId: liveActiveBoardId } = useSimulatorStore.getState();
     // For analog (board-less) examples we leave any 'arduino-uno' references
     // in wires untouched — there shouldn't be any, but if there are we'd
     // rather emit a dangling endpoint than silently graft them onto a board
     // that no longer exists.
+    //
+    // The wires name the board as the example's own project did, which can be
+    // '<kind>-2' (its first board was deleted). The board just placed is asked
+    // before the names this build knows: on a direct link the example can load
+    // before the overlay has registered its kind.
+    const namesBoard = (id: string) =>
+      liveBoards.some((b) => b.id === id || b.boardKind === withoutCopyNumber(id)) ||
+      isBoardComponent(id);
     const remapBoardId = (id: string) =>
-      isBoardComponent(id) && liveActiveBoardId ? liveActiveBoardId : id;
+      liveActiveBoardId && namesBoard(id) ? liveActiveBoardId : id;
 
     setWires(
       (example.wires ?? []).map((wire, i) => ({

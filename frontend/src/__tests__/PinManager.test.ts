@@ -81,6 +81,18 @@ describe('PinManager — digital pins', () => {
     expect(cb).toHaveBeenCalledWith(7, true);
   });
 
+  it('fires when the pad is driven to a level it was not at, with no port bit written', () => {
+    const seen: boolean[] = [];
+    pm.onPinChange(2, (_pin, level) => seen.push(level));
+    pm.updatePort('PORTD', 0, 0, undefined, 0b100); // low from reset: no change
+    pm.updatePort('PORTD', 0, 0, undefined, 0);
+    pm.triggerPinChange(2, true); // a pull-up on the line
+    pm.updatePort('PORTD', 0, 0, undefined, 0b100);
+    pm.updatePort('PORTD', 0, 0, undefined, 0b1100); // the pin next to it
+    expect(seen).toEqual([true, false]);
+    expect(pm.getPinState(2)).toBe(false);
+  });
+
   it('supports multiple listeners on the same pin', () => {
     const cb1 = vi.fn();
     const cb2 = vi.fn();
@@ -260,7 +272,18 @@ describe('PinManager — triggerPinChange (RP2040)', () => {
     const cb = vi.fn();
     pm.onPinChange(25, cb); // GPIO25 = LED on Pico
     pm.triggerPinChange(25, true);
-    expect(cb).toHaveBeenCalledWith(25, true);
+    expect(cb).toHaveBeenCalledWith(25, true, 'external');
+  });
+
+  it('says who moved the pin', () => {
+    const cb = vi.fn();
+    pm.onPinChange(25, cb);
+    pm.triggerPinChange(25, true, 'mcu');
+    pm.setPinState(25, false);
+    expect(cb.mock.calls).toEqual([
+      [25, true, 'mcu'],
+      [25, false, 'external'],
+    ]);
   });
 
   it('updates pin state on triggerPinChange', () => {
@@ -285,8 +308,8 @@ describe('PinManager — triggerPinChange (RP2040)', () => {
     pm.triggerPinChange(0, true);
     pm.triggerPinChange(0, false);
     expect(cb).toHaveBeenCalledTimes(2);
-    expect(cb).toHaveBeenNthCalledWith(1, 0, true);
-    expect(cb).toHaveBeenNthCalledWith(2, 0, false);
+    expect(cb).toHaveBeenNthCalledWith(1, 0, true, 'external');
+    expect(cb).toHaveBeenNthCalledWith(2, 0, false, 'external');
   });
 
   it('handles all 30 RP2040 GPIO pins independently', () => {
@@ -298,8 +321,8 @@ describe('PinManager — triggerPinChange (RP2040)', () => {
     }
     pm.triggerPinChange(7, true);
     pm.triggerPinChange(25, true);
-    expect(callbacks[7]).toHaveBeenCalledWith(7, true);
-    expect(callbacks[25]).toHaveBeenCalledWith(25, true);
+    expect(callbacks[7]).toHaveBeenCalledWith(7, true, 'external');
+    expect(callbacks[25]).toHaveBeenCalledWith(25, true, 'external');
     // Others should NOT have fired
     [0, 1, 8, 24, 26].forEach((i) => {
       expect(callbacks[i]).not.toHaveBeenCalled();

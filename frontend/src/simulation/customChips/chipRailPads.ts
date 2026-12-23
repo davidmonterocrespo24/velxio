@@ -36,10 +36,9 @@ import { isSyntheticChipPin } from './syntheticPins';
 /**
  * The voltage a board's pad holds, as the netlist canonicalizes it (step 2 of
  * NetlistBuilder): 0 for a ground pad, the aux rail's voltage for an aux
- * supply pad, and the main rail's voltage for a VCC pad. Every board's VCC pads
- * are one net there, at the first board's voltage. Null for a pad that is no
- * supply or ground (RESET, AREF, IOREF, an unlisted VIN), or a board that is
- * not on the canvas.
+ * supply pad, and the board's logic voltage for a VCC pad. Null for a pad that
+ * is no supply or ground (RESET, AREF, an unlisted VIN), or a board that is not
+ * on the canvas.
  */
 export function boardPadVolts(state: TraceState, boardId: string, pad: string): number | null {
   const board = state.boards.find((b) => b.id === boardId);
@@ -47,11 +46,7 @@ export function boardPadVolts(state: TraceState, boardId: string, pad: string): 
   const group = boardPinGroupFor(board.boardKind);
   if (group.gnd.includes(pad) || GROUND_PIN_RE.test(pad)) return 0;
   if (group.aux?.pins.includes(pad)) return group.aux.volts;
-  if (group.vcc_pins.includes(pad) || VCC_PIN_RE.test(pad)) {
-    const first = state.boards[0];
-    return first ? boardPinGroupFor(first.boardKind).vcc : group.vcc;
-  }
-  return null;
+  return group.vcc_pins.includes(pad) || VCC_PIN_RE.test(pad) ? group.vcc : null;
 }
 
 /** Below this a chip has no supply (chipSupplyVolts takes none under it). */
@@ -77,22 +72,22 @@ export function levelAtAnySupply(volts: number): boolean | null {
 /**
  * The level a board's rail holds a chip pad at from power-on. Null when the
  * wiring alone does not say: no board rail on the pad's own node, a GPIO
- * there, a rail that is no supply, two rails at different voltages (a short,
+ * there, a rail that is no supply, two rails at different levels (a short,
  * which the solve reports), or a rail whose level depends on the chip's
  * supply (levelAtAnySupply).
  */
 export function railLevelOfPad(state: TraceState, componentId: string, pad: string): boolean | null {
   const { gpio, rails } = boardPadsOnNode(state, componentId, pad);
   if (gpio.length > 0) return null;
-  let volts: number | null = null;
+  let level: boolean | null = null;
   for (const rail of rails) {
     if (!rail.boardId || !rail.railName) return null;
-    const v = boardPadVolts(state, rail.boardId, rail.railName);
-    if (v === null) return null;
-    if (volts !== null && v !== volts) return null;
-    volts = v;
+    const volts = boardPadVolts(state, rail.boardId, rail.railName);
+    const own = volts === null ? null : levelAtAnySupply(volts);
+    if (own === null || (level !== null && own !== level)) return null;
+    level = own;
   }
-  return volts === null ? null : levelAtAnySupply(volts);
+  return level;
 }
 
 /** What seedRailPads needs of a PinManager (the board-less stub has less). */

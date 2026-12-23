@@ -8,6 +8,12 @@ directory" until 2026-12-13.
 The Keypad library builds, and its rows have no pull-up: the core's
 INPUT_PULLUP is an enum and the library looks for a macro. That is what the
 real board does too, so the build changes nothing and the log says the cure.
+
+The core reads a hal_conf_extra.h of the sketch, and arduino-cli keeps the
+compiled core for the board's next build. So one project's settings went into
+the next one's program, whoever's it was: with bigger serial buffers in the
+first, a sketch that declared a second port printed nothing. In the other order
+the settings did nothing at all.
 """
 
 import asyncio
@@ -76,3 +82,59 @@ def test_only_an_stm32_build_gets_it(monkeypatch, fqbn: str, added: bool):
     out = asyncio.run(service.compile([{"name": "sketch.ino", "content": TFT}], fqbn))
     assert seen["header"] is added
     assert ("[velxio] building with an empty wiring_private.h" in (out["stdout"] or "")) is added
+
+
+BLUE_PILL = "STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8"
+
+
+def _build(monkeypatch, fqbn: str, names: tuple[str, ...]) -> tuple[Path, str | None]:
+    """The sketch folder of a build, and the cache folder it names, if any."""
+    seen: dict[str, str | None] = {}
+
+    def run(cmd, **kwargs):
+        seen["sketch"] = cmd[-1]
+        seen["cache"] = kwargs["env"].get("ARDUINO_BUILD_CACHE_PATH")
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+
+    service = ArduinoCLIService.__new__(ArduinoCLIService)
+    service.cli_path = "arduino-cli"
+    monkeypatch.delenv("ARDUINO_BUILD_CACHE_PATH", raising=False)
+    monkeypatch.setattr(arduino_cli.subprocess, "run", run)
+    monkeypatch.setattr(arduino_cli, "materialize_library_scope", lambda *_a, **_k: None)
+    files = [{"name": n, "content": "void setup() {}\nvoid loop() {}\n" if n == "sketch.ino" else "\n"} for n in names]
+    asyncio.run(service.compile(files, fqbn))
+    return Path(seen["sketch"]), seen["cache"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "hal_conf_extra.h",
+        "hal_conf_custom.h",
+        # A header of the core's own name is found before the core's.
+        "stm32f1xx_hal_conf.h",
+        # Which names the core includes is the core's business: every header counts.
+        "config.h",
+        # Two that are no .h: the start-up code, and a C++ header.
+        "startup_stm32f103xb.s",
+        "atomic",
+    ],
+)
+def test_a_project_the_core_can_read_gets_a_core_of_its_own(monkeypatch, name: str):
+    sketch, cache = _build(monkeypatch, BLUE_PILL, ("sketch.ino", name))
+    assert cache is not None
+    # Beside the sketch, in the folder that goes away with the build.
+    assert Path(cache).parent == sketch.parent and Path(cache) != sketch
+
+
+@pytest.mark.parametrize(
+    "fqbn, names",
+    [
+        (BLUE_PILL, ("sketch.ino",)),
+        (BLUE_PILL, ("sketch.ino", "motor.cpp", "table.c", "README.md", "velxio.json")),
+        # This core does not look into the sketch's folder.
+        ("arduino:avr:uno", ("sketch.ino", "config.h")),
+    ],
+)
+def test_the_other_builds_share_the_compiled_core(monkeypatch, fqbn: str, names: tuple[str, ...]):
+    assert _build(monkeypatch, fqbn, names)[1] is None
