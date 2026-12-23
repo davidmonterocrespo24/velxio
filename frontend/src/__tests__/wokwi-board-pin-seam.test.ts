@@ -91,6 +91,18 @@ describe('registerWokwiBoardPinResolver', () => {
     ]);
   });
 
+  it('names a pad no wire touches as it would name it in a wire', async () => {
+    const mod = await freshModule();
+    mod.registerWokwiBoardMappings(ROWS);
+    mod.registerWokwiBoardPinResolver((_kind, pin) => ({ ...PADS, B0: 'PB0' })[pin] ?? pin);
+    const { pinOf } = await mod.importFromWokwiZip(await bluePillZip());
+    expect(pinOf('stm32', 'B0')).toBe('PB0');
+    expect(pinOf('stm32', 'Z99')).toBe('Z99');
+    // Another part's pin of the same name is its own.
+    expect(pinOf('led1', 'A9')).toBe('A9');
+    expect(pinOf('nobody', 'A9')).toBe('A9');
+  });
+
   it('a resolver that throws or answers nothing keeps the written name', async () => {
     const mod = await freshModule();
     mod.registerWokwiBoardMappings(ROWS);
