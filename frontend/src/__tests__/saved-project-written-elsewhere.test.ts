@@ -31,6 +31,7 @@ const { useSimulatorStore } = await import('../store/useSimulatorStore');
 const { buildLoadPayload } = await import('../pages/ProjectByIdPage');
 const { buildSavePayload } = await import('../utils/projectPayload');
 const { toOurFormat } = await import('../utils/savedProject');
+const { calculatePinPosition } = await import('../utils/pinPositionCalculator');
 const registry = (await import('../services/ComponentRegistry')).default;
 await registry.loadPromise;
 
@@ -58,6 +59,9 @@ function saved(over: {
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 
+const after = (ms: number) =>
+  act(async () => void (await new Promise((done) => setTimeout(done, ms))));
+
 /** Opens it as the project page does, and draws the canvas. */
 async function open(project: ReturnType<typeof saved>) {
   useSimulatorStore.getState().loadProjectState(buildLoadPayload(project));
@@ -66,7 +70,7 @@ async function open(project: ReturnType<typeof saved>) {
   root = createRoot(host);
   await act(async () => root!.render(createElement(SimulatorCanvas)));
   // The wires find their pins on the next frame.
-  await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  await after(50);
 }
 
 afterEach(async () => {
@@ -94,7 +98,36 @@ const wires = () =>
       w.color,
     ]);
 
+/** Where the canvas draws the pin that an end of a wire names. */
+const pinOf = (end: { componentId: string; pinName: string }) => {
+  const { components, boards } = useSimulatorStore.getState();
+  const part = components.find((c) => c.id === end.componentId);
+  const at = part
+    ? { x: part.x + 6, y: part.y + 6 }
+    : boards.find((b) => b.id === end.componentId)!;
+  return calculatePinPosition(end.componentId, end.pinName, at.x, at.y);
+};
+/** Every wire goes from the pin it names to the other one. */
+const expectOnTheirPins = () => {
+  for (const w of useSimulatorStore.getState().wires) {
+    for (const end of [w.start, w.end]) {
+      expect(pinOf(end)).toEqual({ x: expect.any(Number), y: expect.any(Number) });
+      expect(end).toMatchObject(pinOf(end)!);
+    }
+  }
+};
+
 const LAMP = { id: 'lamp', metadataId: 'led', x: 300, y: 80, properties: { color: 'red' } };
+const UNO = { id: 'arduino-uno', boardKind: 'arduino-uno', x: 40, y: 60 };
+/** A wire of ours, from the Uno to the lamp. */
+const wire = (over: Record<string, unknown> = {}) => ({
+  id: 'a',
+  start: { componentId: 'arduino-uno', pinName: '13', x: 0, y: 0 },
+  end: { componentId: 'lamp', pinName: 'A', x: 0, y: 0 },
+  waypoints: [],
+  color: '#ff0000',
+  ...over,
+});
 
 describe('a project in the shape of a Wokwi diagram', () => {
   const DIMMER = saved({
@@ -251,17 +284,24 @@ describe('whatever a part is, the project opens', () => {
   });
 
   it('what is left out takes its wires with it', async () => {
-    const wire = (id: string, from: string) => ({
-      id,
-      start: { componentId: from, pinName: '1', x: 0, y: 0 },
-      end: { componentId: 'lamp', pinName: 'A', x: 0, y: 0 },
-      waypoints: [],
-      color: '#ff0000',
-    });
-    await open(
-      saved({ components: [NAMELESS, LAMP], wires: [wire('a', 'odd'), wire('b', 'r1'), null, {}] }),
-    );
+    const from = (componentId: string) =>
+      wire({ start: { componentId, pinName: '1', x: 0, y: 0 } });
+    await open(saved({ components: [NAMELESS, LAMP], wires: [from('odd'), from('r1'), null, {}] }));
     expect(wires()).toEqual([['r1:1', 'lamp:A', '#ff0000']]);
+  });
+
+  it.each([
+    ['no place', { x: undefined, y: undefined }, { x: 0, y: 0 }],
+    ['its place written as text', { x: '300', y: '80' }, {}],
+    ['a number for an id', { id: 5 }, { id: '5' }],
+    ['no id', { id: undefined }, { id: 'led-1' }],
+  ])('a part with %s is drawn, with its wire', async (_what, odd, read) => {
+    const end = { componentId: 'id' in odd ? (odd.id ?? 'led-1') : 'lamp', pinName: 'A' };
+    await open(saved({ boards: [UNO], components: [{ ...LAMP, ...odd }], wires: [wire({ end })] }));
+    expect(parts()).toEqual([{ ...LAMP, ...read }]);
+    expect(drawn()).toEqual([parts()[0].id]);
+    expect(wires()).toHaveLength(1);
+    expectOnTheirPins();
   });
 
   it('a part with a name and no properties is drawn', async () => {
@@ -292,6 +332,20 @@ describe('whatever a part is, the project opens', () => {
     expect(drawn()).toEqual(['lamp']);
   });
 
+  it.each([
+    ['a number for an id', { id: 7 }, { id: '7' }],
+    ['a number for a name', { name: 7 }, {}],
+    ['its place written as text', { x: '40', y: '60' }, {}],
+  ])('a board with %s is drawn, with its wire', async (_what, odd, read) => {
+    const board = { ...UNO, ...odd };
+    const start = { componentId: board.id, pinName: '13' };
+    await open(saved({ boards: [board], components: [LAMP], wires: [wire({ start })] }));
+    expect(boards()).toEqual([{ ...UNO, ...read }]);
+    expect(useEditorStore.getState().files.map((f) => f.content)).toEqual(['// mine']);
+    expect(wires()).toEqual([[`${board.id}:13`, 'lamp:A', '#ff0000']]);
+    expectOnTheirPins();
+  });
+
   it('a board with no kind is left out', async () => {
     await open(saved({ boards: [{ id: 'arduino-uno' }], components: [LAMP] }));
     expect(boards()).toEqual([]);
@@ -305,10 +359,50 @@ describe('whatever a part is, the project opens', () => {
   });
 });
 
+describe('whatever a wire is, the project opens', () => {
+  const GOOD = wire({ id: 'good' });
+
+  it.each([
+    ['no id', { id: undefined }],
+    ['a number for an id', { id: 5 }],
+    ['a corner that is null', { waypoints: [null, { x: 5, y: 6 }] }],
+    ['a corner with no place', { waypoints: [{ x: 5, y: null }, {}] }],
+    ['a word for its corners', { waypoints: 'v10' }],
+    ['a pin written as a number', { start: { componentId: 'arduino-uno', pinName: 13 } }],
+  ])('one with %s is drawn', async (_what, odd) => {
+    await open(saved({ boards: [UNO], components: [LAMP], wires: [wire(odd), GOOD] }));
+    const both = useSimulatorStore.getState().wires;
+    expect(both.map((w) => w.id)).toEqual(['id' in odd ? 'wire-1' : 'a', 'good']);
+    expect(host!.querySelectorAll('[data-wire-id]')).toHaveLength(2);
+    expect(host!.innerHTML).not.toContain('NaN');
+    expect(wires()[0]).toEqual(wires()[1]);
+    expectOnTheirPins();
+  });
+
+  it.each([
+    ['no pin', { end: { componentId: 'lamp' } }],
+    ['nothing for a part', { end: { componentId: null, pinName: 'A' } }],
+    ['nothing at all', { end: null }],
+  ])('one with %s at an end is left out, and the others are on their pins', async (_what, odd) => {
+    await open(saved({ boards: [UNO], components: [LAMP], wires: [wire(odd), GOOD] }));
+    expect(useSimulatorStore.getState().wires.map((w) => w.id)).toEqual(['good']);
+    expectOnTheirPins();
+  });
+
+  it('one of ours keeps what else it says, and an end with no place has the one to be found', () => {
+    const own = { waypoints: [{ x: 5, y: 6 }], color: 'green', autoRouted: true, bb: true };
+    const start = { componentId: 'arduino-uno', pinName: '13' };
+    const { wires } = toOurFormat(
+      buildLoadPayload(saved({ components: [LAMP], wires: [wire({ ...own, id: null, start })] })),
+    );
+    expect(wires).toEqual([wire({ ...own, id: 'wire-1', start: { ...start, x: 0, y: 0 } })]);
+  });
+});
+
 describe('a project of ours', () => {
   it('comes out as it went in', async () => {
     const OURS = saved({
-      boards: [{ id: 'arduino-uno', boardKind: 'arduino-uno', x: 40, y: 60 }],
+      boards: [UNO],
       components: [
         LAMP,
         { id: 'r1', metadataId: 'wokwi-resistor', x: 300, y: 200, properties: { rotation: '90' } },
@@ -322,12 +416,17 @@ describe('a project of ours', () => {
           waypoints: [],
           color: 'green',
         },
+        // As the oldest ones are: no corners.
+        wire({ id: 'old', waypoints: undefined }),
       ],
     });
     const payload = buildLoadPayload(OURS);
     expect(toOurFormat(payload)).toBe(payload);
     await open(OURS);
     expect(buildSavePayload().components_json).toBe(OURS.components_json);
-    expect(wires()).toEqual([['gone:7', 'r1:1', 'green']]);
+    expect(wires()).toEqual([
+      ['gone:7', 'r1:1', 'green'],
+      ['arduino-uno:13', 'lamp:A', '#ff0000'],
+    ]);
   });
 });
