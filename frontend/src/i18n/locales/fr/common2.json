@@ -196,6 +196,7 @@
       },
       "wifiPanel": "Panneau WiFi",
       "addNodeHere": "Ajouter un nœud ici",
+      "wireInHand": "Appuyez sur une broche pour connecter ou sur un espace vide pour couder le fil",
       "probeWire": "Ajouter à l'oscilloscope",
       "probeNothing": "Ce fil ne porte encore aucun signal que l'oscilloscope puisse lire. Reliez-le à une broche de la carte, ou lancez le circuit pour que sa tension soit calculée.",
       "dock": {

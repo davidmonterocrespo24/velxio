@@ -2,8 +2,11 @@
 /**
  * What the canvas says while a wire is in the hand, in the language of the
  * page: the banner at the bottom and the list of pins a tap opens. Both were
- * written in the code in English, though the texts existed in the nine
- * languages (2026-12-22).
+ * written in the code in English, though the texts of the list existed in the
+ * nine languages (2026-12-22).
+ *
+ * The banner says both things a tap does there. Nothing else in the page tells
+ * that one on the empty canvas bends the wire.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, createElement } from 'react';
@@ -77,23 +80,34 @@ afterEach(async () => {
 
 describe('a wire in the hand', () => {
   it.each([
-    ['en', 'Tap a pin to connect', 'Cancel', 'Tap a pin to connect:', 'Tap a pin to wire:'],
+    [
+      'en',
+      'Tap a pin to connect, or an empty spot to bend the wire',
+      'Cancel',
+      'Tap a pin to connect:',
+      'Tap a pin to wire:',
+    ],
     [
       'de',
-      'Tippen Sie auf einen Pin, um zu verbinden',
+      'Tippen Sie auf einen Pin, um zu verbinden, oder auf eine freie Stelle, um die Leitung zu biegen',
       'Abbrechen',
       'Tippen Sie auf einen Pin, um zu verbinden:',
       'Tippen Sie auf einen Pin, um zu verdrahten:',
     ],
-    // French leaves a space before the colon, which goes with it.
     [
       'fr',
-      'Appuyez sur une broche pour connecter',
+      'Appuyez sur une broche pour connecter ou sur un espace vide pour couder le fil',
       'Annuler',
       'Appuyez sur une broche pour connecter :',
       'Appuyez sur une broche pour câbler :',
     ],
-    ['zh-cn', '点击引脚以连接', '取消', '点击引脚以连接:', '点击引脚以连线:'],
+    [
+      'zh-cn',
+      '点击引脚以连接，点击空白处可让导线拐弯',
+      '取消',
+      '点击引脚以连接:',
+      '点击引脚以连线:',
+    ],
   ] as const)('says what to do in %s', async (locale, banner, cancel, toConnect, toWire) => {
     await act(async () => {
       await loadLocale(locale);
@@ -107,5 +121,24 @@ describe('a wire in the hand', () => {
     expect(listSays()).toBe(toConnect);
     expect(host.querySelector('.wire-mode-banner span')!.textContent).toBe(banner);
     expect(host.querySelector('.wire-mode-banner button')!.textContent).toBe(cancel);
+  });
+
+  it('takes more lines where the canvas is narrow, and keeps Cancel in sight', () => {
+    // jsdom lays nothing out: these are the rules that do it. In one line, in
+    // Chromium at the size of a phone, the banner takes 314 px in Chinese, 426
+    // in English and 680 in German, with Cancel at its end.
+    const css = readFileSync(
+      resolve(__dirname, '../components/simulator/SimulatorCanvas.css'),
+      'utf-8',
+    );
+    const rules = (selector: string) =>
+      [...css.matchAll(/^ *([^{}\n]+) \{([^{}]*)\}/gm)]
+        .filter(([, s]) => s === selector)
+        .map((m) => m[2]!);
+    const banner = rules('.wire-mode-banner').join('');
+    expect(banner).toMatch(/max-width: calc\(100% - \d+px\);/);
+    expect(banner).toMatch(/width: max-content;/);
+    expect(banner).not.toMatch(/nowrap/);
+    expect(rules('.wire-mode-banner button').join('')).toMatch(/flex-shrink: 0;/);
   });
 });

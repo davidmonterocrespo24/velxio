@@ -196,6 +196,7 @@
       },
       "wifiPanel": "Painel WiFi",
       "addNodeHere": "Adicionar nó aqui",
+      "wireInHand": "Toque em um pino para conectar ou em um espaço vazio para dobrar o fio",
       "probeWire": "Ver no osciloscópio",
       "probeNothing": "Este fio ainda não leva nenhum sinal que o osciloscópio possa ler. Conecte-o a um pino da placa ou execute o circuito para que a tensão dele seja calculada.",
       "dock": {

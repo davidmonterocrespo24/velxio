@@ -3849,8 +3849,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           {/* Wire creation mode banner — visible on both desktop and mobile */}
           {wireInProgress && (
             <WireModeBanner
-              // The same words head the list of a part's pins, with a colon.
-              message={t('editor.componentProps.tapToConnect').replace(/\s*:$/, '')}
+              message={t('editor.canvas.wireInHand')}
               onCancel={() => cancelWireCreation()}
             />
           )}

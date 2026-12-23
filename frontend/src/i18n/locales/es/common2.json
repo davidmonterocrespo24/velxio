@@ -196,6 +196,7 @@
       },
       "wifiPanel": "Panel de WiFi",
       "addNodeHere": "Añadir nodo aquí",
+      "wireInHand": "Toca un pin para conectar o un espacio vacío para doblar el cable",
       "probeWire": "Añadir al osciloscopio",
       "probeNothing": "Este cable todavía no lleva ninguna señal que el osciloscopio pueda leer. Conéctalo a un pin de la placa o ejecuta el circuito para que se calcule su voltaje.",
       "dock": {

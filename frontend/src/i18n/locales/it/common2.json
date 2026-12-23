@@ -196,6 +196,7 @@
       },
       "wifiPanel": "Pannello WiFi",
       "addNodeHere": "Aggiungi un nodo qui",
+      "wireInHand": "Tocca un pin per connettere o uno spazio vuoto per piegare il cavo",
       "probeWire": "Vedi all'oscilloscopio",
       "probeNothing": "Questo cavo non porta ancora un segnale che l'oscilloscopio possa leggere. Collegalo a un pin della scheda, oppure avvia il circuito perché ne venga calcolata la tensione.",
       "dock": {

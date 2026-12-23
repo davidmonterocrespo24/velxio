@@ -196,6 +196,7 @@
       },
       "wifiPanel": "WiFi 面板",
       "addNodeHere": "在此处添加节点",
+      "wireInHand": "点击引脚以连接，点击空白处可让导线拐弯",
       "probeWire": "添加到示波器",
       "probeNothing": "这根导线上还没有示波器可以读取的信号。请将它连接到开发板引脚，或运行电路以计算其电压。",
       "dock": {

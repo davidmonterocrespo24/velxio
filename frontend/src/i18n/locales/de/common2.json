@@ -196,6 +196,7 @@
       },
       "wifiPanel": "WLAN-Panel",
       "addNodeHere": "Knoten hier hinzufügen",
+      "wireInHand": "Tippen Sie auf einen Pin, um zu verbinden, oder auf eine freie Stelle, um die Leitung zu biegen",
       "probeWire": "Im Oszilloskop zeigen",
       "probeNothing": "Diese Leitung führt noch kein Signal, das das Oszilloskop lesen kann. Verbinden Sie sie mit einem Board-Pin oder starten Sie die Schaltung, damit ihre Spannung berechnet wird.",
       "dock": {
