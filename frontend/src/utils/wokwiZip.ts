@@ -10,9 +10,11 @@
  *   *.h / *.cpp      — additional files
  *   libraries.txt    — optional library list
  *   wokwi-project.txt — optional metadata
+ *
+ * The zip library comes when a .zip is written or read: the simulator's store
+ * reads the names of this file (savedProject.ts) and has no use for the rest.
  */
 
-import JSZip from 'jszip';
 import type { Wire } from '../types/wire';
 
 // ── Type definitions ──────────────────────────────────────────────────────────
@@ -503,6 +505,7 @@ export async function exportToWokwiZip(
   /** The other boards on the canvas — see buildWokwiDiagram. */
   foreignBoardIds: readonly string[] = [],
 ): Promise<void> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const diagram = buildWokwiDiagram(
     components,
@@ -575,6 +578,7 @@ export function retargetBoardWires(wires: Wire[], fromId: string, toId: string):
 // ── Import ────────────────────────────────────────────────────────────────────
 
 export async function importFromWokwiZip(file: File): Promise<ImportResult> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(file);
 
   // diagram.json is required
