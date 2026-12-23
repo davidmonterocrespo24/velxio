@@ -151,7 +151,7 @@ export const BoardOnCanvas = ({
       // and each draws as itself: the Pico W's wireless module is not on a
       // plain Pico (issue #429).
       case 'raspberry-pi-pico':
-        return <PiPico id={id} x={x} y={y} />;
+        return <PiPico id={id} x={x} y={y} onboardLeds={onboardLeds} />;
       case 'pi-pico-w':
         return <PiPicoW id={id} x={x} y={y} />;
       // Each Pi draws as itself. Zero/1/2 used to borrow the Pi 3's picture
