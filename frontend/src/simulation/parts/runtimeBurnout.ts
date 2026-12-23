@@ -298,10 +298,10 @@ function checkPinCurrents(): void {
 const reportedGpioOver = new Set<string>();
 
 function checkGpioOverVoltages(): void {
-  const { boards } = useSimulatorStore.getState();
+  const { boards, components } = useSimulatorStore.getState();
   const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
   if (!boards?.length || !nodeVoltages || !pinNetMap) return;
-  for (const f of solvedGpioOverVoltages(boards, nodeVoltages, pinNetMap)) {
+  for (const f of solvedGpioOverVoltages(boards, nodeVoltages, pinNetMap, components)) {
     const key = `${f.boardId}:${f.pinName}`;
     if (reportedGpioOver.has(key)) continue;
     reportedGpioOver.add(key);

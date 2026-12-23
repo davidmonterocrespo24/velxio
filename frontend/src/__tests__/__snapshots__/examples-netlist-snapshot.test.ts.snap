@@ -222,8 +222,8 @@ R_autopull_n0 n0 0 100Meg
 exports[`netlist snapshot — 100-days (49 examples) > 100d-iot-atmospheric-monitoring-system-using-esp32-wowki-and-blynk 1`] = `
 "* Velxio circuit
 V_VCC_RAIL vcc_rail 0 DC 5
-R_autopull_n0 n0 0 100Meg
-R_autopull_n1 n1 0 100Meg
+R_atm_bmp1_SDA_pull n0 vcc_rail 10000
+R_atm_bmp1_SCL_pull n1 vcc_rail 10000
 .op
 .end"
 `;
@@ -381,11 +381,11 @@ D_lock-led5 lock-led5_sense_mid 0 LED_GREEN
 R_lock-rl4 n10 n12 220
 V_lock-led4_sense n12 lock-led4_sense_mid DC 0
 D_lock-led4 lock-led4_sense_mid 0 LED_RED
+R_lock_lcd1_SDA_pull n3 vcc_rail 4700
+R_lock_lcd1_SCL_pull n4 vcc_rail 4700
 R_autopull_n0 n0 0 100Meg
 R_autopull_n1 n1 0 100Meg
 R_autopull_n2 n2 0 100Meg
-R_autopull_n3 n3 0 100Meg
-R_autopull_n4 n4 0 100Meg
 R_autopull_n5 n5 0 100Meg
 R_autopull_n6 n6 0 100Meg
 R_autopull_n7 n7 0 100Meg

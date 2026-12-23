@@ -223,10 +223,7 @@ PartSimulationRegistry.register('potentiometer', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pin = getArduinoPinHelper('SIG');
 
-    // Determine reference voltage based on board type
-    const isRP2040 = simulator instanceof RP2040Simulator;
-    const isESP32 = typeof (simulator as any).setAdcVoltage === 'function';
-    const refVoltage = isRP2040 || isESP32 ? 3.3 : 5.0;
+    const refVoltage = analogRailVolts(simulator);
 
     const onInput = () => {
       const rawStr = (element as any).value ?? '0';
@@ -254,9 +251,7 @@ PartSimulationRegistry.register('slide-potentiometer', {
     const arduinoPin = getArduinoPinHelper('SIG') ?? getArduinoPinHelper('OUT');
 
     const el = element as any;
-    const isRP2040 = avrSimulator instanceof RP2040Simulator;
-    const isESP32 = typeof (avrSimulator as any).setAdcVoltage === 'function';
-    const refVoltage = isRP2040 || isESP32 ? 3.3 : 5.0;
+    const refVoltage = analogRailVolts(avrSimulator);
 
     const onInput = () => {
       const min = Number(el.min ?? 0);
@@ -446,10 +441,7 @@ PartSimulationRegistry.register('analog-joystick', {
     // arrow-zone clicks call mousedown(e, dx, dy) where dx,dy ∈ {-1, 0, +1};
     // mouseup snaps back to 0.  Map that tri-state to an ADC voltage:
     //   -1 → 0 V   |   0 → VCC/2 (center)   |   +1 → VCC
-    // AVR uses 5 V; everything else (RP2040, ESP32, ESP32-S3, …) runs at 3.3 V.
-    const isAvr = !(avrSimulator instanceof RP2040Simulator)
-      && typeof (avrSimulator as any).setAdcVoltage !== 'function';
-    const vcc = isAvr ? 5.0 : 3.3;
+    const vcc = analogRailVolts(avrSimulator);
     const centerV = vcc / 2;
     const dirToVolts = (d: number) => ((Math.max(-1, Math.min(1, d)) + 1) / 2) * vcc;
 
@@ -780,16 +772,16 @@ PartSimulationRegistry.register('servo', {
 // ─── Buzzer ──────────────────────────────────────────────────────────────────
 
 /**
- * Buzzer — uses Web Audio API to generate a tone.
+ * Buzzer: plays the note of the pin that drives it, over the Web Audio API.
  *
- * Reads OCR2A (Timer2 CTC mode) to determine frequency:
- *   f = F_CPU / (2 × prescaler × (OCR2A + 1))
- *
- * Prescaler detected from TCCR2B[2:0] bits.
- * Activates when duty cycle > 0 (pin is driven HIGH).
+ * The note is, in this order: the frequency the board's engine tells with a
+ * PWM's duty; on an AVR, the one its tone() sets in Timer2; the one the pin's
+ * edges show; and a steady note for a pin that is held.
  */
-/** What a pin held HIGH plays, and the first cycles of a tone whose pitch no timer says. */
+/** What a pin held HIGH plays, and edges that tell no pitch. */
 const BUZZER_STEADY_HZ = 440;
+/** How long a pin that starts to move may take to tell its pitch, before it plays the steady note: two periods of 50 Hz. */
+const BUZZER_PITCH_WAIT_MS = 40;
 /** Two rising edges further apart than this are not a pitch: 20 Hz. */
 const BUZZER_LONGEST_PERIOD_MS = 50;
 /** How long a pin rests before the note it was playing is over: more than half that period. */
@@ -827,15 +819,23 @@ PartSimulationRegistry.register('buzzer', {
     let activeOsc: OscillatorNode | null = null; // the note currently sounding (one per click)
     let activeGain: GainNode | null = null;
     let isSounding = false;
-    // Once the pin is driven by hardware PWM (analogWrite/Timer), the PWM
+    // While the pin is driven by hardware PWM (analogWrite/Timer), the PWM
     // handler owns the audio. The digital HIGH/LOW path is only for tone()
     // (software pin toggling); on a PWM pin its ~490Hz carrier would otherwise
     // fire spurious onsets at the duty edges. This flag mutes that path.
     let pwmActive = false;
     let pwmHz = 0; // what that PWM last played
     const el = element as any;
+    /** Whether it sounds, on its drawing: the buzzer element shows its music
+     *  note while `hasSignal`. An overlay's part that sounds through this logic
+     *  can draw it from `playing`. Each is written only where the element has it. */
+    const drawSounding = (on: boolean) => {
+      if (el.hasSignal !== undefined) el.hasSignal = on;
+      if (el.playing !== undefined) el.playing = on;
+    };
 
     // Timer2 register addresses
+    const TCCR2A = 0xb0;
     const OCR2A = 0xb3;
     const TCCR2B = 0xb1;
     const F_CPU = 16_000_000;
@@ -988,7 +988,7 @@ PartSimulationRegistry.register('buzzer', {
       activeOsc = osc;
       activeGain = g;
       isSounding = true;
-      if (el.playing !== undefined) el.playing = true;
+      drawSounding(true);
     }
 
     function stopTone(timeMs?: number) {
@@ -1004,7 +1004,7 @@ PartSimulationRegistry.register('buzzer', {
         releaseActive(off);
       }
       isSounding = false;
-      if (el.playing !== undefined) el.playing = false;
+      drawSounding(false);
     }
 
     // Poll via PWM duty cycle on the buzzer pin
@@ -1024,10 +1024,12 @@ PartSimulationRegistry.register('buzzer', {
       useSimulatorStore.subscribe((state) => {
         const running = state.boards.some((b) => b.running);
         if (wasRunning && !running) {
+          cancelTimers();
           stopTone();
           // The next run may be another sketch, and its clock is read afresh.
           pwmActive = false;
-          timed = null;
+          timed = riseMs = null;
+          agreeing = 0;
         }
         wasRunning = running;
       }),
@@ -1077,12 +1079,13 @@ PartSimulationRegistry.register('buzzer', {
       const net = useElectricalStore.getState().pinNetMap.get(`${componentId}:${onLead2 ? '1' : '2'}`);
       return net !== undefined && (net === 'vcc_rail' || isAuxRailNet(net));
     };
-    /** Timer2's pitch: what AVR tone() plays. Without tone() the timer still
-     *  runs, far over what anyone hears. */
-    const timerHz = (): number => {
-      const cpu = (avrSimulator as any).cpu;
-      const hz = cpu ? getFrequency(cpu) : BUZZER_STEADY_HZ;
-      return hz > 12000 ? BUZZER_STEADY_HZ : Math.max(20, hz);
+    /** The pitch of an AVR's tone(), which runs Timer2 in CTC, or null where
+     *  none runs. An ATtiny85 has RAM where the ATmega has that timer. */
+    const timerHz = (): number | null => {
+      const { cpu, boardVariant } = avrSimulator as any;
+      if (!cpu || boardVariant === 'tiny85' || (cpu.data[TCCR2A] & 3) !== 2) return null;
+      const hz = getFrequency(cpu);
+      return hz > 12000 ? null : Math.max(20, hz);
     };
     let noteHz = 0;
     let riseMs: number | null = null; // the last rising edge
@@ -1090,11 +1093,16 @@ PartSimulationRegistry.register('buzzer', {
     let agreeing = 0; // periods in a row that agree
     let restSince: number | null = null; // when the pin came to rest, null while it drives
     let restTimer: ReturnType<typeof setTimeout> | null = null;
-    const cancelRest = () => {
+    let movingSince = 0; // the first edge of a pin whose pitch is not known yet
+    let pitchTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelTimers = () => {
       if (restTimer !== null) clearTimeout(restTimer);
-      restTimer = null;
+      if (pitchTimer !== null) clearTimeout(pitchTimer);
+      restTimer = pitchTimer = null;
     };
     const note = (hz: number) => {
+      if (pitchTimer !== null) clearTimeout(pitchTimer);
+      pitchTimer = null;
       noteHz = hz;
       startTone(Math.min(20000, hz));
     };
@@ -1108,9 +1116,23 @@ PartSimulationRegistry.register('buzzer', {
       if (simMs() - restSince < restMs()) restTimer = setTimeout(rest, restMs() / 2);
       else stopTone();
     };
+    // A tone whose pitch no timer says, or an alarm that holds its pin? A tone
+    // tells its pitch in two periods, and is not begun on another note.
+    const unpitched = () => {
+      pitchTimer = null;
+      if (isSounding || pwmActive) return;
+      if (simMs() - movingSince < BUZZER_PITCH_WAIT_MS) {
+        pitchTimer = setTimeout(unpitched, BUZZER_PITCH_WAIT_MS / 2);
+        return;
+      }
+      note(BUZZER_STEADY_HZ);
+      if (restSince !== null) restTimer ??= setTimeout(rest, restMs());
+    };
     const onLevel = (high: boolean) => {
       if (onBench()) return;
-      if (pwmActive) return; // PWM-driven: the duty handler owns audio
+      // PWM-driven: the duty handler owns audio. An AVR is asked of each edge,
+      // for it polls its duty after them.
+      if ((avrSimulator as any).timerDrives?.(pinSIG) ?? pwmActive) return;
       const now = simMs();
       if (high !== sinksToPin()) {
         restSince = null;
@@ -1121,24 +1143,32 @@ PartSimulationRegistry.register('buzzer', {
         agreeing =
           isTimed() && t > 0 && t <= BUZZER_LONGEST_PERIOD_MS && Math.abs(t - period) <= 0.02 * t ? agreeing + 1 : 0;
         period = t;
-        if (!isSounding) note(timerHz());
-        else if (agreeing >= 2 && Math.abs(1000 / t / noteHz - 1) > 0.03) note(1000 / t);
+        if (isSounding) {
+          if (agreeing >= 2 && Math.abs(1000 / t / noteHz - 1) > 0.03) note(1000 / t);
+          return;
+        }
+        const hz = timerHz() ?? (agreeing >= 1 ? 1000 / t : isTimed() ? null : BUZZER_STEADY_HZ);
+        if (hz !== null) note(hz);
+        else if (pitchTimer === null) {
+          movingSince = now;
+          pitchTimer = setTimeout(unpitched, BUZZER_PITCH_WAIT_MS);
+        }
         return;
       }
       restSince = now;
       if (isSounding && restTimer === null) restTimer = setTimeout(rest, restMs());
     };
-    unsubscribers.push(cancelRest);
+    unsubscribers.push(cancelTimers);
 
     if (pinSIG !== null && pinManager) {
       unsubscribers.push(
         pinManager.onPwmChange(pinSIG, (_: number, dc: number, timeMs?: number) => {
           if (onBench()) return;
-          cancelRest();
+          cancelTimers();
           const cpu = (avrSimulator as any).cpu;
           if (dc > 0) {
             // The carrier the engine reports with the duty: the note of an
-            // ESP32's tone() or of an STM32 timer. An AVR reports none.
+            // ESP32's tone() or of an STM32's or an AVR's timer.
             const carrier = pinManager.getPwmFreq?.(pinSIG);
             const freq = Math.max(20, Math.min(20000, carrier || (cpu ? getFrequency(cpu) : BUZZER_STEADY_HZ)));
             const level = levelForDuty(dc);
@@ -1149,11 +1179,12 @@ PartSimulationRegistry.register('buzzer', {
             dutyLevel = level;
             startTone(freq, timeMs);
           } else {
-            // The timer let the pin go, and a tone() made of levels may follow.
-            // An AVR's duty is polled, after the edges it made: there the pin
-            // stays the PWM's for the run.
-            pwmActive = !!cpu;
+            // The timer let the pin go, and levels may follow: a tone() made
+            // of them, or a digitalWrite(). One that leaves an AVR's pin where
+            // the wave had it makes no edge.
+            pwmActive = false;
             stopTone(timeMs);
+            if ((avrSimulator as any).timerDrives && isTimed()) onLevel(pinManager.getPinState(pinSIG));
           }
         }),
       );
@@ -1211,11 +1242,10 @@ PartSimulationRegistry.register('buzzer', {
       const sound = amps !== undefined && amps >= BUZZER_SOUND_A;
       // The canvas re-applies the saved `hasSignal` (off) to the element when
       // a property of the buzzer is edited: the mark says what the circuit
-      // says. With a board it is the board's to set.
+      // says. With a board it is the note's to set (startTone, stopTone).
       if (bench && el.hasSignal !== undefined && !!el.hasSignal !== sound) el.hasSignal = sound;
       if (sound === benchSounding) return;
       benchSounding = sound;
-      if (el.hasSignal !== undefined) el.hasSignal = sound;
       if (sound) {
         dutyLevel = PEAK;
         startTone(BUZZER_TONE_HZ);
@@ -1238,11 +1268,12 @@ PartSimulationRegistry.register('buzzer', {
         if ((state.boards.length === 0) !== (prev.boards.length === 0)) benchUpdate();
       }),
     );
+    // Nothing sounds yet, whatever mark the project was saved with.
+    drawSounding(false);
     benchUpdate();
 
     return () => {
       disarmUnlock();
-      if (benchSounding && el.hasSignal !== undefined) el.hasSignal = false;
       benchSounding = false;
       if (activeOsc) {
         try {
@@ -1257,7 +1288,7 @@ PartSimulationRegistry.register('buzzer', {
       }
       isSounding = false;
       pwmActive = false;
-      if (el.playing !== undefined) el.playing = false;
+      drawSounding(false);
       playWhen = null;
       lastSimMs = null;
       onWhen = null;

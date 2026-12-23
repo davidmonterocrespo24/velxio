@@ -4,7 +4,7 @@
  * SPE without MSTR and answers from ISR(SPI_STC_vect). Both firmwares are
  * compiled sketches (fixtures/spi_slave_*), not imitations.
  *
- * avr8js models the SPI master only, so before BusRegistry.relinkSpiSlaves the
+ * avr8js models the SPI master only, so before BusRegistry.relinkSlaves the
  * slave never heard a byte and the master read the idle line (0xFF). Now the
  * slave is a device on the master's bus: every frame lands in its SPDR with
  * SPIF set, and the byte its ISR loaded goes back on MISO in the next frame.

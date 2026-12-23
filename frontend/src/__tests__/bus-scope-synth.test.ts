@@ -7,6 +7,8 @@
  *  - an engine whose bus completes at once (rp2040js): the steps are laid out
  *    one after the other from a bus-busy cursor, and once it is more than
  *    MAX_LEAD_MS ahead of the clock a transfer is left out whole;
+ *  - an engine that tells of a step when it is over (stm32js);
+ *  - a UART's frames, with its parity and stop bits;
  *  - nobody looking: nothing is built or handed over, and the levels are
  *    drawn in full when someone looks again.
  */
@@ -14,7 +16,9 @@ import { describe, it, expect } from 'vitest';
 import {
   I2cScopeSynth,
   SpiScopeSynth,
+  UartScopeSynth,
   MAX_LEAD_MS,
+  MAX_LEAD_CHARACTERS,
   FLUSH_EDGES,
   CHUNK_SAMPLES,
   type ScopeRun,
@@ -231,6 +235,238 @@ describe('I2C on an engine whose bus completes at once', () => {
     synth.flush();
     expect(edges.length).toBeGreaterThan(before);
     expect(edges[before]!.timeMs).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe('an engine that tells of a step when it is over on the wire', () => {
+  it('SPI: the frame ends at the clock, and the next one starts where it ended', () => {
+    const { sink, edges } = sinkFor([SCK, MOSI, MISO]);
+    const clock = { now: 1 };
+    const synth = new SpiScopeSynth({
+      sink: () => sink,
+      sck: () => SCK,
+      mosi: () => MOSI,
+      miso: () => MISO,
+      nowMs: () => clock.now,
+      config: () => ({ enabled: true, mode: 0, hz: 1_000_000, bits: 8 }),
+      toldAtEnd: true,
+    });
+    const rising = () =>
+      edges.filter((e) => e.pin === SCK && e.state).map((e) => Math.round(e.timeMs * 1e6));
+    synth.frame(0xa5, 0x3c, 8);
+    clock.now += 0.008; // back to back, as a DMA stream sends them
+    synth.frame(0x5a, 0xc3, 8);
+    clock.now += 0.02; // and one after a pause of 12 us
+    synth.frame(0xff, 0x00, 8);
+    synth.release();
+    // In nanoseconds: eight periods of 1 us that end at 1 ms, at 1.008 ms and at 1.028 ms.
+    const byte = (end: number) => Array.from({ length: 8 }, (_, i) => end - 8000 + i * 1000 + 500);
+    expect(rising()).toEqual([...byte(1_000_000), ...byte(1_008_000), ...byte(1_028_000)]);
+    // Nothing is drawn after the moment the engine told of it.
+    expect(Math.max(...edges.map((e) => e.timeMs))).toBeCloseTo(1.028, 9);
+    expect(readSpi(edges, 0, 8)).toEqual([
+      { mosi: 0xa5, miso: 0x3c },
+      { mosi: 0x5a, miso: 0xc3 },
+      { mosi: 0xff, miso: 0x00 },
+    ]);
+  });
+
+  it('I2C: the address, the byte and the STOP each end at the clock', () => {
+    const { sink, edges } = sinkFor([SDA, SCL]);
+    const clock = { now: 1 };
+    const synth = new I2cScopeSynth({
+      sink: () => sink,
+      sda: () => SDA,
+      scl: () => SCL,
+      nowMs: () => clock.now,
+      timing: () => ({ lowMs: 0.005, highMs: 0.005 }),
+      toldAtEnd: true,
+    });
+    const T = 0.01; // 100 kHz
+    clock.now = 1 + T;
+    synth.start();
+    clock.now += 9 * T;
+    synth.address(0x3c, false, true);
+    clock.now += 0.05 + 9 * T; // the program takes 50 us over the byte it sends next
+    synth.write(0x81, true);
+    clock.now += T;
+    synth.stop();
+    synth.release();
+    const at = (ms: number) => Math.round(ms * 1e6);
+    const rises = edges.filter((e) => e.pin === SCL && e.state).map((e) => at(e.timeMs));
+    // START's own rise, nine clocks of the address from 1.01, nine of the byte from 1.15, STOP's.
+    const nine = (from: number) => Array.from({ length: 9 }, (_, i) => at(from + i * T + T / 2));
+    expect(rises).toEqual([
+      at(1 + T / 4),
+      ...nine(1 + T),
+      ...nine(1 + 10 * T + 0.05),
+      at(clock.now - T / 2),
+    ]);
+    expect(Math.max(...edges.map((e) => e.timeMs))).toBeLessThanOrEqual(clock.now);
+  });
+});
+
+// ── UART ────────────────────────────────────────────────────────────────────
+
+const TX = 7;
+
+type UartLine = {
+  baud: number;
+  dataBits: number;
+  parity: 'none' | 'even' | 'odd';
+  stopBits: number;
+};
+const EIGHT_N_ONE: UartLine = { baud: 9600, dataBits: 8, parity: 'none', stopBits: 1 };
+
+function uart(
+  clock: { now: number },
+  sink: ScopeSink,
+  line: UartLine | null = EIGHT_N_ONE,
+  toldAtEnd = false,
+) {
+  return new UartScopeSynth({
+    sink: () => sink,
+    tx: () => TX,
+    nowMs: () => clock.now,
+    line: () => line,
+    toldAtEnd,
+  });
+}
+
+/** What a receiver makes of a trace: it looks for a start bit, then samples the middle of each bit. */
+function readUart(edges: ScopeEdge[], { baud, dataBits, parity, stopBits }: UartLine) {
+  const T = 1000 / baud;
+  const levelAt = (t: number) => edges.filter((e) => e.timeMs <= t).at(-1)?.state ?? false;
+  const got: Array<{ at: number; value: number; parity: boolean | null; stop: boolean }> = [];
+  let from = -Infinity;
+  for (const e of edges) {
+    if (e.state || e.timeMs < from) continue;
+    const bit = (k: number) => levelAt(e.timeMs + (k + 0.5) * T);
+    let value = 0;
+    for (let i = 0; i < dataBits; i++) if (bit(1 + i)) value |= 1 << i;
+    const beforeStop = 1 + dataBits + (parity === 'none' ? 0 : 1);
+    got.push({
+      at: e.timeMs,
+      value,
+      parity: parity === 'none' ? null : bit(1 + dataBits),
+      stop: bit(beforeStop),
+    });
+    from = e.timeMs + (beforeStop + stopBits - 0.5) * T;
+  }
+  return got;
+}
+
+describe('UART', () => {
+  it('sends what it is given at once one frame after the other, and rests high', () => {
+    const { sink, edges } = sinkFor([TX]);
+    const clock = { now: 3 };
+    const synth = uart(clock, sink);
+    for (const c of 'Hi!') synth.frame(c.charCodeAt(0)); // as print() fills a FIFO: the clock stands
+    synth.flush();
+    const T = 1000 / 9600;
+    const got = readUart(edges, EIGHT_N_ONE);
+    expect(got.map((f) => String.fromCharCode(f.value)).join('')).toBe('Hi!');
+    expect(got.every((f) => f.stop)).toBe(true);
+    got.forEach((f, i) => expect(f.at).toBeCloseTo(3 + i * 10 * T, 9));
+    expect(edges[0]).toMatchObject({ state: true }); // the rest level its first start bit falls from
+    expect(edges.at(-1)!.state).toBe(true);
+    for (let i = 1; i < edges.length; i++) expect(edges[i]!.timeMs).toBeGreaterThanOrEqual(edges[i - 1]!.timeMs);
+  });
+
+  it.each([
+    { baud: 9600, dataBits: 8, parity: 'even', stopBits: 1 },
+    { baud: 9600, dataBits: 8, parity: 'odd', stopBits: 2 },
+    { baud: 115200, dataBits: 7, parity: 'even', stopBits: 1 },
+    { baud: 300, dataBits: 5, parity: 'none', stopBits: 2 },
+  ] as const)('$dataBits data bits, $parity parity, $stopBits stop at $baud', (line) => {
+    const { sink, edges } = sinkFor([TX]);
+    const synth = uart({ now: 0 }, sink, line);
+    const mask = (1 << line.dataBits) - 1;
+    const sent = [0x55, 0x01, 0x00, 0x7f].map((v) => v & mask);
+    for (const v of sent) synth.frame(v);
+    synth.flush();
+    const got = readUart(edges, line);
+    expect(got.map((f) => f.value)).toEqual(sent);
+    const ones = (v: number) => v.toString(2).replaceAll('0', '').length;
+    if (line.parity !== 'none') {
+      expect(got.map((f) => (ones(f.value) + (f.parity ? 1 : 0)) % 2)).toEqual(
+        sent.map(() => (line.parity === 'even' ? 0 : 1)),
+      );
+    }
+    const bits = 1 + line.dataBits + (line.parity === 'none' ? 0 : 1) + line.stopBits;
+    expect(got[1]!.at - got[0]!.at).toBeCloseTo((bits * 1000) / line.baud, 9);
+  });
+
+  it('a frame told at its end ends at the clock, and nothing is drawn before the pad rose', () => {
+    const { sink, edges } = sinkFor([TX]);
+    const clock = { now: 5 };
+    const synth = uart(clock, sink, EIGHT_N_ONE, true);
+    const T = 1000 / 9600;
+    // Serial.begin(): the transmitter puts the pad high, half a bit before the first frame starts.
+    synth.padEdge(TX, 5);
+    sink(TX, true, 5);
+    clock.now = 5 + 10.5 * T;
+    synth.frame(0x41);
+    synth.release();
+    const [f] = readUart(edges, EIGHT_N_ONE);
+    expect(f!.value).toBe(0x41);
+    expect(f!.at).toBeCloseTo(5 + 0.5 * T, 9);
+    for (let i = 1; i < edges.length; i++) expect(edges[i]!.timeMs).toBeGreaterThanOrEqual(edges[i - 1]!.timeMs);
+    expect(edges.at(-1)!.timeMs).toBeLessThanOrEqual(clock.now);
+  });
+
+  it('draws a break, told as it ends, between the bytes around it', () => {
+    const { sink, edges } = sinkFor([TX]);
+    const clock = { now: 5 };
+    const synth = uart(clock, sink, EIGHT_N_ONE, true);
+    const T = 1000 / 9600;
+    synth.frame(0x41);
+    const sent = edges.length; // told ahead of its microtask, as release() below hands the rest over
+    clock.now = 5 + 15 * T;
+    synth.low(13 * T);
+    clock.now = 5 + 26 * T;
+    synth.frame(0x55);
+    synth.release();
+    expect(sent).toBeLessThanOrEqual(edges.length);
+    const falls = edges.filter((e, i) => !e.state && edges[i - 1]?.state);
+    const low = falls.find((e) => Math.abs(e.timeMs - (5 + 2 * T)) < 1e-9)!;
+    const rise = edges.find((e) => e.state && e.timeMs > low.timeMs)!;
+    expect(rise.timeMs - low.timeMs).toBeCloseTo(13 * T, 9);
+    expect(readUart(edges, EIGHT_N_ONE).map((f) => [f.value, f.stop])).toEqual([
+      [0x41, true],
+      [0x00, false],
+      [0x55, true],
+    ]);
+  });
+
+  it('draws all that a full FIFO holds, and leaves out, whole, what comes on top of it', () => {
+    const { sink, edges } = sinkFor([TX]);
+    const synth = uart({ now: 0 }, sink);
+    const values = Array.from({ length: MAX_LEAD_CHARACTERS }, (_, i) => i);
+    for (const v of values) synth.frame(v);
+    expect(synth.skippedFrames).toBe(0);
+    for (let i = 0; i < 10; i++) synth.frame(0xff);
+    expect(synth.skippedFrames).toBeGreaterThanOrEqual(8);
+    expect(synth.release()).toBe(true); // what the clock has not reached waits
+    synth.flush();
+    expect(synth.release()).toBe(false);
+    const got = readUart(edges, EIGHT_N_ONE).map((f) => f.value);
+    expect(got.slice(0, values.length)).toEqual(values);
+    expect(got).toHaveLength(values.length + 10 - synth.skippedFrames);
+  });
+
+  it('the sketch takes the pad back: what was still to be drawn gives way', () => {
+    const { sink, edges } = sinkFor([TX]);
+    const clock = { now: 0 };
+    const synth = uart(clock, sink);
+    synth.frame(0x00);
+    synth.frame(0x00);
+    clock.now = 0.5;
+    synth.padEdge(TX, 0.5);
+    sink(TX, true, 0.5);
+    synth.flush();
+    expect(edges.filter((e) => e.timeMs > 0.5)).toEqual([]);
+    expect(edges.at(-1)).toEqual({ pin: TX, state: true, timeMs: 0.5 });
   });
 });
 

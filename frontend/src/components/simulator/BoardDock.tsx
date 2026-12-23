@@ -20,6 +20,7 @@
  */
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { boardHasMotion } from '../../lib/boardMotion';
 import { getProBoard } from '../../lib/proBoardRegistry';
 import { boardBox } from '../../utils/boardGeometry';
 import type { BoardInstance } from '../../types/board';
@@ -75,7 +76,7 @@ export const BoardDock: React.FC<BoardDockProps> = ({
   const sd = def?.builtInSd !== undefined;
   const camera = cameraFor(board.boardKind);
   const mic = def?.builtInMicrophone === true;
-  const imu = def?.builtInImu === true;
+  const imu = def?.builtInImu === true || boardHasMotion(board.boardKind);
   const battery = def?.builtInBattery === true;
   const edit = showEdit && !running;
   // Under the board's ROTATED box, so a turned board keeps its row beneath it.

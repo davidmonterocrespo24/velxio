@@ -17,6 +17,7 @@
  * Addresses are indexed when membership changes, never searched per byte.
  */
 
+import { nameOf } from './nameOf';
 import type { DiagnosticSink } from './spiBus';
 import type { I2cTarget, I2cTargetDescriptor, I2cTransactionHandler } from './types';
 import { WORKER_I2C_MODELS } from './workerI2cModels';
@@ -56,6 +57,8 @@ export class I2cBus implements I2cTransactionHandler {
   /** Every target addressed since the last STOP: all of them see that STOP. */
   private readonly touched = new Set<I2cMember>();
   private reading = false;
+  /** Between a START and its STOP. */
+  private open = false;
 
   readonly boardId: string;
   readonly sdaPin: number;
@@ -120,7 +123,7 @@ export class I2cBus implements I2cTransactionHandler {
           boardId: this.boardId,
           owners: [m.owner],
           message:
-            `${m.owner}: its SDA is on pin ${this.sdaPin} but its SCL is on pin ${m.sclPin}, ` +
+            `${nameOf(m.desc)}: its SDA is on pin ${this.sdaPin} but its SCL is on pin ${m.sclPin}, ` +
             `while this bus is clocked on pin ${this.sclPin}; the chip never sees the clock and ` +
             `never answers.`,
         });
@@ -163,7 +166,7 @@ export class I2cBus implements I2cTransactionHandler {
         boardId: this.boardId,
         owners: [m.owner],
         message:
-          `${m.owner} is on the I2C bus whose SDA is pin ${this.sdaPin}, but this board's ` +
+          `${nameOf(m.desc)} is on the I2C bus whose SDA is pin ${this.sdaPin}, but this board's ` +
           `processor runs in the backend and has no model of the part to answer with, so the ` +
           `board finds nothing at ${m.addresses.map(hex).join(', ')}. Run this board on an ` +
           `in-browser engine, or use a part the backend models.`,
@@ -172,14 +175,14 @@ export class I2cBus implements I2cTransactionHandler {
   }
 
   private conflict(address: number, list: readonly I2cMember[]): void {
-    const owners = list.map((m) => m.owner).sort();
+    if (address === 0) return; // the general call is for every chip that takes it
     this.report({
       code: 'i2c-address-conflict',
       bus: 'i2c',
       boardId: this.boardId,
-      owners,
+      owners: list.map((m) => m.owner).sort(),
       message:
-        `${owners.join(' and ')} all answer at address ${hex(address)} on the bus whose SDA is ` +
+        `${list.map((m) => nameOf(m.desc)).sort().join(' and ')} all answer at address ${hex(address)} on the bus whose SDA is ` +
         `pin ${this.sdaPin}: every one of them ACKs, and a read returns the wired-AND of their ` +
         `bytes. Give one of them another address, or move it to another bus.`,
     });
@@ -187,8 +190,24 @@ export class I2cBus implements I2cTransactionHandler {
 
   // ── Transactions (the controller port and the soft decoder both call these) ──
 
+  busy(): void {
+    this.open = true;
+    for (const m of this.members.values()) {
+      if (!m.clocked || !m.target.busy) continue;
+      this.touched.add(m); // the STOP is for it too
+      m.target.busy();
+    }
+  }
+
+  holds(seconds: number): boolean {
+    let held = false;
+    for (const m of this.members.values()) if (m.clocked && m.target.holds?.(seconds)) held = true;
+    return held;
+  }
+
   start(address: number, read: boolean): boolean {
     const a = address & 0x7f;
+    if (!this.open) this.busy(); // from a controller that has no word for it
     // A repeated START ends the previous address phase without a STOP: those
     // targets stay in `touched` and see the STOP when it comes.
     this.active = [];
@@ -227,6 +246,7 @@ export class I2cBus implements I2cTransactionHandler {
   }
 
   stop(): void {
+    this.open = false;
     this.active = [];
     if (this.touched.size === 0) return;
     const list = Array.from(this.touched).sort((x, y) => (x.owner < y.owner ? -1 : x.owner > y.owner ? 1 : 0));
@@ -236,6 +256,7 @@ export class I2cBus implements I2cTransactionHandler {
 
   /** The MCU was reset: whatever transaction was open is gone with it. */
   boardReset(): void {
+    this.open = false;
     this.active = [];
     this.touched.clear();
     for (const m of this.members.values()) m.target.boardReset?.();

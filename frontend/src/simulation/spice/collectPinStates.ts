@@ -8,12 +8,13 @@
  * doesn't own) the per-board pin-number mapping.
  */
 import { getBoardPinManager } from '../../store/useSimulatorStore';
-import type { PinSourceState } from './types';
+import type { BoardForSpice, PinSourceState } from './types';
 import type { BoardKind } from '../../types/board';
 import { isStm32BoardKind } from '../../types/board';
 import { stm32PinNameToLinear } from '../Stm32Bridge';
 import { boardPinGroupFor } from './boardPinGroups';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
+import { getBoardPadLoads } from '../../lib/proBoardRegistry';
 
 /**
  * Convert a board pin name (e.g. "9", "A0", "GP26", "GPIO32") to the
@@ -71,6 +72,34 @@ export function pinNameToArduinoPin(pinName: string, boardKind: BoardKind): numb
     return parseInt(pinName, 10);
   }
   return -1;
+}
+
+/**
+ * The pads among `pinNames` that are one line of the board, in lists of two or
+ * more: a header pin brought out twice ('PA5' and 'PA5.1' on a Nucleo, 'A4'
+ * and 'A4.2' on an Uno), one hole with two names ('10' and 'D2' on a XIAO), or
+ * the pads of the reset pin, which is no GPIO.
+ */
+export function samePads(boardKind: BoardKind, pinNames: Iterable<string>): string[][] {
+  const reset = boardPinGroupFor(boardKind).reset?.pins ?? [];
+  const lines = new Map<number | 'reset', string[]>();
+  for (const pinName of new Set(pinNames)) {
+    const pin = reset.includes(pinName) ? 'reset' : pinNameToArduinoPin(pinName, boardKind);
+    if (pin !== 'reset' && pin < 0) continue;
+    const pads = lines.get(pin);
+    if (pads) pads.push(pinName);
+    else lines.set(pin, [pinName]);
+  }
+  return [...lines.values()].filter((pads) => pads.length > 1);
+}
+
+/** The board's own resistors (registerBoardPadLoads) on the lines of `pinNames`, each at the first of those pads. */
+export function wiredPadLoads(boardKind: BoardKind, pinNames: readonly string[]): BoardForSpice['padLoads'] {
+  return getBoardPadLoads(boardKind).flatMap(({ pad, volts, ohms }) => {
+    const pin = pinNameToArduinoPin(pad, boardKind);
+    const wired = pinNames.find((name) => pinNameToArduinoPin(name, boardKind) === pin);
+    return pin >= 0 && wired ? [{ pin: wired, volts, ohms }] : [];
+  });
 }
 
 /**

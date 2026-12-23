@@ -81,6 +81,10 @@ export interface ElectricalSnapshot {
    *  case (`v_<board>_<pin>` for a board pad). connectDigitalInputsToMcu
    *  uses it to recognise a pad reading its own stale source. */
   voltageSources?: string[];
+  /** How well each net is held (BuildNetlistResult.netHold).
+   *  connectDigitalInputsToMcu tells the 0 V of an open contact from a level
+   *  by it, and a level that no pull of the pad moves. */
+  netHold?: ReadonlyMap<string, 'firm' | 'open'>;
 }
 
 interface ElectricalState extends ElectricalSnapshot {
@@ -113,6 +117,7 @@ const EMPTY: ElectricalSnapshot = {
   submittedNetlist: '',
   sourcedNets: new Set(),
   voltageSources: [],
+  netHold: undefined,
 };
 
 export const useElectricalStore = create<ElectricalState>((set) => ({

@@ -154,6 +154,8 @@ export interface ElectricalSnapshot {
   /** Lower-case names of the deck's V-sources, so a consumer can tell a pad's
    *  own source apart from the rest of what holds its net. */
   voltageSources?: string[];
+  /** How well each net is held (BuildNetlistResult.netHold). */
+  netHold?: ReadonlyMap<string, 'firm' | 'open'>;
 }
 
 /** What the service needs from the scheduler. */
@@ -668,6 +670,7 @@ export class CircuitSimulationService {
      *  axis, so the readers get a window that starts at 0. */
     start?: number;
     sourcedNets: Set<string>;
+    netHold: ReadonlyMap<string, 'firm' | 'open'>;
     /** The deck's capacitors and inductors (reactiveDevicesOf). */
     reactive: ReactiveDevice[];
     /** How long a step of this deck takes to settle, when the deck is a
@@ -2026,7 +2029,8 @@ export class CircuitSimulationService {
       },
     };
     const built = buildNetlist(input);
-    const { netlist, pinNetMap, nets, voltageSources, sourcedNets, staticPads, memoryCells, nodeMemoryCells } = built;
+    const { netlist, pinNetMap, nets, voltageSources, sourcedNets, netHold, staticPads, memoryCells, nodeMemoryCells } =
+      built;
     let analysis = built.analysis;
     const padNames = new Set<string>();
     for (const b of input.boards) {
@@ -2135,6 +2139,7 @@ export class CircuitSimulationService {
       period: analysis.kind === 'tran' ? analysis.period : undefined,
       start: analysis.kind === 'tran' && analysis.start ? Number(analysis.start) : undefined,
       sourcedNets,
+      netHold,
       reactive,
       settleS: padSettleS,
       switchSettleS,
@@ -2306,6 +2311,7 @@ export class CircuitSimulationService {
       warnings: vec.warnings,
       sourcedNets: ctx.sourcedNets,
       voltageSources: ctx.voltageSources.map((vs) => vs.toLowerCase()),
+      netHold: ctx.netHold,
     };
     // A step started by hand goes out along its curve (see `following`),
     // to the pins too: what the work solved on the way was held from them.
