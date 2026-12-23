@@ -2830,7 +2830,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     updateWire,
   ]);
 
-  // Recalculate wire positions when components change (e.g., when loading an example)
+  // Recalculate wire positions when components change (e.g., when loading an example),
+  // and when a board comes: a wire of a saved project can be waiting for it. By
+  // id, so that dragging a board, or its serial output, asks for nothing here.
+  const boardIds = boards.map((b) => b.id).join('|');
   useEffect(() => {
     // Wait for components to render and pinInfo to be available
     // Use multiple retries to ensure pinInfo is ready
@@ -2842,7 +2845,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     timers.push(setTimeout(() => recalculateAllWirePositions(), 500));
 
     return () => timers.forEach((t) => clearTimeout(t));
-  }, [components, recalculateAllWirePositions]);
+  }, [components, boardIds, recalculateAllWirePositions]);
 
   // A wire endpoint still at (0,0) was STORED after every timer above had
   // already fired — the example loader writes wires with zeroed endpoints

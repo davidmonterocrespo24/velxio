@@ -181,7 +181,7 @@ const COMPONENT_PIN_ALIASES: Record<string, Record<string, string>> = {
   },
 };
 
-function normalizePinName(metadataId: string, pinName: string): string {
+export function normalizePinName(metadataId: string, pinName: string): string {
   return COMPONENT_PIN_ALIASES[metadataId]?.[pinName] ?? pinName;
 }
 
@@ -209,7 +209,7 @@ export function registerWokwiBoardPinResolver(resolver: WokwiBoardPinResolver | 
   boardPinResolver = resolver;
 }
 
-function resolveBoardPin(boardKind: string, pinName: string): string {
+export function resolveBoardPin(boardKind: string, pinName: string): string {
   if (!boardPinResolver || !boardKind || !pinName) return pinName;
   try {
     return boardPinResolver(boardKind, pinName) || pinName;
@@ -255,7 +255,10 @@ export function registerWokwiPartTranslator(translator: WokwiPartTranslator | nu
   partTranslator = translator;
 }
 
-function translatePart(type: string, attrs: Record<string, unknown>): WokwiPartTranslation | null {
+export function translatePart(
+  type: string,
+  attrs: Record<string, unknown>,
+): WokwiPartTranslation | null {
   if (!partTranslator) return null;
   try {
     const t = partTranslator(type, attrs);
@@ -305,7 +308,7 @@ const HEX_TO_COLOR_NAME: Record<string, string> = {
   '#ffd700': 'gold',
 };
 
-function colorToHex(color: string): string {
+export function colorToHex(color: string): string {
   if (!color) return '#888888';
   if (color.startsWith('#')) return color.toLowerCase();
   return COLOR_NAME_TO_HEX[color.toLowerCase()] ?? '#888888';
@@ -317,7 +320,7 @@ function hexToColorName(hex: string): string {
 
 // ── Type conversion ───────────────────────────────────────────────────────────
 
-function wokwiTypeToMetadataId(type: string): string {
+export function wokwiTypeToMetadataId(type: string): string {
   // Velxio has no half-size breadboard element; the full board is a strict
   // superset of its hole names (columns 1-30 exist on both), so every
   // connection stays valid — the part just renders longer.

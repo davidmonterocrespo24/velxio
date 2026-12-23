@@ -74,6 +74,7 @@ import {
 import { computeWireSplit } from '../utils/wireSplit';
 import { isSamePin } from '../utils/wireStartPin';
 import { generateUUID } from '../utils/uuid';
+import { toOurFormat } from '../utils/savedProject';
 import {
   routeAroundObstacles,
   collectComponentObstacles,
@@ -4068,7 +4069,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return { kind: 'board', id };
     },
 
-    loadProjectState: (payload) => {
+    loadProjectState: (saved) => {
+      // Not every project was saved by the editor: a part another program
+      // wrote its own way is read into ours before anything looks at it.
+      const payload = toOurFormat(saved);
       const {
         stopSimulation,
         removeBoard,
