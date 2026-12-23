@@ -150,7 +150,7 @@ describe('a starter of the New project window that comes late', () => {
     const chunk = held();
     h[late] = chunk.wait;
     await pick(board);
-    expect(asked).toBe(1);
+    await vi.waitFor(() => expect(asked).toBe(1));
     openMine();
     chunk.come();
     await settle();
@@ -160,7 +160,7 @@ describe('a starter of the New project window that comes late', () => {
   it.each(['Arduino Uno', 'Arduino Mega'])('%s: opens when nothing else came', async (board) => {
     window.history.replaceState(null, '', '/es/project/open-1');
     await pick(board);
-    expect(sim().boards).toHaveLength(1);
+    await vi.waitFor(() => expect(sim().boards).toHaveLength(1));
     expect(useProjectStore.getState().currentProject).toBeNull();
     expect(window.location.pathname).toBe('/es/editor');
   });
