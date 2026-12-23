@@ -54,6 +54,7 @@ import {
   giveProgramBack,
   giveProgramToBoard,
   isProgramFile,
+  programAfter,
   programLanguage,
   takeBoardlessProgram,
 } from '../utils/boardlessSketch';
@@ -1897,9 +1898,6 @@ export interface BoardClipboard {
   libraries?: string[];
   files: Array<{ name: string; content: string }>;
   folders: string[];
-  /** The program the canvas had before its first board, while one is there:
-   *  `files` are then the later version of it (pasteClipboard). */
-  programBefore?: ReadonlyArray<object>;
 }
 
 /** A copied component: its part, properties and where it was (the paste
@@ -3475,6 +3473,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const running = nextActive ? nextActive.running : false;
         return { boards, activeBoardId, wires, running };
       });
+      // The last board of a canvas that had a program before its first one
+      // leaves its files there.
+      const left = board && get().boards.length === 0 ? programAfter(board.activeFileGroupId) : null;
       // Clean up file group in editor store
       if (board) {
         useEditorStore.getState().deleteFileGroup(board.activeFileGroupId);
@@ -3488,7 +3489,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const nb = get().boards.find((b) => b.id === newActiveId);
         if (nb) useEditorStore.getState().setActiveGroup(nb.activeFileGroupId);
       }
-      if (get().boards.length === 0) giveProgramBack();
+      giveProgramBack(left);
       // ── Interconnect: drop board and rebuild routes ──────────────────
       icUnbindBoard(boardId);
       icUpdateWires(get().wires);
@@ -3930,7 +3931,6 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             libraries: board.libraries ? [...board.libraries] : undefined,
             files: files.map((f) => ({ name: f.name, content: f.content })),
             folders: [...(editor.folderGroups[board.activeFileGroupId] ?? [])],
-            programBefore: editor.programBeforeBoard?.files,
           },
         },
       });
@@ -4027,15 +4027,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const x = Math.round(pasted.x);
       const y = Math.round(pasted.y);
       // Onto a canvas with a program and no board, that program stays and the
-      // copy's code does not come: it is still in the clipboard. Not when the
-      // copy IS that program, of the board that had taken it and was removed
-      // since.
-      const program = get().boards.length === 0 ? boardlessProgram() : null;
-      const sameProgram = !!program?.files.every((f, i) => f === clip.programBefore?.[i]);
-      const kept = program && !sameProgram ? program.files : [];
-      const codeStays = kept.some((f) => isProgramFile(f.name));
+      // copy's code does not come: it is still in the clipboard. When the two
+      // are the same (the board copied, then removed), the copy's language and
+      // libraries are the program's.
+      const kept = get().boards.length === 0 ? (boardlessProgram()?.files ?? []) : [];
+      const same =
+        kept.length === clip.files.length &&
+        kept.every((f, i) => f.name === clip.files[i].name && f.content === clip.files[i].content);
+      const codeStays = !same && kept.some((f) => isProgramFile(f.name));
       const id = get().addBoard(clip.boardKind as BoardKind, x, y, undefined, {
-        keepProgram: !sameProgram,
+        keepProgram: true,
       });
       const patch: Partial<BoardInstance> = {
         rotation: clip.rotation || undefined,

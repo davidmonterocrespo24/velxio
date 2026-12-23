@@ -4,7 +4,8 @@
  * unknown, a project saved after its board was removed. The first board a
  * person added to it opened with the example of its kind, and the next save
  * stored that example over the program (velxio/velxio-prod#620). Now that board
- * takes the program: utils/boardlessSketch.ts.
+ * takes the program, and the last one leaves it on the canvas:
+ * utils/boardlessSketch.ts.
  */
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -32,11 +33,12 @@ vi.hoisted(() => {
 
 import { clearWorkspaceForStarter } from '../components/editor/NewProjectDialog';
 import { exampleProjects } from '../data/examples';
+import { installDesktopMenuListener } from '../desktop/menu';
 import { registerProBoards } from '../lib/proBoardRegistry';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import type { BoardKind } from '../types/board';
-import { boardlessProgram, boardlessSketchFiles } from '../utils/boardlessSketch';
+import { boardlessProgram, boardlessSketchFiles, putProgramAside } from '../utils/boardlessSketch';
 import { exampleIsBoardless } from '../utils/exampleToBuildNetlistInput';
 import { loadExample } from '../utils/loadExample';
 import { buildSavePayload } from '../utils/projectPayload';
@@ -153,6 +155,12 @@ describe('the language', () => {
     expect(board('esp32').languageMode).toBe('espidf');
   });
 
+  it('a sketch with Python next to it is an Arduino project', () => {
+    open([PY, INO]);
+    add('esp32');
+    expect(board('esp32').languageMode).toBe('arduino');
+  });
+
   it('a board that runs Linux keeps the files too', () => {
     open([INO, LIB]);
     add('raspberry-pi-3');
@@ -181,7 +189,11 @@ describe('who adds the board, and where', () => {
     expect(filesOf('group-arduino-uno')[0].content).toContain('// Arduino Blink Example');
   });
 
-  it.each(['esp32', 'esp32-c3', 'arduino-uno', 'raspberry-pi-3'])('the untouched example of a %s is nobody\'s program', (kind) => {
+  it.each(['esp32', 'esp32-c3', 'arduino-uno', 'raspberry-pi-3', 'acme-seeded'])('the untouched example of a %s is nobody\'s program', (kind) => {
+    registerProBoards([
+      { kind: 'acme-seeded', label: 'Acme', fqbn: 'a:b:c', description: '', tag: 'acme-seeded', size: { w: 1, h: 1 },
+        defaultFiles: { arduino: [f('sketch.ino', '// what an Acme board opens with\nvoid setup() {}\nvoid loop() {}\n')] } },
+    ] as never);
     const [example] = (sim().addBoard(kind as BoardKind, 0, 0, 'seed'), filesOf('group-seed'));
     open([f(example.name, example.content.replace(/\n/g, '\r\n'))]);
     expect(boardlessProgram()).toBeNull();
@@ -233,29 +245,100 @@ describe('a circuit of the gallery with no board', () => {
     add('esp32');
     expect(shown()).toContain('lamp()');
   });
+
+  it('and it goes alone: no file, folder or tab of the project before', async () => {
+    open([INO, LIB], 'group-arduino-uno', ['notes']);
+    ed().openFile(ed().files[1].id);
+    ed().setActiveFile(ed().files[0].id);
+    await loadExample(first);
+    ed().setFileContent(ed().activeFileId, PY.content);
+    add('esp32');
+    expect(ed().files.map((x) => x.content)).toEqual([PY.content]);
+    expect(ed().folderGroups['group-esp32']).toEqual([]);
+    expect(ed().openFileIds).toEqual(ed().files.map((x) => x.id));
+  });
 });
 
-describe('the wrong board, removed at once', () => {
-  it.each(['esp32', 'arduino-uno'])('gives the canvas its program back (%s)', (kind) => {
+it('a new project of the Desktop menu, with a chip open in the editor: nothing of the one before', async () => {
+  open([INO, LIB]);
+  ed().createFileGroup('group-chip-1', [f('chip.c', 'int main;')]);
+  ed().setActiveGroup('group-chip-1');
+  let choose: (event: { payload: { action: string } }) => void = () => {};
+  vi.stubGlobal('__TAURI__', { event: { listen: async (_name: string, cb: typeof choose) => ((choose = cb), () => {}) } });
+  vi.stubGlobal('confirm', () => true);
+  await installDesktopMenuListener();
+  choose({ payload: { action: 'new-project' } });
+  vi.unstubAllGlobals();
+  add('esp32');
+  expect(project()).not.toContain('lamp()');
+  expect(shown()).toContain('// Arduino Blink Example');
+});
+
+describe('the last board, removed', () => {
+  it.each(['esp32', 'arduino-uno'])('leaves the canvas its program (%s)', (kind) => {
     open([INO, LIB], 'group-arduino-uno', ['notes']);
-    const before = ed().fileGroups;
-    const files = ed().files;
-    const id = add(kind);
-    sim().removeBoard(id);
-    expect(ed().fileGroups).toEqual(before);
+    sim().removeBoard(add(kind));
+    expect(Object.keys(ed().fileGroups)).toEqual(['group-arduino-uno']);
+    expect(filesOf('group-arduino-uno')).toEqual([INO, LIB]);
     expect(ed().folderGroups['group-arduino-uno']).toEqual(['notes']);
-    expect(ed().files).toEqual(files);
     expect(shown()).toBe(INO.content);
     // And the next board takes it again.
     add('esp32-s3');
     expect(saved('group-esp32-s3')).toEqual([INO, LIB]);
   });
 
-  it('as it was before the board: what was written on it goes with it, as with any board', () => {
-    open([INO]);
+  it.each(['esp32', 'arduino-uno'])('as it is on the board by then, and not as it was an hour ago (%s)', (kind) => {
+    open([INO, LIB], '', ['notes']);
+    add(kind);
+    const later = f('sketch.ino', 'void setup() { anHourLater(); }\n');
+    ed().setFileContent(ed().activeFileId, later.content);
+    ed().deleteFile(ed().files[1].id);
+    ed().createFolder('more');
+    const added = f('src/pins.h', '#define LAMP 4\n');
+    ed().setFileContent(ed().createFile(added.name), added.content);
+    const blank = f('src/todo.txt', '');
+    ed().createFile(blank.name);
+    ed().openFile(ed().files[1].id);
+
+    sim().removeBoard(kind);
+    expect(ed().activeGroupId).toBe('');
+    expect(filesOf('')).toEqual([later, added, blank]);
+    expect(ed().folderGroups['']).toEqual(['notes', 'more']);
+    expect(shown()).toBe(added.content);
+    expect(ed().programBeforeBoard).toBeNull();
+    add('esp32-s3');
+    expect(saved('group-esp32-s3')).toEqual([later, added, blank]);
+  });
+
+  it('without the example it had opened with, unless somebody wrote in it', () => {
+    open([WORLD]);
+    sim().removeBoard(add('esp32'));
+    expect(filesOf('group-arduino-uno')).toEqual([WORLD]);
     add('esp32');
-    ed().setFileContent(ed().activeFileId, 'void setup() { other(); }\n');
+    ed().setFileContent(ed().files.find((x) => x.name === 'sketch.ino')!.id, INO.content);
     sim().removeBoard('esp32');
+    expect(filesOf('group-arduino-uno')).toEqual([INO, WORLD]);
+  });
+
+  it('leaves the program as its first board found it when there is nobody\'s work on it', () => {
+    open([INO, LIB]);
+    add('esp32');
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    expect(shown()).not.toBe(INO.content);
+    sim().removeBoard('esp32');
+    expect(filesOf('group-arduino-uno')).toEqual([INO, LIB]);
+  });
+
+  it('or when that board brought a program of its own, which goes with it', () => {
+    open([INO, LIB], 'group-arduino-uno', ['notes']);
+    putProgramAside();
+    sim().addBoard('esp32', 0, 0);
+    ed().setFileContent(ed().activeFileId, 'void setup() { ofTheCircuitPlaced(); }\n');
+    expect(Object.keys(ed().fileGroups)).toEqual(['group-esp32']);
+    expect(project()).not.toContain('lamp()');
+    sim().removeBoard('esp32');
+    expect(filesOf('group-arduino-uno')).toEqual([INO, LIB]);
+    expect(ed().folderGroups['group-arduino-uno']).toEqual(['notes']);
     expect(shown()).toBe(INO.content);
   });
 
@@ -275,14 +358,26 @@ describe('the wrong board, removed at once', () => {
     expect(shown()).toContain('// Arduino Blink Example');
   });
 
-  it('not while another board is there', () => {
+  it('not while another board is there, whose own example never takes its place', () => {
     open([INO]);
     add('esp32');
     add('arduino-nano');
     sim().removeBoard('esp32');
     expect(project()).not.toContain('lamp()');
+    ed().setFileContent(ed().createFile('notes.txt'), 'of the Nano');
     sim().removeBoard('arduino-nano');
-    expect(shown()).toBe(INO.content);
+    expect(filesOf('group-arduino-uno')).toEqual([INO, f('notes.txt', 'of the Nano')]);
+  });
+
+  it('nothing for the example that is loading, with what was typed while it did', async () => {
+    open([INO, LIB]);
+    add('esp32');
+    const loading = loadExample(exampleProjects.find((e) => e.id === 'an-voltage-divider')!);
+    for (const { id, content } of ed().files) ed().setFileContent(id, `${content}// typed meanwhile\n`);
+    await loading;
+    expect(project()).not.toContain('lamp()');
+    add('esp32');
+    expect(shown()).toContain('// Arduino Blink Example');
   });
 });
 
@@ -290,15 +385,17 @@ describe('a board that is pasted', () => {
   function copyOf(kind: string, files: Array<{ name: string; content: string }>): void {
     const id = sim().addBoard(kind as BoardKind, 0, 0);
     ed().loadFiles(files);
+    sim().updateBoard(id, { libraries: ['Copied'] });
     sim().copyBoard(id);
   }
 
   it('leaves its own code behind on a canvas with a program and no board', () => {
-    copyOf('esp32', [f('sketch.ino', 'void setup() { copied(); }\n')]);
+    copyOf('esp32', [f('sketch.ino', 'void setup() { copied(); }\n'), f('copied.h', '')]);
     open([INO, LIB]);
     const { id } = sim().pasteClipboard()!;
     expect(saved(`group-${id}`)).toEqual([INO, LIB]);
     expect(shown()).toBe(INO.content);
+    expect(board(id).libraries).toBeUndefined();
   });
 
   it('brings it to an empty one, and next to a World', () => {
@@ -310,16 +407,32 @@ describe('a board that is pasted', () => {
     expect(saved(`group-${sim().pasteClipboard()!.id}`)).toEqual([code, WORLD]);
   });
 
-  it.each(['esp32', 'arduino-uno'])('copied, removed and pasted (%s): the code it was copied with', (kind) => {
+  it.each(['esp32', 'arduino-uno'])('copied, removed and pasted (%s): as it was, with its libraries', (kind) => {
     open([INO]);
     add(kind);
     const later = { ...INO, content: 'void setup() { later(); }\n' };
     ed().setFileContent(ed().activeFileId, later.content);
+    sim().updateBoard(kind, { libraries: ['Lamps'] });
     sim().copyBoard(kind);
     sim().removeBoard(kind);
     const { id } = sim().pasteClipboard()!;
     expect(saved(`group-${id}`)).toEqual([later]);
     expect(shown()).toBe(later.content);
+    expect(board(id).libraries).toEqual(['Lamps']);
+    // It took the program, so it leaves it again.
+    ed().setFileContent(ed().activeFileId, INO.content);
+    sim().removeBoard(id);
+    expect(filesOf('group-arduino-uno')).toEqual([INO]);
+  });
+
+  it('copied, worked on, removed and pasted: the later work', () => {
+    open([INO]);
+    add('esp32');
+    sim().copyBoard('esp32');
+    const later = { ...INO, content: 'void setup() { later(); }\n' };
+    ed().setFileContent(ed().activeFileId, later.content);
+    sim().removeBoard('esp32');
+    expect(saved(`group-${sim().pasteClipboard()!.id}`)).toEqual([later]);
   });
 });
 

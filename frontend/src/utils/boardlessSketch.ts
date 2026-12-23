@@ -45,10 +45,13 @@
  * canvas's files (addBoard's `keepProgram`). Who adds it decides, not what the
  * editor holds: a loader or an importer adds a board for the files it brings.
  *
- * THE WRONG BOARD, removed again, takes its files with it, as any board does.
- * So the program is kept as it was before the board
- * (useEditorStore.programBeforeBoard), and is the canvas's again when no board
- * is left, as it was while it stayed in a group of its own.
+ * THE LAST BOARD LEAVES IT. Removing a board takes its files with it, but on a
+ * canvas whose program a board took they are that program: they stay on the
+ * canvas as they are by then, and the next board opens with them
+ * (programAfter). The version the first board found is kept too
+ * (useEditorStore.programBeforeBoard), and comes back when nobody's work is on
+ * the last board. Not over work: after an hour on the board it looks like the
+ * same program, and the next save stores it.
  */
 
 import {
@@ -162,17 +165,24 @@ function isGalleryNote(text: string): boolean {
   return !text.replace(/\/\/.*/g, '').replace(/void\s+(setup|loop)\s*\(\s*\)\s*\{\s*\}/g, '').trim();
 }
 
-/** Whether any of `files` is somebody's: not blank, and no text the app put
- *  there itself (the editor's starters, a board's own example, the gallery's
- *  note). */
-function holdWork(files: ReadonlyArray<Named>): boolean {
-  // Read each time: an overlay registers its boards after this module loads.
+/** The texts a board opens with: the editor's starters and the boards' own
+ *  examples. Read each time: an overlay registers its boards after this module
+ *  loads. */
+function exampleTexts(): ReadonlySet<string> {
   const examples = new Set(STARTER_CONTENTS.map(plain));
   for (const byLanguage of [...Object.values(OWN_SEED_FILES), ...listProBoards().map((def) => def.defaultFiles)]) {
     for (const seed of Object.values(byLanguage ?? {})) {
       for (const f of seed ?? []) examples.add(plain(f.content));
     }
   }
+  examples.delete('');
+  return examples;
+}
+
+/** Whether any of `files` is somebody's: not blank, and no text the app put
+ *  there itself (a board's example, the gallery's note). */
+function holdWork(files: ReadonlyArray<Named>): boolean {
+  const examples = exampleTexts();
   return files.some(({ content }) => {
     const text = plain(content);
     return text !== '' && !examples.has(text) && !isGalleryNote(text);
@@ -199,6 +209,22 @@ export function programLanguage(
   return null;
 }
 
+/** `files` of the editor's group `from`, to be kept as group `groupId`: with
+ *  the empty folders and the open tabs of theirs. */
+function keep(files: WorkspaceFile[], from: string, groupId = from): KeptGroup {
+  const s = useEditorStore.getState();
+  const has = (id: string | undefined): id is string => files.some((f) => f.id === id);
+  const folders = s.folderGroups[from] ?? [];
+  const activeFileId = s.activeGroupFileId[from];
+  return {
+    groupId,
+    files,
+    folders: isLeftBehind(folders) ? [] : folders,
+    openFileIds: (s.openGroupFileIds[from] ?? []).filter(has),
+    activeFileId: has(activeFileId) ? activeFileId : files[0].id,
+  };
+}
+
 /**
  * What the first board takes from a canvas with no board: every file of this
  * canvas in the program's group, with its empty folders and open tabs, or null
@@ -209,17 +235,27 @@ export function boardlessProgram(): KeptGroup | null {
   const groupId = boardlessSketchGroupId(s);
   if (groupId === null) return null;
   const files = ofThisCanvas(s.fileGroups[groupId]) as WorkspaceFile[];
-  if (!holdWork(files)) return null;
-  const has = (id: string | undefined): id is string => files.some((f) => f.id === id);
-  const folders = s.folderGroups[groupId] ?? [];
-  const activeFileId = s.activeGroupFileId[groupId];
-  return {
-    groupId,
-    files,
-    folders: isLeftBehind(folders) ? [] : folders,
-    openFileIds: (s.openGroupFileIds[groupId] ?? []).filter(has),
-    activeFileId: has(activeFileId) ? activeFileId : files[0].id,
-  };
+  return holdWork(files) ? keep(files, groupId) : null;
+}
+
+/**
+ * The program a canvas is left with when the board of `boardGroupId` is the
+ * last to go: the files on it, as they are now. Not the example a board opened
+ * with: the file of that name the program had, if any. The program as the first
+ * board found it when nobody's work is on this one (a change of language starts
+ * all the files again) or when that board brought its own. null on a canvas
+ * that had none before its first board: there the files go with the board.
+ */
+export function programAfter(boardGroupId: string): KeptGroup | null {
+  const s = useEditorStore.getState();
+  const before = s.programBeforeBoard;
+  const now = s.fileGroups[boardGroupId] ?? [];
+  if (!before || before.aside || !holdWork(now)) return before;
+  const examples = exampleTexts();
+  const files = now.flatMap((f) =>
+    examples.has(plain(f.content)) ? before.files.filter((b) => b.name === f.name) : [f],
+  );
+  return keep(files, boardGroupId, before.groupId);
 }
 
 /** Take the program out of its group, for the board being added. */
@@ -229,9 +265,18 @@ export function takeBoardlessProgram(): KeptGroup | null {
   return program;
 }
 
-/** Another project's files are coming in over this canvas (an imported .zip):
- *  the program goes with the project it was of, or a board added after the
- *  imported one is removed would open with it. The import's files go where
+/** The first board is coming with a program of its own (a circuit of the
+ *  gallery that an assistant places on this canvas): the canvas's is in none
+ *  of its files, and comes back when the last board goes. Only meaningful with
+ *  no board on the canvas. */
+export function putProgramAside(): void {
+  const program = takeBoardlessProgram();
+  if (program) useEditorStore.setState({ programBeforeBoard: { ...program, aside: true } });
+}
+
+/** Another project's files are coming in over this canvas (an imported .zip, a
+ *  new project of the Desktop menu): the program goes with the project it was
+ *  of, or a board added later would open with it. The files that come go where
  *  the active group is, and with no board that is not a chip's. */
 export function forgetProgram(boards: number): void {
   useEditorStore.setState({ programBeforeBoard: null });
@@ -279,14 +324,14 @@ export function giveProgramToBoard(program: KeptGroup, groupId: string): void {
   );
 }
 
-/** The last board is gone: the program is the canvas's again, as the first
- *  board found it. Not when an example is loading: the program belongs to the
- *  canvas before, and only the file the example writes its note into stays in
- *  the editor. */
-export function giveProgramBack(): void {
-  const program = useEditorStore.getState().programBeforeBoard;
+/** The last board is gone: `program`, what it left (programAfter), is the
+ *  canvas's. Not when an example is loading: the program belongs to the canvas
+ *  before, and only the file the example writes its note into stays in the
+ *  editor. The version the first board found tells: a file typed while the
+ *  example loads is a new one. */
+export function giveProgramBack(program: KeptGroup | null): void {
   if (!program) return;
-  if (program.files.some(isLeftBehind)) {
+  if (useEditorStore.getState().programBeforeBoard?.files.some(isLeftBehind)) {
     useEditorStore.setState((s) => ({
       programBeforeBoard: null,
       files: s.files.filter((f) => f.id === s.activeFileId),

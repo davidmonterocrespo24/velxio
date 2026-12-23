@@ -27,6 +27,7 @@ import { describeError } from './describeError';
 import { MANUAL_CHECK_EVENT } from './UpdateAvailableToast';
 import { dlog } from './log';
 import { triggerDownloadVlx, importVlxFile } from '../utils/vlxFile';
+import { forgetProgram } from '../utils/boardlessSketch';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { useOscilloscopeStore } from '../store/useOscilloscopeStore';
 import { useEditorStore } from '../store/useEditorStore';
@@ -209,6 +210,9 @@ function newProject(): void {
   // board still need to go.
   sim.setComponents([]);
   sim.setWires([]);
+  // The old program too: with a chip's section open the sketch below goes into
+  // that group, and the first board of the new project would take the old one.
+  forgetProgram(0);
   // And the scope's channels: on an empty canvas no net holds the pins they
   // were probed at, so nothing else would ever clear them
   // (velxio/velxio-prod#119).

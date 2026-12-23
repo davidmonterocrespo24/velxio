@@ -157,6 +157,9 @@ export interface KeptGroup {
   folders: string[];
   openFileIds: string[];
   activeFileId: string;
+  /** No board has them: the first one came with a program of its own
+   *  (utils/boardlessSketch.ts, putProgramAside). */
+  aside?: true;
 }
 
 interface RevealLocation {
@@ -196,9 +199,9 @@ interface EditorState {
   activeGroupFileId: Record<string, string>;
   /** Open file IDs within each group */
   openGroupFileIds: Record<string, string[]>;
-  /** The program the canvas had with no board, as its first board took it.
-   *  Removing a board deletes its files; when the last one goes, this is the
-   *  canvas's program again (utils/boardlessSketch.ts). */
+  /** The program the canvas had with no board, as its first board found it.
+   *  Removing a board deletes its files. The last one of such a canvas leaves
+   *  them there, or else this (utils/boardlessSketch.ts, programAfter). */
   programBeforeBoard: KeptGroup | null;
 
   // ── Folders ──────────────────────────────────────────────────────────────
