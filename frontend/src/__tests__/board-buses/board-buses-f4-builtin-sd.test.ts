@@ -101,7 +101,7 @@ describe("a board's own microSD slot on a QEMU board", () => {
   it('reaches the bus map as a portable model on the slot pins', () => {
     primeBusChip('microsd', new Uint8Array(WASM));
     const { id, bridge, sim } = board();
-    bridge.sdImageB64 = Buffer.from(new Uint8Array(1024).fill(7)).toString('base64');
+    bridge.sdImage = new Uint8Array(1024).fill(7);
     sim.syncBuiltinSdCard!();
 
     const map = busRegistry.remoteSpiMap(id);
@@ -128,7 +128,7 @@ describe("a board's own microSD slot on a QEMU board", () => {
     // the written span instead; the slot is then no sink either.
     primeBusChip('microsd', new Uint8Array(WASM));
     const { id, bridge, sim } = board();
-    bridge.sdImageB64 = Buffer.from(new Uint8Array(1024).fill(7)).toString('base64');
+    bridge.sdImage = new Uint8Array(1024).fill(7);
     sim.syncBuiltinSdCard!();
     expect(busRegistry.remoteSpiPublication(id).at(-1)).toEqual({ sinks: { all: false, cs: [] } });
 
@@ -164,7 +164,7 @@ describe("a board's own microSD slot on a QEMU board", () => {
       pins: {},
       spi: [],
     });
-    bridge.sdImageB64 = Buffer.from(new Uint8Array(1024).fill(7)).toString('base64');
+    bridge.sdImage = new Uint8Array(1024).fill(7);
     sim.syncBuiltinSdCard!();
     expect(busRegistry.remoteSpiMap(id)).toEqual([]);
   });
@@ -183,7 +183,7 @@ describe("a board's own microSD slot on a QEMU board", () => {
     // store sets it and the only moment the start message could pick it up.
     const id = useSimulatorStore.getState().addBoard('esp32', 0, 0);
     const bridge = getEsp32Bridge(id)!;
-    bridge.sdImageB64 = Buffer.from(new Uint8Array(512).fill(3)).toString('base64');
+    bridge.sdImage = new Uint8Array(512).fill(3);
     bridge.connect();
     ScriptedSocket.last!.open();
     const start = ScriptedSocket.last!.sent.find((m) => m.type === 'start_esp32');

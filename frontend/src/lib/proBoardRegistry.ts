@@ -72,7 +72,8 @@ export type BuiltInSdSlot =
    * already register the slot themselves may leave them out.
    */
   | { bus: 'spi'; csPin: number; sck?: number; mosi?: number; miso?: number }
-  /** A slot on the chip's own SDMMC host: no bus to share, no select to gate. */
+  /** A slot on the chip's own SD host (an ESP32's SDMMC, an STM32's SDIO): no
+   *  bus to share, no select to gate. */
   | { bus: 'sdmmc' };
 
 export interface ProBoardDef {

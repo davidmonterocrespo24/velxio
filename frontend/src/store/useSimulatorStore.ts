@@ -54,7 +54,7 @@ import {
   type FingerprintFile,
 } from '../utils/sourceFingerprint';
 import { useVfsStore } from './useVfsStore';
-import { b64ToBytes, buildProjectSdImage, decodeSdFiles, bytesToB64 } from '../utils/sdCardFiles';
+import { buildProjectSdImage, cardFullNote, decodeSdFiles } from '../utils/sdCardFiles';
 import {
   autoWireColor,
   DEFAULT_WIRE_COLOR,
@@ -536,8 +536,8 @@ export class Esp32BridgeShim {
       slot && slot.bus === 'spi' && slot.sck !== undefined
         ? { sck: slot.sck, mosi: slot.mosi, miso: slot.miso, cs: slot.csPin }
         : null;
-    const b64 = this.bridge.sdImageB64;
-    if (!pins || !b64) {
+    const image = this.bridge.sdImage;
+    if (!pins || !image) {
       this.sdHandle?.();
       this.sdHandle = null;
       this.sdCard = null;
@@ -545,14 +545,8 @@ export class Esp32BridgeShim {
       return;
     }
     if (!this.sdCard) {
-      try {
-        const image = b64ToBytes(b64);
-        this.sdImageBytes = image.length;
-        this.sdCard = new SdSpiCard(image);
-      } catch (e) {
-        console.warn('[microsd] the board slot image could not be read', e);
-        return;
-      }
+      this.sdImageBytes = image.length;
+      this.sdCard = new SdSpiCard(image);
       this.sdCard.setCs(false);
     }
     const card = this.sdCard;
@@ -1613,6 +1607,53 @@ export function scopeSeedFor(boardId: string, pin: number): { timeMs: number; st
   const pm = pinManagerMap.get(boardId);
   if (timeMs === null || !pm) return null;
   return { timeMs, state: pm.getPinState(pin) };
+}
+
+/** The files of a board's sketch; the open ones for a board whose group has none. */
+function sketchFiles(board: BoardInstance) {
+  const { fileGroups, files } = useEditorStore.getState();
+  const own = fileGroups[board.activeFileGroupId];
+  return own?.length ? own : files;
+}
+
+/**
+ * The image of a memory card at Run: the data files of the sketch of the board
+ * that reads it (null: of the board in the editor), and the files the user put
+ * on it, as the card's panel keeps them. That board's monitor names the files
+ * the card has no room for.
+ */
+export function projectSdImage(boardId: string | null, sdFiles: unknown): Uint8Array {
+  const { boards, activeBoardId } = useSimulatorStore.getState();
+  const board = boards.find((b) => b.id === (boardId ?? activeBoardId));
+  const files = board ? sketchFiles(board) : useEditorStore.getState().files;
+  return buildProjectSdImage(files, decodeSdFiles(sdFiles), {
+    onLeftOut: (names) => {
+      const note = cardFullNote(names);
+      // once: a card on the canvas is made again with every wire it gets
+      if (board && !board.serialOutput.includes(note)) appendSimulatorNote(board.id, note);
+    },
+  });
+}
+
+/**
+ * The image of the card in a board's OWN microSD slot; undefined for a board
+ * with none.
+ *
+ * It is made here because such a card has no component on the canvas to carry
+ * it. A card the user wired there is another one: it builds its own image in the
+ * part and reaches its bus through its own wires. One with no wire at all stands
+ * for the card in the slot, as it did before boards had a panel for theirs.
+ */
+function builtInSdImage(board: BoardInstance): Uint8Array | undefined {
+  if (getProBoard(board.boardKind)?.builtInSd === undefined) return undefined;
+  const { components, wires } = useSimulatorStore.getState();
+  const isWired = (id: string) =>
+    wires.some((w) => w.start.componentId === id || w.end.componentId === id);
+  const loose = components.find((c) => c.metadataId === 'microsd-card' && !isWired(c.id));
+  return projectSdImage(
+    board.id,
+    board.sdFiles?.length ? board.sdFiles : loose?.properties.sdFiles,
+  );
 }
 
 /** Upload a QEMU-Linux board's editor file group into the guest home and run
@@ -4693,44 +4734,19 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // compiler's Arduino path did not until #260. Neither is authoritative
           // alone, and an OR cannot be talked out of a true by a stale or
           // narrower false — which is the direction that used to hurt.
-          const editorState = useEditorStore.getState();
-          const rawFiles = editorState.fileGroups[board.activeFileGroupId];
-          const boardFiles = rawFiles && rawFiles.length > 0 ? rawFiles : editorState.files;
+          //
           // Shared with loadMicroPythonProgram's stub decision so the two
           // cannot disagree about whether this sketch wants WiFi.
-          const hasWifi = (board.hasWifi ?? false) || sketchUsesWifi(boardFiles);
+          const hasWifi = (board.hasWifi ?? false) || sketchUsesWifi(sketchFiles(board));
           esp32Bridge.wifiEnabled = hasWifi;
 
-          // microSD: the BOARD's own slot gets its image here, because it has
-          // no component on the canvas to carry one. A card the user dropped
-          // on the canvas builds its own image in the part and reaches its bus
-          // through its own wires, so nothing about it belongs on the bridge.
-          //
-          // Until F4 this also shipped the image to the QEMU worker (`sd_card`
-          // in the start config) so a Python card of its own could serve it -
-          // a third hand-kept copy of the SD protocol. It does not any more:
-          // the slot is a device of the bus fabric like everything else and
-          // travels in the bus map, where ONE portable model answers beside
-          // the guest (project board-buses-2026-09, D-004).
-          const sdCard = components.find((c) => c.metadataId === 'microsd-card');
-          const builtInSd = getProBoard(board.boardKind)?.builtInSd;
-          if (builtInSd !== undefined) {
-            try {
-              // Uploads come from the card component when one is on the
-              // canvas, else from the BOARD's own slot (board.sdFiles - the
-              // XIAO Sense pattern, same panel, persisted on the board).
-              const uploaded = sdCard
-                ? decodeSdFiles(sdCard.properties.sdFiles)
-                : decodeSdFiles(board.sdFiles);
-              const image = buildProjectSdImage(useEditorStore.getState().files, uploaded);
-              esp32Bridge.sdImageB64 = bytesToB64(image);
-            } catch (e) {
-              console.warn('[microsd] SD image build failed:', e);
-              esp32Bridge.sdImageB64 = undefined;
-            }
-          } else {
-            esp32Bridge.sdImageB64 = undefined;
-          }
+          // microSD: until F4 this also shipped the image to the QEMU worker
+          // (`sd_card` in the start config) so a Python card of its own could
+          // serve it - a third hand-kept copy of the SD protocol. It does not
+          // any more: the slot is a device of the bus fabric like everything
+          // else and travels in the bus map, where ONE portable model answers
+          // beside the guest (project board-buses-2026-09, D-004).
+          esp32Bridge.sdImage = builtInSdImage(board);
           // The slot only reaches the bus through the shim, which owns the
           // card object the panel lists and the model the worker runs.
           (
@@ -4775,6 +4791,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             sensors.push(props);
           }
           stm32Bridge.setSensors(sensors);
+          stm32Bridge.sdImage = builtInSdImage(board);
 
           if (!stm32Bridge.hasFirmware() && board.compiledProgram) {
             stm32Bridge.loadFirmware(board.compiledProgram);
@@ -4809,10 +4826,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             })
           | null;
         if (typeof pioSim?.getPioPeripheral === 'function') {
-          const editorState = useEditorStore.getState();
-          const rawFiles = editorState.fileGroups[board.activeFileGroupId];
-          const boardFiles = rawFiles && rawFiles.length > 0 ? rawFiles : editorState.files;
-          pioSim.getPioPeripheral()?.onSimulationStart?.(boardFiles);
+          pioSim.getPioPeripheral()?.onSimulationStart?.(sketchFiles(board));
         }
       }
 
