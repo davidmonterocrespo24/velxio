@@ -2066,12 +2066,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   loadHex(hexContent: string): void {
     console.log('Loading HEX file...');
 
-    const bytes = hexToUint8Array(hexContent);
-
     // ATmega328P: 32 KB = 16 384 words.  ATmega2560: 256 KB = 131 072 words.
     // ATtiny85: 8 KB = 4 096 words.
     const progWords =
       this.boardVariant === 'mega' ? 131072 : this.boardVariant === 'tiny85' ? 4096 : 16384;
+    const bytes = hexToUint8Array(hexContent, progWords * 2);
 
     this.program = new Uint16Array(progWords);
     for (let i = 0; i < bytes.length; i += 2) {

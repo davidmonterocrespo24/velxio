@@ -130,6 +130,9 @@ interface LoadSegment {
 /** The size of the header an ELF32 file starts with. */
 const ELF32_HEADER = 52;
 
+/** Where the flash ends in the ELF files of avr-gcc: the RAM, the EEPROM and the fuses come after it. */
+const AVR_FLASH_END = 0x800000;
+
 /**
  * The loadable (PT_LOAD) segments of a 32-bit ELF file, by address. Throws, with
  * the reason, for a file that is no such ELF and for one that is not whole.
@@ -221,36 +224,28 @@ export function extractLoadSegmentsFromElf(bytes: Uint8Array): Uint8Array {
 
 // ── Binary ↔ Intel HEX conversion ───────────────────────────────────────────
 
+/** One line of an Intel HEX file. */
+function hexRecord(type: number, address: number, data: ArrayLike<number>): string {
+  const bytes = [data.length, (address >> 8) & 0xff, address & 0xff, type, ...Array.from(data)];
+  // Two's complement checksum
+  bytes.push(-bytes.reduce((sum, b) => sum + b, 0) & 0xff);
+  return ':' + bytes.map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join('');
+}
+
 /** Convert a flat binary to Intel HEX text format (16 bytes per data record). */
 export function binaryToIntelHex(data: Uint8Array): string {
   const lines: string[] = [];
   const BYTES_PER_LINE = 16;
 
   for (let addr = 0; addr < data.length; addr += BYTES_PER_LINE) {
-    const count = Math.min(BYTES_PER_LINE, data.length - addr);
-    let line = ':';
-
-    // Byte count
-    line += count.toString(16).padStart(2, '0').toUpperCase();
-    // Address (16-bit)
-    line += (addr & 0xffff).toString(16).padStart(4, '0').toUpperCase();
-    // Record type 0x00 = data
-    line += '00';
-
-    let checksum = count + ((addr >> 8) & 0xff) + (addr & 0xff) + 0x00;
-    for (let i = 0; i < count; i++) {
-      const b = data[addr + i];
-      line += b.toString(16).padStart(2, '0').toUpperCase();
-      checksum += b;
+    // A data record has the low 16 bits of its address: the others go before each next 64 KB.
+    if (addr > 0 && (addr & 0xffff) === 0) {
+      lines.push(hexRecord(0x04, 0, [(addr >>> 24) & 0xff, (addr >>> 16) & 0xff]));
     }
-
-    // Two's complement checksum
-    line += ((~checksum + 1) & 0xff).toString(16).padStart(2, '0').toUpperCase();
-    lines.push(line);
+    lines.push(hexRecord(0x00, addr, data.subarray(addr, addr + BYTES_PER_LINE)));
   }
 
-  // EOF record
-  lines.push(':00000001FF');
+  lines.push(hexRecord(0x01, 0, []));
   return lines.join('\n');
 }
 
@@ -357,15 +352,14 @@ export async function readFirmwareFile(
         break;
       }
 
-      const loadData = flatImage(segments);
-
       if (isAvrBoard(boardKind)) {
-        // AVR needs Intel HEX text
-        program = binaryToIntelHex(loadData);
+        // AVR needs Intel HEX text, of what goes to the flash
+        const flash = segments.filter((segment) => segment.paddr < AVR_FLASH_END);
+        program = binaryToIntelHex(flatImage(flash.length > 0 ? flash : segments));
         message = `Loaded ELF firmware (${archName}, ${(file.size / 1024).toFixed(1)} KB) → Intel HEX`;
       } else {
         // RP2040/ESP32 need base64 binary
-        program = arrayBufferToBase64(loadData.buffer);
+        program = arrayBufferToBase64(flatImage(segments).buffer);
         message = `Loaded ELF firmware (${archName}, ${(file.size / 1024).toFixed(1)} KB) → binary`;
       }
       break;

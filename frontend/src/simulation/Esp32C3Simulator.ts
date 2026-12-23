@@ -1285,25 +1285,9 @@ export class Esp32C3Simulator {
    */
   loadHex(hexContent: string): void {
     this.flash.fill(0);
-    const bytes = hexToUint8Array(hexContent);
-
-    // hexToUint8Array returns bytes indexed from address 0.
-    // If the hex records used IROM_BASE-relative addressing, the byte array
-    // will start at offset IROM_BASE within a huge buffer — we can't use that.
-    // Support both:
-    //   a) Small array (< IROM_SIZE) → direct flash offset mapping
-    //   b) Large array → slice from IROM_BASE offset if present
-    if (bytes.length <= IROM_SIZE) {
-      const maxCopy = Math.min(bytes.length, IROM_SIZE);
-      this.flash.set(bytes.subarray(0, maxCopy), 0);
-    } else {
-      // Try to extract data at IROM_BASE offset
-      const iromOffset = IROM_BASE;
-      if (bytes.length > iromOffset) {
-        const maxCopy = Math.min(bytes.length - iromOffset, IROM_SIZE);
-        this.flash.set(bytes.subarray(iromOffset, iromOffset + maxCopy), 0);
-      }
-    }
+    // Its addresses are the ones the code runs from, or count from 0.
+    const mapped = hexToUint8Array(hexContent, IROM_SIZE, IROM_BASE);
+    this.flash.set(mapped.length > 0 ? mapped : hexToUint8Array(hexContent, IROM_SIZE), 0);
 
     this.dram.fill(0);
     this.iram.fill(0);
