@@ -345,6 +345,67 @@ describe('firmwareLoader — binaryToIntelHex round-trip', () => {
   });
 });
 
+describe('firmwareLoader — a program over 64 KB', () => {
+  /** 70 KB with a mark at each end and on both sides of the 64 KB. */
+  const big = () => {
+    const image = new Uint8Array(70 * 1024);
+    for (const at of [0, 0xffff, 0x10000, image.length - 1]) image[at] = 1 + (at % 251);
+    return image;
+  };
+
+  it('says where its second 64 KB go, and comes back whole', () => {
+    const lines = binaryToIntelHex(big()).split('\n');
+    expect(lines[4096]).toBe(':020000040001F9');
+    expect(lines[4097]).toMatch(/^:10000000/);
+    expect(lines.filter((line) => line.slice(7, 9) === '04')).toHaveLength(1);
+    expect(hexToUint8Array(lines.join('\n'))).toEqual(big());
+  });
+
+  it('reads the segments of avr-objcopy (type 02) and the upper halves of others (type 04)', () => {
+    const at = (record: string) =>
+      hexToUint8Array(`:0100000011EE\r\n${record}\r\n:0100080022D5\r\n:00000001FF\r\n`);
+    for (const [record, address] of [
+      [':020000021000EC', 0x10008],
+      [':020000022000DC', 0x20008],
+      [':020000040001F9', 0x10008],
+      [':020000040003F7', 0x30008],
+    ] as const) {
+      const image = at(record);
+      expect(image.length).toBe(address + 1);
+      expect([image[0], image[8], image[address]]).toEqual([0x11, 0, 0x22]);
+    }
+  });
+
+  it('is read into the flash of a chip: from its base on, and no further than it goes', () => {
+    // 1 byte at 0x08000000, 4 at 0x0800000E, 1 at 0x1FFF0000.
+    const hex = [
+      ':020000040800F2',
+      ':0100000011EE',
+      ':04000E0001020304E4',
+      ':020000041FFFDC',
+      ':0100000022DD',
+      ':00000001FF',
+    ].join('\n');
+    const flash = hexToUint8Array(hex, 16, 0x08000000);
+    expect(Array.from(flash)).toEqual([0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]);
+    expect(hexToUint8Array(hex, 16).length).toBe(0);
+  });
+
+  it('is not made of what an AVR ELF keeps for the EEPROM and the fuses', async () => {
+    const elf = buildElf32Header({
+      machine: 0x53,
+      segments: [
+        { type: 1, offset: 148, paddr: 0, filesz: 6 },
+        { type: 1, offset: 154, paddr: 0x810000, filesz: 2 },
+        { type: 1, offset: 156, paddr: 0x820000, filesz: 3 },
+      ],
+    });
+    elf.set([0x0c, 0x94, 0x34, 0x00, 0xff, 0xcf, 0xa5, 0x5a, 0xff, 0xde, 0xfd], 148);
+    const { program } = await readFirmwareFile(mockFile('eeprom.elf', elf), 'arduino-uno');
+    expect(Array.from(hexToUint8Array(program))).toEqual([0x0c, 0x94, 0x34, 0x00, 0xff, 0xcf]);
+  });
+});
+
 describe('firmwareLoader — extractLoadSegmentsFromElf', () => {
   it('extracts PT_LOAD segments from synthetic ELF', () => {
     const dataOffset = 52 + 32; // header + 1 program header
