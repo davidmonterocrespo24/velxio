@@ -97,6 +97,11 @@ interface SubscriberCallbacks {
 
 const DEFAULT_ASSET_BASE = '/wasm/ngspice-interactive/';
 
+/** The engine trapped while it answered. It will answer nothing any more. */
+export class EngineDeadError extends Error {
+  override name = 'EngineDeadError';
+}
+
 export class NgSpiceInteractive {
   private worker: Worker | null = null;
   private initPromise: Promise<void> | null = null;
@@ -292,14 +297,14 @@ export class NgSpiceInteractive {
     await this.request('reset', {}, 'reset-done');
   }
 
-  /** Terminate the worker. */
-  dispose(): void {
+  /** Terminate the worker. What it was still asked fails with `reason`. */
+  dispose(reason = new Error('NgSpiceInteractive disposed')): void {
     if (this.worker) {
       try { this.worker.terminate(); } catch { /* ignore */ }
       this.worker = null;
     }
     for (const [, req] of this.pending) {
-      try { req.reject(new Error('NgSpiceInteractive disposed')); } catch { /* ignore */ }
+      try { req.reject(reason); } catch { /* ignore */ }
     }
     this.pending.clear();
     this.initPromise = null;
@@ -352,7 +357,8 @@ export class NgSpiceInteractive {
 
     if (data.type === 'error') {
       this.pending.delete(id);
-      pending.reject(new Error(String(data.message ?? 'worker error')));
+      const message = String(data.message ?? 'worker error');
+      pending.reject(data.dead ? new EngineDeadError(message) : new Error(message));
       return;
     }
 

@@ -16,7 +16,7 @@
  * solve and they queue in the worker.  The adapter awaits all of them
  * before returning a `SolveResult`.
  */
-import { NgSpiceInteractive } from '../wasm/NgSpiceInteractive';
+import { EngineDeadError, NgSpiceInteractive } from '../wasm/NgSpiceInteractive';
 import {
   initialConditionCommands,
   tranCommand,
@@ -45,54 +45,115 @@ function analysisToCommand(analysis: SolveAnalysis): string {
 }
 
 export class NgSpiceWorkerAdapter implements SolverPort {
-  private readonly client: NgSpiceInteractive;
-  private initialised = false;
+  private client: NgSpiceInteractive;
   private initPromise: Promise<void> | null = null;
+  /** The deck the engine holds, and what its sources were altered to since:
+   *  what another engine needs to take over from this one. */
+  private deck: string | null = null;
+  private readonly altered = new Map<string, number>();
+  /** Set when the deck killed two engines in a row (see `ask`). */
+  private fault: EngineDeadError | null = null;
 
   constructor(client?: NgSpiceInteractive) {
     this.client = client ?? new NgSpiceInteractive();
   }
 
-  async init(): Promise<void> {
-    if (this.initialised) return;
+  init(): Promise<void> {
     if (!this.initPromise) {
-      this.initPromise = this.client.init().then(async () => {
-        // Convergence helpers — relaxed gmin lets op-amp + diode
-        // circuits bias correctly without each user netlist needing
-        // its own `.option`.  Method=gear maxord=2 stabilises stiff
-        // transient solves involving B-source clamps and reactive
-        // networks.  Mirrors NgSpiceNodeAdapter.initialiseNgspice so
-        // production and tests run with identical solver tolerances.
-        try {
-          await this.client.command('set noaskquit');
-          await this.client.command(
-            'option gmin=1e-10 gminsteps=20 sourcesteps=10 method=gear maxord=2',
-          );
-        } catch {
-          // Ignore: the build always supports these options.  If the
-          // command path is dead, the actual solve will fail loudly
-          // later anyway.
-        }
-        this.initialised = true;
+      const boot = this.boot();
+      this.initPromise = boot;
+      // An engine that did not come up (its download failed, or it died of
+      // the deck it took over) is not asked again: the next caller gets a new one.
+      boot.catch(() => {
+        if (this.initPromise === boot) this.discard();
       });
     }
     return this.initPromise;
   }
 
+  private async boot(): Promise<void> {
+    // No options here: each load resets the engine, and they would be gone
+    // with the first circuit. What a deck needs it carries (`.options`).
+    await this.client.init();
+    if (this.deck !== null) await this.load(this.deck);
+    if (this.altered.size > 0) {
+      await this.client.commands(
+        [...this.altered].map(([source, volts]) => `alter ${source} dc ${volts}`),
+      );
+    }
+  }
+
+  /** Drop the engine; the next `init` boots another, which also gets what
+   *  this one was still asked. */
+  private discard(): void {
+    this.client.dispose(new EngineDeadError('the solver was replaced'));
+    this.client = new NgSpiceInteractive();
+    this.initPromise = null;
+  }
+
+  /**
+   * Ask the engine something. A trap inside the WASM build (no memory left,
+   * an address outside it) is the end of that engine, not of the circuit:
+   * another takes over with the same deck at the same levels and is asked
+   * again. A deck that kills that one too is left alone until it changes.
+   * Without this, a page whose engine had died showed the last voltages it
+   * had solved until somebody reloaded it.
+   */
+  private async ask<T>(question: () => Promise<T>): Promise<T> {
+    if (this.fault) throw this.fault;
+    const engine = this.client;
+    try {
+      await this.init();
+      return await question();
+    } catch (err) {
+      if (!(err instanceof EngineDeadError)) throw err;
+      // Of two questions that were under way, the first to fail replaced it.
+      if (this.client === engine) this.discard();
+      console.warn('[circuit-sim] the solver died, another one takes over:', err.message);
+    }
+    const heir = this.client;
+    try {
+      await this.init();
+      return await question();
+    } catch (err) {
+      if (err instanceof EngineDeadError) {
+        if (this.client === heir) this.discard();
+        this.fault = err;
+      }
+      throw err;
+    }
+  }
+
   async loadCircuit(netlist: string): Promise<void> {
-    await this.init();
+    this.deck = null;
+    this.altered.clear();
+    this.fault = null;
+    await this.ask(() => this.load(netlist));
+    this.deck = netlist;
+  }
+
+  private async load(netlist: string): Promise<void> {
     // Drop the previous circuit deck so leftover state doesn't leak
     // into the new solve.  Mirrors the Node adapter's loadCircuit.
     try {
       await this.client.command('remcirc');
-    } catch {
+    } catch (err) {
+      if (err instanceof EngineDeadError) throw err;
       // No previous circuit — ignore.
     }
     await this.client.loadNetlist(netlist);
   }
 
-  async solve(analysis: SolveAnalysis, options: SolveOptions): Promise<SolveResult> {
-    await this.init();
+  /** Remember what sources are being altered to. */
+  private note(changes: ReadonlyArray<{ source: string; volts: number }>): void {
+    for (const { source, volts } of changes) this.altered.set(source, volts);
+  }
+
+  solve(analysis: SolveAnalysis, options: SolveOptions): Promise<SolveResult> {
+    return this.ask(() => this.runSolve(analysis, options));
+  }
+
+  private async runSolve(analysis: SolveAnalysis, options: SolveOptions): Promise<SolveResult> {
     const t0 = performance.now();
 
     const ics = initialConditionCommands(analysis);
@@ -126,7 +187,8 @@ export class NgSpiceWorkerAdapter implements SolverPort {
       try {
         const t = await this.client.readVec('time');
         timeAxis = t.real;
-      } catch {
+      } catch (err) {
+        if (err instanceof EngineDeadError) throw err;
         // No time vector — shouldn't happen but tolerate it.
       }
     }
@@ -143,13 +205,18 @@ export class NgSpiceWorkerAdapter implements SolverPort {
     analysis: SolveAnalysis,
     options: SolveOptions,
   ): Promise<SolveResult> {
-    await this.init();
     const t0 = performance.now();
-    const res = await this.client.solveState(
-      [...changes.map((c) => `alter ${c.source} dc ${c.volts}`), ...initialConditionCommands(analysis)],
-      analysisToCommand(analysis),
-      options.vectorsOfInterest,
+    const res = await this.ask(() =>
+      this.client.solveState(
+        [
+          ...changes.map((c) => `alter ${c.source} dc ${c.volts}`),
+          ...initialConditionCommands(analysis),
+        ],
+        analysisToCommand(analysis),
+        options.vectorsOfInterest,
+      ),
     );
+    this.note(changes);
     const vectors = new Map<string, SolveVector>();
     for (const entry of res.entries) {
       if (entry.error || !entry.real) continue;
@@ -170,14 +237,16 @@ export class NgSpiceWorkerAdapter implements SolverPort {
   }
 
   async alterSources(changes: ReadonlyArray<{ source: string; volts: number }>): Promise<void> {
-    await this.init();
     if (changes.length === 0) return;
-    await this.client.commands(changes.map((c) => `alter ${c.source} dc ${c.volts}`));
+    await this.ask(() =>
+      this.client.commands(changes.map((c) => `alter ${c.source} dc ${c.volts}`)),
+    );
+    this.note(changes);
   }
 
   async alterSource(name: string, dcValue: number): Promise<void> {
-    await this.init();
-    await this.client.alter(name, dcValue);
+    await this.ask(() => this.client.alter(name, dcValue));
+    this.note([{ source: name, volts: dcValue }]);
   }
 
   /**
@@ -224,7 +293,9 @@ export class NgSpiceWorkerAdapter implements SolverPort {
 
   dispose(): void {
     this.client.dispose();
-    this.initialised = false;
     this.initPromise = null;
+    this.deck = null;
+    this.altered.clear();
+    this.fault = null;
   }
 }
