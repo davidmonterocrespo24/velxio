@@ -8,6 +8,10 @@
  * languages, 19 to 25 texts each, for months. A count is worse hidden: Russian
  * counts 1, 2 to 4 and 5 to 20 with three forms, its files had the two of
  * English, and "3 components" came out in English for want of the third.
+ *
+ * And a text that is there may still be the English one, pasted in: the six of
+ * the light and dark switch were, in the eight languages, from September to
+ * December.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { i18n, loadLocale } from '../i18n';
@@ -46,10 +50,33 @@ function formsOf(locale: Locale): string[] {
   return [...new Set(Array.from({ length: 1000 }, (_, count) => rules.select(count)))];
 }
 
+/**
+ * The languages with letters of their own: a text that is there as it is in
+ * English was not translated. In the others it may well be the same word.
+ */
+const OWN_LETTERS: readonly Locale[] = ['ja', 'ru', 'zh-cn'];
+/** But for names and marks, and two words that they took over. */
+const SAME_WORD = [
+  'GitHub',
+  'Discord',
+  'FQBN',
+  'CPU',
+  'Flash',
+  'PSRAM',
+  'Quad (QSPI)',
+  'Octal (OPI)',
+  'V/div:',
+  'Auto',
+  'Email',
+];
+
 const FORM = /_(zero|one|two|few|many|other)$/;
 /** The key of a count without its form, or the key itself. */
 const nameOf = (key: string, all: Texts) =>
   all.has(key.replace(FORM, '_other')) ? key.replace(FORM, '') : key;
+/** The English text a key stands for: a form that English has not is its `_other`. */
+const englishOf = (key: string, english: Texts) =>
+  english.get(key) ?? english.get(key.replace(FORM, '_other'));
 const filledIn = (said: string) => [...new Set(said.match(/\{\{\s*\w+/g) ?? [])].sort().join(' ');
 
 describe.each(NON_DEFAULT_LOCALES)('the texts in %s', (locale) => {
@@ -70,10 +97,9 @@ describe.each(NON_DEFAULT_LOCALES)('the texts in %s', (locale) => {
 
   it.each(FILES)('fill in what the English ones do, in %s', (file) => {
     const [english, own] = [textsOf(DEFAULT_LOCALE, file), textsOf(locale, file)];
-    const other = [...own].filter(([key, said]) => {
-      const model = english.get(key) ?? english.get(key.replace(FORM, '_other'))!;
-      return filledIn(said) !== filledIn(model);
-    });
+    const other = [...own].filter(
+      ([key, said]) => filledIn(said) !== filledIn(englishOf(key, english)!),
+    );
     expect(other).toEqual([]);
   });
 
@@ -83,6 +109,19 @@ describe.each(NON_DEFAULT_LOCALES)('the texts in %s', (locale) => {
     expect(entry).toBeTruthy();
     expect(own.get('editor.oscilloscope.noNetsYet')).toContain(entry);
     expect(own.get('editor.oscilloscope.noChannelsHintCircuit')).toContain(entry);
+  });
+});
+
+describe.each(OWN_LETTERS)('a text in %s', (locale) => {
+  it.each(FILES)('is not the English one, pasted in, in %s', (file) => {
+    const english = textsOf(DEFAULT_LOCALE, file);
+    const pasted = [...textsOf(locale, file)].filter(
+      ([key, said]) =>
+        said === englishOf(key, english) &&
+        /[a-z]{3}/i.test(said.replace(/\{\{.*?\}\}/g, '')) &&
+        !SAME_WORD.includes(said),
+    );
+    expect(pasted).toEqual([]);
   });
 });
 
