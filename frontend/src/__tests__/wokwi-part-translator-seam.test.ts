@@ -104,6 +104,9 @@ describe('registerWokwiPartTranslator', () => {
       ['arduino-uno:13', 'led1:A'],
       ['led1:C', 'arduino-uno:GND.2'],
     ]);
+    // And for a reader of the diagram's names that draws no wire.
+    expect(result.pinOf('temp1', 'VCC')).toBe('VDD');
+    expect(result.pinOf('led1', 'VCC')).toBe('VCC');
   });
 
   it('a translator that throws, or answers without a part, leaves the part as written', async () => {

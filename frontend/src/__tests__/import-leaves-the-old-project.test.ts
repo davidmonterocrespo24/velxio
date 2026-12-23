@@ -82,8 +82,12 @@ beforeEach(() => {
   ];
 });
 
-afterEach(() => {
+afterEach(async () => {
   for (const off of stop) off();
+  // A project that was opened lays its wires out a frame later. That is this
+  // test's work: under load it came in the next one, which had not changed
+  // anything.
+  await new Promise((r) => requestAnimationFrame(r));
   act(() => root.unmount());
   host.remove();
   useMessageDialogStore.getState().close(false);
