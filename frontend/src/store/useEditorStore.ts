@@ -107,6 +107,16 @@ except KeyboardInterrupt:
     GPIO.cleanup()
 `;
 
+/** The texts above: what the app puts in a board's first file by itself,
+ *  nobody's work (utils/boardlessSketch.ts). */
+export const STARTER_CONTENTS: readonly string[] = [
+  DEFAULT_INO_CONTENT,
+  DEFAULT_MICROPYTHON_CONTENT,
+  DEFAULT_ESP32_MICROPYTHON_CONTENT,
+  DEFAULT_ESPIDF_CONTENT,
+  DEFAULT_PY_CONTENT,
+];
+
 const DEFAULT_FILE: WorkspaceFile = {
   id: MAIN_ID,
   name: 'sketch.ino',
@@ -138,6 +148,19 @@ export const CHIP_GROUP_PREFIX = 'group-chip-';
  * workflow.
  */
 export type EditorViewMode = 'code' | 'circuit' | 'both';
+
+/** A file group put aside: its files (the store's own objects), its empty
+ *  folders and its tabs. */
+export interface KeptGroup {
+  groupId: string;
+  files: WorkspaceFile[];
+  folders: string[];
+  openFileIds: string[];
+  activeFileId: string;
+  /** No board has them: the first one came with a program of its own
+   *  (utils/boardlessSketch.ts, putProgramAside). */
+  aside?: true;
+}
 
 interface RevealLocation {
   groupId: string;
@@ -176,6 +199,10 @@ interface EditorState {
   activeGroupFileId: Record<string, string>;
   /** Open file IDs within each group */
   openGroupFileIds: Record<string, string[]>;
+  /** The program the canvas had with no board, as its first board found it.
+   *  Removing a board deletes its files. The last one of such a canvas leaves
+   *  them there, or else this (utils/boardlessSketch.ts, programAfter). */
+  programBeforeBoard: KeptGroup | null;
 
   // ── Folders ──────────────────────────────────────────────────────────────
   /**
@@ -273,6 +300,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeGroupId: DEFAULT_GROUP_ID,
   activeGroupFileId: { [DEFAULT_GROUP_ID]: MAIN_ID },
   openGroupFileIds: { [DEFAULT_GROUP_ID]: [MAIN_ID] },
+  programBeforeBoard: null,
 
   codeChangedSinceLastCompile: true,
   markCompiled: () => set({ codeChangedSinceLastCompile: false }),

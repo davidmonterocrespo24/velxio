@@ -25,6 +25,8 @@
  */
 
 import { useProjectStore } from '../store/useProjectStore';
+import { useSimulatorStore } from '../store/useSimulatorStore';
+import { forgetProgram } from './boardlessSketch';
 import { showEditorAddress } from './editorAddress';
 import { importVlxFile, VlxParseError } from './vlxFile';
 import { importFromWokwiZip } from './wokwiZip';
@@ -73,6 +75,7 @@ export async function importProjectFile(file: File): Promise<ProjectImportResult
   if (lower.endsWith('.zip')) {
     const result = await importFromWokwiZip(file);
     useProjectStore.getState().clearCurrentProject();
+    if (result.files.length > 0) forgetProgram(useSimulatorStore.getState().boards.length);
     showEditorAddress();
     return { kind: 'zip', ...result };
   }

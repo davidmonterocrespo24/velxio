@@ -22,6 +22,7 @@ import { useMessageDialogStore } from '../store/useMessageDialogStore';
 import { useProjectStore } from '../store/useProjectStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { PROJECT_FILE_ACCEPT } from '../utils/importProject';
+import { buildSavePayload } from '../utils/projectPayload';
 import { buildVlxPayload } from '../utils/vlxFile';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -154,4 +155,60 @@ describe.each(CASES)('%s, %s', (_button, _kind, part, file) => {
     expect(sim().components.map((c) => c.id)).toEqual(['mine']);
     expect(ownerAtChange.size).toBe(0);
   });
+});
+
+describe.each(CASES)('%s, %s, and then its board changed for another', (_button, _kind, part, file) => {
+  const PROGRAM = '// what the old project does\n';
+  it.each([
+    ['had a program and no board', false],
+    ['had given its program to its first board', true],
+  ])('has nothing of a project that %s', async (_name, onBoard) => {
+    const next = await file();
+    sim().removeBoard('arduino-uno');
+    useEditorStore.getState().replaceFileGroups({ '': [{ name: 'sketch.ino', content: PROGRAM }] });
+    useEditorStore.getState().setActiveGroup('');
+    if (onBoard) sim().addBoard('esp32', 0, 0, undefined, { keepProgram: true });
+    await act(async () => root.render(createElement(part as never)));
+    await pick(next);
+    await vi.waitFor(() => expect(sim().components.map((c) => c.id)).toEqual(['imported']));
+    expect(sim().boards).toHaveLength(1);
+
+    sim().removeBoard(sim().boards[0].id);
+    expect(JSON.stringify([useEditorStore.getState().files, buildSavePayload()])).not.toContain('old project');
+    sim().addBoard('esp32', 0, 0, undefined, { keepProgram: true });
+    expect(JSON.stringify([useEditorStore.getState().files, buildSavePayload()])).not.toContain('old project');
+  });
+});
+
+it('an import of a circuit alone, with no board and no file: the program the editor still shows is the canvas\'s', async () => {
+  const bundle = new JSZip();
+  bundle.file('diagram.json', JSON.stringify({ version: 1, parts: [{ type: 'wokwi-led', id: 'imported', attrs: {} }], connections: [] }));
+  const next = new File([await bundle.generateAsync({ type: 'blob' })], 'next.zip', { type: 'application/zip' });
+  sim().removeBoard('arduino-uno');
+  useEditorStore.getState().replaceFileGroups({ '': [{ name: 'sketch.ino', content: '// mine\n' }] });
+  useEditorStore.getState().setActiveGroup('');
+  await act(async () => root.render(createElement(EditorToolbar as never)));
+  await pick(next);
+  await vi.waitFor(() => expect(sim().components.map((c) => c.id)).toEqual(['imported']));
+  expect(useEditorStore.getState().files.map((f) => f.content)).toEqual(['// mine\n']);
+  sim().addBoard('esp32', 0, 0, undefined, { keepProgram: true });
+  expect(useEditorStore.getState().files.map((f) => f.content)).toEqual(['// mine\n']);
+});
+
+it('an import with no board, over a program and a chip: its sketch is the canvas\'s program', async () => {
+  const bundle = new JSZip();
+  bundle.file('diagram.json', JSON.stringify({ version: 1, parts: [{ type: 'wokwi-led', id: 'imported', attrs: {} }], connections: [] }));
+  bundle.file('sketch.ino', '// theirs\n');
+  const next = new File([await bundle.generateAsync({ type: 'blob' })], 'next.zip', { type: 'application/zip' });
+  sim().removeBoard('arduino-uno');
+  useEditorStore.getState().replaceFileGroups({
+    'group-arduino-uno': [{ name: 'sketch.ino', content: '// what the old project does\n' }],
+    'group-chip-c1': [{ name: 'chip.c', content: 'int main;' }],
+  });
+  useEditorStore.getState().setActiveGroup('group-arduino-uno');
+  await act(async () => root.render(createElement(EditorToolbar as never)));
+  await pick(next);
+  await vi.waitFor(() => expect(sim().components.map((c) => c.id)).toEqual(['imported']));
+  sim().addBoard('esp32', 0, 0, undefined, { keepProgram: true });
+  expect(useEditorStore.getState().fileGroups['group-esp32'].map((f) => f.content)).toEqual(['// theirs\n']);
 });
