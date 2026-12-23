@@ -90,7 +90,7 @@ import {
   type BoardSeatPlan,
 } from '../utils/boardSeat';
 import { createSerialBatcher } from './serialBatcher';
-import { emitSerialTap } from './serialTap';
+import { emitSerialTap, emitSimulatorNote } from './serialTap';
 import { applySerialWireDisplay, applySerialWireTransmit, nominalBaud } from './serialWire';
 import type { SerialLink } from './serialWire';
 
@@ -2360,16 +2360,36 @@ export function appendHardwareSerial(boardId: string, chunk: string): void {
  * would show (an e-paper that refreshed blank because the picture went to the
  * wrong RAM plane). The Circuit check carries the same sentence, but it is
  * read at the NEXT Run; this is read while the blank panel is on screen.
+ * `kind`: 'error' for one that says why the board's run ends there.
+ *
+ * It is no byte of the board's UART: the raw tap does not hear it (a consumer
+ * that waits for what the firmware prints must not take ours for it), and a
+ * monitor set to another baud rate still shows it as it is.
  */
-export function appendSimulatorNote(boardId: string, text: string): void {
+export function appendSimulatorNote(
+  boardId: string,
+  text: string,
+  kind: 'note' | 'error' = 'note',
+): void {
   const line = `\r\n[Velxio] ${text}\r\n`;
   // A Linux board's console is a terminal fed by the bridge's serial callback,
   // not by the store: a note that only lands in serialOutput stays invisible
   // there until the terminal is mounted again. Send it down the path the
   // guest's own bytes take; that callback appends to the store as well.
   const onSerial = bridgeMap.get(boardId)?.onSerialData;
-  if (onSerial) onSerial(line);
-  else appendSerial(boardId, line);
+  if (onSerial) {
+    onSerial(line);
+  } else {
+    // What the firmware printed before it comes before it.
+    flushSerial();
+    useSimulatorStore.setState((s) => ({
+      boards: s.boards.map((b) =>
+        b.id === boardId ? { ...b, serialOutput: b.serialOutput + line } : b,
+      ),
+      ...(s.activeBoardId === boardId ? { serialOutput: s.serialOutput + line } : {}),
+    }));
+  }
+  emitSimulatorNote(boardId, { kind, text });
 }
 
 // ── Store ─────────────────────────────────────────────────────────────────
@@ -2484,12 +2504,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   function makeRunRefusedHandler(
     id: string,
     boardKind: BoardKind,
-    serialCallback: (ch: string) => void,
     disconnect: () => void,
   ): (message: string, code?: string) => void {
     return (message: string, code?: string) => {
       console.error(`[${boardKind}:${id}] ${message}`);
-      serialCallback(`\r\n[Velxio] ${message}\r\n`);
+      appendSimulatorNote(id, message, 'error');
       set((s) => {
         const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
         const isActive = s.activeBoardId === id;
@@ -2532,9 +2551,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         serialCallback(ch);
         // Cross-board routing now handled by Interconnect (see bind below).
       };
-      bridge.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
-        bridge.disconnect(),
-      );
+      bridge.onError = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
       bridge.onPinChange = (gpioPin, state) => {
         // Feed the guest's GPIO writes into this board's PinManager so they
         // reach wired components and the SPICE solver (the LED brightness
@@ -2645,19 +2662,20 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const engine = createStm32Engine(id, boardKind);
       if (engine) {
         wireEsp32Board(id, boardKind, pm, engine, stm32BridgeMap as unknown as Map<string, Esp32Bridge>);
-        engine.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
-          engine.disconnect(),
-        );
-        // The crash notice of wireEsp32Board is about an ESP32.
-        engine.onCrash = (data) =>
-          serialCallback(`\r\n[Velxio] ${String(data['message'] ?? 'The firmware crashed.')}\r\n`);
+        engine.onError = makeRunRefusedHandler(id, boardKind, () => engine.disconnect());
+        // The crash notice of wireEsp32Board is about an ESP32. The engine
+        // said the fault when it happened (onNote); this is the firmware's
+        // end, after the last it printed.
+        engine.onCrash = (data) => {
+          flushSerial();
+          const text = String(data['message'] ?? 'The firmware crashed.');
+          emitSimulatorNote(id, { kind: 'crash', text });
+        };
         return;
       }
       const bridge = new Stm32Bridge(id, boardKind);
       bridge.onSerialData = serialCallback;
-      bridge.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
-        bridge.disconnect(),
-      );
+      bridge.onError = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
       bridge.onPinChange = (gpioPin, state) => {
         const boardPm = pinManagerMap.get(id);
         if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
@@ -2789,14 +2807,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // UART0 only, as in setBoardType: a bridge that names another UART is
     // talking to a peripheral on the header, not to the console. A bridge
     // whose board has its console on another UART says which one it is, and
-    // its UART0 may be such a peripheral's. What names no UART is a line of
-    // Velxio's own.
+    // its UART0 may be such a peripheral's. What names no UART comes from the
+    // one console the board has.
     const consoleOf = bridge as unknown as { isConsoleUart?: (uart: number) => boolean };
     const serialCallback = (ch: string, uart?: number) => {
       const shown = uart === undefined || (consoleOf.isConsoleUart?.(uart) ?? uart === 0);
       if (shown) appendSerial(id, ch);
     };
     bridge.onSerialData = serialCallback;
+    bridge.onNote = (text) => appendSimulatorNote(id, text);
     bridge.onError = (message: string) => {
       // Surface backend/worker errors in the Serial Monitor so the user sees
       // a clear reason instead of a board that silently never boots. The
@@ -2805,7 +2824,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // here rather than crashing cryptically. Stop "running" and pop the
       // monitor open so the note is visible immediately.
       console.error(`[esp32:${id}] ${message}`);
-      serialCallback(`\r\n[Velxio] ${message}\r\n`);
+      appendSimulatorNote(id, message, 'error');
       set((s) => {
         const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
         const isActive = s.activeBoardId === id;
@@ -4577,12 +4596,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // A kind this build does not know has no simulation behind it (addBoard,
       // velxio/velxio-prod#209): say why nothing starts, before any gate.
       if (!isKnownBoardKind(board.boardKind)) {
-        const refuse = makeRunRefusedHandler(
-          boardId,
-          board.boardKind,
-          (ch) => appendSerial(boardId, ch),
-          () => {},
-        );
+        const refuse = makeRunRefusedHandler(boardId, board.boardKind, () => {});
         refuse(
           areProBoardsSettled()
             ? `The board "${board.boardKind}" is not available in this build of Velxio, so it cannot run.`
@@ -4815,7 +4829,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         if (!rpSim) {
           // A board the overlay registered without a simulator (createSimulator
           // returns none rather than an Uno's): nothing would run.
-          makeRunRefusedHandler(boardId, board.boardKind, (ch) => appendSerial(boardId, ch), () => {})(
+          makeRunRefusedHandler(boardId, board.boardKind, () => {})(
             `The board "${board.boardKind}" has no simulator in this build of Velxio, so it cannot run.`,
             'board_no_simulator',
           );

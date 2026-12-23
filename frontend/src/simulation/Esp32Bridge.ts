@@ -328,6 +328,13 @@ export class Esp32Bridge {
   onError: ((msg: string) => void) | null = null;
   onSystemEvent: ((event: string, data: Record<string, unknown>) => void) | null = null;
   onCrash: ((data: Record<string, unknown>) => void) | null = null;
+  /**
+   * A line for the user about this board's run, from an engine an overlay runs
+   * in the tab (this worker's protocol has none). The store writes it into the
+   * monitor as its own (appendSimulatorNote): given to onSerialData it would
+   * pass for something the firmware printed.
+   */
+  onNote?: ((text: string) => void) | null;
   onWifiStatus: ((status: WifiStatus) => void) | null = null;
   onBleStatus: ((status: BleStatus) => void) | null = null;
   /**

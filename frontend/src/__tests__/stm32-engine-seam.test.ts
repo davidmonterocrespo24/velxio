@@ -23,6 +23,7 @@ import {
   useSimulatorStore,
 } from '../store/useSimulatorStore';
 import { useEditorStore } from '../store/useEditorStore';
+import { installSerialTap, installSimulatorNoteTap, type SimulatorNote } from '../store/serialTap';
 import { buildFat16Image, readFat16Image } from '../utils/fatImage';
 import { bytesToB64, SD_CARD_BYTES } from '../utils/sdCardFiles';
 
@@ -41,6 +42,7 @@ class FakeEngine {
   onPinPwm: ((p: { gpio: number; duty_pct: number; freq_hz?: number }) => void) | null = null;
   onError: ((message: string, code?: string) => void) | null = null;
   onCrash: ((data: Record<string, unknown>) => void) | null = null;
+  onNote: ((text: string) => void) | null = null;
   onPinPull: ((pin: number, pull: 0 | 1 | 2) => void) | null = null;
   readsOwnPulls = false;
   readonly driven: Array<[number, boolean]> = [];
@@ -101,8 +103,18 @@ function place(kind = KIND): { id: string; engine: FakeEngine } {
 const monitor = (id: string, text: string) =>
   vi.waitFor(() => expect(boardOf(id).serialOutput).toContain(text));
 const boardOf = (id: string) => useSimulatorStore.getState().boards.find((b) => b.id === id)!;
+/** What a consumer of the raw bytes hears of the board, and one of the simulator's notes. */
+function taps(id: string): { raw: string[]; notes: SimulatorNote[] } {
+  const raw: string[] = [];
+  const notes: SimulatorNote[] = [];
+  installSerialTap((board, chunk) => board === id && raw.push(chunk));
+  installSimulatorNoteTap((board, note) => board === id && notes.push(note));
+  return { raw, notes };
+}
 
 afterEach(() => {
+  installSerialTap(null);
+  installSimulatorNoteTap(null);
   installStm32EngineFactory(null);
   for (const id of added.splice(0)) useSimulatorStore.getState().removeBoard(id);
   document.body.innerHTML = '';
@@ -159,13 +171,24 @@ describe('an STM32 board on an engine in the tab', () => {
 
   // A Nucleo's USB port carries USART2 alone (UM1724 6.8): what the sketch
   // sends a module on USART1 is not in its terminal.
-  it('leaves USART1 out of the monitor of a board whose console is another, and keeps what names no UART', async () => {
+  it('leaves USART1 out of the monitor of a board whose console is another', async () => {
     const { id, engine } = place();
     engine.onSerialData!('A', 0);
-    engine.onSerialData!('\r\n[Velxio] a note\r\n');
     engine.onSerialData!('b', 1);
     await monitor(id, 'b');
-    expect(boardOf(id).serialOutput).toBe('\r\n[Velxio] a note\r\nb');
+    expect(boardOf(id).serialOutput).toBe('b');
+  });
+
+  it("writes the engine's own lines into the monitor, and not among what the firmware sent", async () => {
+    const { id, engine } = place();
+    const { raw, notes } = taps(id);
+    engine.onSerialData!('a', 1);
+    engine.onNote!('a note');
+    engine.onSerialData!('b', 1);
+    await monitor(id, 'b');
+    expect(boardOf(id).serialOutput).toBe('a\r\n[Velxio] a note\r\nb');
+    expect(raw.join('')).toBe('ab');
+    expect(notes).toEqual([{ kind: 'note', text: 'a note' }]);
   });
 
   it('gives the board LED and the circuit its levels and PWM', () => {
@@ -222,18 +245,29 @@ describe('an STM32 board on an engine in the tab', () => {
     expect(engine.resets).toHaveLength(1);
     expect(boardOf(id).running).toBe(true); // it runs on, and Stop has to be there
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { raw, notes } = taps(id);
     engine.onError!('No sessions left.');
     expect(boardOf(id).running).toBe(false);
     expect(engine.connected).toBe(false);
-    await monitor(id, '[Velxio] No sessions left.');
+    expect(boardOf(id).serialOutput).toContain('[Velxio] No sessions left.');
+    expect(raw).toEqual([]);
+    expect(notes).toEqual([{ kind: 'error', text: 'No sessions left.' }]);
     store.resetBoard(id);
     expect(boardOf(id).running).toBe(false);
   });
 
-  it('says a crash in the monitor without the notice of an ESP32', async () => {
+  it("tells the firmware's end without the notice of an ESP32, nor a second line of its fault", () => {
     const { id, engine } = place();
-    engine.onCrash!({ message: 'HardFault: undefined instruction (PC 0x08000100).' });
-    await monitor(id, '[Velxio] HardFault');
+    const { raw, notes } = taps(id);
+    const message = 'HardFault: undefined instruction (PC 0x08000100).';
+    engine.onNote!(message);
+    engine.onCrash!({ message });
+    expect(boardOf(id).serialOutput).toBe(`\r\n[Velxio] ${message}\r\n`);
+    expect(notes).toEqual([
+      { kind: 'note', text: message },
+      { kind: 'crash', text: message },
+    ]);
+    expect(raw).toEqual([]);
     expect(useSimulatorStore.getState().esp32CrashBoardId ?? null).not.toBe(id);
   });
 
