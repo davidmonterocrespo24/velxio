@@ -284,8 +284,9 @@ export async function compileCode(
       stdout: '',
       stderr: '',
       error:
-        `Nothing to build: this board builds C++ and its files are Python (${python.join(', ')}). ` +
-        'Write a sketch.ino, or use a board in MicroPython, such as an ESP32 or a Raspberry Pi Pico.',
+        `Nothing to build: this board is set to C++ and its files are Python (${python.join(', ')}). ` +
+        'Write a sketch.ino, or choose MicroPython in the language menu of a board that has it, such as ' +
+        'an ESP32 or a Raspberry Pi Pico. Choosing it starts a new main.py: copy yours first.',
     };
   }
 
