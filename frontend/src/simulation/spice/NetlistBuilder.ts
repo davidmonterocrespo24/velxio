@@ -383,7 +383,24 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // 2.50 V, the battery pushed 2.67 A into the hidden rail and Run called it
   // a short; a generator or a 7805 on a pot's VCC left no solution at all
   // (velxio/velxio-prod#102). Nets no supply reaches keep the hint.
-  const supplied = suppliedRoots(uf, components, resistiveWires, pinKey, dominantVcc, boardless, padKeys);
+  //
+  // A pin of a board beats it too. A sensor whose VCC is on a GPIO runs from
+  // what the sketch puts there, and from nothing while that is nothing: on the
+  // rail, it read the same with the pin LOW as with it HIGH
+  // (velxio/velxio-prod#651).
+  const gpioKeys = boards.flatMap((board) =>
+    (board.gpioPads ?? []).map((pin) => pinKey(board.id, pin)),
+  );
+  const supplied = suppliedRoots(
+    uf,
+    components,
+    resistiveWires,
+    pinKey,
+    dominantVcc,
+    boardless,
+    padKeys,
+    gpioKeys,
+  );
   hinted(VCC_PIN_RE, (key) => {
     if (!supplied.has(uf.root(key))) uf.setCanonical(key, 'vcc_rail');
   });
@@ -1339,6 +1356,10 @@ const ZERO_VOLTS = /^(dc\s+)?0+(\.0*)?$/i;
  * an op-amp output reached the pot that sets its input, and the pot lost the
  * rail it runs from.
  *
+ * A pin of a board counts on its own net as well, driven or not, and past an
+ * ammeter in the wire. Not past a contact: a button from a module's VCC to a
+ * pin is a button to be read, on a canvas that lacks the wire to 5V.
+ *
  * The parts are emitted once with provisional net names for this. A part
  * that supplies or drives a net never conducts here (a battery would
  * otherwise carry its positive net through itself onto its negative side),
@@ -1353,6 +1374,7 @@ function suppliedRoots(
   vcc: number,
   boardless: boolean,
   padKeys: ReadonlyArray<string>,
+  gpioKeys: ReadonlyArray<string>,
 ): Set<string> {
   // Provisional names: the rails and ground keep theirs, every other net a
   // token no mapper can mistake for anything else.
@@ -1377,6 +1399,11 @@ function suppliedRoots(
   };
   const supplies = new Set<string>();
   const driven = new Set<string>();
+  // Nets that are one wire but for an instrument in it, or its own length.
+  const oneWire = new UnionFind();
+  const joinWire = (a: string, b: string) => {
+    if (!isRailNet(a) && !isRailNet(b)) oneWire.union(a, b);
+  };
   // The same parts are in this pass as in the deck: one that stays out of it
   // for a chip's pad on its net stays out here too.
   const padTokens = new Set(padKeys.filter((key) => uf.has(key)).map(token));
@@ -1423,6 +1450,9 @@ function suppliedRoots(
           : kind === 'B' || kind === 'E' || kind === 'H';
       if (holds && external.has(t[1]!)) own.add(t[1]!);
     }
+    if (comp.metadataId.startsWith('instr-')) {
+      for (const [a, b] of connectionPairs(emission.cards)) joinWire(a, b);
+    }
     if (own.size > 0) {
       for (const n of own) driven.add(n);
     } else {
@@ -1432,7 +1462,9 @@ function suppliedRoots(
   for (const w of resistiveWires) {
     const a = pinKey(w.start.componentId, w.start.pinName);
     const b = pinKey(w.end.componentId, w.end.pinName);
-    if (uf.has(a) && uf.has(b)) link(token(a), token(b));
+    if (!uf.has(a) || !uf.has(b)) continue;
+    link(token(a), token(b));
+    joinWire(token(a), token(b));
   }
 
   // Board rails supply what they reach, as a source's output does.
@@ -1447,8 +1479,13 @@ function suppliedRoots(
     reached.add(n);
     for (const m of adj.get(n) ?? []) if (!spread.has(m)) queue.push(m);
   }
+  const onPad = new Set(
+    gpioKeys.filter((key) => uf.has(key)).map((key) => oneWire.find(token(key))),
+  );
   const out = new Set<string>();
-  for (const [root, t] of tokenOfRoot) if (reached.has(t)) out.add(root);
+  for (const [root, t] of tokenOfRoot) {
+    if (reached.has(t) || onPad.has(oneWire.find(t))) out.add(root);
+  }
   return out;
 }
 

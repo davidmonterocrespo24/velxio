@@ -18,7 +18,7 @@ import type { Wire } from '../../types/wire';
 import { analogScopeWantsTransient } from './analogScopeFeed';
 import type { BoardKind } from '../../types/board';
 import { boardPinGroupFor } from './boardPinGroups';
-import { samePads, wiredPadLoads } from './collectPinStates';
+import { pinNameToArduinoPin, samePads, wiredPadLoads } from './collectPinStates';
 import { parseValueWithUnits } from './valueParser';
 import { PASSIVE_PRESETS, isHandSwitch, partSettleS, periodicSourceHz } from './componentToSpice';
 
@@ -306,6 +306,7 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
       boardKind: b.boardKind,
       vcc: group.vcc,
       pins: b.pinStates,
+      gpioPads: [...new Set(wired)].filter((pin) => pinNameToArduinoPin(pin, b.boardKind) >= 0),
       groundPinNames: group.gnd,
       vccPinNames: group.vcc_pins,
       auxPinNames: group.aux?.pins,
