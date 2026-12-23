@@ -189,6 +189,11 @@ export interface BuildNetlistResult {
    */
   netHold: Map<string, 'firm' | 'open'>;
   /**
+   * The pull-downs of step 7, by card, each with the nets it is the reference
+   * of: the ones that nothing ties to ground with the pins as they are.
+   */
+  autoPulls: Array<{ card: string; nets: readonly string[] }>;
+  /**
    * Nets of wired board pins (rails excepted) that a part powers: net -> the
    * ids of those parts. A battery's or a bench supply's +, a generator's
    * output or a regulator's VOUT on the pin, directly or through connections
@@ -233,7 +238,7 @@ export interface BuildNetlistResult {
 }
 
 export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
-  const { components, wires, boards, analysis, extraCards = [], memory } = input;
+  const { components, wires, boards, analysis, extraCards = [], memory, chipsOff } = input;
   // The parts that are in the circuit only on a bench (BENCH_MAPPERS) ask.
   const boardless = input.boardless ?? boards.length === 0;
 
@@ -400,6 +405,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     boardless,
     padKeys,
     gpioKeys,
+    chipsOff,
   );
   hinted(VCC_PIN_RE, (key) => {
     if (!supplied.has(uf.root(key))) uf.setCanonical(key, 'vcc_rail');
@@ -465,6 +471,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       vcc: dominantVcc,
       boardless,
       padDriven,
+      chipsOff,
       operated,
       ...(latch.nets.size > 0 ? { latchNets: latch.nets, latchLoadNets: latch.holding } : {}),
     });
@@ -834,10 +841,11 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     const neg = netLookup(comp.id, '−') ?? netLookup(comp.id, '-') ?? netLookup(comp.id, 'GND');
     if (neg) negatives.add(neg);
   }
-  for (const group of floatingGroups(floating, cards)) {
-    const ref = group.find((n) => negatives.has(n)) ?? group[0]!;
-    cards.push(`R_autopull_${ref} ${ref} 0 100Meg`);
-  }
+  const autoPulls = floatingGroups(floating, cards).map((nets) => {
+    const ref = nets.find((n) => negatives.has(n)) ?? nets[0]!;
+    return { card: `R_autopull_${ref}`, ref, nets };
+  });
+  for (const { card, ref } of autoPulls) cards.push(`${card} ${ref} 0 100Meg`);
 
   // ── 7.5. Op-amps on positive feedback ────────────────────────────────────
   // An op-amp whose resistors take its output back to IN+ more than to IN-
@@ -1025,6 +1033,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     voltageSources,
     sourcedNets,
     netHold,
+    autoPulls,
     partPoweredNets: poweredBy(boardPinNets, powering, partConnections),
     staticPads,
     analysis: resolved,
@@ -1375,6 +1384,7 @@ function suppliedRoots(
   boardless: boolean,
   padKeys: ReadonlyArray<string>,
   gpioKeys: ReadonlyArray<string>,
+  chipsOff: boolean | undefined,
 ): Set<string> {
   // Provisional names: the rails and ground keep theirs, every other net a
   // token no mapper can mistake for anything else.
@@ -1419,7 +1429,7 @@ function suppliedRoots(
         external.add(t);
         return t;
       },
-      { vcc, boardless, padDriven },
+      { vcc, boardless, padDriven, chipsOff },
     );
     if (!emission) continue;
     const own = new Set([...(emission.supplies ?? []), ...(emission.drives ?? [])]);
