@@ -112,6 +112,26 @@ describe("the browser's solver", () => {
     expect(worker.workers).toBe(workers + 1);
   });
 
+  it('hands the one that takes over the resistances it had, too', async () => {
+    await solver.loadCircuit('* divider\nV1 top 0 DC 5\nR1 top mid 1000\nR2 mid 0 1000\n.end');
+    const middle = async (ohms?: number) => {
+      const op = await solver.solveAltered(
+        ohms === undefined ? [] : [{ resistor: 'R2', ohms }],
+        { kind: 'op' },
+        { vectorsOfInterest: ['v(mid)'] },
+      );
+      return op.vectors.get('v(mid)')!.real[0];
+    };
+    expect(await middle()).toBeCloseTo(2.5, 6);
+    expect(await middle(3000)).toBeCloseTo(3.75, 6);
+    vi.spyOn(NgSpiceInteractive.prototype, 'solveState').mockRejectedValueOnce(
+      new EngineDeadError('trap'),
+    );
+    const { workers } = worker;
+    expect(await middle()).toBeCloseTo(3.75, 6);
+    expect(worker.workers).toBe(workers + 1);
+  });
+
   it('gives up on a circuit that kills two engines, and solves the next one', async () => {
     await solver.loadCircuit(RC);
     const { workers } = worker;
