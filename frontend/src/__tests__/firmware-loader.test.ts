@@ -22,7 +22,7 @@ import {
 import { hexToUint8Array } from '../utils/hexParser';
 import { AVRSimulator } from '../simulation/AVRSimulator';
 import { PinManager } from '../simulation/PinManager';
-import type { BoardKind } from '../types/board';
+import { BOARD_KIND_FQBN, type BoardKind } from '../types/board';
 
 // ── Mock requestAnimationFrame (not available in Node) ───────────────────────
 beforeEach(() => {
@@ -232,9 +232,57 @@ describe('firmwareLoader — which boards an ELF is for', () => {
     }
   });
 
+  it('tells a RP2040, which has ARM cores only, from a RP2350, which has RISC-V ones too', () => {
+    const pico2 = 'a-pico-2' as BoardKind;
+    BOARD_KIND_FQBN[pico2] = 'rp2040:rp2040:rpipico2:arch=riscv';
+    try {
+      for (const kind of ['raspberry-pi-pico', 'pi-pico-w', pico2] as BoardKind[]) {
+        expect(fits(0x28, kind), kind).toBe(true);
+        expect(fits(0xf3, kind), kind).toBe(kind === pico2);
+        expect(fits(0x53, kind), kind).toBe(false);
+      }
+    } finally {
+      delete (BOARD_KIND_FQBN as Partial<Record<BoardKind, string | null>>)[pico2];
+    }
+  });
+
   it('says nothing of a board with no core', () => {
     expect(fits(0x28, 'raspberry-pi-4')).toBe(true);
   });
+});
+
+describe('firmwareLoader — a file that is not a whole ELF', () => {
+  const segments = [
+    { type: 1, offset: 116, paddr: 0x08000000, filesz: 200 },
+    { type: 1, offset: 316, paddr: 0x080000c8, filesz: 200 },
+  ];
+  const elf = buildElf32Header({ machine: 0x28, segments });
+  const headersLast = buildElf32Header({ machine: 0x28, segments, phoff: 516 });
+  const of64Bits = Uint8Array.from(elf);
+  of64Bits[4] = 2;
+  const files: [what: string, bytes: Uint8Array, why: string][] = [
+    ['cut in its program', elf.slice(0, 400), 'extends beyond file'],
+    ['cut in its program headers', headersLast.slice(0, 560), 'program headers are not whole'],
+    ['cut in its header', elf.slice(0, 40), 'its header is not whole'],
+    ['that is empty', new Uint8Array(0), 'not an ELF file'],
+    ['that is a web page', new TextEncoder().encode('<!DOCTYPE html>Not found'), 'not an ELF file'],
+    ['of 64 bits', of64Bits, 'Only 32-bit ELF files'],
+    ['with nothing to load', buildElf32Header({ machine: 0x28 }), 'no program headers'],
+  ];
+
+  // An STM32 takes the file as it is, and it has to be as good as any other board's.
+  for (const kind of ['stm32-bluepill', 'raspberry-pi-pico', 'arduino-uno'] as BoardKind[]) {
+    it.each(files)(`${kind} refuses one %s`, async (_what, bytes, why) => {
+      await expect(readFirmwareFile(mockFile('firmware.elf', bytes), kind)).rejects.toThrow(why);
+    });
+
+    it(`${kind} takes a whole one`, async () => {
+      for (const bytes of [elf, headersLast]) {
+        const { format } = await readFirmwareFile(mockFile('firmware.elf', bytes), kind);
+        expect(format).toBe('elf');
+      }
+    });
+  }
 });
 
 describe('firmwareLoader — STM32', () => {

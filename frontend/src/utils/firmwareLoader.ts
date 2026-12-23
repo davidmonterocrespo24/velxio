@@ -92,17 +92,20 @@ export function detectArchitectureFromElf(bytes: Uint8Array): ElfInfo | null {
   return { machine, is32bit, isLittleEndian, suggestedBoard, architectureName };
 }
 
-/** The processors an Arduino core builds for, by the core's architecture (the second field of an FQBN). */
-const CORE_MACHINES: Record<string, readonly number[]> = {
-  avr: [EM_AVR],
-  nrf52: [EM_ARM],
-  renesas_uno: [EM_ARM],
-  // The RP2350 has cores of both kinds.
-  rp2040: [EM_ARM, EM_RISCV],
-  samd: [EM_ARM],
-  silabs: [EM_ARM],
-  stm32: [EM_ARM],
+/** The processor an Arduino core builds for, by the core's architecture (the second field of an FQBN). */
+const CORE_MACHINES: Record<string, number> = {
+  avr: EM_AVR,
+  nrf52: EM_ARM,
+  nrf54l15clean: EM_ARM,
+  renesas_uno: EM_ARM,
+  rp2040: EM_ARM,
+  samd: EM_ARM,
+  silabs: EM_ARM,
+  stm32: EM_ARM,
 };
+
+/** Of the rp2040 core's boards, the ones with a RP2350 have cores of both kinds, and their FQBN names one. */
+const HAS_BOTH_KINDS = /:arch=/;
 
 /** Whether an ELF is for the kind of processor the board has. A board nothing here knows takes any. */
 export function elfFitsBoard(elf: ElfInfo, boardKind: BoardKind): boolean {
@@ -110,17 +113,35 @@ export function elfFitsBoard(elf: ElfInfo, boardKind: BoardKind): boolean {
   if (esp32) {
     return elf.machine === (esp32 === 'esp32' || esp32 === 'esp32-s3' ? EM_XTENSA : EM_RISCV);
   }
-  const machines = CORE_MACHINES[BOARD_KIND_FQBN[boardKind]?.split(':')[1] ?? ''];
-  return machines === undefined || machines.includes(elf.machine);
+  const fqbn = BOARD_KIND_FQBN[boardKind] ?? '';
+  const machine = CORE_MACHINES[fqbn.split(':')[1] ?? ''];
+  if (machine === undefined || elf.machine === machine) return true;
+  return elf.machine === EM_RISCV && HAS_BOTH_KINDS.test(fqbn);
 }
 
 // ── ELF program extraction ───────────────────────────────────────────────────
 
+/** A piece of a program and the physical address it goes to. */
+interface LoadSegment {
+  paddr: number;
+  data: Uint8Array;
+}
+
+/** The size of the header an ELF32 file starts with. */
+const ELF32_HEADER = 52;
+
 /**
- * Extract loadable (PT_LOAD) segments from a 32-bit ELF file.
- * Returns a flat binary image starting at the lowest physical address.
+ * The loadable (PT_LOAD) segments of a 32-bit ELF file, by address. Throws, with
+ * the reason, for a file that is no such ELF and for one that is not whole.
  */
-export function extractLoadSegmentsFromElf(bytes: Uint8Array): Uint8Array {
+function loadSegmentsOf(bytes: Uint8Array): LoadSegment[] {
+  if (ELF_MAGIC.some((byte, i) => bytes[i] !== byte)) {
+    throw new Error('This is not an ELF file');
+  }
+  if (bytes.length < ELF32_HEADER) {
+    throw new Error('The ELF file is cut short: its header is not whole');
+  }
+
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const is32bit = bytes[4] === 1;
   const isLE = bytes[5] === 1;
@@ -143,11 +164,13 @@ export function extractLoadSegmentsFromElf(bytes: Uint8Array): Uint8Array {
 
   // Collect PT_LOAD segments
   const PT_LOAD = 1;
-  const segments: { paddr: number; data: Uint8Array }[] = [];
+  const segments: LoadSegment[] = [];
 
   for (let i = 0; i < e_phnum; i++) {
     const phOff = e_phoff + i * e_phentsize;
-    if (phOff + e_phentsize > bytes.length) break;
+    if (phOff + e_phentsize > bytes.length) {
+      throw new Error('The ELF file is cut short: its program headers are not whole');
+    }
 
     const p_type = u32(phOff);
     if (p_type !== PT_LOAD) continue;
@@ -171,8 +194,11 @@ export function extractLoadSegmentsFromElf(bytes: Uint8Array): Uint8Array {
     throw new Error('No loadable segments found in ELF file');
   }
 
-  // Sort by physical address and create flat binary
-  segments.sort((a, b) => a.paddr - b.paddr);
+  return segments.sort((a, b) => a.paddr - b.paddr);
+}
+
+/** A program's segments in one image, from its lowest physical address on. */
+function flatImage(segments: LoadSegment[]): Uint8Array {
   const baseAddr = segments[0].paddr;
   const lastSeg = segments[segments.length - 1];
   const totalSize = lastSeg.paddr - baseAddr + lastSeg.data.length;
@@ -183,6 +209,14 @@ export function extractLoadSegmentsFromElf(bytes: Uint8Array): Uint8Array {
   }
 
   return result;
+}
+
+/**
+ * Extract loadable (PT_LOAD) segments from a 32-bit ELF file.
+ * Returns a flat binary image starting at the lowest physical address.
+ */
+export function extractLoadSegmentsFromElf(bytes: Uint8Array): Uint8Array {
+  return flatImage(loadSegmentsOf(bytes));
 }
 
 // ── Binary ↔ Intel HEX conversion ───────────────────────────────────────────
@@ -311,6 +345,9 @@ export async function readFirmwareFile(
       elfInfo = detectArchitectureFromElf(bytes);
       const archName = elfInfo?.architectureName ?? 'unknown';
 
+      // Every board refuses a file that is not whole, here, where the user reads why.
+      const segments = loadSegmentsOf(bytes);
+
       if (isStm32BoardKind(boardKind)) {
         // Its segments say where in the flash each part goes, which the flat
         // image below does not: a program linked behind a bootloader would
@@ -320,8 +357,7 @@ export async function readFirmwareFile(
         break;
       }
 
-      // Extract loadable segments
-      const loadData = extractLoadSegmentsFromElf(bytes);
+      const loadData = flatImage(segments);
 
       if (isAvrBoard(boardKind)) {
         // AVR needs Intel HEX text
