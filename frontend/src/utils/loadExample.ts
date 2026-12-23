@@ -95,10 +95,6 @@ function seedChipProgramGroups(example: ExampleProject): {
 }
 
 /**
- * Load an example project into the editor + simulator stores.
- * Does NOT navigate — the caller is responsible for navigation.
- */
-/**
  * The options an example board is stored with: what its kind declares (the
  * module it ships on) under what the example asks for. Partial on purpose,
  * like `implicitBoardOptions`: the keys nobody set stay with the compiler's
@@ -114,10 +110,18 @@ export function exampleBoardOptions(
   } as ESP32BoardOptions;
 }
 
+/**
+ * Load an example project into the editor + simulator stores.
+ * Does NOT navigate — the caller is responsible for navigation.
+ *
+ * Resolves to false, with nothing written, when something else was opened
+ * while the example's files were on their way (some weigh 700 KB): until
+ * 2026-12-23 it landed on top of that, a saved project included.
+ */
 export async function loadExample(
   example: ExampleProject,
   onLibraryProgress?: (progress: LibraryInstallProgress | null) => void,
-): Promise<void> {
+): Promise<boolean> {
   trackOpenExample(example.title);
 
   // CRITICAL — clear currentProject FIRST, before touching any other store.
@@ -137,6 +141,7 @@ export async function loadExample(
   useProjectStore.getState().clearCurrentProject();
   // Analytics context: compiles/runs from this workspace stamp the example id.
   useProjectStore.getState().setCurrentExampleId(example.id);
+  const { workspaceVersion } = useProjectStore.getState();
 
   // P2.4 — this example's declared manifest (compile scope) is assigned to each
   // board it creates at the END of this function (the boards don't exist yet).
@@ -169,6 +174,9 @@ export async function loadExample(
   // The wire corners made for this example offline (fixed data, nothing is
   // routed here), read before the canvas changes for the same reason.
   const storedCorners = await exampleWireCorners(example);
+
+  // The last wait is over: from here to the end nothing else can come between.
+  if (useProjectStore.getState().workspaceVersion !== workspaceVersion) return false;
 
   const {
     setComponents,
@@ -490,4 +498,5 @@ export async function loadExample(
       example.libraries && example.libraries.length ? example.libraries : undefined;
     for (const b of sim.boards) sim.updateBoard(b.id, { libraries: libs });
   }
+  return true;
 }

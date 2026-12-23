@@ -198,14 +198,18 @@ async function applyStarter(kind: string | 'blank'): Promise<void> {
   clearWorkspaceForStarter();
 
   if (kind !== 'blank') {
+    const { workspaceVersion } = useProjectStore.getState();
     let example: ExampleProject | undefined;
     try {
       example = await findBlinkExample(kind);
     } catch {
       example = undefined;
     }
+    // Something else was opened while the gallery or the example was on its
+    // way: the canvas and the address are that one's.
+    if (useProjectStore.getState().workspaceVersion !== workspaceVersion) return;
     if (example) {
-      await loadExample(example);
+      if (!(await loadExample(example))) return;
     } else {
       const fresh = useSimulatorStore.getState();
       const newId = fresh.addBoard(
