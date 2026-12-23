@@ -44,7 +44,7 @@ import type { AVRTimerConfig } from 'avr8js/dist/esm/peripherals/timer';
 import type { AVRInterruptConfig } from 'avr8js/dist/esm/cpu/cpu';
 import type { ADCConfig, ADCMuxConfiguration } from 'avr8js/dist/esm/peripherals/adc';
 import { ADCMuxInputType, ADCReference } from 'avr8js/dist/esm/peripherals/adc';
-import { PinManager, SLOWEST_PWM_HZ } from './PinManager';
+import { ATMEGA328P_PORT_PINS, PinManager, SLOWEST_PWM_HZ } from './PinManager';
 import type {
   BusCapableSimulator,
   EngineBinding,
@@ -2388,21 +2388,15 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
 
   /**
    * Fire onPinChangeWithTime for every bit that differs between newVal and oldVal.
-   * @param pinMap  Optional explicit per-bit Arduino pin numbers (Mega).
-   * @param offset  Legacy pin offset (Uno/Nano): PORTB→8, PORTC→14, PORTD→0.
+   * @param pinMap  The Arduino pin of each bit, -1 for one the board has none for.
    */
-  private firePinChangeWithTime(
-    newVal: number,
-    oldVal: number,
-    pinMap: number[] | null,
-    offset = 0,
-  ): void {
+  private firePinChangeWithTime(newVal: number, oldVal: number, pinMap: number[]): void {
     if (!this.onPinChangeWithTime || !this.cpu) return;
     const timeMs = this.cpu.cycles / 16_000;
     const changed = newVal ^ oldVal;
     for (let bit = 0; bit < 8; bit++) {
       if (changed & (1 << bit)) {
-        const pin = pinMap ? pinMap[bit] : offset + bit;
+        const pin = pinMap[bit];
         if (pin < 0) continue;
         const state = (newVal & (1 << bit)) !== 0;
         // The core just drove this pad, so whatever the external door last
@@ -2446,7 +2440,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
             ddr,
             cpu.cycles,
           );
-          this.firePinChangeWithTime(value, this.lastPortBValue, null, 0);
+          this.firePinChangeWithTime(value, this.lastPortBValue, TINY85_PIN_MAP);
           this.lastPortBValue = value;
           this.lastDdr.set('PORTB', ddr);
         }
@@ -2477,11 +2471,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
             'PORTB',
             value,
             this.lastPortBValue,
-            undefined,
+            ATMEGA328P_PORT_PINS.PORTB,
             ddr,
             cpu.cycles,
           );
-          this.firePinChangeWithTime(value, this.lastPortBValue, null, 8);
+          this.firePinChangeWithTime(value, this.lastPortBValue, ATMEGA328P_PORT_PINS.PORTB);
           this.lastPortBValue = value;
           this.lastDdr.set('PORTB', ddr);
         }
@@ -2493,11 +2487,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
             'PORTC',
             value,
             this.lastPortCValue,
-            undefined,
+            ATMEGA328P_PORT_PINS.PORTC,
             ddr,
             cpu.cycles,
           );
-          this.firePinChangeWithTime(value, this.lastPortCValue, null, 14);
+          this.firePinChangeWithTime(value, this.lastPortCValue, ATMEGA328P_PORT_PINS.PORTC);
           this.lastPortCValue = value;
           this.lastDdr.set('PORTC', ddr);
         }
@@ -2509,11 +2503,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
             'PORTD',
             value,
             this.lastPortDValue,
-            undefined,
+            ATMEGA328P_PORT_PINS.PORTD,
             ddr,
             cpu.cycles,
           );
-          this.firePinChangeWithTime(value, this.lastPortDValue, null, 0);
+          this.firePinChangeWithTime(value, this.lastPortDValue, ATMEGA328P_PORT_PINS.PORTD);
           this.lastPortDValue = value;
           this.lastDdr.set('PORTD', ddr);
         }

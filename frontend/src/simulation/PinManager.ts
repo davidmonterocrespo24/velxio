@@ -46,6 +46,17 @@ export type PwmCallback = (pin: number, dutyCycle: number, timeMs?: number) => v
  */
 export const SLOWEST_PWM_HZ = 25;
 
+/**
+ * The pins of an ATmega328P's ports (Uno, Nano), bit by bit; -1 where the
+ * board has none. PB6 and PB7 are the crystal's and PC6 is the reset: a write
+ * to a whole port reaches their bits too, and moves no pin.
+ */
+export const ATMEGA328P_PORT_PINS: Readonly<Record<'PORTB' | 'PORTC' | 'PORTD', number[]>> = {
+  PORTB: [8, 9, 10, 11, 12, 13, -1, -1],
+  PORTC: [14, 15, 16, 17, 18, 19, -1, -1],
+  PORTD: [0, 1, 2, 3, 4, 5, 6, 7],
+};
+
 export class PinManager {
   private listeners: Map<number, Set<PinChangeCallback>> = new Map();
   private pwmListeners: Map<number, Set<PwmCallback>> = new Map();
@@ -154,8 +165,7 @@ export class PinManager {
    * @param oldValue  Previous 8-bit port value (default 0).
    * @param pinMap    Optional per-bit Arduino pin numbers (length 8).
    *                  Use -1 for bits that are not exposed as Arduino pins.
-   *                  When omitted the legacy Uno/Nano fixed offsets are used:
-   *                  PORTB→8, PORTC→14, PORTD→0.
+   *                  When omitted, those of an Uno (ATMEGA328P_PORT_PINS).
    * @param ddrMask   Optional DDR register value (8 bits). When provided,
    *                  a pin is added to `outputPins` only if its DDR bit is
    *                  1 (the AVR is actively driving it as OUTPUT). Without
@@ -168,12 +178,10 @@ export class PinManager {
     portName: string,
     newValue: number,
     oldValue: number = 0,
-    pinMap?: number[],
+    pinMap: number[] = ATMEGA328P_PORT_PINS[portName as 'PORTB' | 'PORTC' | 'PORTD'],
     ddrMask?: number,
     cycle: number = -1,
   ) {
-    const legacyOffsets: Record<string, number> = { PORTB: 8, PORTC: 14, PORTD: 0 };
-
     // AVR internal pull-up: a pin configured as INPUT (DDR bit 0) with its PORT
     // bit set enables the ~35k internal pull-up. Surface it as a pin pull so the
     // SPICE netlist stamps the pull resistor and an INPUT_PULLUP input reads the
@@ -201,7 +209,7 @@ export class PinManager {
     if (ddrMask !== undefined) {
       for (let bit = 0; bit < 8; bit++) {
         const mask = 1 << bit;
-        const arduinoPin = pinMap ? pinMap[bit] : (legacyOffsets[portName] ?? 0) + bit;
+        const arduinoPin = pinMap[bit];
         if (arduinoPin < 0) continue;
         const isInput = (ddrMask & mask) === 0;
         const portBit = (newValue & mask) !== 0;
@@ -228,7 +236,7 @@ export class PinManager {
       const newState = (newValue & mask) !== 0;
 
       if (oldState !== newState || taken & mask) {
-        const arduinoPin = pinMap ? pinMap[bit] : (legacyOffsets[portName] ?? 0) + bit;
+        const arduinoPin = pinMap[bit];
         if (arduinoPin < 0) continue; // unmapped bit
 
         // The latch of a pad the guest configured as an input is its pull,
