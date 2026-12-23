@@ -47,8 +47,8 @@
       "githubSyncLabel": "Sincronizar com o GitHub",
       "uploadFirmwareLabel": "Enviar firmware",
       "recordLabel": "Gravar simulação",
-      "themeToLight": "Switch to light theme",
-      "themeToDark": "Switch to dark theme",
+      "themeToLight": "Mudar para o tema claro",
+      "themeToDark": "Mudar para o tema escuro",
       "flash": {
         "label": "Gravar placa",
         "title": "Gravar em uma placa real via USB",
@@ -195,6 +195,10 @@
         "uf2Download": "Compilar o sketch e baixar o .uf2 para a unidade USB da placa"
       },
       "wifiPanel": "Painel WiFi",
+      "addNodeHere": "Adicionar nó aqui",
+      "wireInHand": "Toque em um pino para conectar ou em um espaço vazio para dobrar o fio",
+      "probeWire": "Ver no osciloscópio",
+      "probeNothing": "Este fio ainda não leva nenhum sinal que o osciloscópio possa ler. Conecte-o a um pino da placa ou execute o circuito para que a tensão dele seja calculada.",
       "dock": {
         "sdFiles": "Arquivos do cartão SD: envie os seus, baixe o que o sketch escreveu",
         "settings": "Configurações da placa",
@@ -290,8 +294,8 @@
       "triggerLevel": "Nível:",
       "triggerLevelTitle": "Tensão que o canal de disparo analógico deve cruzar. Vazio: o meio de cada captura.",
       "circuitNets": "Nós do circuito",
-      "noNetsYet": "Execute o circuito para listar seus nós aqui, ou clique com o botão direito em um fio e escolha \"Add to scope\".",
-      "noChannelsHintCircuit": "Clique em \"+ Adicionar Canal\" para escolher um nó do circuito, ou clique com o botão direito em um fio e escolha \"Add to scope\"."
+      "noNetsYet": "Execute o circuito para listar seus nós aqui, ou clique com o botão direito em um fio e escolha \"Ver no osciloscópio\".",
+      "noChannelsHintCircuit": "Clique em \"+ Adicionar Canal\" para escolher um nó do circuito, ou clique com o botão direito em um fio e escolha \"Ver no osciloscópio\"."
     },
     "componentProps": {
       "close": "Fechar",
@@ -339,6 +343,33 @@
       "clear": "Limpar saída",
       "close": "Fechar",
       "empty": "Nenhuma saída de compilação ainda. Clique em Compilar para começar."
+    },
+    "compileProgress": {
+      "compiling": "Compilando {{board}}…",
+      "compilingBoards_one": "Compilando {{count}} placa…",
+      "compilingBoards_other": "Compilando {{count}} placas…",
+      "queued": "Aguardando a vez de compilar…",
+      "queuedHint": "Sua compilação está na fila. Ela começa sozinha e nunca é cancelada.",
+      "preparing": "Preparando a compilação…",
+      "done": "Compilado com sucesso",
+      "failed": "Falha na compilação",
+      "serverLoad": "Carga do servidor",
+      "load": {
+        "low": "Baixa",
+        "moderate": "Média",
+        "high": "Alta",
+        "peak": "Muito alta"
+      },
+      "priority": "Compilação prioritária",
+      "showOutput": "Ver saída",
+      "hide": "Ocultar (a compilação continua)"
+    },
+    "newProject": {
+      "title": "Comece um novo projeto",
+      "subtitle": "Escolha um workspace em branco ou uma placa com um exemplo Blink pronto para executar. Isso substitui tudo o que está no workspace atual.",
+      "blankTitle": "Projeto em branco",
+      "blankDesc": "Workspace vazio: adicione suas próprias placas e componentes",
+      "cancel": "Cancelar"
     },
     "boardPicker": {
       "title": "Adicionar Placa"
@@ -472,6 +503,7 @@
       "edit": "Editar",
       "view": "Exibir",
       "language": "Idioma",
+      "account": "Conta",
       "help": "Ajuda",
       "newProject": "Novo espaço de trabalho",
       "newFile": "Novo arquivo",
@@ -492,10 +524,10 @@
       "run": "Executar",
       "hideExplorer": "Ocultar explorador de arquivos",
       "showExplorer": "Mostrar explorador de arquivos",
-      "appearance": "Appearance",
-      "themeDark": "Dark",
-      "themeLight": "Light",
-      "themeSystem": "Match system",
+      "appearance": "Aparência",
+      "themeDark": "Escuro",
+      "themeLight": "Claro",
+      "themeSystem": "Igual ao sistema",
       "cut": "Recortar",
       "copy": "Copiar",
       "paste": "Colar",
@@ -507,7 +539,7 @@
       "datasheetTab": "Ficha técnica",
       "examplesTitle": "Projetos de exemplo",
       "productPage": "Página do produto",
-      "datasheetPage": "Specifications",
+      "datasheetPage": "Especificações",
       "sensorValues": "Valores do sensor",
       "sensorValuesHint": "Os valores com que o sensor começa a simulação e aos quais o Reset o devolve. Mover o controle deslizante durante a simulação não os altera.",
       "valueComma": "Use ponto para os decimais (4.7k, não 4,7k).",

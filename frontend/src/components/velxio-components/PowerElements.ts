@@ -12,10 +12,11 @@
  * SigGen     (80 × 64 px):  SIG(80, 32)  GND(80, 48)
  */
 
+import { ON_BODY, ON_CANVAS } from './symbolNames';
+
 const FILL = '#eaefea';
 const STROKE = '#2a2a2a';
 const LEAD = '#555555';
-const LABEL = '#333333';
 const RED = '#b03a2e';
 const BLACK = '#1a1a1a';
 const STYLE = ':host{display:inline-block;line-height:0}';
@@ -35,11 +36,11 @@ function regulatorSvg(label: string, middlePinLabel: string): string {
       <!-- Heatsink tab on top -->
       <rect x="22" y="2" width="28" height="6" fill="${STROKE}"/>
       <!-- Pin labels -->
-      <text x="2"  y="20" font-family="sans-serif" font-size="6" fill="${LABEL}">VIN</text>
-      <text x="56" y="20" font-family="sans-serif" font-size="6" fill="${LABEL}">VOUT</text>
-      <text x="32" y="54" font-family="sans-serif" font-size="6" fill="${LABEL}">${middlePinLabel}</text>
+      <text x="2"  y="20" font-family="sans-serif" font-size="6" ${ON_CANVAS}>VIN</text>
+      <text x="72" y="20" text-anchor="end" font-family="sans-serif" font-size="6" ${ON_CANVAS}>VOUT</text>
+      <text x="39" y="54" font-family="sans-serif" font-size="6" ${ON_CANVAS}>${middlePinLabel}</text>
       <!-- Part number -->
-      <text x="36" y="28" text-anchor="middle" font-family="sans-serif" font-size="9" fill="${LABEL}" font-weight="bold">${label}</text>
+      <text x="36" y="28" text-anchor="middle" font-family="sans-serif" font-size="9" ${ON_BODY} font-weight="bold">${label}</text>
     </svg>`;
 }
 
@@ -126,8 +127,8 @@ class SignalGeneratorElement extends HTMLElement {
         <!-- Output leads -->
         <line x1="64" y1="24" x2="80" y2="24" stroke="${LEAD}" stroke-width="2"/>
         <line x1="64" y1="48" x2="80" y2="48" stroke="${LEAD}" stroke-width="2"/>
-        <text x="66" y="20" font-family="sans-serif" font-size="6" fill="${LABEL}">SIG</text>
-        <text x="66" y="44" font-family="sans-serif" font-size="6" fill="${LABEL}">GND</text>
+        <text x="66" y="20" font-family="sans-serif" font-size="6" ${ON_CANVAS}>SIG</text>
+        <text x="66" y="44" font-family="sans-serif" font-size="6" ${ON_CANVAS}>GND</text>
       </svg>`;
   }
 }

@@ -15,10 +15,11 @@
  *   C  (72, 16) — cathode
  */
 
+import { ON_CANVAS } from './symbolNames';
+
 const STROKE = '#2a2a2a';
 const LEAD = '#555555';
 const FILL = '#f4f0e8';
-const LABEL = '#333333';
 const STYLE = ':host{display:inline-block;line-height:0}';
 
 function diodePinInfo() {
@@ -79,10 +80,10 @@ function diodeSvg(opts: {
       ${cathode}
       ${lightArrows}
       <!-- Pin labels -->
-      <text x="2"  y="14" font-family="sans-serif" font-size="6" fill="${LABEL}">A</text>
-      <text x="62" y="14" font-family="sans-serif" font-size="6" fill="${LABEL}">C</text>
+      <text x="2"  y="14" font-family="sans-serif" font-size="6" ${ON_CANVAS}>A</text>
+      <text x="62" y="14" font-family="sans-serif" font-size="6" ${ON_CANVAS}>C</text>
       <!-- Part number -->
-      <text x="36" y="38" text-anchor="middle" font-family="sans-serif" font-size="7" fill="${LABEL}" font-weight="bold">${label}</text>
+      <text x="36" y="38" text-anchor="middle" font-family="sans-serif" font-size="7" ${ON_CANVAS} font-weight="bold">${label}</text>
     </svg>`;
 }
 
