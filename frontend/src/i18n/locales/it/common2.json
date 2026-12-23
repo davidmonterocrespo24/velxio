@@ -47,8 +47,8 @@
       "githubSyncLabel": "Sincronizza con GitHub",
       "uploadFirmwareLabel": "Carica firmware",
       "recordLabel": "Registra simulazione",
-      "themeToLight": "Switch to light theme",
-      "themeToDark": "Switch to dark theme",
+      "themeToLight": "Passa al tema chiaro",
+      "themeToDark": "Passa al tema scuro",
       "flash": {
         "label": "Programma",
         "title": "Programma una scheda reale via USB",
@@ -195,6 +195,10 @@
         "uf2Download": "Compila lo sketch e scarica il .uf2 per l'unità USB della scheda"
       },
       "wifiPanel": "Pannello WiFi",
+      "addNodeHere": "Aggiungi un nodo qui",
+      "wireInHand": "Tocca un pin per connettere o uno spazio vuoto per piegare il cavo",
+      "probeWire": "Vedi all'oscilloscopio",
+      "probeNothing": "Questo cavo non porta ancora un segnale che l'oscilloscopio possa leggere. Collegalo a un pin della scheda, oppure avvia il circuito perché ne venga calcolata la tensione.",
       "dock": {
         "sdFiles": "File della scheda SD: carica i tuoi, scarica ciò che ha scritto lo sketch",
         "settings": "Impostazioni della scheda",
@@ -290,8 +294,8 @@
       "triggerLevel": "Livello:",
       "triggerLevelTitle": "Tensione che il canale di trigger analogico deve attraversare. Vuoto: il centro di ogni acquisizione.",
       "circuitNets": "Nodi del circuito",
-      "noNetsYet": "Avvia il circuito per elencare qui i suoi nodi, oppure fai clic destro su un filo e scegli \"Add to scope\".",
-      "noChannelsHintCircuit": "Clicca \"+ Aggiungi canale\" per scegliere un nodo del circuito, oppure fai clic destro su un filo e scegli \"Add to scope\"."
+      "noNetsYet": "Avvia il circuito per elencare qui i suoi nodi, oppure fai clic destro su un cavo e scegli \"Vedi all'oscilloscopio\".",
+      "noChannelsHintCircuit": "Clicca \"+ Aggiungi canale\" per scegliere un nodo del circuito, oppure fai clic destro su un cavo e scegli \"Vedi all'oscilloscopio\"."
     },
     "componentProps": {
       "close": "Chiudi",
@@ -339,6 +343,33 @@
       "clear": "Cancella output",
       "close": "Chiudi",
       "empty": "Nessun output di compilazione ancora. Clicca Compila per iniziare."
+    },
+    "compileProgress": {
+      "compiling": "Compilazione di {{board}}…",
+      "compilingBoards_one": "Compilazione di {{count}} scheda…",
+      "compilingBoards_other": "Compilazione di {{count}} schede…",
+      "queued": "In attesa di un posto per compilare…",
+      "queuedHint": "La tua compilazione è in coda. Parte da sola e non viene mai annullata.",
+      "preparing": "Preparazione della compilazione…",
+      "done": "Compilato con successo",
+      "failed": "Compilazione fallita",
+      "serverLoad": "Carico del server",
+      "load": {
+        "low": "Basso",
+        "moderate": "Medio",
+        "high": "Alto",
+        "peak": "Molto alto"
+      },
+      "priority": "Compilazione prioritaria",
+      "showOutput": "Mostra l'output",
+      "hide": "Nascondi (la compilazione continua)"
+    },
+    "newProject": {
+      "title": "Inizia un nuovo progetto",
+      "subtitle": "Scegli un workspace vuoto o una scheda con un esempio Blink pronto da eseguire. Questo sostituisce tutto il contenuto del workspace attuale.",
+      "blankTitle": "Progetto vuoto",
+      "blankDesc": "Workspace vuoto: aggiungi le tue schede e i tuoi componenti",
+      "cancel": "Annulla"
     },
     "boardPicker": {
       "title": "Aggiungi scheda"
@@ -472,6 +503,7 @@
       "edit": "Modifica",
       "view": "Visualizza",
       "language": "Lingua",
+      "account": "Account",
       "help": "Aiuto",
       "newProject": "Nuovo spazio di lavoro",
       "newFile": "Nuovo file",
@@ -492,10 +524,10 @@
       "run": "Esegui",
       "hideExplorer": "Nascondi esplora file",
       "showExplorer": "Mostra esplora file",
-      "appearance": "Appearance",
-      "themeDark": "Dark",
-      "themeLight": "Light",
-      "themeSystem": "Match system",
+      "appearance": "Aspetto",
+      "themeDark": "Scuro",
+      "themeLight": "Chiaro",
+      "themeSystem": "Come il sistema",
       "cut": "Taglia",
       "copy": "Copia",
       "paste": "Incolla",
@@ -507,7 +539,7 @@
       "datasheetTab": "Scheda tecnica",
       "examplesTitle": "Progetti di esempio",
       "productPage": "Pagina prodotto",
-      "datasheetPage": "Specifications",
+      "datasheetPage": "Specifiche",
       "sensorValues": "Valori del sensore",
       "sensorValuesHint": "I valori con cui il sensore parte nella simulazione e a cui Reset lo riporta. Muovere il suo cursore durante la simulazione non li modifica.",
       "valueComma": "Usa il punto per i decimali (4.7k, non 4,7k).",

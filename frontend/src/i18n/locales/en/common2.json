@@ -196,6 +196,7 @@
       },
       "wifiPanel": "WiFi panel",
       "addNodeHere": "Add node here",
+      "wireInHand": "Tap a pin to connect, or an empty spot to bend the wire",
       "probeWire": "Add to scope",
       "probeNothing": "This wire carries no signal the scope can read yet. Connect it to a board pin, or run the circuit so the solver reports a voltage for it.",
       "dock": {

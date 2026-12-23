@@ -353,6 +353,11 @@
   bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
+  /* One line, and more where the canvas is narrow: past its edge the text is
+     cut, and Cancel with it. */
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 16px);
   z-index: 100;
   background: rgba(0, 113, 227, 0.92);
   color: var(--color-fg-on-action);
@@ -364,11 +369,11 @@
   font-size: 13px;
   box-shadow: var(--shadow-2);
   backdrop-filter: blur(4px);
-  white-space: nowrap;
   pointer-events: auto;
 }
 
 .wire-mode-banner button {
+  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.2);
   color: var(--wb-13);
   border: 1px solid rgba(255, 255, 255, 0.4);

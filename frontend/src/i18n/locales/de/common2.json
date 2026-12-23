@@ -47,8 +47,8 @@
       "githubSyncLabel": "Mit GitHub synchronisieren",
       "uploadFirmwareLabel": "Firmware hochladen",
       "recordLabel": "Simulation aufzeichnen",
-      "themeToLight": "Switch to light theme",
-      "themeToDark": "Switch to dark theme",
+      "themeToLight": "Zum hellen Design wechseln",
+      "themeToDark": "Zum dunklen Design wechseln",
       "flash": {
         "label": "Flashen",
         "title": "Auf ein echtes Board per USB flashen",
@@ -195,6 +195,10 @@
         "uf2Download": "Sketch kompilieren und die .uf2 für das USB-Laufwerk des Boards herunterladen"
       },
       "wifiPanel": "WLAN-Panel",
+      "addNodeHere": "Knoten hier hinzufügen",
+      "wireInHand": "Tippen Sie auf einen Pin, um zu verbinden, oder auf eine freie Stelle, um die Leitung zu biegen",
+      "probeWire": "Im Oszilloskop zeigen",
+      "probeNothing": "Diese Leitung führt noch kein Signal, das das Oszilloskop lesen kann. Verbinden Sie sie mit einem Board-Pin oder starten Sie die Schaltung, damit ihre Spannung berechnet wird.",
       "dock": {
         "sdFiles": "Dateien auf der SD-Karte: eigene hochladen, vom Sketch geschriebene herunterladen",
         "settings": "Board-Einstellungen",
@@ -290,8 +294,8 @@
       "triggerLevel": "Pegel:",
       "triggerLevelTitle": "Spannung, die der analoge Triggerkanal kreuzen muss. Leer: die Mitte jeder Aufnahme.",
       "circuitNets": "Netze der Schaltung",
-      "noNetsYet": "Starten Sie die Schaltung, um ihre Netze hier aufzulisten, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“.",
-      "noChannelsHintCircuit": "Klicken Sie auf „+ Kanal hinzufügen“, um ein Netz der Schaltung zu wählen, oder klicken Sie mit der rechten Maustaste auf einen Draht und wählen Sie „Add to scope“."
+      "noNetsYet": "Starten Sie die Schaltung, um ihre Netze hier aufzulisten, oder klicken Sie mit der rechten Maustaste auf eine Leitung und wählen Sie „Im Oszilloskop zeigen“.",
+      "noChannelsHintCircuit": "Klicken Sie auf „+ Kanal hinzufügen“, um ein Netz der Schaltung zu wählen, oder klicken Sie mit der rechten Maustaste auf eine Leitung und wählen Sie „Im Oszilloskop zeigen“."
     },
     "componentProps": {
       "close": "Schließen",
@@ -339,6 +343,33 @@
       "clear": "Ausgabe löschen",
       "close": "Schließen",
       "empty": "Noch keine Kompilierungsausgabe. Klicken Sie auf „Kompilieren“, um zu beginnen."
+    },
+    "compileProgress": {
+      "compiling": "{{board}} wird kompiliert…",
+      "compilingBoards_one": "{{count}} Board wird kompiliert…",
+      "compilingBoards_other": "{{count}} Boards werden kompiliert…",
+      "queued": "Warten auf einen freien Platz…",
+      "queuedHint": "Die Kompilierung ist in der Warteschlange. Sie startet von selbst und wird nie abgebrochen.",
+      "preparing": "Kompilierung wird vorbereitet…",
+      "done": "Erfolgreich kompiliert",
+      "failed": "Kompilierung fehlgeschlagen",
+      "serverLoad": "Serverauslastung",
+      "load": {
+        "low": "Gering",
+        "moderate": "Mittel",
+        "high": "Hoch",
+        "peak": "Sehr hoch"
+      },
+      "priority": "Priorisierte Kompilierung",
+      "showOutput": "Ausgabe anzeigen",
+      "hide": "Ausblenden (die Kompilierung läuft weiter)"
+    },
+    "newProject": {
+      "title": "Neues Projekt starten",
+      "subtitle": "Wählen Sie einen leeren Arbeitsbereich oder ein Board mit einem startbereiten Blink-Beispiel. Dies ersetzt alles im aktuellen Arbeitsbereich.",
+      "blankTitle": "Leeres Projekt",
+      "blankDesc": "Leerer Arbeitsbereich für eigene Boards und Komponenten",
+      "cancel": "Abbrechen"
     },
     "boardPicker": {
       "title": "Board hinzufügen"
@@ -472,6 +503,7 @@
       "edit": "Bearbeiten",
       "view": "Ansicht",
       "language": "Sprache",
+      "account": "Konto",
       "help": "Hilfe",
       "newProject": "Neuer Arbeitsbereich",
       "newFile": "Neue Datei",
@@ -492,10 +524,10 @@
       "run": "Ausführen",
       "hideExplorer": "Datei-Explorer ausblenden",
       "showExplorer": "Datei-Explorer einblenden",
-      "appearance": "Appearance",
-      "themeDark": "Dark",
-      "themeLight": "Light",
-      "themeSystem": "Match system",
+      "appearance": "Darstellung",
+      "themeDark": "Dunkel",
+      "themeLight": "Hell",
+      "themeSystem": "Wie das System",
       "cut": "Ausschneiden",
       "copy": "Kopieren",
       "paste": "Einfügen",
@@ -507,7 +539,7 @@
       "datasheetTab": "Datenblatt",
       "examplesTitle": "Beispielprojekte",
       "productPage": "Produktseite",
-      "datasheetPage": "Specifications",
+      "datasheetPage": "Technische Daten",
       "sensorValues": "Sensorwerte",
       "sensorValuesHint": "Mit diesen Werten startet der Sensor in der Simulation, und Reset setzt ihn darauf zurück. Den Regler während der Simulation zu bewegen ändert sie nicht.",
       "valueComma": "Dezimalstellen mit Punkt schreiben (4.7k, nicht 4,7k).",

@@ -10,11 +10,12 @@
  *   NO    (96, 16)   NC    (96, 80)
  */
 
+import { ON_BODY, ON_CANVAS } from './symbolNames';
+
 const FILL = '#f8f4ee';
 const STROKE = '#2a2a2a';
 const LEAD = '#555555';
 const COIL_LINE = '#8a5a00';
-const LABEL = '#333333';
 const STYLE = ':host{display:inline-block;line-height:0}';
 
 class RelayElement extends HTMLElement {
@@ -44,7 +45,7 @@ class RelayElement extends HTMLElement {
         <circle cx="22" cy="64" r="3" fill="none" stroke="${COIL_LINE}" stroke-width="1.5"/>
         <circle cx="22" cy="74" r="3" fill="none" stroke="${COIL_LINE}" stroke-width="1.5"/>
         <!-- Armature pivot at COM -->
-        <line x1="60" y1="48" x2="80" y2="48" stroke="${LEAD}" stroke-width="2"/>
+        <line x1="60" y1="48" x2="96" y2="48" stroke="${LEAD}" stroke-width="2"/>
         <!-- NC lead (rest position, connected to COM) -->
         <line x1="60" y1="48" x2="72" y2="76" stroke="${STROKE}" stroke-width="2" stroke-dasharray="2,2"/>
         <line x1="72" y1="76" x2="86" y2="80" stroke="${STROKE}" stroke-width="2" stroke-dasharray="2,2"/>
@@ -53,13 +54,13 @@ class RelayElement extends HTMLElement {
         <line x1="72" y1="20" x2="86" y2="16" stroke="${STROKE}" stroke-width="2"/>
         <line x1="86" y1="16" x2="96" y2="16" stroke="${LEAD}" stroke-width="2"/>
         <!-- Labels -->
-        <text x="2"  y="12" font-family="sans-serif" font-size="6" fill="${LABEL}">C+</text>
-        <text x="2"  y="76" font-family="sans-serif" font-size="6" fill="${LABEL}">C−</text>
-        <text x="82" y="12" font-family="sans-serif" font-size="6" fill="${LABEL}">NO</text>
-        <text x="82" y="44" font-family="sans-serif" font-size="6" fill="${LABEL}">COM</text>
-        <text x="82" y="76" font-family="sans-serif" font-size="6" fill="${LABEL}">NC</text>
+        <text x="1"  y="12" font-family="sans-serif" font-size="6" ${ON_CANVAS}>C+</text>
+        <text x="1"  y="76" font-family="sans-serif" font-size="6" ${ON_CANVAS}>C−</text>
+        <text x="84" y="14" text-anchor="end" font-family="sans-serif" font-size="6" ${ON_BODY}>NO</text>
+        <text x="84" y="44" text-anchor="end" font-family="sans-serif" font-size="6" ${ON_BODY}>COM</text>
+        <text x="84" y="74" text-anchor="end" font-family="sans-serif" font-size="6" ${ON_BODY}>NC</text>
         <!-- Label -->
-        <text x="48" y="54" text-anchor="middle" font-family="sans-serif" font-size="9" fill="${LABEL}" font-weight="bold">RELAY</text>
+        <text x="43" y="54" text-anchor="middle" font-family="sans-serif" font-size="9" ${ON_BODY} font-weight="bold">RELAY</text>
       </svg>`;
   }
 }
@@ -92,11 +93,11 @@ function optoSvg(label: string): string {
       <line x1="0"  y1="48" x2="10" y2="48" stroke="${LEAD}" stroke-width="2"/>
       <line x1="70" y1="16" x2="80" y2="16" stroke="${LEAD}" stroke-width="2"/>
       <line x1="70" y1="48" x2="80" y2="48" stroke="${LEAD}" stroke-width="2"/>
-      <text x="2"  y="12" font-family="sans-serif" font-size="6" fill="${LABEL}">AN</text>
-      <text x="2"  y="44" font-family="sans-serif" font-size="6" fill="${LABEL}">CAT</text>
-      <text x="66" y="12" font-family="sans-serif" font-size="6" fill="${LABEL}">COL</text>
-      <text x="64" y="44" font-family="sans-serif" font-size="6" fill="${LABEL}">EMIT</text>
-      <text x="40" y="62" text-anchor="middle" font-family="sans-serif" font-size="7" fill="${LABEL}" font-weight="bold">${label}</text>
+      <text x="12" y="16" font-family="sans-serif" font-size="6" ${ON_BODY}>AN</text>
+      <text x="12" y="52" font-family="sans-serif" font-size="6" ${ON_BODY}>CAT</text>
+      <text x="68" y="16" text-anchor="end" font-family="sans-serif" font-size="6" ${ON_BODY}>COL</text>
+      <text x="68" y="52" text-anchor="end" font-family="sans-serif" font-size="6" ${ON_BODY}>EMIT</text>
+      <text x="40" y="63" text-anchor="middle" font-family="sans-serif" font-size="7" ${ON_CANVAS} font-weight="bold">${label}</text>
     </svg>`;
 }
 
