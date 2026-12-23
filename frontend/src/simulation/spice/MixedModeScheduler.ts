@@ -76,7 +76,6 @@ class MixedModeSchedulerImpl implements SpiceVoltageSource {
   /** `${componentId}:${pinName}` → SPICE net name (from NetlistBuilder). */
   private pinNetMap = new Map<string, string>();
   private running = false;
-  private initPromise: Promise<void> | null = null;
 
   /** True while the scheduler is actively driving the solver. */
   isRunning(): boolean {
@@ -101,8 +100,9 @@ class MixedModeSchedulerImpl implements SpiceVoltageSource {
       await untilIdle();
       if (!this.solver) this.solver = this.solverFactory();
     }
-    if (!this.initPromise) this.initPromise = this.solver.init();
-    await this.initPromise;
+    // Answers at once when the solver is up, and has one that did not come up
+    // (its download failed) try again.
+    await this.solver.init();
     return this.solver;
   }
 
@@ -292,7 +292,6 @@ class MixedModeSchedulerImpl implements SpiceVoltageSource {
       this.solver.dispose();
       this.solver = null;
     }
-    this.initPromise = null;
     this.subscriptions.clear();
     this.voltages.clear();
     this.pinNetMap.clear();

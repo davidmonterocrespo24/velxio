@@ -144,9 +144,42 @@ self.addEventListener('message', async (event) => {
 			type: 'error',
 			requestId: data.requestId,
 			message: error instanceof Error ? error.message : String(error),
+			// A trap (no memory left, an address outside it, the stack gone) is
+			// the end of the module, whatever it is asked next.
+			dead: error instanceof WebAssembly.RuntimeError || error instanceof RangeError,
 		});
 	}
 });
+
+// ── What the library keeps ──────────────────────────────────────────
+//
+// A deck stays loaded until somebody changes the canvas, for as many solves
+// as the sketch has pad edges. The library files every command it runs and
+// every result it computes, and lets go of them only when it is told to.
+
+/**
+ * Run a command and keep no copy of it. A load frees the copies by recursion,
+ * one frame each: some five thousand of them took the module's whole stack,
+ * and no circuit could be loaded in that tab again.
+ */
+function runCommand(command) {
+	const rc = api.command(command);
+	api.command(null);
+	return rc;
+}
+
+const ANALYSIS = /^\s*(op|tran|ac|dc|noise|sens|tf|pz|disto)\b/i;
+
+/**
+ * Before an analysis, let go of the results there are: only the newest is
+ * ever read. Each holds every vector of the deck, a transient a thousand
+ * points of them, in a memory that cannot grow, and every command looks
+ * through all of them, so a circuit with a capacitor got slower with every
+ * edge and ended out of memory.
+ */
+function dropResults() {
+	runCommand('destroy all');
+}
 
 // ── Interactive handlers (Phase 1a) ─────────────────────────────────
 
@@ -186,10 +219,11 @@ function handleCommand(requestId, command) {
 	if (!command.trim()) {
 		throw new Error('Command is empty.');
 	}
+	if (ANALYSIS.test(command)) dropResults();
 	const capture = beginCommandCapture(requestId);
 	try {
 		const t0 = performance.now();
-		const rc = api.command(command);
+		const rc = runCommand(command);
 		self.postMessage({
 			type: 'command-result',
 			requestId,
@@ -215,7 +249,7 @@ function handleCommands(requestId, commands) {
 		const capture = beginCommandCapture(requestId);
 		try {
 			const t0 = performance.now();
-			const rc = api.command(String(command));
+			const rc = runCommand(String(command));
 			results.push({ command, rc, ms: performance.now() - t0, stdout: capture.stdout.slice(), stderr: capture.stderr.slice() });
 		} finally {
 			endCommandCapture(capture);
@@ -283,12 +317,13 @@ function handleSolveState(requestId, data) {
 	const commands = Array.isArray(data.commands) ? data.commands : [];
 	const names = Array.isArray(data.names) ? data.names : [];
 	const alters = [];
+	dropResults();
 	for (const command of commands) {
 		if (!String(command).trim()) continue;
 		const capture = beginCommandCapture(requestId);
 		try {
 			const t0 = performance.now();
-			const rc = api.command(String(command));
+			const rc = runCommand(String(command));
 			alters.push({ command, rc, ms: performance.now() - t0, stderr: capture.stderr.slice() });
 		} finally {
 			endCommandCapture(capture);
@@ -302,7 +337,7 @@ function handleSolveState(requestId, data) {
 	let stderr;
 	try {
 		const t0 = performance.now();
-		rc = api.command(analysis);
+		rc = runCommand(analysis);
 		ms = performance.now() - t0;
 		stdout = capture.stdout.slice();
 		stderr = capture.stderr.slice();
@@ -414,7 +449,7 @@ async function runSimulation(requestId, netlist) {
 	}
 
 	resetNgspice();
-	await ensureSession(moduleConfig || {});
+	await ensureSession(moduleConfig || {}, { progress: true });
 
 	currentRun = {
 		requestId,
@@ -743,7 +778,7 @@ function buildCircuitLines(netlist) {
 // Session & module setup
 // ---------------------------------------------------------------------------
 
-async function ensureSession(config) {
+async function ensureSession(config, { progress = false } = {}) {
 	await ensureModule(config);
 
 	if (!filesystemReady) {
@@ -757,7 +792,7 @@ async function ensureSession(config) {
 	}
 
 	if (!ngspiceInitialized) {
-		initializeNgspice();
+		initializeNgspice(progress);
 	}
 }
 
@@ -826,14 +861,20 @@ function registerCallbacks() {
 	};
 }
 
-function initializeNgspice() {
+/**
+ * `progress` is for a batch run, which reports how far it is. The library
+ * then calls back at every time point with every vector of the deck: seven
+ * eighths of the time a transient took, and a message to the page for each,
+ * where nothing listens.
+ */
+function initializeNgspice(progress) {
 	api.nospiceinit();
 	const rc = api.init(
 		callbackPointers.print,
 		callbackPointers.status,
 		callbackPointers.exit,
-		callbackPointers.data,
-		callbackPointers.dataInit,
+		progress ? callbackPointers.data : 0,
+		progress ? callbackPointers.dataInit : 0,
 		callbackPointers.bg,
 		0,
 	);

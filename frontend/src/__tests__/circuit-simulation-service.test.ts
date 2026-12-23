@@ -862,8 +862,7 @@ describe('CircuitSimulationService — error handling', () => {
       { collectBoardPinStates: () => ({}) },
     );
     startTracked(service);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(warn).toHaveBeenCalled();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
     expect(elec.snapshots.length).toBe(0); // no publish on failure
     expect(calls).toBeGreaterThan(0);
     warn.mockRestore();
