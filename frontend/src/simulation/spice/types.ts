@@ -44,6 +44,11 @@ export interface BoardForSpice {
    *   type === 'input'   → no source stamped (pin is high-impedance)
    */
   pins: Record<string, PinSourceState>;
+  /**
+   * The wired pads that are pins of the chip, driven at the moment or not. A
+   * part whose VCC pin is on one runs from that pin and from nothing else.
+   */
+  gpioPads?: string[];
   /** Names of pins that should be treated as ground (e.g., "GND", "GND.1"). */
   groundPinNames?: string[];
   /** Names of pins that should be treated as VCC rail. */
