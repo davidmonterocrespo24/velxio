@@ -81,6 +81,17 @@ describe('PinManager — digital pins', () => {
     expect(cb).toHaveBeenCalledWith(7, true);
   });
 
+  it('takes a write to all of PORTB for pins 8 to 13, and for no pin of PORTC', () => {
+    const seen = vi.fn();
+    pm.onPinChange(14, seen);
+    pm.updatePort('PORTC', 0b1, 0, undefined, 0); // pinMode(A0, INPUT_PULLUP)
+    pm.updatePort('PORTB', 0xff, 0, undefined, 0xff); // PB6 and PB7 are the crystal's
+    pm.updatePort('PORTB', 0, 0xff, undefined, 0);
+    expect(pm.getPinPull(14)).toBe(1);
+    expect([...pm.getOutputPins()]).toEqual([8, 9, 10, 11, 12, 13]);
+    expect(seen.mock.calls).toEqual([[14, true]]);
+  });
+
   it('fires when the pad is driven to a level it was not at, with no port bit written', () => {
     const seen: boolean[] = [];
     pm.onPinChange(2, (_pin, level) => seen.push(level));
