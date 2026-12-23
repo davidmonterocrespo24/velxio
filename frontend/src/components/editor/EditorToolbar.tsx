@@ -43,7 +43,7 @@ import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
 import { showMessageDialog } from '../../store/useMessageDialogStore';
-import { readFirmwareFile } from '../../utils/firmwareLoader';
+import { elfFitsBoard, readFirmwareFile } from '../../utils/firmwareLoader';
 import {
   trackCompileCode,
   trackRunSimulation,
@@ -1609,7 +1609,7 @@ export const EditorToolbar = ({
       const result = await readFirmwareFile(file, boardKind);
 
       // Architecture mismatch warning for ELF files
-      if (result.elfInfo?.suggestedBoard && result.elfInfo.suggestedBoard !== boardKind) {
+      if (result.elfInfo && !elfFitsBoard(result.elfInfo, boardKind)) {
         const detected = result.elfInfo.architectureName;
         const current = activeBoard ? boardDisplayName(activeBoard) : boardKind;
         addLog({
