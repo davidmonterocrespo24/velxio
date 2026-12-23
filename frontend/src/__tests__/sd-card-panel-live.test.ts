@@ -29,6 +29,7 @@ import { busRegistry } from '../simulation/buses';
 import type { NetResolver } from '../simulation/buses';
 import { SdCardPanel } from '../components/simulator/SdCardPanel';
 import { registerSdImageReader } from '../store/useSimulatorStore';
+import { b64ToBytes, SD_CARD_BYTES, type UploadedSdFile } from '../utils/sdCardFiles';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -182,5 +183,91 @@ describe('SD panel live listing vs the card the guest writes to', () => {
       unpublish();
       detach();
     }
+  });
+});
+
+it('lists what the card gets just after a Stop, as from an engine in a worker', async () => {
+  const card = (name: string) => buildFat16Image([{ name, data: new Uint8Array(1) }]);
+  let image = card('old.txt');
+  const unpublish = registerSdImageReader(BOARD, () => image);
+  try {
+    expect(await renderPanel({ boardId: BOARD })).toContain('OLD.TXT');
+    image = card('last.txt');
+    await act(async () => new Promise((done) => setTimeout(done, 700)));
+    expect(host!.innerHTML).toContain('LAST.TXT');
+  } finally {
+    unpublish();
+  }
+});
+
+describe('files the user puts on the card', () => {
+  /** The panel in a parent that keeps its files, and a way to pick some there. */
+  async function panel(had: UploadedSdFile[] = []) {
+    let files = had;
+    const draw = () =>
+      root!.render(
+        createElement(SdCardPanel, {
+          files,
+          onChange: (next) => {
+            files = next;
+            draw();
+          },
+        }),
+      );
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => draw());
+    return {
+      names: () => files.map((f) => f.name),
+      bytes: (name: string) => b64ToBytes(files.find((f) => f.name === name)!.contentB64),
+      text: () => host!.querySelector('[role=status]')?.textContent ?? null,
+      async pick(...picked: Array<{ name: string; bytes: number; path?: string }>) {
+        const input = host!.querySelector<HTMLInputElement>('input[type=file]')!;
+        const list = picked.map(({ name, bytes, path }) => {
+          const file = new File([new Uint8Array(bytes).fill(7)], name);
+          file.arrayBuffer ??= async () => new Uint8Array(bytes).fill(7).buffer;
+          return Object.defineProperty(file, 'webkitRelativePath', { value: path ?? '' });
+        });
+        Object.defineProperty(input, 'files', { configurable: true, value: list });
+        await act(async () => {
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          await new Promise((done) => setTimeout(done, 20));
+        });
+      },
+      async remove(name: string) {
+        const row = [...host!.querySelectorAll('.sd-card-file')].find((r) =>
+          r.textContent!.startsWith(name),
+        )!;
+        await act(async () => row.querySelector('button')!.click());
+      },
+    };
+  }
+
+  it('are on it, with their paths and their bytes', async () => {
+    const card = await panel();
+    await card.pick({ name: 'a.bin', bytes: 3 }, { name: 'b.wav', bytes: 5, path: 'MUSIC/b.wav' });
+    expect(card.names()).toEqual(['a.bin', 'MUSIC/b.wav']);
+    expect([...card.bytes('MUSIC/b.wav')]).toEqual([7, 7, 7, 7, 7]);
+    expect(card.text()).toBeNull();
+  });
+
+  it('are named when the card has no room for them, until there is another pick', async () => {
+    const card = await panel();
+    await card.pick({ name: 'big.wav', bytes: SD_CARD_BYTES - 1024 });
+    await card.pick({ name: 'photo.jpg', bytes: 2000 }, { name: 'note.txt', bytes: 20 });
+    expect(card.names()).toEqual(['big.wav', 'note.txt']);
+    expect(card.text()).toBe('The microSD card holds 7.9 MB, and has no room for photo.jpg.');
+    await card.remove('big.wav');
+    expect([card.names(), card.text()]).toEqual([['note.txt'], null]);
+    await card.pick({ name: 'photo.jpg', bytes: 2000 });
+    expect(card.names()).toEqual(['note.txt', 'photo.jpg']);
+  });
+
+  it('take the place of those with their names', async () => {
+    const card = await panel();
+    await card.pick({ name: 'big.wav', bytes: SD_CARD_BYTES });
+    await card.pick({ name: 'BIG.WAV', bytes: SD_CARD_BYTES - 700 });
+    expect([card.names(), card.text()]).toEqual([['BIG.WAV'], null]);
+    expect(card.bytes('BIG.WAV')).toHaveLength(SD_CARD_BYTES - 700);
   });
 });

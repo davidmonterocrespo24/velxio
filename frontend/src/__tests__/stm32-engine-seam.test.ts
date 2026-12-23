@@ -4,7 +4,11 @@
  * runs it in the tab, and that without one the board keeps its QEMU bridge.
  * The engine here is a stand-in with the in-tab bridges' surface.
  */
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SdCardPanel } from '../components/simulator/SdCardPanel';
+import { registerProBoards } from '../lib/proBoardRegistry';
 import type { BoardKind, OnboardLedVisual } from '../types/board';
 import type { Esp32Bridge } from '../simulation/Esp32Bridge';
 import { attachOnboardLeds } from '../simulation/onboardLeds';
@@ -18,6 +22,11 @@ import {
   getStm32Bridge,
   useSimulatorStore,
 } from '../store/useSimulatorStore';
+import { useEditorStore } from '../store/useEditorStore';
+import { buildFat16Image, readFat16Image } from '../utils/fatImage';
+import { bytesToB64, SD_CARD_BYTES } from '../utils/sdCardFiles';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const KIND = 'stm32-bluepill' as BoardKind;
 const PC13 = 45;
@@ -39,6 +48,10 @@ class FakeEngine {
   readonly resets: number[] = [];
   firmware: string | null = null;
   sensors: unknown[] | null = null;
+  sdImage: Uint8Array | undefined = undefined;
+  /** What is on the card in the board's own slot. */
+  card: Uint8Array | null = null;
+  readSdImage = () => this.card;
   constructor(
     readonly boardId: string,
     readonly boardKind: BoardKind,
@@ -73,13 +86,13 @@ class FakeEngine {
 }
 
 const added: string[] = [];
-function place(): { id: string; engine: FakeEngine } {
+function place(kind = KIND): { id: string; engine: FakeEngine } {
   let engine!: FakeEngine;
   installStm32EngineFactory((id, kind) => {
     engine = new FakeEngine(id, kind);
     return engine as unknown as Esp32Bridge;
   });
-  const id = useSimulatorStore.getState().addBoard(KIND, 0, 0);
+  const id = useSimulatorStore.getState().addBoard(kind, 0, 0);
   added.push(id);
   useSimulatorStore.getState().setActiveBoardId(id);
   return { id, engine };
@@ -231,5 +244,114 @@ describe('an STM32 board on an engine in the tab', () => {
     installStm32EngineFactory((b, k) => new FakeEngine(b, k) as unknown as Esp32Bridge);
     expect(useSimulatorStore.getState().rebuildEsp32Bridge(id)).toBe(true);
     expect(getStm32Bridge(id)).toBeInstanceOf(FakeEngine);
+  });
+});
+
+describe("the card in an STM32 board's own slot", () => {
+  const WITH_SLOT = 'stm32-blackpill' as BoardKind;
+  registerProBoards([
+    {
+      kind: WITH_SLOT,
+      label: 'an STM32 board with a slot on its SDIO',
+      description: 'test double',
+      fqbn: null,
+      tag: 'velxio-stm32-bluepill',
+      size: { w: 1, h: 1 },
+      builtInSd: { bus: 'sdmmc' },
+    },
+  ]);
+  const upload = (name: string, bytes = 3) => ({
+    name,
+    contentB64: bytesToB64(new Uint8Array(bytes)),
+  });
+  const cardOnCanvas = (...sdFiles: unknown[]) => ({
+    id: 'sd',
+    metadataId: 'microsd-card',
+    x: 0,
+    y: 0,
+    properties: { sdFiles },
+  });
+  /** The files on the card the bridge was given at Run; a short name is in capitals there. */
+  const given = (id: string, engine: FakeEngine) => {
+    useSimulatorStore.getState().startBoard(id);
+    if (engine.sdImage === undefined) return null;
+    return readFat16Image(engine.sdImage).map((f) => f.name.toLowerCase());
+  };
+
+  afterEach(() => useSimulatorStore.setState({ components: [], wires: [] }));
+
+  it("holds the data files of the board's sketch, whichever one is open, and those of its panel", () => {
+    const { id, engine } = place(WITH_SLOT);
+    useEditorStore.getState().addFileToGroup(boardOf(id).activeFileGroupId, {
+      name: 'notes.txt',
+      content: 'of this board',
+    });
+    const other = place();
+    useEditorStore.getState().addFileToGroup(boardOf(other.id).activeFileGroupId, {
+      name: 'other.txt',
+      content: 'of another',
+    });
+    expect(given(id, engine)).toEqual(['notes.txt']);
+    useSimulatorStore.getState().updateBoard(id, { sdFiles: [upload('song.wav')] });
+    expect(given(id, engine)).toEqual(['notes.txt', 'song.wav']);
+    expect(given(other.id, other.engine)).toBeNull(); // no slot
+  });
+
+  it('holds the uploads of a card on the canvas with no wire, when it has none of its own', () => {
+    const { id, engine } = place(WITH_SLOT);
+    useSimulatorStore.setState({ components: [cardOnCanvas(upload('canvas.bin'))] });
+    expect(given(id, engine)).toEqual(['canvas.bin']);
+    useSimulatorStore.getState().updateBoard(id, { sdFiles: [upload('own.bin')] });
+    expect(given(id, engine)).toEqual(['own.bin']);
+  });
+
+  it('is not the card that is wired to a board, this one or another', () => {
+    const { id, engine } = place(WITH_SLOT);
+    const end = (componentId: string, pinName: string) => ({ componentId, pinName, x: 0, y: 0 });
+    useSimulatorStore.setState({
+      components: [cardOnCanvas(upload('canvas.bin'))],
+      wires: [
+        { id: 'w', start: end(id, 'PA4'), end: end('sd', 'CS'), waypoints: [], color: '#000' },
+      ],
+    });
+    expect(given(id, engine)).toEqual([]);
+  });
+
+  it('has what fits, and the monitor names the rest, once', async () => {
+    const { id, engine } = place(WITH_SLOT);
+    const sdFiles = [
+      upload('big.wav', SD_CARD_BYTES - 512),
+      upload('more.wav', 1024),
+      upload('a.txt'),
+    ];
+    useSimulatorStore.getState().updateBoard(id, { sdFiles });
+    expect(given(id, engine)).toEqual(['big.wav', 'a.txt']);
+    const note = '[Velxio] The microSD card holds 7.9 MB, and has no room for more.wav.';
+    await monitor(id, note);
+    expect(given(id, engine)).toEqual(['big.wav', 'a.txt']);
+    getStm32Bridge(id)!.onSerialData!('the end');
+    await monitor(id, 'the end');
+    expect(boardOf(id).serialOutput.split(note)).toHaveLength(2);
+  });
+
+  it('is what the panel of that board lists, and of no other', async () => {
+    const file = (name: string) => buildFat16Image([{ name, data: Uint8Array.of(1) }]);
+    const { id, engine } = place(WITH_SLOT);
+    engine.card = file('log.txt');
+    const other = place(); // the active board now, with a card of its own
+    other.engine.card = file('else.txt');
+    const listed = async (boardId: string) => {
+      const host = document.createElement('div');
+      const root = createRoot(host);
+      await act(async () =>
+        root.render(createElement(SdCardPanel, { files: [], onChange: () => {}, boardId })),
+      );
+      const html = host.innerHTML.toLowerCase();
+      act(() => root.unmount());
+      return ['log.txt', 'else.txt'].filter((name) => html.includes(name));
+    };
+    expect(await listed(id)).toEqual(['log.txt']);
+    engine.card = null; // no Run yet
+    expect(await listed(id)).toEqual([]);
   });
 });
