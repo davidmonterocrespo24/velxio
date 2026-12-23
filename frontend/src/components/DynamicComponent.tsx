@@ -16,11 +16,10 @@ import type { ComponentMetadata } from '../types/component-metadata';
 import {
   useSimulatorStore,
   getBoardSimulator,
+  projectSdImage,
   replayProjectSensorValuesOnAttach,
 } from '../store/useSimulatorStore';
 import { useElectricalStore } from '../store/useElectricalStore';
-import { useEditorStore } from '../store/useEditorStore';
-import { buildProjectSdImage, decodeSdFiles } from '../utils/sdCardFiles';
 import { PartSimulationRegistry } from '../simulation/parts';
 import { dispatchSensorUpdate } from '../simulation/SensorUpdateRegistry';
 import { isPiBoardKind } from '../types/board';
@@ -729,13 +728,14 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       };
 
       // microSD auto-copy (free, Wokwi model): bake the project's workspace
-      // files into a FAT16 image the card serves over SD-over-SPI. Paid uploads
-      // (the "SD Card" panel) will merge into this list in a later phase.
+      // files, and the user's own from the "SD Card" panel (paid), into a FAT16
+      // image the card serves over SD-over-SPI.
       if (metadata.id === 'microsd-card') {
         try {
-          const uploaded = decodeSdFiles(properties.sdFiles); // paid uploads (if any)
-          (el as unknown as { sdImageData?: Uint8Array }).sdImageData =
-            buildProjectSdImage(useEditorStore.getState().files, uploaded);
+          (el as unknown as { sdImageData?: Uint8Array }).sdImageData = projectSdImage(
+            wiredBoardId,
+            properties.sdFiles,
+          );
         } catch (e) {
           console.warn('[microsd] SD image build failed:', e);
         }

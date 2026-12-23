@@ -351,6 +351,9 @@
   color: var(--wb-11);
   line-height: 1.3;
 }
+.sd-card-hint--full {
+  color: var(--color-feedback-warning);
+}
 .sd-card-file {
   display: flex;
   align-items: center;
