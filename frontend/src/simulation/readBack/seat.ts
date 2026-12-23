@@ -8,6 +8,8 @@ import { PadReadBack, type PadGroup, type PadHost, type PadLevels } from './PadR
 
 /** What the tab hands a board's engine. An answer never comes inside `ask`. */
 export interface ReadBackDesk extends Pick<PadHost, 'ask' | 'served'> {
+  /** The board's groups as they are now, for an engine that starts over. */
+  groups(): readonly PadGroup[];
   chips(group: string): string;
   /** A part, or a chip that is right on the pad, has it: it is not the circuit's. */
   taken(pin: number): boolean;
@@ -23,7 +25,14 @@ export interface ReadBackSeat {
 
 /** A board whose engine can ask what its pins read. */
 export interface ReadBackBoard {
-  seatReadBack(desk: ReadBackDesk): ReadBackSeat;
+  /** null: the engine that runs it cannot. It is asked again with the next plan. */
+  seatReadBack(desk: ReadBackDesk): ReadBackSeat | null;
+}
+
+/** The same for a board whose engine is behind a bridge, which does not tell the wire what it hears. */
+export interface BridgeDesk extends ReadBackDesk {
+  /** The circuit gives a pad that the chip reads this level. */
+  level(pin: number, level: boolean): void;
 }
 
 /** What an engine that runs on the page does for its read-back. */
@@ -44,7 +53,7 @@ export class PageReadBack extends PadReadBack implements ReadBackSeat {
   ) {
     super({
       use: (pin) => (desk.taken(pin) ? null : engine.use(pin)),
-      put: (pin, level, volts) => fromSolve(() => engine.put(pin, level, volts)),
+      put: (...what) => fromSolve(() => engine.put(...what)),
       hold: () => {
         const release = engine.hold();
         // Not at once: the pads of the other groups come first.

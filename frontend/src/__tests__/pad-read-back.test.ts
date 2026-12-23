@@ -37,7 +37,7 @@ function board(pins = [2, 3]) {
     chip,
     take,
     plan: (circuit: number, known: Array<readonly [string, PadLevels | null]> = []) =>
-      readBack.plan([{ id: 'g', pins, circuit, known }]),
+      readBack.plan([{ id: 'g', pins, chips: false, circuit, known }]),
     /** The program does something to a pad, and the instruction ends. */
     does: (pin: number, use: PadUse | null) => {
       pads.set(pin, use);
@@ -288,7 +288,7 @@ describe('the pads a program reads back', () => {
     const b = board();
     b.plan(1, [['lz', { levels: [false, false], volts: [0, 0] }]]);
     b.does(2, 'l');
-    b.readBack.plan([{ id: 'other', pins: [3, 4], circuit: 2, known: [] }]);
+    b.readBack.plan([{ id: 'other', pins: [3, 4], chips: false, circuit: 2, known: [] }]);
     expect(b.take('served')).toEqual(['2+3 on', '2+3 off']);
     expect(b.readBack.serves(2)).toBe(false);
     b.does(2, 'h');

@@ -18,6 +18,7 @@ import {
   getBoardSimulator,
   useSimulatorStore,
 } from '../../store/useSimulatorStore';
+import type { PadGroup } from './PadReadBack';
 import { chipsState, planGroups, type GroupPlan } from './planGroups';
 import type { ReadBackBoard, ReadBackSeat } from './seat';
 import { setPadsServed } from './servedPads';
@@ -60,9 +61,22 @@ export function connectReadBack(): () => void {
     seats.get(group.boardId)?.seat.answered(group.id, number, state, answer);
   });
 
-  function takeSeat(boardId: string, board: ReadBackBoard): ReadBackSeat {
+  /** What a board is told of its groups, with the answers at hand. */
+  function groupsOf(boardId: string): PadGroup[] {
+    const own = solving ? [...(circuits.get(boardId)?.values() ?? [])] : [];
+    return own.map(({ group, number, answers }) => ({
+      id: group.id,
+      pins: group.pins,
+      chips: group.chips.length > 0,
+      circuit: number,
+      known: [...answers],
+    }));
+  }
+
+  function takeSeat(boardId: string, board: ReadBackBoard): ReadBackSeat | null {
     const circuitOf = (group: string) => circuits.get(boardId)?.get(group);
     return board.seatReadBack({
+      groups: () => groupsOf(boardId),
       ask: (group, number, state, held) => {
         const circuit = circuitOf(group);
         // One about a circuit that is no more was asked before the board had the new plan.
@@ -96,21 +110,12 @@ export function connectReadBack(): () => void {
     }
     for (const [id, sim] of boards) {
       const board = sim as unknown as Partial<ReadBackBoard> | null;
-      const own = solving ? [...(circuits.get(id)?.values() ?? [])] : [];
-      if (!board?.seatReadBack || (own.length === 0 && !seats.has(id))) continue;
-      if (!seats.has(id))
-        seats.set(id, {
-          board: board as ReadBackBoard,
-          seat: takeSeat(id, board as ReadBackBoard),
-        });
-      seats.get(id)!.seat.plan(
-        own.map(({ group, number, answers }) => ({
-          id: group.id,
-          pins: group.pins,
-          circuit: number,
-          known: [...answers],
-        })),
-      );
+      const groups = groupsOf(id);
+      if (!board?.seatReadBack || (groups.length === 0 && !seats.has(id))) continue;
+      const seat = seats.get(id)?.seat ?? takeSeat(id, board as ReadBackBoard);
+      if (!seat) continue;
+      seats.set(id, { board: board as ReadBackBoard, seat });
+      seat.plan(groups);
     }
   }
 

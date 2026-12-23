@@ -33,6 +33,8 @@ export interface PadGroup {
   id: string;
   /** GPIO numbers. */
   pins: readonly number[];
+  /** What chips of the canvas put out on its nets is a part of its state (PadHost.chips). */
+  chips: boolean;
   /** Which circuit lies between the pins: a number for each, the old one when a circuit comes back. */
   circuit: number;
   /** The answers at hand for that circuit, by state; null for a state in which it has none. */
@@ -45,7 +47,7 @@ export interface PadHost {
   /** What the chips on the nets of a group put out, as a part of its state; '' when none drives. */
   chips?(group: string): string;
   /** The circuit's level and volts for a pad, driven or not. null: as it was. */
-  put(pin: number, level: boolean | null, volts: number | null): void;
+  put(pin: number, level: boolean | null, volts: number | null, use: PadUse): void;
   /** Stop the guest after the instruction under way. null: not now, another board waits for this one. */
   hold(): (() => void) | null;
   /**
@@ -166,6 +168,11 @@ export class PadReadBack {
     if (state === group.state) this.look(group, this.waiting.has(group));
   }
 
+  /** The guest stands still until an answer is there. */
+  get holding(): boolean {
+    return this.release !== null;
+  }
+
   /** Whether the level of a pad comes from here, and nobody else is to set it. */
   serves(pin: number): boolean {
     const group = this.byPin.get(pin);
@@ -218,7 +225,7 @@ export class PadReadBack {
     group.armed = true;
     if (!read) {
       // Nobody reads. What each pad drives is where it starts when let go of.
-      group.pins.forEach((_, i) => this.put(group, i, pads[i] === 'h', null));
+      group.pins.forEach((_, i) => this.put(group, i, pads[i] as PadUse, pads[i] === 'h', null));
       this.endWait(group);
       return;
     }
@@ -241,14 +248,20 @@ export class PadReadBack {
       this.host.served(group.pins, true);
     }
     group.pins.forEach((_, i) =>
-      this.put(group, i, answer.levels[i] ?? group.levels[i]!, answer.volts[i]!),
+      this.put(group, i, pads[i] as PadUse, answer.levels[i] ?? group.levels[i]!, answer.volts[i]!),
     );
     this.endWait(group);
   }
 
-  private put(group: Group, i: number, level: boolean | null, volts: number | null): void {
+  private put(
+    group: Group,
+    i: number,
+    use: PadUse,
+    level: boolean | null,
+    volts: number | null,
+  ): void {
     group.levels[i] = level;
-    this.host.put(group.pins[i]!, level, volts);
+    this.host.put(group.pins[i]!, level, volts, use);
   }
 
   /** The pads of a group are back with whoever feeds an input from the circuit as a whole. */

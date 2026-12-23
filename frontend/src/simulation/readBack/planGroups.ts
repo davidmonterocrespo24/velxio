@@ -21,7 +21,7 @@
  *    it does not: it is another circuit then.
  */
 import { CUSTOM_CHIP_ID, chipBackedPart, chipPinPad } from '../customChips/chipBackedParts';
-import { isChipLikePad } from '../customChips/chipLikePads';
+import { isChipLikePad, isChipOutputPad } from '../customChips/chipLikePads';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
 import { boardInputSwitch } from '../LogicFamilies';
 import { boardPinGroupFor } from '../spice/boardPinGroups';
@@ -139,6 +139,8 @@ export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
     const pad = key.slice(chipId.length + 1);
     const metadataId = metadataOf.get(chipId);
     if (metadataId !== CUSTOM_CHIP_ID && !isChipLikePad(metadataId, pad)) continue;
+    // A relay's contact is in the deck, and never drives a net by itself.
+    const drives = metadataId === CUSTOM_CHIP_ID || isChipOutputPad(metadataId, pad);
     const spec = chipBackedPart(metadataId);
     const output: ChipOutput = {
       chipId,
@@ -146,13 +148,13 @@ export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
       ...(spec && { drive: spec.outputDrive?.(pad) ?? HC_STANDARD_OUTPUT }),
     };
     if (isRailNet(net)) {
-      if (net !== '0') onRails.push(output);
+      if (drives && net !== '0') onRails.push(output);
       continue;
     }
     const own = endsAt(net);
     if (!own) continue;
     if (pinNets.has(net)) own.barred = true;
-    else own.chips.push({ ...output, net });
+    else if (drives) own.chips.push({ ...output, net });
   }
   if (outputsOf(onRails).some((out) => out)) return { groups: [], onRails };
 

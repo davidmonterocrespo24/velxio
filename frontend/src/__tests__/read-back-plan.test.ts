@@ -16,6 +16,7 @@ import { buildNetlist } from '../simulation/spice/NetlistBuilder';
 import { buildInputFromStore, type StoreSnapshot } from '../simulation/spice/storeAdapter';
 import type { PinSourceState } from '../simulation/spice/types';
 import '../simulation/parts/ChipParts';
+import '../simulation/parts/MotorDriverParts';
 import type { BoardKind } from '../types/board';
 import { runNetlist } from './helpers/testSolver';
 
@@ -226,6 +227,39 @@ describe('planGroups: which pins', () => {
     setChipPinDrive('sr', 'Q1', 0, 5);
     expect(chipsState(groups[0]!)).toMatch(/^\|z\|0\/\d+$/);
     expect(plan(scan).groups).toEqual(groups);
+  });
+
+  it('has a driver that its part draws in the circuit as a part of it, and no chip', () => {
+    const driver: Canvas = {
+      components: [part('u1', 'motor-driver-l293d'), resistor('r', '1k')],
+      ends: [
+        [
+          ['bd', '7'],
+          ['u1', 'IN1'],
+        ],
+        [
+          ['bd', '9'],
+          ['u1', 'EN1'],
+        ],
+        [
+          ['bd', '5V'],
+          ['u1', 'VCC2'],
+        ],
+        [
+          ['u1', 'OUT1'],
+          ['r', '1'],
+        ],
+        [
+          ['r', '2'],
+          ['bd', '4'],
+        ],
+        [
+          ['u1', 'OUT2'],
+          ['bd', '5V'],
+        ],
+      ],
+    };
+    expect(plan(driver)).toMatchObject({ groups: [{ id: '4,7,9', chips: [] }], onRails: [] });
   });
 
   it('leaves what stores, what remembers and what is of two boards to the whole circuit', () => {
