@@ -56,15 +56,13 @@
  */
 import { useSimulatorStore, getBoardSimulator, getBoardPinManager } from '../../store/useSimulatorStore';
 import { busRegistry } from '../buses/registry';
-import { edgesDue, fromSolve, joinedPads, levelsHanded, LINK_MAX_AHEAD_S } from '../Interconnect';
+import { edgesDue, joinedPads, levelsHanded, LINK_MAX_AHEAD_S } from '../Interconnect';
 import { isPartOwnedPin } from '../partPinOwnership';
-import { boardPinHeld, setCircuitLevels } from '../customChips/busNets';
+import { fromSolve } from '../solveWrites';
+import { boardPinHeld, drivenFromAfar, setCircuitLevels } from '../customChips/busNets';
 import { useElectricalStore } from '../../store/useElectricalStore';
-import { isStm32BoardKind } from '../../types/board';
-import type { BoardKind } from '../../types/board';
-import { stm32PinNameToLinear } from '../Stm32Bridge';
-import { boardPinToNumber } from '../../utils/boardPinMapping';
-import { isRailNet, sanitizeSpiceId } from './NetlistBuilder';
+import { deckDrives, gpioOfPad, padSourceName } from './deckPads';
+import { isRailNet } from './NetlistBuilder';
 import { boardInputSwitch } from '../LogicFamilies';
 import { noteStraps, takePullSeed } from '../pullSeeds';
 import { FedPads, hasVoltages, undrivenPads } from './releasedPads';
@@ -75,19 +73,6 @@ import { FedPads, hasVoltages, undrivenPads } from './releasedPads';
 // idle input sits at the rail and a pressed button pulls it to ~0 V, so the
 // band is rarely entered.
 
-/** Map a board pin name to a plain GPIO number, or -1 if it isn't one we
- *  drive digitally (GND/VCC/UART-named pads, etc.). Delegates to the
- *  canonical silkscreen->GPIO table so labeled pins resolve too — the old
- *  digits/GPIO-only regex returned -1 for nano-esp32 'D2'/'A0', which left
- *  INPUT_PULLUP buttons permanently LOW on that family (2026-07 audit). */
-function gpioFromPinName(name: string, boardKind: BoardKind): number {
-  const n = boardPinToNumber(boardKind, name);
-  if (n != null) return n;
-  if (/^\d+$/.test(name)) return parseInt(name, 10); // "4", "15"
-  const m = name.match(/^GPIO(\d+)$/i) || name.match(/^GP(\d+)$/i);
-  return m ? parseInt(m[1], 10) : -1;
-}
-
 /**
  * Whether a solve's `level` for a pad is out of date, or knows nothing of the
  * line: another board pad on it is driven by a part the netlist has no card
@@ -95,7 +80,7 @@ function gpioFromPinName(name: string, boardKind: BoardKind): number {
  * level of its own, and the solve makes one of its wave.
  */
 function behindTheLink(boardId: string, gpio: number, level: boolean): boolean {
-  return joinedPads(boardId, gpio).some((pad) => {
+  return [...joinedPads(boardId, gpio), ...busRegistry.linePads(boardId, gpio)].some((pad) => {
     const pm = getBoardPinManager(pad.boardId);
     if (!pm) return false;
     if (isPartOwnedPin(pad.boardId, pad.pin) || boardPinHeld(pm, pad.pin)?.driven) return true;
@@ -120,6 +105,9 @@ export function connectDigitalInputsToMcu(): () => void {
   // How many levels the links had handed each pad when it was last looked at:
   // more by now, and it need not be at lastLevel any more.
   const handed = new Map<string, number>();
+  // For a pad on a line over several boards, the level the circuit gave it when
+  // none of them drove the line: where it goes as the last one lets go of it.
+  const atRest = new Map<string, boolean>();
   // The pads that had edges on their way are looked at again after them.
   let later: ReturnType<typeof setTimeout> | null = null;
 
@@ -129,6 +117,7 @@ export function connectDigitalInputsToMcu(): () => void {
     const canvas = useSimulatorStore.getState();
     const { boards } = canvas;
     const solved = hasVoltages(nodeVoltages);
+    const inDeck = deckDrives(boards, pinNetMap, voltageSources);
     for (const board of boards) {
       const sim = getBoardSimulator(board.id) as
         | {
@@ -147,11 +136,7 @@ export function connectDigitalInputsToMcu(): () => void {
       const driven = pm ? pm.getOutputPins() : new Set<number>();
       const prefix = `${board.id}:`;
       const { rise: vHigh, fall: vLow } = boardInputSwitch(board.boardKind);
-      // STM32 names pins PA0/PC13/… and its PinManager + setPinState key on the
-      // linear pin (port*16+pin); every other board uses plain GPIO numbers.
-      const isStm32 = isStm32BoardKind(board.boardKind);
-      const gpioOf = (pinName: string): number =>
-        isStm32 ? stm32PinNameToLinear(pinName) : gpioFromPinName(pinName, board.boardKind);
+      const gpioOf = (pinName: string): number => gpioOfPad(board.boardKind, pinName);
       const isOwned = (gpio: number): boolean =>
         isPartOwnedPin(board.id, gpio) || (sim.ownsPin?.(gpio) ?? false);
       const heldOn = (gpio: number) => (pm ? boardPinHeld(pm, gpio) : undefined);
@@ -161,9 +146,16 @@ export function connectDigitalInputsToMcu(): () => void {
         fed.add(sim, gpio);
         // As for a part's pad: once it lets go the next solve is news.
         lastLevel.delete(key);
+        if (pm && drivenFromAfar(pm, gpio)) {
+          // What another board does to the line lands by itself, at its moment.
+          lastHeld.delete(key);
+          return;
+        }
         if (lastHeld.get(key) === level) return;
         lastHeld.set(key, level);
-        sim.setPinState!(gpio, level);
+        // The line of the pad has it already, from who holds it.
+        if (busRegistry.onLine(board.id, gpio)) fromSolve(() => sim.setPinState!(gpio, level));
+        else sim.setPinState!(gpio, level);
       };
       // What the solve makes of each pad, whoever has the line meanwhile.
       const circuit = new Map<number, boolean>();
@@ -186,6 +178,18 @@ export function connectDigitalInputsToMcu(): () => void {
         // Ground is the deck's reference: a solve has no voltage for it.
         const v = net === '0' ? 0 : nodeVoltages[net];
         if (isRailNet(net) && (v >= vHigh || v <= vLow)) straps.set(gpio, v >= vHigh);
+        const stateKey = `${board.id}:${gpio}`;
+        const line = busRegistry.onLine(board.id, gpio);
+        const lineDriven = line && [{ boardId: board.id, pin: gpio }, ...busRegistry.linePads(board.id, gpio)].some(inDeck);
+        const rest = lineDriven ? atRest.get(stateKey) : undefined;
+        if (rest !== undefined) circuit.set(gpio, rest);
+        else if (!lineDriven) atRest.delete(stateKey);
+        /** The solve's word on the pad, for when whoever drives it lets go. */
+        const says = (level: boolean): void => {
+          if (lineDriven) return;
+          circuit.set(gpio, level);
+          if (line) atRest.set(stateKey, level);
+        };
         if (driven.has(gpio)) continue; // the MCU drives this pin (digitalWrite)
         // A deck that still carries this pad's OWN source is stale: the pad
         // was an output when the netlist was built and has since been reset
@@ -196,15 +200,15 @@ export function connectDigitalInputsToMcu(): () => void {
         // motor ran at full speed with the board powered off. Forget the
         // memory too, so the first honest solve after the rebuild is emitted
         // even if it agrees with what was pushed before.
-        if (sources.has(`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase())) {
-          lastLevel.delete(`${board.id}:${gpio}`);
+        if (sources.has(padSourceName(board.id, pinName))) {
+          lastLevel.delete(stateKey);
           live.add(gpio);
           continue;
         }
         // The select line of a board that is the SPI slave of another has every
         // edge from the bus, at its moment; a solve has it a frame late.
         if (busRegistry.padDriver(board.id, gpio) !== null) {
-          lastLevel.delete(`${board.id}:${gpio}`);
+          lastLevel.delete(stateKey);
           live.add(gpio);
           fed.add(sim, gpio);
           continue;
@@ -215,16 +219,19 @@ export function connectDigitalInputsToMcu(): () => void {
         // user adds the pull-up or the level divider real hardware needs, the
         // net is component-backed and solves at whatever the passives say,
         // which is not what the part is driving.
-        if (isOwned(gpio)) {
+        // Of a line over several boards it is asked all the same where that
+        // rests: a chip that let go of its pin owns it still.
+        const owned = isOwned(gpio);
+        if (owned) {
           // Forget what we last pushed here. While the part drove the line the
           // guest's level was whatever the part made it, so the moment the
           // part lets go (rewire, unmount, detach) the next solve must emit
           // even if the circuit happens to agree with our stale memory.
-          lastLevel.delete(`${board.id}:${gpio}`);
+          lastLevel.delete(stateKey);
           fed.add(sim, gpio);
-          continue;
+          if (!line) continue;
         }
-        const chip = heldOn(gpio);
+        const chip = owned ? undefined : heldOn(gpio);
         if (chip?.driven) hold(gpio, chip.level);
         // Only drive pins whose net is backed by a real source/element (rail,
         // pull, button switch, divider, cross-board output, …). A net that is
@@ -234,8 +241,7 @@ export function connectDigitalInputsToMcu(): () => void {
         // and fight the part. This is what makes it safe to enable
         // spiceDrivenInputs on the AVR (which has many such part-driven pins).
         if (!sourcedNets.has(net)) continue;
-        const stateKey = `${board.id}:${gpio}`;
-        const n = levelsHanded(board.id, gpio);
+        const n = levelsHanded(board.id, gpio) + busRegistry.lineLandings(board.id, gpio);
         if (n !== (handed.get(stateKey) ?? 0)) {
           handed.set(stateKey, n);
           lastLevel.delete(stateKey);
@@ -248,8 +254,8 @@ export function connectDigitalInputsToMcu(): () => void {
         // LOW as it opens.
         if (solved && netHold?.get(net) === 'open' && nothingDrives(gpio)) {
           if (!pm?.getPinPull(gpio)) {
-            circuit.set(gpio, false);
-            if (!chip && fed.has(sim, gpio) && lastLevel.get(stateKey) !== false) {
+            says(false);
+            if (!owned && !chip && fed.has(sim, gpio) && lastLevel.get(stateKey) !== false) {
               fromSolve(() => sim.setPinState!(gpio, false));
             }
           }
@@ -272,7 +278,7 @@ export function connectDigitalInputsToMcu(): () => void {
         // came on (pullSeeds): the circuit's first word on it is decided from
         // where the pin was, LOW for a pin with no history (it rises from
         // 0 V), and pushed even if the memory already says so (#259).
-        const seed = takePullSeed(sim, gpio);
+        const seed = owned ? undefined : takePullSeed(sim, gpio);
         const from = seed === undefined ? prev : (prev ?? false);
         let next: boolean;
         if (v >= vHigh) next = true;
@@ -283,14 +289,18 @@ export function connectDigitalInputsToMcu(): () => void {
         // whatever its own input stage decides, and inventing a LOW here
         // pushed a falling edge into the guest that no circuit asked for.
         else continue;
-        circuit.set(gpio, next);
+        says(next);
+        if (owned) continue;
         if (netHold?.get(net) === 'firm') straps.set(gpio, next);
         if (chip?.driven) continue;
         // The resistor of a module is on the pad's digital net too (busNets), or
         // in the pad model of the board's worker: the level it gives is news
         // only to a pad that has had another from here.
         if (chip?.level === next && !fed.has(sim, gpio)) continue;
-        const due = edgesDue(board.id, gpio) || busRegistry.uartFrameDue(board.id, gpio);
+        const due =
+          edgesDue(board.id, gpio) ||
+          busRegistry.lineEdgesDue(board.id, gpio) ||
+          busRegistry.uartFrameDue(board.id, gpio);
         if (due || behindTheLink(board.id, gpio, next)) {
           lastLevel.delete(stateKey);
           if (due && board.running) {
