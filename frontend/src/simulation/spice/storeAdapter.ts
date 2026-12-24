@@ -17,7 +17,7 @@ import type {
 import type { Wire } from '../../types/wire';
 import { analogScopeWantsTransient } from './analogScopeFeed';
 import type { BoardKind } from '../../types/board';
-import { boardPinGroupFor } from './boardPinGroups';
+import { boardPinGroupFor, dacDriveOf } from './boardPinGroups';
 import { pinNameToArduinoPin, samePads, wiredPadLoads } from './collectPinStates';
 import { parseValueWithUnits } from './valueParser';
 import { PASSIVE_PRESETS, isHandSwitch, partSettleS, periodicSourceHz } from './componentToSpice';
@@ -323,7 +323,7 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
       powerInputs: group.powerInputs,
       pinLoads: group.pinLoads,
       pinOutputOhms: group.pinDrive?.ohms,
-      dac: group.pinDrive?.dac,
+      dac: dacDriveOf(group),
       ...(twice.length ? { samePads: twice } : {}),
       reset: group.reset,
       padLoads: wiredPadLoads(b.boardKind, wired),

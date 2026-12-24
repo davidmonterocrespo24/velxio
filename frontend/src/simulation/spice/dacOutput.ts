@@ -45,7 +45,9 @@ export function dacOutputCards(
   const held = `(V(${pad})-V(${net}))/${ohms}`;
   const most = `(${vcc}-V(${net}))/${dac.stageOhms}`;
   const least = `(0-V(${net}))/${dac.stageOhms}`;
-  cards.push(`B_${id}_stage ${pad} ${net} I = min(0, ${most} - ${held}) + max(0, ${least} - ${held})`);
+  cards.push(
+    `B_${id}_stage ${pad} ${net} I = min(0, ${most} - ${held}) + max(0, ${least} - ${held})`,
+  );
   return cards;
 }
 
@@ -54,7 +56,8 @@ export function dacOutputCards(
  * gives now, `amps`, would not take it off that anywhere up to the rails.
  */
 export function dacUnloaded(amps: number, dac: DacDrive | undefined, buffered: boolean): boolean {
-  const ohms = dac && !buffered ? (dac.bareOhms ?? BUFFERED_OHMS) : (dac?.stageOhms ?? BUFFERED_OHMS);
+  const ohms =
+    dac && !buffered ? (dac.bareOhms ?? BUFFERED_OHMS) : (dac?.stageOhms ?? BUFFERED_OHMS);
   return Math.abs(amps) * ohms <= FREE_WITHIN_V;
 }
 
