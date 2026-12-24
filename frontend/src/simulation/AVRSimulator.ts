@@ -66,6 +66,7 @@ import { ExternalPinScopeFeed } from './externalPinScope';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
 import { AvrSpiSlave } from './AvrSpiSlave';
+import { chipPhasePwm, type AvrTimerInternals, type CompareChannel } from './avrPhasePwm';
 import { hexToUint8Array } from '../utils/hexParser';
 import type { SerialLink } from '../store/serialWire';
 import { I2CBusManager, nullI2CMaster } from './I2CBusManager';
@@ -880,39 +881,11 @@ class AvrCpu extends CPU {
 /** avr8js's TimerMode.FastPWM; the enum is not exported. */
 const AVR8JS_FAST_PWM = 3;
 
-type CompareChannel = 'A' | 'B' | 'C';
-
 /** The ATtiny85's Timer1. OCR1C comes out of reset at 0xFF (datasheet 12.3.6), and avr8js has it at 0. */
 function tinyTimer1(cpu: CPU): ATtinyTimer1 {
   const timer = new ATtinyTimer1(cpu, attinyTimer1Config);
   cpu.writeData(TINY85_OCR1C, 0xff);
   return timer;
-}
-
-/**
- * The parts of an avr8js 0.21.1 AVRTimer that chipFastPwm reaches. Its
- * typings declare them private, so the timer is seen through this shape.
- */
-interface AvrTimerInternals {
-  cpu: CPU;
-  config: AVRTimerConfig;
-  timerMode: number;
-  readonly TOP: number;
-  hasOCRC: boolean;
-  ocrA: number;
-  ocrB: number;
-  ocrC: number;
-  nextOcrA: number;
-  nextOcrB: number;
-  nextOcrC: number;
-  compA: number;
-  compB: number;
-  compC: number;
-  OCFA: AVRInterruptConfig;
-  OCFB: AVRInterruptConfig;
-  OCFC: AVRInterruptConfig;
-  timerUpdated(value: number, prevValue: number): void;
-  updateCompPin(compValue: number, pinName: CompareChannel, bottom?: boolean): void;
 }
 
 /**
@@ -937,9 +910,9 @@ interface AvrTimerInternals {
  * then BOTTOM, then the matches after it against the OCR that BOTTOM loads
  * (OCR is double-buffered in this mode). A match at TOP is the wrap itself:
  * BOTTOM wins, and a toggle still toggles. A CPU write to TCNT blocks the
- * match of the next timer clock (section 15.5.2). Every other mode is left to
- * avr8js, so millis() (the overflow), tone() (CTC), Servo (normal mode) and
- * the phase-correct pins, whose duty avr8js gets right, run as before.
+ * match of the next timer clock (section 15.5.2). The phase correct modes are
+ * chipPhasePwm's. Normal mode and CTC are left to avr8js, so millis() (the
+ * overflow), tone() (CTC) and Servo (normal mode) run as before.
  */
 function chipFastPwm(timer: AVRTimer): AVRTimer {
   const t = timer as unknown as AvrTimerInternals;
@@ -1009,6 +982,9 @@ function chipFastPwm(timer: AVRTimer): AVRTimer {
 
   t.timerUpdated = (value, prevValue) => {
     if (inTcntWrite) return;
+    // Out of the phase correct modes the counter only goes up, and one of them
+    // set from here on finds it on its way up.
+    t.countingUp = true;
     let blockedAt = -1;
     if (tcntWritten) {
       blockedAt = prevValue;
@@ -1040,6 +1016,10 @@ function chipFastPwm(timer: AVRTimer): AVRTimer {
   };
   return timer;
 }
+
+/** A timer that counts and drives its pins as the chip's. */
+const chipTimer = (cpu: CPU, config: AVRTimerConfig): AVRTimer =>
+  chipPhasePwm(chipFastPwm(new AVRTimer(cpu, config)));
 
 /**
  * Peripheral configs of each ATmega variant. The ATmega2560 keeps the
@@ -2160,7 +2140,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
       this.adc = new AVRADC(cpu, attiny85AdcConfig);
       this.usart = null;
       this.peripherals = [
-        chipFastPwm(new AVRTimer(cpu, attiny85Timer0Config)),
+        chipTimer(cpu, attiny85Timer0Config),
         tinyTimer1(cpu),
         // The ATtiny85 also has no hardware TWI: TinyWireM / Tiny4kOLED drive
         // I2C through the USI peripheral in two-wire mode, PB0 (SDA) / PB2
@@ -2191,9 +2171,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
       this.twiSlave?.attach(this.twi, cpu, cfg.twi);
 
       this.peripherals = [
-        chipFastPwm(new AVRTimer(cpu, cfg.timer0)),
-        chipFastPwm(new AVRTimer(cpu, cfg.timer1)),
-        chipFastPwm(new AVRTimer(cpu, cfg.timer2)),
+        chipTimer(cpu, cfg.timer0),
+        chipTimer(cpu, cfg.timer1),
+        chipTimer(cpu, cfg.timer2),
         ...usarts,
         spi,
         this.twi,
@@ -2204,9 +2184,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         // usual choice for user-defined CTC / ISR timing, so they have to
         // tick like the others (#356).
         this.peripherals.push(
-          chipFastPwm(new AVRTimer(cpu, megaTimer3Config)),
-          chipFastPwm(new AVRTimer(cpu, megaTimer4Config)),
-          chipFastPwm(new AVRTimer(cpu, megaTimer5Config)),
+          chipTimer(cpu, megaTimer3Config),
+          chipTimer(cpu, megaTimer4Config),
+          chipTimer(cpu, megaTimer5Config),
         );
       }
 
