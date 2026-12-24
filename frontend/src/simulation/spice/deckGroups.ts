@@ -21,17 +21,21 @@ import { UnionFind } from './unionFind';
 
 /** Where a card's words name nodes. */
 interface Layout {
+  /** The nodes that current goes through. */
   nodesAt: number[];
+  /** Those it only looks at. */
+  controlsAt?: number[];
   /** Where the name of a source is whose current it reads (F, H, W), if anywhere. */
   sourceAt?: number;
   /** An expression from here on may name nodes and sources: V(a), V(a,b), I(Vx). */
   probesFrom?: number;
 }
 
-/** A card: its words, its nodes and the sources whose current it reads, in lower case. */
+/** A card: its words, its nodes, how many of them come first that current goes through, and the sources whose current it reads, in lower case. */
 interface Card {
   words: string[];
   nodes: string[];
+  ends: number;
   senses: string[];
 }
 
@@ -50,6 +54,13 @@ export interface Deck {
   groups: readonly DeckGroup[];
   /** The group a node is in; none for ground and for a node a source holds. */
   groupOf(node: string): DeckGroup | undefined;
+  /**
+   * Whether what happens at one node of a group can move another: over
+   * everything that conducts, and from what a card looks at to what it does
+   * with it, but not back. The inputs of a motor driver move its outputs, and
+   * not each other.
+   */
+  moves(from: string, to: string): boolean;
   /** The volts of a node an ideal source of the deck holds against ground. */
   heldAt(node: string): number | undefined;
   /**
@@ -85,17 +96,19 @@ function layoutOf(words: readonly string[]): Layout | null {
       // Its control pair, or an expression in place of it.
       return /^(value|vol|cur|poly|table|laplace)\b|[={(]/i.test(words[3] ?? '')
         ? { nodesAt: [1, 2], probesFrom: 3 }
-        : { nodesAt: [1, 2, 3, 4] };
+        : { nodesAt: [1, 2], controlsAt: [3, 4] };
     case 'f':
     case 'h':
     case 'w':
       return { nodesAt: [1, 2], sourceAt: 3 };
     case 's':
-      return { nodesAt: [1, 2, 3, 4] };
+      return { nodesAt: [1, 2], controlsAt: [3, 4] };
+    case 'm':
+      // Its gate is the second.
+      return { nodesAt: upTo(lastName(words)).filter((i) => i !== 2), controlsAt: [2] };
     case 'q':
     case 'j':
     case 'z':
-    case 'm':
     case 'x':
       return { nodesAt: upTo(lastName(words)) };
     default:
@@ -106,8 +119,10 @@ function layoutOf(words: readonly string[]): Layout | null {
 function readCard(text: string): Card | null {
   const words = text.trim().split(/\s+/);
   const layout = layoutOf(words);
-  if (!layout || layout.nodesAt.some((i) => words[i] === undefined)) return null;
-  const nodes = layout.nodesAt.map((i) => words[i]!.toLowerCase());
+  if (!layout) return null;
+  const at = [...layout.nodesAt, ...(layout.controlsAt ?? [])];
+  if (at.some((i) => words[i] === undefined)) return null;
+  const nodes = at.map((i) => words[i]!.toLowerCase());
   const senses = layout.sourceAt === undefined ? [] : [words[layout.sourceAt]!.toLowerCase()];
   if (layout.probesFrom !== undefined && words.length > layout.probesFrom + 1) {
     for (const [, kind, a, b] of words.slice(layout.probesFrom).join(' ').matchAll(PROBE_RE)) {
@@ -115,7 +130,7 @@ function readCard(text: string): Card | null {
       else nodes.push(a!.toLowerCase(), ...(b ? [b.toLowerCase()] : []));
     }
   }
-  return { words, nodes, senses };
+  return { words, nodes, ends: layout.nodesAt.length, senses };
 }
 
 /** The volts of a source that is a plain number; undefined for SIN(), PULSE() or an expression. */
@@ -201,6 +216,25 @@ export function readDeck(netlist: string): Deck | null {
     return home;
   });
 
+  /** What conducts to what, each part by one of its nodes, and the parts that look at each. */
+  const solid = new UnionFind();
+  const free = (nodes: readonly string[]) => nodes.filter((n) => n !== '0' && !holders.has(n));
+  for (const { nodes, ends } of cards) {
+    const own = free(nodes.slice(0, ends));
+    for (const node of own) solid.union(own[0]!, node);
+  }
+  const lookers = new Map<string, Set<string>>();
+  for (const { nodes, ends, senses } of cards) {
+    const [own] = free(nodes.slice(0, ends));
+    if (own === undefined) continue;
+    const seen = [...nodes.slice(ends), ...senses.flatMap((s) => sources.get(s)?.nodes ?? [])];
+    for (const node of free(seen)) {
+      const from = solid.find(node);
+      if (!lookers.has(from)) lookers.set(from, new Set());
+      lookers.get(from)!.add(solid.find(own));
+    }
+  }
+
   interface Members extends DeckGroup {
     nodes: Set<string>;
     steady: boolean;
@@ -226,23 +260,32 @@ export function readDeck(netlist: string): Deck | null {
       const n = node.toLowerCase();
       return joined.has(n) ? groups.get(joined.find(n)) : undefined;
     },
+    moves: (from, to) => {
+      const end = solid.find(to.toLowerCase());
+      const reached = new Set([solid.find(from.toLowerCase())]);
+      for (const part of reached) {
+        if (part === end) return true;
+        for (const next of lookers.get(part) ?? []) reached.add(next);
+      }
+      return false;
+    },
     heldAt: (node) => (node === '0' ? 0 : holders.get(node.toLowerCase())?.volts),
     cut: (group) => {
       const own = (group as Members).cards;
       const rails = new Set<Card>();
       const used = new Map<string, string>();
-      const use = (word: string): void => {
+      const take = (word: string): void => {
         const model = models.get(word);
         if (!model || used.has(word)) return;
         used.set(word, model.text);
-        for (const other of model.words) use(other);
+        for (const other of model.words) take(other);
       };
       for (const card of own) {
         for (const node of card.nodes) {
           const holder = holders.get(node);
           if (holder) rails.add(holder.card);
         }
-        for (const word of card.words) use(word.toLowerCase());
+        for (const word of card.words) take(word.toLowerCase());
       }
       return [...[...rails, ...own].map((card) => card.words.join(' ')), ...used.values()];
     },

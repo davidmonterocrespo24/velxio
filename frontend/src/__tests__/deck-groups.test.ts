@@ -60,6 +60,27 @@ describe('readDeck: what belongs together', () => {
     expect(partsOf(read([...rail, 'F_m m 0 V_VCC_RAIL 1']))).toEqual(['m n0 n1 vcc_rail']);
   });
 
+  it('says which node moves which: over what conducts, and from what a card looks at', () => {
+    const moves = (lines: string[], ...pairs: string[]) => {
+      const deck = read(lines);
+      return pairs.map((pair) => deck.moves(...(pair.split(' > ') as [string, string])));
+    };
+    const driver = ['B_o o 0 V = 5 * u(V(in)-2) * u(V(en)-2)', 'R_o o back 1k'];
+    expect(moves(driver, 'in > back', 'EN > o', 'back > in', 'in > en')).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    // One stage behind the other.
+    expect(moves([...driver, 'E_e e 0 back 0 2'], 'in > e', 'e > back')).toEqual([true, false]);
+    expect(moves(['M_q d g s 0 M2N7000'], 'g > d', 's > d', 'd > g')).toEqual([true, true, false]);
+    expect(moves(['S_no a b c 0 RELAY'], 'c > a', 'b > a', 'a > c')).toEqual([true, true, false]);
+    expect(moves(['Q_t c b 0 MODEL', 'R_a c x 1k'], 'x > b', 'b > x')).toEqual([true, true]);
+    const opto = ['V_s a mid DC 0', 'D_l mid 0 DLED', 'F_p c 0 V_s 0.005'];
+    expect(moves(opto, 'a > c', 'c > a')).toEqual([true, false]);
+  });
+
   it('says of a group whether anything in it stores or moves', () => {
     const steady = (lines: string[]) => read(lines).groups.map((g) => g.steady);
     expect(steady(['R_a n0 0 1k'])).toEqual([true]);

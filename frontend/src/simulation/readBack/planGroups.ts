@@ -4,8 +4,8 @@
  *
  * The deck of the canvas is built with every pin of the boards let go and
  * every chip silent, and falls apart where an ideal source holds a node
- * (spice/deckGroups). Two pins of a board in one part of it are a group: what
- * one drives may move the other. That part, cut out, is the group's own deck.
+ * (spice/deckGroups). The pins of a board in one part of it are a group when
+ * one of them can move another. That part, cut out, is the group's own deck.
  * Each pin has a source behind a resistor in it, and so has each output of a
  * chip, so one deck gives the operating point of every state the group can be
  * in, with an alteration of two values for each pin that changes.
@@ -63,6 +63,8 @@ export interface GroupPlan {
   groups: ReadableGroup[];
   /** The chips' outputs on a supply rail: when one begins or ends to drive, the plan is another. */
   onRails: readonly ChipOutput[];
+  /** The parts between the pins of the groups and what feeds them, also of those that are left out as they are now. */
+  parts: ReadonlySet<string>;
 }
 
 type Canvas = Pick<StoreSnapshot, 'components' | 'wires'> & {
@@ -79,6 +81,8 @@ const IDEAL_OHMS = 1e-5;
 const PULL_OHMS = 45_000;
 
 export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
+  const none: GroupPlan = { groups: [], onRails: [], parts: new Set() };
+  if (boards.length === 0) return none;
   const input = buildInputFromStore({
     components,
     wires,
@@ -90,7 +94,7 @@ export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
     chipsOff: true,
   });
   const deck = readDeck(netlist);
-  if (!deck) return { groups: [], onRails: [] };
+  if (!deck) return none;
 
   /** What of the outside world is on the nets of each part of the deck. */
   interface Ends {
@@ -156,13 +160,22 @@ export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
     if (pinNets.has(net)) own.barred = true;
     else if (drives) own.chips.push({ ...output, net });
   }
-  if (outputsOf(onRails).some((out) => out)) return { groups: [], onRails };
+  if (outputsOf(onRails).some((out) => out)) return { ...none, onRails };
+
+  /** Can another pin or a chip move this one? */
+  const isMoved = (pin: number, nets: Map<number, string>, chips: Ends['chips']): boolean =>
+    [...nets].some(([other, net]) => other !== pin && deck.moves(net, nets.get(pin)!)) ||
+    chips.some(({ net }) => deck.moves(net, nets.get(pin)!));
 
   const groups: ReadableGroup[] = [];
+  const cards = new Map<DeckGroup, string[]>();
   for (const [group, own] of ends) {
-    if (own.barred || own.pins.size !== 1) continue;
+    if (own.pins.size !== 1) continue;
     const [[boardId, nets]] = own.pins as unknown as [[string, Map<number, string>]];
-    if (nets.size + own.chips.length < 2) continue;
+    if (![...nets.keys()].some((pin) => isMoved(pin, nets, own.chips))) continue;
+    const cut = deck.cut(group);
+    cards.set(group, cut);
+    if (own.barred) continue;
     const { boardKind } = boards.find((b) => b.id === boardId)!;
     const { vcc, vcc_pins, powerInputs, pinDrive } = boardPinGroupFor(boardKind);
     // The pull-ups of a bare chip go to whatever feeds it.
@@ -183,7 +196,7 @@ export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
       chips: chips.map(({ net: _net, ...output }) => output),
       deck: [
         '* pins read back',
-        ...deck.cut(group),
+        ...cut,
         ...drivers.flatMap((net, i) => [
           `V_readback_${i} readback_${i} 0 DC 0`,
           `R_readback_${i} readback_${i} ${net} ${OFF_OHMS}`,
@@ -208,7 +221,16 @@ export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
       threshold: boardInputSwitch(boardKind),
     });
   }
-  return { groups, onRails };
+  // A part names its cards after itself, and one that has none now has a pin there.
+  const named = [...cards.values()].flat().join('\n').toLowerCase();
+  const parts = new Set(
+    components.map((c) => c.id).filter((id) => named.includes(`_${id.toLowerCase()}`)),
+  );
+  for (const [key, net] of cards.size > 0 ? pinNetMap : []) {
+    const group = deck.groupOf(net);
+    if (group && cards.has(group)) parts.add(key.slice(0, key.indexOf(':')));
+  }
+  return { groups, onRails, parts };
 }
 
 /** What each of some outputs drives now, if it does, as volts behind ohms. */

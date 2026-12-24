@@ -147,6 +147,7 @@ describe('planGroups: which pins', () => {
     expect(plan({ components: components.slice(4), ends: ends.slice(8) })).toEqual({
       groups: [],
       onRails: [],
+      parts: new Set(),
     });
     // Two buttons to ground share it, and it passes nothing on.
     const buttons: Canvas = {
@@ -260,6 +261,9 @@ describe('planGroups: which pins', () => {
       ],
     };
     expect(plan(driver)).toMatchObject({ groups: [{ id: '4,7,9', chips: [] }], onRails: [] });
+    // Nobody looks at what it drives, and its two inputs do not move each other.
+    const ends = driver.ends.filter(([, [id]]) => id !== 'bd');
+    expect(plan({ ...driver, ends }).groups).toEqual([]);
   });
 
   it('leaves what stores, what remembers and what is of two boards to the whole circuit', () => {
@@ -335,6 +339,56 @@ describe('planGroups: which pins', () => {
         ),
       ),
     ).toEqual([]);
+  });
+
+  it('names the parts that a new plan may come of: those between the pins, and what feeds them', () => {
+    // Pin 2 to pin 3, and what that is worth against a generator.
+    const fed = (waveform: string): Canvas => ({
+      components: [
+        resistor('r', '1k'),
+        resistor('up', '10k'),
+        part('gen', 'signal-generator', { waveform, offset: 5 }),
+        resistor('far', '1k'),
+      ],
+      ends: [
+        [
+          ['bd', '2'],
+          ['r', '1'],
+        ],
+        [
+          ['r', '2'],
+          ['bd', '3'],
+        ],
+        [
+          ['bd', '3'],
+          ['up', '1'],
+        ],
+        [
+          ['up', '2'],
+          ['gen', 'SIG'],
+        ],
+        [
+          ['gen', 'GND'],
+          ['bd', 'GND.1'],
+        ],
+        [
+          ['bd', '7'],
+          ['far', '1'],
+        ],
+        [
+          ['far', '2'],
+          ['bd', 'GND.2'],
+        ],
+      ],
+    });
+    for (const [waveform, ids] of [
+      ['dc', ['2,3']],
+      ['sine', []],
+    ] as const) {
+      const { groups, parts } = plan(fed(waveform));
+      expect(groups.map((g) => g.id)).toEqual(ids);
+      expect([...parts].filter((id) => id !== 'bd').sort()).toEqual(['gen', 'r', 'up']);
+    }
   });
 
   it('leaves a pin with a chip right on it to the digital net', () => {
