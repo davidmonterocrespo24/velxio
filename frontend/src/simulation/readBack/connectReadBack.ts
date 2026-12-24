@@ -166,7 +166,7 @@ export function connectReadBack(): () => void {
         const pads = getBoardPinManager(boardId);
         return (
           isPadTaken(boardId, getBoardSimulator(boardId) as LineHost | undefined, pin) ||
-          (!!pads && hasBoardNet(pads, pin)) ||
+          (!!pads && (hasBoardNet(pads, pin) || pads.getPinVolts(pin) !== null)) ||
           busRegistry.drivesPad(boardId, pin)
         );
       },
