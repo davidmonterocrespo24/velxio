@@ -20,7 +20,7 @@ import { isBreadboard } from '../../utils/breadboardNets';
 import { isJunction } from '../../utils/junction';
 import type { BoardKind } from '../../types/board';
 import type { PinManager } from '../PinManager';
-import { boardPinGroupFor } from './boardPinGroups';
+import { boardPinGroupFor, dacDriveOf } from './boardPinGroups';
 import { dacUnloaded } from './dacOutput';
 import { sanitizeSpiceId } from './NetlistBuilder';
 
@@ -40,17 +40,24 @@ export interface AnalogOutputs {
 export function ownOutputs(
   board: { id: string; boardKind: BoardKind },
   { pinManager, analogOutputs }: AnalogOutputs,
-  solve: { pinNetMap: ReadonlyMap<string, string>; branchCurrents: Readonly<Record<string, number>> },
+  solve: {
+    pinNetMap: ReadonlyMap<string, string>;
+    branchCurrents: Readonly<Record<string, number>>;
+  },
   components: ReadonlyArray<{ id: string; metadataId: string }>,
 ): Map<string, number> {
-  const held = new Map<string, number>();
-  if (!analogOutputs?.length || !pinManager) return held;
-  const { pinDrive } = boardPinGroupFor(board.boardKind);
+  if (!analogOutputs?.length || !pinManager) return new Map();
   const wiring = new Set(
-    components.filter((c) => isBreadboard(c.metadataId) || isJunction(c.metadataId)).map((c) => c.id),
+    components
+      .filter((c) => isBreadboard(c.metadataId) || isJunction(c.metadataId))
+      .map((c) => c.id),
   );
+  const drives = (pin: number): boolean =>
+    pinManager.getPinDirection(pin) === 1 || (pinManager.peekPad(pin)?.drive ?? 'z') !== 'z';
   /** The nets with something else on them than the board's inputs and analog outputs. */
   const shared = new Set<string>();
+  /** The nets with an output, and what the last solve had it give: of a line on two pads one gives it all. */
+  const outputs = new Map<string, { pin: number; on: boolean; amps: number | undefined }>();
   for (const [pad, net] of solve.pinNetMap) {
     const colon = pad.indexOf(':');
     const owner = pad.slice(0, colon);
@@ -60,18 +67,32 @@ export function ownOutputs(
     }
     const pinName = pad.slice(colon + 1);
     const pin = boardPinToNumber(board.boardKind, pinName);
-    if (pin === null || pin < 0 || pinManager.getPinDirection(pin) === 1) {
+    if (pin === null || pin < 0 || drives(pin)) {
       shared.add(net);
       continue;
     }
     if (!analogOutputs.includes(pin)) continue;
-    const output = pinManager.getPinVolts(pin);
-    const amps = solve.branchCurrents[`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase()];
-    // No current is no answer: that solve did not have the output in it.
-    const free = output !== null && amps !== undefined && dacUnloaded(amps, pinDrive?.dac, output.buffered);
-    if (free || !held.has(net)) held.set(net, pin);
-    if (free) shared.delete(net);
+    const amps =
+      solve.branchCurrents[
+        `v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase()
+      ];
+    const on = pinManager.getPinVolts(pin) !== null;
+    const other = outputs.get(net);
+    if (other?.pin === pin) {
+      if (amps !== undefined) other.amps = (other.amps ?? 0) + amps;
+    } else if (other?.on && on) {
+      shared.add(net);
+    } else if (!other || on) {
+      outputs.set(net, { pin, on, amps });
+    }
   }
-  for (const net of shared) held.delete(net);
+  const dac = dacDriveOf(boardPinGroupFor(board.boardKind));
+  const held = new Map<string, number>();
+  for (const [net, { pin, amps }] of outputs) {
+    const output = pinManager.getPinVolts(pin);
+    // No current is no answer: that solve did not have the output in it.
+    const idle = output !== null && amps !== undefined && dacUnloaded(amps, dac, output.buffered);
+    if (idle || !shared.has(net)) held.set(net, pin);
+  }
   return held;
 }

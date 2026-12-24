@@ -67,10 +67,10 @@
  * wire was deleted, or moved to another pad) loses its voltage once, after a
  * solve that no longer has it (`clearAdcVoltage`; see releasedPads.ts).
  *
- * A pad on one wire with an analog output of its own board (a DAC that a
- * sketch reads back, or the output's own pad) is not fed at all while nothing
- * loads that output: a voltage from here is the one it had some solves ago,
- * and the engine has the one it has at the conversion (`followAnalogOutput`).
+ * A pad on a net that an analog output of its own board holds (a DAC that a
+ * sketch reads back, or the output's own pad; ownOutputs.ts) is not fed at
+ * all: a voltage from here is the one it had some solves ago, and the engine
+ * has the one it has at the conversion (`followAnalogOutput`).
  *
  * Extracted from the legacy `subscribeToStore.ts::wireElectricalSolver`
  * during Phase 1c step C of the mixed-mode migration.
@@ -94,9 +94,7 @@ import { interpolateAt, readSpan, sampleEvenly } from './waveformStats';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { getProBoard } from '../../lib/proBoardRegistry';
 import { guestMsOf } from './guestClock';
-import { sanitizeSpiceId } from './NetlistBuilder';
-import { boardPinGroupFor } from './boardPinGroups';
-import { dacUnloaded } from './dacOutput';
+import { ownOutputs, type AnalogOutputs } from './ownOutputs';
 import type { TimeWaveforms } from './types';
 
 /** How often a one-shot capture is fed to an ADC this module does not hook. */
@@ -355,31 +353,6 @@ function chipVolts(sim: object, pin: number): number | undefined {
   return pinManager ? heldPadVolts(pinManager, pin) : undefined;
 }
 
-/**
- * The nets that an analog output of the board holds with nothing on them that
- * loads it, with the output's pin.
- */
-function freeOutputNets(board: { id: string; boardKind: BoardKind }, sim: object): Map<string, number> {
-  const nets = new Map<string, number>();
-  const { pinManager } = sim as { pinManager?: PinManager };
-  const outputs = pinManager?.analogOutputPins?.() ?? [];
-  if (outputs.length === 0) return nets;
-  const { pinNetMap, branchCurrents } = useElectricalStore.getState();
-  const { pinDrive } = boardPinGroupFor(board.boardKind);
-  const prefix = `${board.id}:`;
-  for (const [pad, net] of pinNetMap) {
-    if (!pad.startsWith(prefix)) continue;
-    const pinName = pad.slice(prefix.length);
-    const gpio = boardPinToNumber(board.boardKind, pinName);
-    if (gpio === null || !outputs.includes(gpio)) continue;
-    // No current of its source yet: the deck of the solve was built before the output came on.
-    const amps = branchCurrents[`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase()];
-    const { buffered } = pinManager!.getPinVolts(gpio)!;
-    if (amps !== undefined && dacUnloaded(amps, pinDrive?.dac, buffered)) nets.set(net, gpio);
-  }
-  return nets;
-}
-
 /** Is the pad's voltage a part's to set, and not the circuit's? */
 function isPartsPad(boardId: string, sim: object, pin: number): boolean {
   return isPartOwnedPin(boardId, pin) || chipVolts(sim, pin) !== undefined;
@@ -443,7 +416,7 @@ export function connectAnalogInputsToMcu(): () => void {
   }
 
   function injectVoltagesIntoADC() {
-    const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
+    const { nodeVoltages, pinNetMap, branchCurrents } = useElectricalStore.getState();
     const canvas = useSimulatorStore.getState();
     const solved = hasVoltages(nodeVoltages);
     for (const board of canvas.boards) {
@@ -459,7 +432,8 @@ export function connectAnalogInputsToMcu(): () => void {
       const live = new Set<number>();
       // The others that are on a net, where a part may be writing them.
       const wired = new Set<number>();
-      const outputs = freeOutputNets(board, sim);
+      const own = sim as AnalogOutputs;
+      const outputs = ownOutputs(board, own, { pinNetMap, branchCurrents }, canvas.components);
       const follows = new Set<number>();
       following.set(sim, follows);
       for (const { pinName, channel } of adcPins) {
@@ -478,18 +452,19 @@ export function connectAnalogInputsToMcu(): () => void {
           if (setAdcVoltage(sim, gpioPin, Math.max(0, Math.min(chip, analogRailVolts(sim))))) fed.add(gpioPin);
           continue;
         }
+        // Each time: another feed may have had the pad since the last solve.
+        const output = isPartOwnedPin(board.id, gpioPin) ? undefined : outputs.get(netName);
+        if (output !== undefined && own.followAnalogOutput?.(gpioPin, output)) {
+          follows.add(gpioPin);
+          live.add(gpioPin);
+          fed.add(gpioPin);
+          continue;
+        }
         if (!isSourced(netName)) {
           wired.add(gpioPin);
           continue;
         }
         live.add(gpioPin);
-        const output = isPartOwnedPin(board.id, gpioPin) ? undefined : outputs.get(netName);
-        const follower = sim as { followAnalogOutput?: (pin: number, output: number) => boolean };
-        if (output !== undefined && follower.followAnalogOutput?.(gpioPin, output)) {
-          follows.add(gpioPin);
-          fed.add(gpioPin);
-          continue;
-        }
         // Ground is the deck's reference: a solve has no voltage for it.
         const v = netName === '0' ? 0 : nodeVoltages[netName];
         if (v == null) continue;
@@ -718,7 +693,8 @@ export function connectAnalogInputsToMcu(): () => void {
         if (qemuWaveformChannels.has(key) && !seen.has(channel)) {
           const gpioPin = gpioFn(pinName, channel);
           if (gpioPin < 0) continue;
-          shim.setAdcWaveform(gpioPin, new Uint16Array(0), 0);
+          if (!following.get(sim)?.has(gpioPin))
+            shim.setAdcWaveform(gpioPin, new Uint16Array(0), 0);
           qemuWaveformChannels.delete(key);
         }
       }
