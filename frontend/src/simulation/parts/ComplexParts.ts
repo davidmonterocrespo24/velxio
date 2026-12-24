@@ -259,7 +259,8 @@ PartSimulationRegistry.register('slide-potentiometer', {
       const max = Number(el.max ?? 1023);
       const value = Number(el.value ?? 0);
       const normalized = (value - min) / (max - min || 1);
-      if (arduinoPin !== null) {
+      // One writer at a time, as with the rotary one above.
+      if (arduinoPin !== null && !solveFeedsAdcPad(avrSimulator, arduinoPin)) {
         const volts = normalized * refVoltage;
         setAdcVoltage(avrSimulator, arduinoPin, volts);
       }
@@ -550,6 +551,9 @@ function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () =
   };
 }
 
+/** The names a servo's signal pin has had in saved projects. */
+const SERVO_SIGNAL_PINS = ['PWM', 'SIG', '1'];
+
 /**
  * Servo motor — measures actual PWM pulse width from pin state changes.
  *
@@ -569,8 +573,10 @@ function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () =
  */
 PartSimulationRegistry.register('servo', {
   attachEvents: (element, avrSimulator, getArduinoPinHelper) => {
-    const pinSIG =
-      getArduinoPinHelper('PWM') ?? getArduinoPinHelper('SIG') ?? getArduinoPinHelper('1');
+    const pinSIG = SERVO_SIGNAL_PINS.reduce<number | null>(
+      (pin, name) => pin ?? getArduinoPinHelper(name),
+      null,
+    );
     const el = element as any;
     const isChipOutput = pinSIG !== null && isSyntheticChipPin(pinSIG);
 

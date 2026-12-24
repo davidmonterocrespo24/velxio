@@ -262,6 +262,41 @@ describe('filler words and model numbers', () => {
   });
 });
 
+describe('a project, by what people call it', () => {
+  const PROJECTS: Part[] = [
+    { id: 'parking', name: 'Smart parking', tags: 'parking barrier servo', keywords: '' },
+    { id: 'greenhouse', name: 'Smart greenhouse', tags: 'greenhouse irrigation', keywords: '' },
+    { id: 'door', name: 'Door lock', tags: 'door keypad code', keywords: '' },
+    { id: 'gate', name: 'NAND', tags: 'logic gate', keywords: '' },
+  ];
+  const found = (query: string) => rankBySearch(PROJECTS, query, fields).map((p) => p.id);
+
+  it('in the languages of the site', () => {
+    for (const query of [
+      'estacionamiento inteligente',
+      'aparcamiento con barrera',
+      'estacionamento com cancela',
+      'Parkhaus Schranke',
+      'parcheggio con sbarra',
+    ])
+      expect(found(query), query).toEqual(['parking']);
+    for (const query of ['invernadero', 'riego', 'estufa', 'serre', 'Gewächshaus', 'serra'])
+      expect(found(query), query).toEqual(['greenhouse']);
+    expect(found('cerradura con clave')).toEqual(['door']);
+  });
+
+  it('with the words people add to any project', () => {
+    expect(found('smart parking system')).toEqual(['parking']);
+    expect(found('invernadero automatico')).toEqual(['greenhouse']);
+    expect(found('fechadura eletrônica')).toEqual(['door']);
+  });
+
+  it('a "puerta" is a door, and a logic gate as before', () => {
+    expect(found('puerta').sort()).toEqual(['door', 'gate']);
+    expect(found('puerta con teclado')).toEqual(['door']);
+  });
+});
+
 describe('matchesSearch', () => {
   it('is a yes/no over a few strings', () => {
     expect(matchesSearch('', ['ESP32 DevKit V1'])).toBe(true);
