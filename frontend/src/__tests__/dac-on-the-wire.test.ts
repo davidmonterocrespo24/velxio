@@ -158,21 +158,79 @@ describe("a voltage of a board's DAC on a wire to other things", () => {
     // An input again: the DAC has the pad to itself.
     dac().onPinDir!(PIN, 0);
     await at(bench, 1);
+    // A reset of an ESP32 board lets go of a digital output at once too.
+    out(null);
+    dac().onPinDir!(PIN, 1);
+    dac().onPinChange!(PIN, true);
+    await at(bench, 3.3);
+    useSimulatorStore.getState().resetBoard('dac');
+    await at(bench, 0);
   }, 60_000);
 
-  it('a wave of it is its mean to who reads the circuit: a filter, a slow meter', async () => {
+  it('a wave of it is a few states of the circuit with its mean, and it stands where it stops', async () => {
     const bench = await boardBench('arduino-uno', UNO, parts, wires);
     out(1);
     await at(bench, 1);
+    const windows: Array<{ states: number; mean: number }> = [];
+    const stop = useElectricalStore.subscribe(({ window, pinNetMap }, prev) => {
+      if (!window || window === prev.window) return;
+      const net = pinNetMap.get('dac:25')!;
+      const mean = window.states.reduce((sum, s) => sum + s.weight * s.nodeVoltages[net]!, 0);
+      windows.push({ states: window.states.length, mean });
+    });
     // 100 Hz from 0.5 V to 2.5 V, a value in each tenth of a millisecond of a frame, for half a second.
     for (let frame = 0; frame < 30; frame++) {
       for (let n = 0; n < 160; n++)
         out(1.5 + Math.sin(2 * Math.PI * 100 * (frame * 16 + n / 10) * 1e-3));
       await bench.run(16);
     }
-    const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
-    expect(nodeVoltages[pinNetMap.get('dac:25')!]).toBeGreaterThan(0.4);
-    expect(nodeVoltages[pinNetMap.get('dac:25')!]).toBeLessThan(2.6);
+    stop();
+    const waves = windows.filter(({ states }) => states > 1).slice(1);
+    expect(waves.length).toBeGreaterThan(3);
+    expect(Math.max(...waves.map(({ states }) => states))).toBeLessThanOrEqual(5);
+    expect(waves.reduce((sum, w) => sum + w.mean, 0) / waves.length).toBeCloseTo(1.5, 0);
+    out(2.2);
+    await at(bench, 2.2);
+  }, 60_000);
+
+  it('charges a capacitor behind a resistor as time goes by', async () => {
+    const bench = await boardBench(
+      'arduino-uno',
+      UNO,
+      [
+        { id: 'r', metadataId: 'resistor', properties: { value: '10000' } },
+        { id: 'c', metadataId: 'capacitor', properties: { value: '20u' } },
+      ],
+      [
+        [OUT, ['r', '1']],
+        [
+          ['r', '2'],
+          ['c', '1'],
+        ],
+        [
+          ['r', '2'],
+          ['board', 'A0'],
+        ],
+        [
+          ['c', '2'],
+          ['dac', 'GND'],
+        ],
+        [
+          ['dac', 'GND'],
+          ['board', 'GND'],
+        ],
+      ],
+    );
+    out(0.2);
+    await at(bench, 0.2);
+    // 0.2 s for 63 % of the way.
+    out(3);
+    const seen = new Set<number>();
+    await bench.until(() => {
+      seen.add(reads(bench).a0);
+      return reads(bench).a0 > 2.9;
+    }, 5000);
+    expect([...seen].filter((v) => v > 0.4 && v < 2.7).length).toBeGreaterThan(3);
   }, 60_000);
 
   it("a wire to the chip's own ADC is a net before the program runs, with no part on the canvas", async () => {
