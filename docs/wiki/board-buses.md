@@ -194,11 +194,12 @@ Where the chip select comes from (`registry.ts`, `csSource`):
 A frame that no device answers reads the level the MISO pad has at that moment
 (D-012, `quietMiso` in `fabric.ts`): what something outside has it at, which is
 a chip, the solved circuit, a part or the resistor of a module (`boardPinLevel`
-in `customChips/busNets.ts`), and with nothing there what its own pull gives. A
-pad in the air with no pull reads `0xFF`. One of an RP2040 or RP2350 keeps the
-pull-down of its reset, and reads `0x00`. MOSI wired to MISO gives back what is
-sent. A [software bus](#software-buses) reads the pad itself, and the backend's
-QEMU workers answer `0xFF`.
+in `customChips/busNets.ts`), and with nothing there what its own pull gives.
+What the program drove on it before SPI.begin() is no part of that
+(`PinManager.peekOutsideLevel`). A pad in the air with no pull reads `0xFF`. One
+of an RP2040 or RP2350 keeps the pull-down of its reset, and reads `0x00`. MOSI
+wired to MISO gives back what is sent. A [software bus](#software-buses) reads
+the pad itself, and the backend's QEMU workers answer `0xFF`.
 
 **I2C** (`i2cBus.ts`). The address phase is an ACK vote: every clocked target
 that has the address sees the START, and the controller reads an ACK if any

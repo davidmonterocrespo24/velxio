@@ -121,6 +121,16 @@ describe('a frame in which nobody drives MISO', () => {
     expect(r.send(0x53)).toBe(0);
   });
 
+  it('reads nothing of what the program itself had on the pad before', () => {
+    const r = rig();
+    r.circuit(false);
+    r.pm.triggerPinChange(MISO, true, 'mcu');
+    expect(r.send(0x53)).toBe(0);
+    r.pm.hardResetPinStates();
+    r.circuit(null);
+    expect(r.send(0x53)).toBe(0xff);
+  });
+
   it.each([
     ['the read-back', () => setPadsServed('b', [MISO], true)],
     ['a part', () => claimPartPin('b', MISO, 'sensor')],

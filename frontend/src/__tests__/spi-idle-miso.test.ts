@@ -13,6 +13,7 @@ vi.hoisted(() => {
 import '../simulation/buses';
 import { inputLevel } from '../simulation/buses/boardPins';
 import type { PiBridgeShim } from '../simulation/PiBridgeShim';
+import { setCircuitLevels } from '../simulation/customChips/busNets';
 import { PinManager } from '../simulation/PinManager';
 import type { PageReadBack } from '../simulation/readBack/seat';
 import { setPadsServed } from '../simulation/readBack/servedPads';
@@ -35,12 +36,14 @@ type Wires = Array<[End, End]>;
 
 /**
  * An ATmega328P as the master. It sends 0x53 over and over, and each byte that
- * is not the one before goes to the serial port. `before`: run ahead of each frame.
+ * is not the one before goes to the serial port. `before`: run ahead of each frame,
+ * `first`: ahead of them all.
  */
-const master = ({ spcr = 0x50, ddrb = 0x2d, portb = 0x04, before = '' } = {}) =>
+const master = ({ spcr = 0x50, ddrb = 0x2d, portb = 0x04, before = '', first = '' } = {}) =>
   avrProgram(`
   ldi r16, 0x08
   sts 0xC1, r16      ; UCSR0B: the transmitter is on
+  ${first}
   ldi r16, ${ddrb}
   out 0x04, r16      ; DDRB: SCK, MOSI, SS and D8 are outputs
   ldi r16, ${portb}
@@ -122,6 +125,82 @@ describe('MISO of an Uno with nobody on its bus', () => {
     },
     60_000,
   );
+
+  // pinMode(MISO, OUTPUT) and a digitalWrite(). SPI.begin() leaves both as they are.
+  const output = (portb: number) => `
+  ldi r16, ${MISO_TOO}
+  out 0x04, r16      ; DDRB
+  ldi r16, ${portb}
+  out 0x05, r16      ; PORTB`;
+  const aWhile = `
+  ldi r19, 8         ; 100 ms
+wait:
+  dec r16
+  brne wait
+  dec r17
+  brne wait
+  dec r19
+  brne wait`;
+  const OUT_HIGH = { ddrb: MISO_TOO, portb: PULL_UP };
+  const OUT_LOW = { ddrb: MISO_TOO, portb: 0x04 };
+  it.each<[string, Parameters<typeof master>[0], Part[], Wires, number]>([
+    [
+      'HIGH for a while, on GND over 10 k',
+      { ...OUT_HIGH, first: output(PULL_UP) + aWhile },
+      ...over('10000', 'GND.1'),
+      0x00,
+    ],
+    [
+      'HIGH for a moment, on GND over 10 k',
+      { ...OUT_HIGH, first: output(PULL_UP) },
+      ...over('10000', 'GND.1'),
+      0x00,
+    ],
+    [
+      'LOW for a while, on 5 V over 10 k',
+      { ...OUT_LOW, first: output(0x04) + aWhile },
+      ...over('10000', '5V'),
+      0xff,
+    ],
+    [
+      'LOW for a moment, on 5 V over 10 k',
+      { ...OUT_LOW, first: output(0x04) },
+      ...over('10000', '5V'),
+      0xff,
+    ],
+    [
+      'LOW for a while, in the air',
+      { ...OUT_LOW, first: output(0x04) + aWhile },
+      ...over('10000', 'GND.1', '7'),
+      0xff,
+    ],
+  ])(
+    'has nothing of what the program drove there before: %s',
+    async (_what, program, parts, circuit, reads) => {
+      const bench = await boardBench('arduino-uno', master(program), parts, circuit);
+      await bench.run(300);
+      expect(told(bench)).toEqual([reads]);
+    },
+    60_000,
+  );
+
+  it('follows the circuit after it was an output between two uses of the bus', async () => {
+    const first = `
+  ldi r16, 0x50
+  out 0x2c, r16      ; SPI.begin()
+  ldi r16, 0x10
+  out 0x2c, r16      ; SPI.end()
+${output(PULL_UP)}${aWhile}`;
+    const parts = [{ id: 'sw', metadataId: 'slide-switch', properties: { value: 0 } }];
+    const circuit = wires('board.GND.1 sw.1', 'board.12 sw.2', 'sw.3 board.5V');
+    const bench = await boardBench('arduino-uno', master({ ...OUT_HIGH, first }), parts, circuit);
+    await bench.run(300);
+    expect(told(bench)).toEqual([0x00]);
+    bench.set('sw', { value: 1 });
+    await bench.until(() => last(bench) === 0xff);
+    bench.set('sw', { value: 0 });
+    await bench.until(() => last(bench) === 0x00);
+  }, 60_000);
 
   it('follows a switch and a button', async () => {
     const parts = [
@@ -266,6 +345,24 @@ it('MISO of a Pico without a pull is LOW with a pin of its own that has never be
   readBack.settle();
   expect(inputLevel('pico', pins, 16)).toBe(false);
   readBack.dispose();
+});
+
+it.each([
+  ['HIGH', 'GND', true],
+  ['LOW', '3.3 V', false],
+])('MISO of a Pico that was an output, %s, has the level of %s over 10 k', (_was, _to, was) => {
+  const pins = new PinManager();
+  const sim = new RP2040Simulator(pins);
+  sim.loadBinary('');
+  sim.setPinState(16, !was); // as the connector gives it
+  setCircuitLevels(pins, new Map([[16, !was]]));
+  const chip = sim.getMCU()!;
+  chip.writeUint32(0x40014004 + 8 * 16, 5); // IO_BANK0: GP16 is the program's
+  chip.writeUint32(was ? 0xd0000014 : 0xd0000018, 1 << 16); // SIO, GPIO_OUT_SET or _CLR
+  chip.writeUint32(0xd0000024, 1 << 16); // GPIO_OE_SET
+  expect(pins.peekPinState(16)).toBe(was);
+  chip.writeUint32(0x40014004 + 8 * 16, 1); // SPI0's
+  expect(inputLevel('pico', pins, 16)).toBe(!was);
 });
 
 describe('MISO of a Raspberry Pi', () => {

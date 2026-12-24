@@ -79,6 +79,8 @@ export interface BoardPinHost extends PinManagerLike {
   getPinState?(pin: number): boolean;
   /** The same, undefined for a pin that nothing has put a level on. */
   peekPinState?(pin: number): boolean | undefined;
+  /** The last level from outside the board, whatever its program drove since (PinManager.peekOutsideLevel). */
+  peekOutsideLevel?(pin: number): boolean | undefined;
   /** The net answers every level proposed for the pin (PinManager.claimLevel). */
   claimLevel?(
     pin: number,
@@ -272,6 +274,11 @@ export function setCircuitLevels(
   circuitLevels.set(host, levels);
 }
 
+/** What setCircuitLevels was told last of one pin. */
+export function circuitLevel(host: BoardPinHost, pin: number): boolean | null | undefined {
+  return circuitLevels.get(host)?.get(pin);
+}
+
 /** The level a pad goes to with the circuit alone on it: its pull's, or LOW as a contact opens. */
 function circuitRest(host: BoardPinHost, pin: number): boolean | undefined {
   const level = circuitLevels.get(host)?.get(pin);
@@ -319,9 +326,9 @@ export function boardPinRest(host: BoardPinHost, pin: number): boolean | undefin
 export function boardPinLevel(host: BoardPinHost, pin: number): boolean | undefined {
   const held = boardPinHeld(host, pin);
   if (held?.driven) return held.level;
-  const circuit = circuitLevels.get(host)?.get(pin) ?? undefined;
-  // An edge from another board is on the channel before a solve has it.
-  return circuit === undefined ? held?.level : (host.peekPinState?.(pin) ?? circuit);
+  const circuit = circuitLevel(host, pin) ?? undefined;
+  // An edge from another board is there before a solve has it.
+  return circuit === undefined ? held?.level : (host.peekOutsideLevel?.(pin) ?? circuit);
 }
 
 /** The MCU's pad as a driver of its own pin: strong while it drives, a pull

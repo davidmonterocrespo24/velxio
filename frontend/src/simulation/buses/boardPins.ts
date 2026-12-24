@@ -35,7 +35,7 @@ export function inputDoors(sim: {
  * undefined where nothing does.
  */
 export function inputLevel(boardId: string, host: BoardPinHost, pin: number): boolean | undefined {
-  const level = host.peekPinState?.(pin);
+  const level = host.peekOutsideLevel?.(pin);
   // What a part or the read-back puts on a pad is nowhere but on the channel.
   if (level !== undefined && (isServedPad(boardId, pin) || isPartOwnedPin(boardId, pin)))
     return level;
