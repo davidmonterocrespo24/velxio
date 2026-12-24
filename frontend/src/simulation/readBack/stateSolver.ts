@@ -41,8 +41,8 @@ export type StateEngine = SolverPort & Required<Pick<SolverPort, 'solveAltered'>
 
 /** Circuits kept with their answers: the positions of a knob, the keys of a pad. */
 const MAX_CIRCUITS = 64;
-/** Questions sent before the first of them is answered: what a guest that stands still may have before it. */
-const AT_ONCE = 8;
+/** Questions sent before the first of them is answered: a whole scan, and what a guest that stands still may have before it. */
+const AT_ONCE = 16;
 
 /** Null where there is no engine to be had: outside a browser. */
 let newEngine: () => StateEngine | null = () =>
@@ -135,10 +135,13 @@ export class StateSolver {
       if (!next || (next.circuit !== this.loaded && this.underWay > 0)) return;
       this.questions.splice(this.questions.indexOf(next), 1);
       this.underWay++;
-      void this.answer(next).then(() => {
-        this.underWay--;
-        this.sendNext();
-      });
+      void this.answer(next)
+        // A part that fails over a level it was given does not end it for the others.
+        .catch((err) => console.error('[readBack] an answer was of no use:', err))
+        .then(() => {
+          this.underWay--;
+          this.sendNext();
+        });
     }
   }
 
@@ -158,16 +161,18 @@ export class StateSolver {
   private async solve(circuit: Kept, state: string): Promise<PadLevels | null> {
     const engine = this.engine!;
     const { group } = circuit;
-    if (this.loaded !== circuit) {
-      this.loaded = null;
-      await engine.loadCircuit(group.deck);
-      this.loaded = circuit;
-    }
-    const { vectors } = await engine.solveAltered(
-      alterationsFor(group, state),
-      { kind: 'op' },
-      { vectorsOfInterest: group.vectors },
-    );
+    // The questions go right behind their deck: a reply that the page has to
+    // see first waits for the page to be done with its frame.
+    const loading = this.loaded === circuit ? undefined : engine.loadCircuit(group.deck);
+    this.loaded = circuit;
+    const [{ vectors }] = await Promise.all([
+      engine.solveAltered(
+        alterationsFor(group, state),
+        { kind: 'op' },
+        { vectorsOfInterest: group.vectors },
+      ),
+      loading,
+    ]);
     return levelsOf(
       group,
       group.vectors.map((name) => vectors.get(name.toLowerCase())?.real[0]),

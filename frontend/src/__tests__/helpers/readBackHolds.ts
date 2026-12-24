@@ -10,7 +10,7 @@ import type { BoardKind } from '../../types/board';
 import { boardBench, type BoardBench } from './boardBench';
 
 /** The app's solver of the pins' states, whose answers wait while `shut` is on. */
-class GatedEngine extends NgSpiceWorkerAdapter implements StateEngine {
+export class GatedEngine extends NgSpiceWorkerAdapter implements StateEngine {
   shut = false;
   asked = 0;
   private go: Array<() => void> = [];
@@ -37,6 +37,9 @@ export interface Follower {
   /** BoardBench.held, for an engine behind a bridge. */
   held?: () => boolean | undefined;
 }
+
+/** More than any frame is: 50 ms after a pause of the page, and 50 that a board may be behind its time. */
+const LONGEST_FRAME_MS = 101;
 
 const turns = async (n: number) => {
   for (let i = 0; i < n; i++) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -98,13 +101,17 @@ export function readBackHolds({
     isFree(bench);
     expect(bench.guestMs()).toBeGreaterThan(at);
   };
+  /** The wrong reads of the next reports, without those that are under way (`skip`). */
+  const reports = (bench: BoardBench, skip = 0) => {
+    const before = wrong(bench.text).length + skip;
+    return bench.until(() => {
+      const told = wrong(bench.text).slice(before);
+      return told.length > 5 && told;
+    });
+  };
   /** The program runs and reads its pin right from here on. */
   const isRight = async (bench: BoardBench) => {
-    const before = wrong(bench.text).length;
-    const told = await bench.until(() => {
-      const reports = wrong(bench.text).slice(before);
-      return reports.length > 5 && reports;
-    });
+    const told = await reports(bench);
     expect(told).toEqual(told.map(() => 0));
   };
 
@@ -117,8 +124,7 @@ export function readBackHolds({
     expect(engine.asked).toBe(1);
     engine.open();
     await goesOn(bench, at);
-    // The longest frame there is, after a pause of the page.
-    expect(bench.guestMs() - at).toBeLessThan(51);
+    expect(bench.guestMs() - at).toBeLessThan(LONGEST_FRAME_MS);
     await isRight(bench);
   }, 60_000);
 
@@ -134,8 +140,7 @@ export function readBackHolds({
     expect(bench.guestMs()).toBe(at);
     engine.open();
     await goesOn(bench, at, bench.frame);
-    // The longest frame, and what a board may be behind its time.
-    expect(bench.guestMs() - at).toBeLessThan(101);
+    expect(bench.guestMs() - at).toBeLessThan(LONGEST_FRAME_MS);
     await isRight(bench);
   }, 60_000);
 
@@ -184,12 +189,8 @@ export function readBackHolds({
     await turns(5);
     await new Promise((resolve) => setTimeout(resolve, 50));
     isFree(bench);
-    const before = wrong(bench.text).length;
-    await bench.run(50);
     // Nothing is on the pin any more: half of its reads are not what the other one drives.
-    const told = wrong(bench.text).slice(before + 1);
-    expect(told.length).toBeGreaterThan(0);
-    expect(Math.min(...told)).toBeGreaterThan(0);
+    expect(Math.min(...(await reports(bench, 1)))).toBeGreaterThan(0);
   }, 60_000);
 
   it('follows the wires as they change', async () => {
@@ -202,9 +203,7 @@ export function readBackHolds({
       ),
     }));
     await bench.run(100);
-    const between = wrong(bench.text).length;
-    await bench.run(50);
-    expect(Math.min(...wrong(bench.text).slice(between + 1))).toBeGreaterThan(0);
+    expect(Math.min(...(await reports(bench, 1)))).toBeGreaterThan(0);
     useSimulatorStore.setState((s) => ({
       wires: s.wires.map((w, i) =>
         i === 0 ? { ...w, start: { ...w.start, pinName: drives } } : w,

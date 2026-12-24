@@ -77,7 +77,7 @@ export class NgSpiceWorkerAdapter implements SolverPort {
     // No options here: each load resets the engine, and they would be gone
     // with the first circuit. What a deck needs it carries (`.options`).
     await this.client.init();
-    if (this.deck !== null) await this.load(this.deck);
+    if (this.deck !== null) await this.client.loadNetlist(this.deck);
     if (this.altered.size > 0)
       await this.client.commands([...this.altered.values()].map(alterCommand));
   }
@@ -127,20 +127,8 @@ export class NgSpiceWorkerAdapter implements SolverPort {
     this.deck = null;
     this.altered.clear();
     this.fault = null;
-    await this.ask(() => this.load(netlist));
+    await this.ask(() => this.client.loadNetlist(netlist));
     this.deck = netlist;
-  }
-
-  private async load(netlist: string): Promise<void> {
-    // Drop the previous circuit deck so leftover state doesn't leak
-    // into the new solve.  Mirrors the Node adapter's loadCircuit.
-    try {
-      await this.client.command('remcirc');
-    } catch (err) {
-      if (err instanceof EngineDeadError) throw err;
-      // No previous circuit — ignore.
-    }
-    await this.client.loadNetlist(netlist);
   }
 
   private note(changes: ReadonlyArray<Alteration>): void {

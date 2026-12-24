@@ -143,7 +143,8 @@ export function alterCommand(change: Alteration): string {
  *   1. `init()` — boot the underlying engine (WASM, native, etc.).
  *      Idempotent; safe to await multiple times.
  *   2. `loadCircuit(netlist)` — submit the SPICE netlist string.
- *      Replaces any previously loaded circuit.
+ *      Replaces any previously loaded circuit. What is asked from then
+ *      on is about this one, also before the promise resolves.
  *   3. `solve(analysis)` — run the requested analysis.  Pure: doesn't
  *      mutate the circuit, only reads from the engine state.
  *   4. `alterSource(name, dcValue)` — update a voltage source between

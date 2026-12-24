@@ -9,7 +9,7 @@ import { bootromB1 } from './rp2040-bootrom';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
 import { seedPull } from './pullSeeds';
-import type { PadUse } from './readBack/PadReadBack';
+import { USE_OF_STATE, type PadUse } from './readBack/PadReadBack';
 import {
   PageReadBack,
   type ReadBackBoard,
@@ -349,8 +349,25 @@ const FUNCSEL_UART = 2;
 /** GPIO function selects of a pad that is the program's own: F5 (SIO), and none, after a reset. */
 const FUNCSEL_SIO = 5;
 const FUNCSEL_NULL = 0x1f;
-/** GPIOx_STATUS INFROMPAD: the level on the pad, whatever the core drives. */
+/** GPIOx_STATUS: the level on the pad. */
 const INFROMPAD = 1 << 17;
+
+/** A pad of an RP2040 or an RP2350, as far as the read-back looks at it. */
+interface RpPad {
+  readonly functionSelect: number;
+  readonly value: number;
+  readonly status: number;
+}
+
+/** What the chip does with a pad; null while a peripheral or a PIO has it. */
+export function rpPadUse(pad: RpPad | undefined): PadUse | null {
+  const fn = pad?.functionSelect;
+  return pad && (fn === FUNCSEL_SIO || fn === FUNCSEL_NULL) ? USE_OF_STATE[pad.value]! : null;
+}
+
+/** The level on the pad, whatever the core drives. */
+export const rpPadLevel = (pad: RpPad): boolean => (pad.status & INFROMPAD) !== 0;
+
 /** What an F2 pad carries, by GPIO number mod 4. */
 const UART_PAD_SIGNAL = ['tx', 'rx', 'cts', 'rts'] as const;
 /** PL011 data register: a read pulls one byte out of the RX FIFO. */
@@ -1741,7 +1758,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
 
   seatReadBack(desk: ReadBackDesk): ReadBackSeat {
     this.readBack = new PageReadBack(this.pinManager, desk, {
-      use: (pin) => this.padUse(pin),
+      use: (pin) => rpPadUse(this.rp2040?.gpio[pin]),
       put: (pin, level, volts) => {
         const gpio = this.rp2040?.gpio[pin];
         if (!gpio) return;
@@ -1751,7 +1768,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           );
         }
         // A level that is there already would latch the edge it came with again.
-        if (level !== null && level !== ((gpio.status & INFROMPAD) !== 0)) this.putPad(pin, level);
+        if (level !== null && level !== rpPadLevel(gpio)) this.putPad(pin, level);
       },
       hold: () => this.holdGuest(),
       resume: () => {
@@ -1760,25 +1777,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       },
     });
     return this.readBack;
-  }
-
-  /** What the chip does with a pin; null while a peripheral or a PIO has it. */
-  private padUse(pin: number): PadUse | null {
-    const gpio = this.rp2040?.gpio[pin];
-    if (!gpio || (gpio.functionSelect !== FUNCSEL_SIO && gpio.functionSelect !== FUNCSEL_NULL))
-      return null;
-    switch (gpio.value) {
-      case GPIOPinState.Low:
-        return 'l';
-      case GPIOPinState.High:
-        return 'h';
-      case GPIOPinState.InputPullUp:
-        return 'u';
-      case GPIOPinState.InputPullDown:
-        return 'd';
-      default:
-        return 'z';
-    }
   }
 
   start(): void {

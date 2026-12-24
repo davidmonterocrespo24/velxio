@@ -7,16 +7,15 @@
  * one that moved a pin, which is what the chip's synchronizer asks for. They
  * run on the app's own store, engine, connectors and solvers.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { avrProgram } from './helpers/avrProgram';
 
 vi.hoisted(() => {
   Object.assign(globalThis, { window: globalThis });
 });
-import { boardBench, clearBench, type End, type Part } from './helpers/boardBench';
-import { readBackHolds } from './helpers/readBackHolds';
-
-afterEach(clearBench);
+import { __setStateEngineForTests } from '../simulation/readBack/stateSolver';
+import { boardBench, type End, type Part } from './helpers/boardBench';
+import { GatedEngine, readBackHolds } from './helpers/readBackHolds';
 
 const USART = `
   ldi r16, 0x08
@@ -101,6 +100,23 @@ describe('an Uno that scans a matrix of single buttons', () => {
     await now(0, 1);
     bench.set('key2', { pressed: true });
     await now(0, 1, 2, 3);
+  }, 60_000);
+
+  it('sees a click that is over before its circuit is solved', async () => {
+    const engine = new GatedEngine();
+    const restore = __setStateEngineForTests(() => engine);
+    const bench = await boardBench('arduino-uno', SCAN, buttons, matrix);
+    restore();
+    await bench.until(() => bench.text.length > 0);
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    engine.shut = true;
+    bench.set('key1', { pressed: true });
+    await sleep(40);
+    bench.set('key1', { pressed: false });
+    engine.open();
+    await sleep(60);
+    await bench.until(() => bench.text.length > 2);
+    expect(bench.text).toBe(keys() + keys(1) + keys());
   }, 60_000);
 });
 

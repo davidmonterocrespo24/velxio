@@ -7,11 +7,16 @@
  * come from a solver kept for these questions (StateSolver), which boots with
  * the first circuit that has any. A board that starts sooner waits for it at
  * its first question.
+ *
+ * A circuit that is new to a program takes some frames to be solved, and a
+ * click may be over by then. So what the canvas is after a change is told once
+ * the program has had the time to see what it was before.
  */
 import { onChipDrive } from '../customChips/chipDriveWatch';
 import { hasBoardNet } from '../customChips/busNets';
 import { busRegistry } from '../buses/registry';
 import { isPartOwnedPin } from '../partPinOwnership';
+import { guestMsOf } from '../spice/guestClock';
 import { liveParts } from '../spice/storeAdapter';
 import {
   getBoardPinManager,
@@ -26,6 +31,11 @@ import { StateSolver, type ReadableCircuit } from './stateSolver';
 
 /** A knob that turns changes the circuit with every step of the mouse. */
 const PLAN_EVERY_MS = 33;
+/** What a click lasts: a program sees each circuit for this long, or for as long as the canvas was like that. */
+const CLICK_MS = 100;
+/** The longest that a change of the canvas waits for that, and how often it looks. */
+const WAIT_MS = 500;
+const LOOK_EVERY_MS = 8;
 
 type Canvas = ReturnType<typeof useSimulatorStore.getState>;
 
@@ -54,11 +64,26 @@ export function connectReadBack(): () => void {
   let solving = true;
   let planned: 'yes' | 'due' | 'no' = 'no';
   let plannedAt = -Infinity;
+  let dueSince = 0;
+  /** The plan that is due is for other parts or wires, not for a key or a knob. */
+  let edited = false;
+  /** When the canvas changed last, and when it did to what a program was told last. */
+  let changedAt = 0;
+  let newSince = 0;
+  /** What was new to a program then, and since when it is told: the time, and that on the program's clock. */
+  let news = new Map<ReadableCircuit, { at: number; clock: number | null } | null>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let gone = false;
 
-  const solver = new StateSolver(({ group, number }, state, answer) => {
-    seats.get(group.boardId)?.seat.answered(group.id, number, state, answer);
+  const toldNow = ({ group }: ReadableCircuit) => ({
+    at: performance.now(),
+    clock: guestMsOf(getBoardSimulator(group.boardId)),
+  });
+
+  const solver = new StateSolver((circuit, state, answer) => {
+    const { boardId, id } = circuit.group;
+    seats.get(boardId)?.seat.answered(id, circuit.number, state, answer);
+    if (news.get(circuit) === null) news.set(circuit, toldNow(circuit));
   });
 
   /** What a board is told of its groups, with the answers at hand. */
@@ -122,6 +147,7 @@ export function connectReadBack(): () => void {
   function makePlan(): void {
     clearTimeout(timer);
     planned = 'yes';
+    edited = false;
     plannedAt = performance.now();
     const canvas = useSimulatorStore.getState();
     try {
@@ -134,10 +160,18 @@ export function connectReadBack(): () => void {
       console.warn('[readBack] no plan of the pins that feel each other:', err);
       plan = NONE;
     }
+    const before = circuits;
+    const changed: ReadableCircuit[] = [];
     circuits = new Map();
     for (const group of plan.groups) {
       const own = circuits.get(group.boardId) ?? new Map<string, ReadableCircuit>();
-      circuits.set(group.boardId, own.set(group.id, solver.circuitOf(group)));
+      const circuit = solver.circuitOf(group);
+      circuits.set(group.boardId, own.set(group.id, circuit));
+      if (before.get(group.boardId)?.get(group.id) !== circuit) changed.push(circuit);
+    }
+    if (changed.length > 0) {
+      newSince = changedAt;
+      news = new Map(changed.map((c) => [c, c.answers.size > 0 ? toldNow(c) : null] as const));
     }
     solver.only(new Set([...circuits.values()].flatMap((own) => [...own.values()])));
     handOut();
@@ -149,25 +183,51 @@ export function connectReadBack(): () => void {
     });
   }
 
-  function planSoon(): void {
+  /** Is there a program that has yet to see the circuit as it was until the change that is due? */
+  function unseen(): boolean {
+    if (!solving) return false;
+    const lasted = Math.min(dueSince - newSince, CLICK_MS);
+    const running = new Set(
+      useSimulatorStore
+        .getState()
+        .boards.flatMap((b) => (b.running && seats.has(b.id) ? b.id : [])),
+    );
+    return [...news].some(([circuit, since]) => {
+      if (!running.has(circuit.group.boardId)) return false;
+      if (since === null) return true;
+      const { at, clock } = toldNow(circuit);
+      return at - since.at < lasted || (clock !== null && clock === since.clock);
+    });
+  }
+
+  function planSoon(edit: boolean): void {
+    changedAt = performance.now();
+    edited ||= edit;
     if (planned === 'due') return;
     planned = 'due';
-    const wait = plannedAt + PLAN_EVERY_MS - performance.now();
-    if (wait > 0) timer = setTimeout(makePlan, wait);
+    dueSince = changedAt;
+    planNext();
+  }
+
+  function planNext(): void {
+    const now = performance.now();
+    const wait = Math.max(
+      plannedAt + PLAN_EVERY_MS - now,
+      !edited && now - dueSince < WAIT_MS && unseen() ? LOOK_EVERY_MS : 0,
+    );
+    if (wait > 0) timer = setTimeout(planNext, wait);
     else queueMicrotask(() => planned === 'due' && !gone && makePlan());
   }
 
   const unsubCanvas = useSimulatorStore.subscribe((now, before) => {
-    if (
+    const edit =
       now.wires !== before.wires ||
       now.burntComponents !== before.burntComponents ||
       !sameBoards(now.boards, before.boards) ||
-      !sameParts(now.components, before.components) ||
-      // A part's settings do not change which pins it joins, only what they read.
-      (plan.groups.length > 0 && !sameSettings(now.components, before.components))
-    ) {
-      planSoon();
-    }
+      !sameParts(now.components, before.components);
+    // A part's settings do not change which pins it joins, only what they read.
+    if (edit || (plan.groups.length > 0 && !sameSettings(now.components, before.components)))
+      planSoon(edit);
     if (now.boards === before.boards) return;
     // A board that starts has its plan before its first instruction.
     const ran = new Set(before.boards.filter((b) => b.running).map((b) => b.id));
@@ -177,7 +237,7 @@ export function connectReadBack(): () => void {
   });
 
   const unsubChips = onChipDrive((chipId, pin) => {
-    if (plan.onRails.some((out) => out.chipId === chipId && out.pin === pin)) planSoon();
+    if (plan.onRails.some((out) => out.chipId === chipId && out.pin === pin)) planSoon(true);
     for (const [boardId, { seat }] of seats) {
       for (const { group } of circuits.get(boardId)?.values() ?? []) {
         if (group.chips.some((out) => out.chipId === chipId && out.pin === pin))
@@ -186,7 +246,7 @@ export function connectReadBack(): () => void {
     }
   });
 
-  planSoon();
+  planSoon(true);
 
   return () => {
     gone = true;

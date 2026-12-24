@@ -4,7 +4,7 @@
  * ngspice, and the read-back's (simulation/readBack) through the worker file
  * that the browser runs.
  */
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
 import { busRegistry } from '../../simulation/buses/registry';
 import { createStoreNetResolver } from '../../simulation/buses/storeResolver';
 import { PartSimulationRegistry } from '../../simulation/parts/PartSimulationRegistry';
@@ -60,28 +60,37 @@ export interface BoardBench {
 const FRAME_MS = 16;
 const ID = 'board';
 
-let frames: Array<(at: number) => void> = [];
-vi.stubGlobal('requestAnimationFrame', (cb: (at: number) => void) => frames.push(cb));
-vi.stubGlobal('cancelAnimationFrame', () => {});
+const frames = new Map<number, (at: number) => void>();
+let lastFrame = 0;
+vi.stubGlobal('requestAnimationFrame', (cb: (at: number) => void) => {
+  frames.set(++lastFrame, cb);
+  return lastFrame;
+});
+vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
 
 const cleanups: Array<() => void> = [];
 
-/** For afterEach: the page as it was before the bench. */
-export function clearBench(): void {
+/** The page as it was before the bench. */
+function clearBench(): void {
   for (const undo of cleanups.splice(0).reverse()) undo();
   __resetMixedModeScheduler();
-  frames = [];
+  frames.clear();
 }
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** Whether the simulator of an engine of ours says that its program stands still. */
-const simHeld = () => (getBoardSimulator(ID) as { guestHeld?: boolean } | undefined)?.guestHeld;
+const simHeld = () => {
+  const sim = getBoardSimulator(ID) as unknown as
+    | { guestHeld?: boolean; readBack?: { holding: boolean } | null }
+    | undefined;
+  return sim?.guestHeld ?? sim?.readBack?.holding;
+};
 
 /**
  * Put a board and its circuit on the canvas, load the program (HEX, or a
- * binary image) and press Run. `held`: BoardBench.held, for an engine behind a
- * bridge.
+ * binary image) and press Run, until the end of the test. `held`:
+ * BoardBench.held, for an engine behind a bridge.
  */
 export async function boardBench(
   kind: BoardKind,
@@ -90,6 +99,7 @@ export async function boardBench(
   wires: Array<[End, End]>,
   held: () => boolean | undefined = simHeld,
 ): Promise<BoardBench> {
+  onTestFinished(clearBench);
   const worker = installSolverWorker();
   cleanups.push(worker.restore);
   __setSchedulerSolverFactoryForTests(() => new NgSpiceNodeAdapter());
@@ -158,7 +168,8 @@ export async function boardBench(
     heldMs: 0,
     guestMs: () => guestMsOf(getBoardSimulator(ID)) ?? 0,
     frame() {
-      for (const cb of frames.splice(0)) cb(wall);
+      const due = [...frames];
+      for (const [id, cb] of due) if (frames.delete(id)) cb(wall);
       wall += FRAME_MS;
     },
     async run(ms) {

@@ -117,6 +117,31 @@ describe('the pads a program reads back', () => {
     expect(b.take('asked')).toEqual([]);
   });
 
+  it('asks for the whole scan at once when the circuit changes, but not for what it was at long ago', () => {
+    const b = board();
+    b.plan(1);
+    const scan = [
+      [2, 'l'],
+      [2, 'z'],
+      [3, 'l'],
+      [3, 'z'],
+    ] as const;
+    b.does(2, 'h');
+    b.answer(1, 'hz', [true, true]);
+    for (let i = 0; i < 60; i++) {
+      for (const [pin, use] of scan) b.does(pin, use);
+      for (const state of ['lz', 'zz', 'zl']) b.answer(1, state, [false, false]);
+    }
+    b.does(2, 'l');
+    b.take('asked');
+    b.plan(2);
+    expect(b.take('asked')).toEqual(['2:lz', '2:zz', '2:zl']);
+    // They are under way: the program comes by them without another word.
+    for (const [pin, use] of scan) b.does(pin, use);
+    expect(b.take('asked')).toEqual([]);
+    expect(b.seen.held).toBe(0);
+  });
+
   it('goes on with the old answers while a new circuit is being solved', () => {
     const b = board();
     b.plan(1);
@@ -232,20 +257,28 @@ describe('the pads a program reads back', () => {
 
   it('gives up an answer that does not come, and takes it when it does', () => {
     const b = board();
+    const until = (ms: number) => {
+      b.seen.now += ms;
+      vi.advanceTimersByTime(ms);
+      return b.seen.held;
+    };
     b.plan(1);
     b.does(2, 'l');
-    b.seen.now = 1999;
-    vi.advanceTimersByTime(1999);
-    expect(b.seen.held).toBe(1);
-    b.seen.now = 2000;
-    vi.advanceTimersByTime(1);
-    expect(b.seen.held).toBe(0);
+    // The solver may have to start first.
+    expect([until(9999), until(1)]).toEqual([1, 0]);
     expect(b.take('served')).toEqual([]);
     b.answer(1, 'lz', [false, false]);
     expect(b.take('served')).toEqual(['2+3 on']);
+
+    b.readBack.restart();
+    b.does(2, 'h');
+    expect([until(1999), until(1)]).toEqual([1, 0]);
+    // That was no slow machine: the next one is not for free.
+    b.does(2, 'u');
+    expect(b.seen.held).toBe(0);
   });
 
-  it('waits 1.5 s at a stretch, and then three hundredths of the time', () => {
+  it('waits for 64 states whatever they take, for 1.5 s more, and then three hundredths of the time', () => {
     const b = board();
     b.plan(1);
     let n = 0;
@@ -259,6 +292,8 @@ describe('the pads a program reads back', () => {
       return held;
     };
     b.does(2, 'z');
+    const scan = () => Array.from({ length: 64 }, () => next(500));
+    expect(new Set(scan())).toEqual(new Set([1]));
     expect([next(700), next(700), next(200), next(10)]).toEqual([1, 1, 1, 0]);
     b.seen.now += 2_900;
     expect(next(10)).toBe(0);
@@ -266,7 +301,7 @@ describe('the pads a program reads back', () => {
     expect(next(20)).toBe(1);
     expect(next(20)).toBe(0);
     b.readBack.restart();
-    expect(next(20)).toBe(1);
+    expect(new Set(scan())).toEqual(new Set([1]));
   });
 
   it('ends the hold with whatever it was for', () => {
@@ -282,6 +317,31 @@ describe('the pads a program reads back', () => {
       b.answer(1, 'lz', [false, false]);
       expect(b.take('served')).toEqual(end === 'leave' ? ['2+3 on'] : []);
     }
+  });
+
+  it('looks at every pad again when they may all have changed', () => {
+    const b = board();
+    b.plan(1);
+    b.does(2, 'l');
+    b.answer(1, 'lz', [false, false]);
+    b.take('asked');
+    b.take('put');
+
+    // A peripheral of the chip has taken pad 3, and no pad has moved for it.
+    b.pads.set(3, null);
+    expect(b.readBack.due).toBe(false);
+    b.readBack.allMoved();
+    expect(b.readBack.due).toBe(true);
+    b.readBack.settle();
+    expect(b.take('served')).toEqual(['2+3 on', '2+3 off']);
+    expect(b.readBack.serves(2)).toBe(false);
+
+    b.pads.set(3, 'z');
+    b.readBack.allMoved();
+    b.readBack.settle();
+    expect(b.take('put')).toEqual(['2=0@0', '3=0@0']);
+    expect(b.take('served')).toEqual(['2+3 on']);
+    expect(b.take('asked')).toEqual([]);
   });
 
   it('gives back the pads of a group that the circuit has no more', () => {

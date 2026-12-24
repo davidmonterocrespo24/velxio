@@ -94,14 +94,10 @@ describe('StateSolver', () => {
     ask(circuit, 'lz', 'hz', 'zl', 'zh');
     expect(engine.decks).toEqual([]);
     await settled();
-    // The first one is under way with the deck; the others go once it is in.
-    engine.solves[0]!.end(5);
-    await settled();
     expect(engine.solves).toHaveLength(4);
     expect(engine.decks).toEqual([circuit.group.deck]);
     engine.solves[2]!.end(0);
-    engine.solves[1]!.end(5);
-    engine.solves[3]!.end(5);
+    for (const i of [1, 0, 3]) engine.solves[i]!.end(5);
     await settled();
     expect(states().sort()).toEqual(['hz', 'lz', 'zh', 'zl']);
     expect(answers.find(([, state]) => state === 'zl')![2]).toEqual({
@@ -110,20 +106,44 @@ describe('StateSolver', () => {
     });
   });
 
+  it('asks right behind the deck, and has no answer when it cannot be read in', async () => {
+    const circuit = solver.circuitOf(twoPins('1000'));
+    let end!: (err?: Error) => void;
+    engine.loadCircuit = (deck) => {
+      engine.decks.push(deck);
+      return new Promise<void>((resolve, reject) => {
+        end = (err) => (err ? reject(err) : resolve());
+      });
+    };
+    ask(circuit, 'lz', 'hz');
+    await settled();
+    expect(engine.solves).toHaveLength(2);
+    end(new Error('no memory'));
+    engine.solves.forEach((s) => s.end(5));
+    await settled();
+    expect(answers).toEqual([
+      [circuit.number, 'lz', null],
+      [circuit.number, 'hz', { levels: [true, true], volts: [5, 5] }],
+    ]);
+    // What comes next has the deck in again.
+    ask(circuit, 'zl');
+    await settled();
+    expect(engine.decks).toHaveLength(2);
+  });
+
   it('puts the question of a guest that stands still before the others', async () => {
     const circuit = solver.circuitOf(twoPins('1000'));
-    ask(circuit, 'll', 'lh', 'lz', 'lu', 'hl', 'hh', 'hz', 'hu', 'zl', 'zh');
+    const uses = ['l', 'h', 'z', 'u', 'd'];
+    ask(circuit, ...uses.flatMap((a) => uses.map((b) => a + b)).slice(0, 18));
     await settled();
+    // Sixteen of them are under way, and two wait.
+    expect(engine.solves).toHaveLength(16);
+    solver.ask(circuit, 'dd', true);
     engine.solves[0]!.end(0);
     await settled();
-    // Eight of them are under way, and one waits.
-    expect(engine.solves).toHaveLength(9);
-    solver.ask(circuit, 'uu', true);
-    engine.solves[1]!.end(0);
+    engine.solves[16]!.end(3);
     await settled();
-    engine.solves[9]!.end(3);
-    await settled();
-    expect(states()).toEqual(['ll', 'lh', 'uu']);
+    expect(states()).toEqual(['ll', 'dd']);
   });
 
   it('is done with one deck before it reads in another', async () => {
@@ -191,6 +211,23 @@ describe('StateSolver', () => {
     engine.solves[1]!.end(5);
     await settled();
     expect(answers.at(-1)).toEqual([circuit.number, 'hz', { levels: [true, true], volts: [5, 5] }]);
+    expect(engine.decks).toHaveLength(2);
+  });
+
+  it('goes on when whoever was to use an answer fails over it', async () => {
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(answers, 'push').mockImplementationOnce(() => {
+      throw new Error('a part');
+    });
+    ask(solver.circuitOf(twoPins('1000')), 'lz');
+    await settled();
+    engine.solves[0]!.end(5);
+    await settled();
+    expect(failed).toHaveBeenCalledTimes(1);
+    failed.mockRestore();
+    // Another deck is read in only when nothing is under way.
+    ask(solver.circuitOf(twoPins('2000')), 'lz');
+    await settled();
     expect(engine.decks).toHaveLength(2);
   });
 

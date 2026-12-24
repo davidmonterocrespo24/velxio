@@ -22,6 +22,9 @@
 /** What the chip does with a pad: drives it low or high, or lets it go, with no pull, a pull-up or a pull-down. */
 export type PadUse = 'l' | 'h' | 'z' | 'u' | 'd';
 
+/** The same by the GPIOPinState of the Arm engines, in rp2040js's order. Its last one is a pad held by its bus keeper. */
+export const USE_OF_STATE: readonly PadUse[] = ['l', 'h', 'z', 'u', 'd', 'z'];
+
 /** What the circuit makes of the pads of a group in one state, in the group's order. */
 export interface PadLevels {
   /** null: between the two thresholds of an input, which keeps the level it had. */
@@ -60,26 +63,33 @@ export interface PadHost {
   now(): number;
 }
 
-/** The longest that the guest waits at one place, in ms of wall time. */
+/** The longest that the guest waits at one place, in ms of wall time, and at the first, for which the solver may have to start. */
 const HOLD_MAX_MS = 2000;
-/** What it may wait in all: this much at once, and this share of the time that goes by. */
+const FIRST_HOLD_MAX_MS = 10_000;
+/** The waits that are not counted, so that a slow machine reads its first scan right too. */
+const FREE_WAITS = 64;
+/** What it may wait beyond those in all: this much at once, and this share of the time that goes by. */
 const PURSE_MS = 1500;
 const REFILL = 0.03;
 /** A program that makes up states without end does not fill the memory. */
 const MAX_STATES = 512;
+/** The states of a scan, which are asked for together when the circuit changes: this many of those among the last moves. */
+const SCAN_STATES = 16;
+const SCAN_MOVES = 200;
 
 interface Group {
   readonly id: string;
   readonly pins: readonly number[];
   circuit: number;
-  /** What was answered for each state, and for which circuit. */
-  readonly answers: Map<string, { circuit: number; answer: PadLevels | null }>;
+  /** What was answered for each state, for which circuit, and the last of the moves that led to it. */
+  readonly answers: Map<string, { circuit: number; answer: PadLevels | null; move: number }>;
   readonly asked: Map<string, { circuit: number; held: boolean }>;
   /** The level each pad had last, its own or the circuit's. */
   readonly levels: Array<boolean | null>;
   /** null while one of the pads has another use. */
   state: string | null;
   moved: boolean;
+  moves: number;
   /** The program has driven one of the pads beside one that it does not drive. */
   armed: boolean;
   served: boolean;
@@ -95,6 +105,9 @@ export class PadReadBack {
   private readonly waiting = new Set<Group>();
   private release: (() => void) | null = null;
   private limit: ReturnType<typeof setTimeout> | undefined;
+  /** There has been an answer. */
+  private solverRuns = false;
+  private freeWaits = FREE_WAITS;
   private purse = PURSE_MS;
   private purseAt: number;
   private readonly host: PadHost;
@@ -111,6 +124,7 @@ export class PadReadBack {
    */
   plan(groups: readonly PadGroup[]): void {
     const planned = new Set(groups.map((g) => g.id));
+    const changed: Group[] = [];
     for (const [id, group] of this.groups) {
       if (planned.has(id)) continue;
       this.letGo(group);
@@ -129,23 +143,33 @@ export class PadReadBack {
           levels: pins.map(() => null),
           state: null,
           moved: false,
+          moves: 0,
           armed: false,
           served: false,
         };
         this.groups.set(id, group);
         for (const pin of pins) this.byPin.set(pin, group);
       }
-      if (group.circuit !== circuit) group.asked.clear();
+      if (group.circuit !== circuit) {
+        group.asked.clear();
+        changed.push(group);
+      }
       group.circuit = circuit;
       for (const [state, answer] of known) this.keep(group, state, circuit, answer);
     }
     for (const group of this.groups.values()) this.look(group, this.waiting.has(group));
+    for (const group of changed) this.renew(group);
   }
 
   /** The program has moved a pad: drives it, lets it go, or turned its pull or its PWM on or off. */
   moved(pin: number): void {
     const group = this.byPin.get(pin);
     if (group) this.due = group.moved = true;
+  }
+
+  /** Any of the pads may have moved, or have another use now, and no word of it came. */
+  allMoved(): void {
+    for (const group of this.groups.values()) this.due = group.moved = true;
   }
 
   /** A chip on the nets of a group puts out something else. */
@@ -161,11 +185,17 @@ export class PadReadBack {
   }
 
   answered(id: string, circuit: number, state: string, answer: PadLevels | null): void {
+    this.solverRuns = true;
     const group = this.groups.get(id);
     if (!group) return;
     if (group.asked.get(state)?.circuit === circuit) group.asked.delete(state);
     this.keep(group, state, circuit, answer);
     if (state === group.state) this.look(group, this.waiting.has(group));
+  }
+
+  /** Some of the pads feel each other: what they read is due between two instructions. */
+  get watching(): boolean {
+    return this.groups.size > 0;
   }
 
   /** The guest stands still until an answer is there. */
@@ -197,6 +227,7 @@ export class PadReadBack {
       this.letGo(group);
     }
     this.due = false;
+    this.freeWaits = FREE_WAITS;
     this.purse = PURSE_MS;
   }
 
@@ -230,6 +261,7 @@ export class PadReadBack {
       return;
     }
 
+    group.moves++;
     const known = group.answers.get(state);
     if (!known) {
       const held = mayWait && this.wait(group);
@@ -237,6 +269,7 @@ export class PadReadBack {
       if (!held) this.letGo(group);
       return;
     }
+    known.move = group.moves;
     if (known.circuit !== group.circuit) this.ask(group, state, false);
     const { answer } = known;
     if (!answer) {
@@ -281,11 +314,21 @@ export class PadReadBack {
     this.host.ask(group.id, circuit, state, held);
   }
 
+  /** Ask about the circuit as it is now for every state that a program that scans is about to come back to. */
+  private renew(group: Group): void {
+    const lately = [...group.answers].filter(
+      ([, a]) => a.circuit !== group.circuit && a.move > group.moves - SCAN_MOVES && a.move > 0,
+    );
+    lately.sort(([, a], [, b]) => b.move - a.move);
+    for (const [state] of lately.slice(0, SCAN_STATES)) this.ask(group, state, false);
+  }
+
   /** An answer for the circuit as it is stays when a late one for another comes in. */
   private keep(group: Group, state: string, circuit: number, answer: PadLevels | null): void {
-    if (circuit !== group.circuit && group.answers.get(state)?.circuit === group.circuit) return;
+    const before = group.answers.get(state);
+    if (circuit !== group.circuit && before?.circuit === group.circuit) return;
     group.answers.delete(state);
-    group.answers.set(state, { circuit, answer });
+    group.answers.set(state, { circuit, answer, move: before?.move ?? 0 });
     if (group.answers.size > MAX_STATES) group.answers.delete(group.answers.keys().next().value!);
   }
 
@@ -295,9 +338,15 @@ export class PadReadBack {
       const now = this.host.now();
       this.purse = Math.min(PURSE_MS, this.purse + (now - this.purseAt) * REFILL);
       this.purseAt = now;
-      this.release = this.purse > 0 ? this.host.hold() : null;
+      this.release = this.freeWaits > 0 || this.purse > 0 ? this.host.hold() : null;
       if (!this.release) return false;
-      this.limit = setTimeout(() => this.leave(), HOLD_MAX_MS);
+      this.limit = setTimeout(
+        () => {
+          this.freeWaits = 0;
+          this.leave();
+        },
+        this.solverRuns ? HOLD_MAX_MS : FIRST_HOLD_MAX_MS,
+      );
     }
     this.waiting.add(group);
     return true;
@@ -309,7 +358,8 @@ export class PadReadBack {
     this.release = null;
     clearTimeout(this.limit);
     const now = this.host.now();
-    this.purse -= now - this.purseAt;
+    if (this.freeWaits > 0) this.freeWaits--;
+    else this.purse -= now - this.purseAt;
     this.purseAt = now;
     release();
   }
