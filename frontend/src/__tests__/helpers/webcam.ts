@@ -1,15 +1,14 @@
 /**
  * What useWebcamFrames needs of a browser, for a test in jsdom: a webcam, and
  * a canvas whose JPEGs are as long as a real encoder's would be. A JPEG here is
- * its two markers with nothing in between, and says what it was made of.
+ * its markers, and what it was made of.
  */
 import { vi } from 'vitest';
 
-export interface TestJpeg extends ArrayBuffer {
-  width: number;
-  height: number;
-  /** The part of the webcam's picture that is on it: left, top, width, height. */
-  cut: number[];
+/** What a JPEG was made of: its size, and the part of the webcam's picture on it (left, top, width, height). */
+export function madeOf(jpeg: ArrayBuffer): { width: number; height: number; cut: number[] } {
+  const [width, height, ...cut] = new Float32Array(jpeg.slice(4, 28));
+  return { width, height, cut };
 }
 
 /** What is in front of the webcam. */
@@ -45,11 +44,9 @@ export function installWebcam(scene: Scene): void {
         const size = Math.round(width * height * quality * scene.detail);
         const bytes = new Uint8Array(size);
         bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+        bytes.set(new Uint8Array(Float32Array.of(width, height, ...cut).buffer), 4);
         bytes.set([0xff, 0xd9], size - 2);
-        return {
-          size,
-          arrayBuffer: async () => Object.assign(bytes.buffer, { width, height, cut }) as TestJpeg,
-        };
+        return { size, arrayBuffer: async () => bytes.buffer };
       }
     },
   );

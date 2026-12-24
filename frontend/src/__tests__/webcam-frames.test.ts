@@ -13,17 +13,17 @@ import { useWebcamFrames } from '../hooks/useWebcamFrames';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
 import { installEsp32BridgeFactory } from '../simulation/Esp32BridgeFactory';
 import { useSimulatorStore } from '../store/useSimulatorStore';
-import { installWebcam, type Scene, type TestJpeg } from './helpers/webcam';
+import { installWebcam, madeOf, type Scene } from './helpers/webcam';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** The bridge of a board with a camera, and what it was sent. */
 class Bridge extends Esp32Bridge {
-  sent: Array<{ jpeg: TestJpeg; told: string }> = [];
+  sent: Array<{ jpeg: ArrayBuffer; told: string }> = [];
   sendCameraAttach(): void {}
   sendCameraDetach(): void {}
   sendCameraFrame(jpeg: ArrayBuffer, width: number, height: number): void {
-    this.sent.push({ jpeg: jpeg as TestJpeg, told: `${width}x${height}` });
+    this.sent.push({ jpeg, told: `${width}x${height}` });
   }
 }
 
@@ -59,8 +59,13 @@ async function frame() {
   const from = bridge.sent.length;
   await act(async () => vi.waitFor(() => expect(bridge.sent.length).toBeGreaterThan(from + 1)));
   const { jpeg, told } = bridge.sent.at(-1)!;
-  const cut = jpeg.cut.map((n) => Number(n.toFixed(2)));
-  return { size: `${jpeg.width}x${jpeg.height}`, told, cut, bytes: jpeg.byteLength };
+  const { width, height, cut } = madeOf(jpeg);
+  return {
+    size: `${width}x${height}`,
+    told,
+    cut: cut.map((n) => Number(n.toFixed(2))),
+    bytes: jpeg.byteLength,
+  };
 }
 
 /** The program sets its camera to this. */
@@ -81,6 +86,8 @@ describe('a frame of the webcam', () => {
     { asked: '240x240', size: '240x240', most: 10240, cut: [80, 0, 480, 480] },
     { asked: '176x144', size: '176x144', most: 3072, cut: [26.67, 0, 586.67, 480] },
     { asked: '160x120', size: '160x120', most: 2048, cut: [0, 0, 640, 480] },
+    // The buffer has room for one block in all, and the driver takes it.
+    { asked: '96x96', size: '96x96', most: 1024, cut: [80, 0, 480, 480] },
     // No larger than the webcam is read at.
     { asked: '1600x1200', size: '320x240', most: 23000, cut: [0, 0, 640, 480] },
     { asked: '1280x720', size: '320x180', most: 23000, cut: [0, 60, 640, 360] },
@@ -106,6 +113,17 @@ describe('a frame of the webcam', () => {
     const { size, bytes } = await frame();
     expect(size).toBe('160x120');
     expect(bytes).toBeGreaterThan(2048);
+  });
+
+  it('fills a block of the driver, which has no frame until one is full', async () => {
+    // A dark room: 900 bytes at the best quality.
+    scene.detail = 0.078125;
+    ask('160x120');
+    expect(await frame()).toMatchObject({ size: '160x120', bytes: 1024 });
+    // The JPEG as it was, and then nothing that the driver could take for its end.
+    const sent = new Uint8Array(bridge.sent.at(-1)!.jpeg);
+    expect([...sent.subarray(898, 900)]).toEqual([0xff, 0xd9]);
+    expect(sent.subarray(900).every((b) => b === 0)).toBe(true);
   });
 
   it('is a smaller picture where none of the size asked for fits', async () => {
