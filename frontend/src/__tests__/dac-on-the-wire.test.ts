@@ -13,7 +13,7 @@ vi.hoisted(() => {
 import '../simulation/parts/ProtocolParts';
 import { ChipInstance } from '../simulation/customChips/ChipRuntime';
 import { PinManager } from '../simulation/PinManager';
-import { getEsp32Bridge, useSimulatorStore } from '../store/useSimulatorStore';
+import { getBoardPinManager, getEsp32Bridge, useSimulatorStore } from '../store/useSimulatorStore';
 import { useElectricalStore } from '../store/useElectricalStore';
 import { boardBench, type BoardBench, type End, type Part } from './helpers/boardBench';
 import { assembleWat } from './helpers/wat';
@@ -134,6 +134,23 @@ describe("a voltage of a board's DAC on a wire to other things", () => {
     await at(bench, 0);
     expect(metered()).toBeCloseTo(0, 2);
     meter.dispose();
+  }, 60_000);
+
+  it('gives a digital input every edge of a wave, by the levels of that input', async () => {
+    const bench = await boardBench('arduino-uno', UNO, parts, wires);
+    await at(bench, 0);
+    const d2: boolean[] = [];
+    getBoardPinManager('board')!.onPinChange(2, (_pin, state) => void d2.push(state));
+    // An Uno reads 2.4 V as what it read before, where the board with the DAC would have a
+    // HIGH. That one turns its output off for a moment each time that it writes it.
+    for (let i = 0; i < 10; i++) {
+      for (const volts of [3.2, 2.4, 1, 2.4, 3, 0.3]) {
+        out(null);
+        out(volts);
+      }
+      await bench.run(5);
+    }
+    expect(d2).toEqual(Array.from({ length: 40 }, (_, i) => i % 2 === 0));
   }, 60_000);
 
   it("is gone with Stop and with Reset, and is the digital output's when the pin becomes one", async () => {

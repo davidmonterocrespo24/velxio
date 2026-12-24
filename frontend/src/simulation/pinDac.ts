@@ -2,13 +2,15 @@
  * An analog output of a chip (a channel of its DAC) on a pin, as its engine
  * tells it, for everything that hears of pins. The circuit has the volts from
  * the PinManager. What has no circuit of its own and listens to the pin's
- * level (a driver's enable, a chip of this tab, a link to another board) gets
- * the one that a digital input of this board would read there.
+ * level (a driver's enable, a chip of this tab) gets the one that a digital
+ * input of this board would read there. It is no edge of a digital output: a
+ * link to another pad goes by the volts (Interconnect).
  */
 import { boardInputSwitch } from './LogicFamilies';
 import { boardPinRest } from './customChips/busNets';
 import type { PinDac } from './Esp32Bridge';
 import type { PinManager } from './PinManager';
+import { fromSolve } from './solvedLevels';
 
 export function applyPinDac(
   pm: PinManager,
@@ -22,5 +24,5 @@ export function applyPinDac(
   const was = pm.getPinState(gpio);
   const level =
     volts === null ? (boardPinRest(pm, gpio) ?? false) : volts >= rise || (was && volts > fall);
-  if (level !== was) pm.triggerPinChange(gpio, level, 'external');
+  if (level !== was) fromSolve(() => pm.triggerPinChange(gpio, level, 'external'));
 }

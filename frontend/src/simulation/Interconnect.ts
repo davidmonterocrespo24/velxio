@@ -50,6 +50,7 @@ import { busRegistry } from './buses/registry';
 import { railOf } from './buses/storeResolver';
 import { joinedBoardPads, type BoardPad, type TraceState } from './PinTrace';
 import { isPullSeed } from './pullSeeds';
+import { boardInputSwitch } from './LogicFamilies';
 import { isFromSolve } from './solvedLevels';
 import {
   resolveCrossBoardChipNets,
@@ -747,6 +748,37 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
   };
 }
 
+/**
+ * An analog output of the sender (a DAC) moves its pad to any voltage, and the
+ * input stage of the receiver makes a level of it. The edges of that level are
+ * the link's business, as those of a digital output are; what the line is at
+ * under a load, or once the output lets go of it, is the solve's.
+ */
+function hearAnalogOutput(
+  fromBoardId: string,
+  fromPin: number,
+  toBoardId: string,
+  push: (state: boolean) => void,
+): () => void {
+  const pm = runtime?.getBoardPinManager(fromBoardId);
+  if (!pm?.onPinVoltsChange) return () => {};
+  const { rise, fall } = boardInputSwitch(boards.get(toBoardId)?.kind ?? '');
+  let level = false;
+  /** The level the receiver has from here, as long as the output is on. */
+  let told: boolean | undefined;
+  return pm.onPinVoltsChange(fromPin, () => {
+    const output = pm.getPinVolts(fromPin);
+    if (!output) {
+      told = undefined;
+      return;
+    }
+    level = output.volts >= rise || (level && output.volts > fall);
+    if (level === told) return;
+    told = level;
+    push(level);
+  });
+}
+
 function installBrowserPinSubscription(
   fromBoardId: string,
   fromPin: number,
@@ -760,11 +792,17 @@ function installBrowserPinSubscription(
   const heard = (_p: number, state: boolean, source?: 'mcu' | 'external') => {
     // The reverse hop of a synchronous delivery (see pushPinState's guard).
     if (propagatingPins.has(`${fromBoardId}:${fromPin}`)) return;
+    // An analog output: that is how this board would read it (hearAnalogOutput).
+    if (source === 'external' && pm.getPinVolts?.(fromPin)) return;
     const sim = runtime?.getBoardSimulator(fromBoardId);
     push(state, source === 'external' && !!sim && isPullSeed(sim, fromPin, state));
   };
   const unsub = pm.onPinChange(fromPin, heard);
-  return typeof unsub === 'function' ? unsub : () => {};
+  const deaf = hearAnalogOutput(fromBoardId, fromPin, toBoardId, push);
+  return () => {
+    if (typeof unsub === 'function') unsub();
+    deaf();
+  };
 }
 
 // ── Pin-change fan-in (bridges) ──────────────────────────────────────────────
@@ -822,8 +860,10 @@ function installBridgePinFanout(
   const push = makeTimedPush(fromBoardId, fromPin, toBoardId, toPin);
   const cb = (state: boolean) => push(state);
   set.add(cb);
+  const deaf = hearAnalogOutput(fromBoardId, fromPin, toBoardId, push);
   return () => {
     entry.pinChangeFanout.get(fromPin)?.delete(cb);
+    deaf();
   };
 }
 
