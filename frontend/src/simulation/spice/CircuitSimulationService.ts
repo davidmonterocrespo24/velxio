@@ -29,7 +29,7 @@
  */
 import { buildInputFromStore, liveParts } from './storeAdapter';
 import { beginEdgeSolve } from './edgeSolveHold';
-import { buildNetlist, sanitizeSpiceId } from './NetlistBuilder';
+import { buildNetlist, sanitizeSpiceId, type NetHold } from './NetlistBuilder';
 import { isGateLoadCard } from './gateLoad';
 import type { NodeMemoryCell, SwitchMemoryCell, TimeWaveforms } from './types';
 import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
@@ -155,7 +155,7 @@ export interface ElectricalSnapshot {
    *  own source apart from the rest of what holds its net. */
   voltageSources?: string[];
   /** How well each net is held (BuildNetlistResult.netHold). */
-  netHold?: ReadonlyMap<string, 'firm' | 'open'>;
+  netHold?: ReadonlyMap<string, NetHold>;
 }
 
 /** What the service needs from the scheduler. */
@@ -670,7 +670,7 @@ export class CircuitSimulationService {
      *  axis, so the readers get a window that starts at 0. */
     start?: number;
     sourcedNets: Set<string>;
-    netHold: ReadonlyMap<string, 'firm' | 'open'>;
+    netHold: ReadonlyMap<string, NetHold>;
     /** The deck's capacitors and inductors (reactiveDevicesOf). */
     reactive: ReactiveDevice[];
     /** How long a step of this deck takes to settle, when the deck is a

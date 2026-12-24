@@ -64,7 +64,7 @@ import { edgesDue, joinedPads, levelsHanded, LINK_MAX_AHEAD_S } from '../Interco
 import { isPadTaken, isPartOwnedPin } from '../partPinOwnership';
 import { isServedPad, onPadsGivenBack } from '../readBack/servedPads';
 import { fromSolve } from '../solvedLevels';
-import { boardPinHeld, setCircuitLevels } from '../customChips/busNets';
+import { boardPinHeld, circuitLevel, setCircuitLevels } from '../customChips/busNets';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { isStm32BoardKind } from '../../types/board';
 import type { BoardKind } from '../../types/board';
@@ -72,7 +72,7 @@ import { stm32PinNameToLinear } from '../Stm32Bridge';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { isRailNet, sanitizeSpiceId } from './NetlistBuilder';
 import { boardInputSwitch } from '../LogicFamilies';
-import { noteStraps, takePullSeed } from '../pullSeeds';
+import { noteStraps, strapOf, takePullSeed } from '../pullSeeds';
 import { FedPads, hasVoltages, undrivenPads } from './releasedPads';
 
 // Each board switches at its own input levels, with a hysteresis band so a
@@ -148,16 +148,66 @@ export function connectDigitalInputsToMcu(): () => void {
             hostsPart?: (componentId: string) => boolean;
           }
         | null;
-      if (!sim?.spiceDrivenInputs || typeof sim.setPinState !== 'function') continue;
+      if (!sim) continue;
       const pm = getBoardPinManager(board.id);
       const driven = pm ? pm.getOutputPins() : new Set<number>();
       const prefix = `${board.id}:`;
       const { rise: vHigh, fall: vLow } = boardInputSwitch(board.boardKind);
+      const hasOwnSource = (pinName: string): boolean =>
+        sources.has(`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase());
+      // What the solve makes of each pad, whoever has the line meanwhile.
+      const circuit = new Map<number, boolean | null>();
+      // The pads the circuit holds whatever pull they turn on (pullSeeds).
+      const straps = new Map<number, boolean>();
+      /** A solve with the pad's own output in it says nothing of the rest: what was known of it stays. */
+      const keepKnown = (gpio: number): void => {
+        const level = pm ? circuitLevel(pm, gpio) : undefined;
+        if (level !== undefined) circuit.set(gpio, level);
+        const strap = strapOf(sim, gpio);
+        if (strap !== undefined && !straps.has(gpio) && nothingDrives(gpio))
+          straps.set(gpio, strap);
+      };
       // STM32 names pins PA0/PC13/… and its PinManager + setPinState key on the
       // linear pin (port*16+pin); every other board uses plain GPIO numbers.
       const isStm32 = isStm32BoardKind(board.boardKind);
       const gpioOf = (pinName: string): number =>
         isStm32 ? stm32PinNameToLinear(pinName) : gpioFromPinName(pinName, board.boardKind);
+      const { nothingDrives } = undrivenPads(
+        board.id,
+        gpioOf,
+        pinNetMap,
+        canvas,
+        (id) => sim.hostsPart?.(id) ?? false,
+      );
+      /** The pad's own pull has the net and nothing else, so its pad knows the level by itself. */
+      const isOwnPull = (gpio: number, net: string): boolean =>
+        netHold?.get(net) === 'pull' && nothingDrives(gpio);
+      if (!sim.spiceDrivenInputs || typeof sim.setPinState !== 'function') {
+        // The guest of a Raspberry Pi is given no level, but its SPI asks what
+        // MISO is at (boardPinLevel).
+        if (!solved || !pm) continue;
+        for (const [key, net] of pinNetMap) {
+          if (!key.startsWith(prefix) || !sourcedNets.has(net)) continue;
+          const pinName = key.slice(prefix.length);
+          const gpio = gpioOf(pinName);
+          if (gpio < 0) continue;
+          if (driven.has(gpio) || hasOwnSource(pinName)) {
+            keepKnown(gpio);
+            continue;
+          }
+          if (netHold?.get(net) === 'open' || isOwnPull(gpio, net)) continue;
+          const v = net === '0' ? 0 : nodeVoltages[net];
+          if (!(v >= vHigh || v <= vLow)) continue;
+          const level = v >= vHigh;
+          circuit.set(gpio, level);
+          // The wire has the pull that the pad had, or what a button takes for its
+          // level. An edge of another board is there before a solve has it.
+          if (isRailNet(net) || nothingDrives(gpio))
+            fromSolve(() => pm.triggerPinChange(gpio, level, 'external'));
+        }
+        setCircuitLevels(pm, circuit);
+        continue;
+      }
       const isOwned = (gpio: number): boolean => isPadTaken(board.id, sim, gpio);
       const heldOn = (gpio: number) => (pm ? boardPinHeld(pm, gpio) : undefined);
       /** A chip or a module of this tab has the line: the guest reads that. */
@@ -170,19 +220,8 @@ export function connectDigitalInputsToMcu(): () => void {
         lastHeld.set(key, level);
         sim.setPinState!(gpio, level);
       };
-      // What the solve makes of each pad, whoever has the line meanwhile.
-      const circuit = new Map<number, boolean>();
       // The pads with a source on them in this solve, their own stale one too.
       const live = new Set<number>();
-      // The pads the circuit holds whatever pull they turn on (pullSeeds).
-      const straps = new Map<number, boolean>();
-      const { nothingDrives } = undrivenPads(
-        board.id,
-        gpioOf,
-        pinNetMap,
-        canvas,
-        (id) => sim.hostsPart?.(id) ?? false,
-      );
       for (const [key, net] of pinNetMap) {
         if (!key.startsWith(prefix)) continue;
         const pinName = key.slice(prefix.length);
@@ -191,7 +230,10 @@ export function connectDigitalInputsToMcu(): () => void {
         // Ground is the deck's reference: a solve has no voltage for it.
         const v = net === '0' ? 0 : nodeVoltages[net];
         if (isRailNet(net) && (v >= vHigh || v <= vLow)) straps.set(gpio, v >= vHigh);
-        if (driven.has(gpio)) continue; // the MCU drives this pin (digitalWrite)
+        if (driven.has(gpio)) {
+          keepKnown(gpio); // the MCU drives this pin (digitalWrite)
+          continue;
+        }
         if (isServedPad(board.id, gpio)) {
           live.add(gpio);
           fed.add(sim, gpio);
@@ -206,9 +248,10 @@ export function connectDigitalInputsToMcu(): () => void {
         // motor ran at full speed with the board powered off. Forget the
         // memory too, so the first honest solve after the rebuild is emitted
         // even if it agrees with what was pushed before.
-        if (sources.has(`v_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`.toLowerCase())) {
+        if (hasOwnSource(pinName)) {
           lastLevel.delete(`${board.id}:${gpio}`);
           live.add(gpio);
+          keepKnown(gpio);
           continue;
         }
         // The select line of a board that is the SPI slave of another has every
@@ -258,7 +301,7 @@ export function connectDigitalInputsToMcu(): () => void {
         // LOW as it opens.
         if (solved && netHold?.get(net) === 'open' && nothingDrives(gpio)) {
           if (!pm?.getPinPull(gpio)) {
-            circuit.set(gpio, false);
+            circuit.set(gpio, null);
             if (!chip && fed.has(sim, gpio) && lastLevel.get(stateKey) !== false) {
               fromSolve(() => sim.setPinState!(gpio, false));
             }
@@ -293,7 +336,8 @@ export function connectDigitalInputsToMcu(): () => void {
         // whatever its own input stage decides, and inventing a LOW here
         // pushed a falling edge into the guest that no circuit asked for.
         else continue;
-        circuit.set(gpio, next);
+        // The pull may have been turned over since the solve.
+        circuit.set(gpio, isOwnPull(gpio, net) ? null : next);
         if (netHold?.get(net) === 'firm') straps.set(gpio, next);
         if (chip?.driven) continue;
         // The resistor of a module is on the pad's digital net too (busNets), or

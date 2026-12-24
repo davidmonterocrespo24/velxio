@@ -33,19 +33,19 @@ describe('three-wire SPI answer', () => {
     expect(bus.frame(0x04, 8)).toBe(0x85);
   });
 
-  it('the same chip with its MOSI leg unwired leaves the line idle', () => {
+  it('the same chip with its MOSI leg unwired drives nothing', () => {
     const bus = new SpiBus('b', 36, sink);
     const m = member({ dataOut: 'mosi' }, {});
     bus.add(m);
     bus.setSelected(m, true);
-    expect(bus.frame(0x04, 8)).toBe(bus.idleMiso);
+    expect(bus.frame(0x04, 8)).toBeNull();
   });
 
-  it('a chip with no MISO pin and no dataOut still answers nothing', () => {
+  it('a chip with no MISO pin and no dataOut drives nothing either', () => {
     const bus = new SpiBus('b', 36, sink);
     const m = member({}, { mosiPin: 35 });
     bus.add(m);
     bus.setSelected(m, true);
-    expect(bus.frame(0x04, 8)).toBe(bus.idleMiso);
+    expect(bus.frame(0x04, 8)).toBeNull();
   });
 });

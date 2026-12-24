@@ -29,6 +29,7 @@ import {
   getMixedModeScheduler,
 } from '../simulation/spice/MixedModeScheduler';
 import { NgSpiceNodeAdapter } from '../simulation/spice/adapters/NgSpiceNodeAdapter';
+import { boardPinLevel } from '../simulation/customChips/busNets';
 import { collectPinStates } from '../simulation/spice/collectPinStates';
 import { connectDigitalInputsToMcu } from '../simulation/spice/connectDigitalInputsToMcu';
 import { createElectricalStorePort } from '../simulation/spice/start';
@@ -223,6 +224,29 @@ describe('whoever watches a pad of an arduino-uno', () => {
     await pad.solve();
     expect(both()).toEqual([level, level]);
     expect(seen).not.toContain(!level);
+  });
+
+  it('hears no edge as its pull-up goes off where the circuit has it', { timeout: 60_000 }, async () => {
+    const pad = await bench('arduino-uno', '4', '5V', 0.01);
+    const avr = pad.sim as unknown as AVRSimulator;
+    avr.loadHex(':00000001FF\n');
+    const { cpu } = avr as unknown as { cpu: { writeData(a: number, v: number): void } };
+    cpu.writeData(PORTD, 1 << PAD);
+    await pad.solve();
+    const seen: boolean[] = [];
+    pad.pins.onPinChange(PAD, (_pin, high) => seen.push(high));
+    cpu.writeData(PORTD, 0);
+    expect(pad.pins.getPinPull(PAD)).toBe(0);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('a pad that only its own pull has', () => {
+  it.each(['up', 'down'] as const)('has no level from outside, whatever the solve says of its pull-%s', { timeout: 60_000 }, async (way) => {
+    const pad = await bench('raspberry-pi-pico', 'GP4', 'GND', 1e9);
+    pad.pull(way);
+    await pad.solve();
+    expect(boardPinLevel(pad.pins, PAD)).toBeUndefined();
   });
 });
 

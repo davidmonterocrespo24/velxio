@@ -4,8 +4,10 @@
  * pad drive state, and the host path for driving an input).
  */
 
-import { boardPinRest } from '../customChips/busNets';
+import { boardPinLevel, boardPinRest, type BoardPinHost } from '../customChips/busNets';
+import { isPartOwnedPin } from '../partPinOwnership';
 import type { PinManager } from '../PinManager';
+import { isServedPad } from '../readBack/servedPads';
 import type { BoardPins } from './types';
 
 /**
@@ -26,6 +28,18 @@ export function inputDoors(sim: {
       else sim.setPinState(pin, level);
     },
   };
+}
+
+/**
+ * The level that something outside an input pad of a board has it at by now,
+ * undefined where nothing does.
+ */
+export function inputLevel(boardId: string, host: BoardPinHost, pin: number): boolean | undefined {
+  const level = host.peekOutsideLevel?.(pin);
+  // What a part or the read-back puts on a pad is nowhere but on the channel.
+  if (level !== undefined && (isServedPad(boardId, pin) || isPartOwnedPin(boardId, pin)))
+    return level;
+  return boardPinLevel(host, pin);
 }
 
 export function boardPinsFromPinManager(

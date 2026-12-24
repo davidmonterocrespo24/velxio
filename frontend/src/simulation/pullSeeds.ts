@@ -31,9 +31,14 @@ export function noteStraps(sim: object, pads: ReadonlyMap<number, boolean>): voi
   straps.set(sim, pads);
 }
 
+/** What noteStraps was told last of one pad. */
+export function strapOf(sim: object, pin: number): boolean | undefined {
+  return straps.get(sim)?.get(pin);
+}
+
 /** The level `pin` of `sim` is to be put at as its pull comes on: `high`, the pull's own, unless the circuit holds the pad. */
 export function seedPull(sim: object, pin: number, high: boolean): boolean {
-  const strap = straps.get(sim)?.get(pin);
+  const strap = strapOf(sim, pin);
   if (strap !== undefined) return strap;
   notePullSeed(sim, pin, high);
   return high;

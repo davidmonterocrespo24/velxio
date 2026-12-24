@@ -433,6 +433,17 @@ function buildTreeRows(
   return rows;
 }
 
+/** A folder with this many files, inside `world/`, starts closed. */
+const FOLDER_OF_MANY = 10;
+
+/**
+ * Whether a folder starts closed: a page with a library in a folder of its own
+ * (`world/bench/`) opens on the few files somebody wrote for it. The folders
+ * of a sketch are somebody's own, however many files they have: they are seen.
+ */
+const startsClosed = (path: string, files: WorkspaceFile[]) =>
+  path.startsWith('world/') && files.filter((f) => f.name.startsWith(`${path}/`)).length >= FOLDER_OF_MANY;
+
 /** Display name of a possibly-nested file: its basename. */
 const fileBasename = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 
@@ -680,8 +691,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
   const [newFolderName, setNewFolderName] = useState('');
   // Collapsed state per board ID
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  // Collapsed folders, keyed `${groupId}:${folderPath}`
+  // Folders somebody closed (true) or opened (false), keyed `${groupId}:${folderPath}`.
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  // The others: closed or not when they were first in sight, whatever is added to them later.
+  const foldersAtFirst = useRef<Record<string, boolean>>({});
 
   const renameInputRef = useRef<HTMLInputElement>(null);
   const sectionRenameInputRef = useRef<HTMLInputElement>(null);
@@ -886,16 +899,36 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
     setContextMenu(null);
   };
 
+  const isFolderClosed = (groupId: string, path: string, files: WorkspaceFile[]): boolean => {
+    const key = `${groupId}:${path}`;
+    if (collapsedFolders[key] !== undefined) return collapsedFolders[key];
+    const first = (foldersAtFirst.current[key] ??= startsClosed(path, files));
+    // The project opened before this one had many files there, and this one has few.
+    if (first && !startsClosed(path, files)) return false;
+    // The file on screen is never hidden, and its folder stays open when another file is opened:
+    // the list must not move under the pointer.
+    if (first && files.some((f) => f.id === activeFileId && f.name.startsWith(`${path}/`))) foldersAtFirst.current[key] = false;
+    return foldersAtFirst.current[key];
+  };
+
+  /** Opens a folder and the ones it is in, so that what was just made in it is seen. */
+  const showInside = useCallback((groupId: string | null, path: string) => {
+    const above = path.split('/').map((_, i, names) => `${groupId}:${names.slice(0, i + 1).join('/')}`);
+    if (path) setCollapsedFolders((prev) => ({ ...prev, ...Object.fromEntries(above.map((key) => [key, false])) }));
+  }, []);
+
   const commitCreateFolder = useCallback(() => {
     const name = newFolderName.trim().replace(/^\/+|\/+$/g, '');
-    if (name) createFolder(creatingFolderParent ? `${creatingFolderParent}/${name}` : name);
+    if (name) {
+      createFolder(creatingFolderParent ? `${creatingFolderParent}/${name}` : name);
+      showInside(creatingFolderInGroup, creatingFolderParent);
+    }
     setCreatingFolderInGroup(null);
     setNewFolderName('');
-  }, [newFolderName, creatingFolderParent, createFolder]);
+  }, [newFolderName, creatingFolderInGroup, creatingFolderParent, createFolder, showInside]);
 
-  const toggleFolder = (groupId: string, path: string) => {
-    const key = `${groupId}:${path}`;
-    setCollapsedFolders((prev) => ({ ...prev, [key]: !prev[key] }));
+  const toggleFolder = (groupId: string, path: string, open: boolean) => {
+    setCollapsedFolders((prev) => ({ ...prev, [`${groupId}:${path}`]: open }));
   };
 
   const handleDeleteFolder = (boardId: string, groupId: string, path: string) => {
@@ -923,11 +956,14 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
 
   const commitCreateFile = useCallback(() => {
     const name = newFileName.trim().replace(/^\/+/, '');
-    if (name) createFile(creatingParentPath ? `${creatingParentPath}/${name}` : name);
+    if (name) {
+      createFile(creatingParentPath ? `${creatingParentPath}/${name}` : name);
+      showInside(creatingInGroup, creatingParentPath);
+    }
     setCreatingInGroup(null);
     setCreatingParentPath('');
     setNewFileName('');
-  }, [newFileName, creatingParentPath, createFile]);
+  }, [newFileName, creatingInGroup, creatingParentPath, createFile, showInside]);
 
   const toggleCollapse = (boardId: string) => {
     setCollapsed((prev) => ({ ...prev, [boardId]: !prev[boardId] }));
@@ -1111,7 +1147,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                   {buildTreeRows(
                     groupFiles,
                     folderGroups[groupId] ?? [],
-                    (p) => !!collapsedFolders[`${groupId}:${p}`],
+                    (p) => isFolderClosed(groupId, p, groupFiles),
                   ).map((row) => {
                     if (row.kind === 'folder') {
                       return (
@@ -1119,7 +1155,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                           key={`folder:${row.path}`}
                           className="file-explorer-item fe-file-item fe-folder-item"
                           style={{ '--fe-depth': row.depth } as React.CSSProperties}
-                          onClick={() => toggleFolder(groupId, row.path)}
+                          onClick={() => toggleFolder(groupId, row.path, row.open)}
                           title={row.path}
                         >
                           <span className="fe-folder-chevron">

@@ -6,8 +6,8 @@
  * the soft decoder. Either way the arbitration is the wire's:
  *
  *   - a device only ever sees frames clocked while its chip select is active;
- *   - MISO is the answer of the one selected device that drives it, or the
- *     line's idle level when none does;
+ *   - MISO is the answer of the one selected device that drives it, or null
+ *     when none does: the line is then the board's (BoardBusFabric);
  *   - two drivers at once is contention (AND, plus a diagnostic), exactly the
  *     garbage a real board reads back.
  *
@@ -92,8 +92,6 @@ export class SpiBus {
   readonly members = new Map<string, SpiMember>();
   /** Controller that delivers hardware frames to this bus, if one is routed here. */
   controller: BusController | null = null;
-  /** MISO level with nothing driving it (the line's pull; 0xFF = pull-up). */
-  idleMiso = 0xff;
   /** Called after the selected set changes (the soft decoder restarts its frame). */
   onSelectionChange: (() => void) | null = null;
 
@@ -228,48 +226,27 @@ export class SpiBus {
     }
   }
 
-  /** The line's idle level when no member can ever drive MISO (none wired or
-   *  all write-only): every frame then reads it whatever is selected. Null
-   *  when some member can. */
-  idleMisoIfUndriven(): number | null {
-    for (const m of this.members.values()) if (drives(m)) return null;
-    return this.idleMiso;
+  /** What one selected device drives on MISO for a frame, null when it leaves the line alone. */
+  private exchange(m: SpiMember, mosi: number, bits: number): number | null {
+    if (!m.checked) this.check(m);
+    const r = m.device.transfer(m.reverse ? reverseBits(mosi, bits) : mosi, bits);
+    if (r === null || !drives(m)) return null;
+    return m.reverse ? reverseBits(r, bits) : r;
   }
 
-  /** One hardware frame. Returns the MISO the master reads for it. */
-  frame(mosi: number, bits: number): number {
+  /** One hardware frame. Returns what the selected devices drive on MISO for it, null when none does. */
+  frame(mosi: number, bits: number): number | null {
     const sel = this.selectedList;
-    const n = sel.length;
-    if (n === 0) return this.idleMiso;
-    if (n === 1) {
-      const m = sel[0];
-      if (!m.checked) this.check(m);
-      const wired = drives(m);
-      if (!m.reverse) {
-        const r = m.device.transfer(mosi, bits);
-        return r === null || !wired ? this.idleMiso : r;
-      }
-      const r = m.device.transfer(reverseBits(mosi, bits), bits);
-      return r === null || !wired ? this.idleMiso : reverseBits(r, bits);
-    }
-    let drivers = 0;
-    let miso = this.idleMiso;
+    if (sel.length === 1) return this.exchange(sel[0], mosi, bits);
+    let miso: number | null = null;
     const driving: SpiMember[] = [];
-    for (let i = 0; i < n; i++) {
-      const m = sel[i];
-      if (!m.checked) this.check(m);
-      const r = m.reverse
-        ? (() => {
-            const x = m.device.transfer(reverseBits(mosi, bits), bits);
-            return x === null ? null : reverseBits(x, bits);
-          })()
-        : m.device.transfer(mosi, bits);
-      if (r === null || !drives(m)) continue;
-      drivers++;
+    for (const m of sel) {
+      const r = this.exchange(m, mosi, bits);
+      if (r === null) continue;
       driving.push(m);
-      miso = drivers === 1 ? r : miso & r;
+      miso = miso === null ? r : miso & r;
     }
-    if (drivers > 1) {
+    if (driving.length > 1) {
       this.report({
         code: 'spi-contention',
         bus: 'spi',
@@ -287,24 +264,21 @@ export class SpiBus {
   }
 
   /**
-   * A whole block clocked while the selection cannot change. A single selected
-   * write-only sink takes it in one call; anything else goes frame by frame so
-   * the result is identical to the per-byte path.
+   * A whole block clocked while the selection cannot change, whose answers the
+   * controller does not keep. A single selected write-only sink takes it in one
+   * call; anything else goes frame by frame, as the per-byte path does.
    */
-  block(mosi: Uint8Array, miso: Uint8Array | null): void {
+  block(mosi: Uint8Array): void {
     const sel = this.selectedList;
     if (sel.length === 1) {
       const m = sel[0];
       if (!m.checked) this.check(m);
-      if (m.device.transferBlock && !m.reverse && miso === null) {
+      if (m.device.transferBlock && !m.reverse) {
         m.device.transferBlock(mosi);
         return;
       }
     }
-    for (let i = 0; i < mosi.length; i++) {
-      const r = this.frame(mosi[i], 8);
-      if (miso) miso[i] = r & 0xff;
-    }
+    for (let i = 0; i < mosi.length; i++) this.frame(mosi[i], 8);
   }
 
   /** What a software master will read on its next frame (see SpiDevice.peekMiso):
