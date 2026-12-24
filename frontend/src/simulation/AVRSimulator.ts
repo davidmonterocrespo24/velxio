@@ -66,6 +66,7 @@ import { ExternalPinScopeFeed } from './externalPinScope';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
 import { AvrSpiSlave } from './AvrSpiSlave';
+import { chipAdcFlags, chipPinFlags, chipTimerFlags, chipUsiFlags } from './avrFlags';
 import { chipPhasePwm, type AvrTimerInternals, type CompareChannel } from './avrPhasePwm';
 import { hexToUint8Array } from '../utils/hexParser';
 import type { SerialLink } from '../store/serialWire';
@@ -1017,9 +1018,9 @@ function chipFastPwm(timer: AVRTimer): AVRTimer {
   return timer;
 }
 
-/** A timer that counts and drives its pins as the chip's. */
+/** A timer that counts, drives its pins and keeps its flags as the chip's. */
 const chipTimer = (cpu: CPU, config: AVRTimerConfig): AVRTimer =>
-  chipPhasePwm(chipFastPwm(new AVRTimer(cpu, config)));
+  chipTimerFlags(chipPhasePwm(chipFastPwm(new AVRTimer(cpu, config))));
 
 /**
  * Peripheral configs of each ATmega variant. The ATmega2560 keeps the
@@ -2137,7 +2138,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
       // Workaround attempts (manual TIFR clear after ISR entry) did not
       // change the visible behavior. Needs a deeper avr8js dive.
       this.portB = new AVRIOPort(cpu, attiny85PortBConfig as typeof portBConfig);
-      this.adc = new AVRADC(cpu, attiny85AdcConfig);
+      this.adc = chipAdcFlags(new AVRADC(cpu, attiny85AdcConfig));
       this.usart = null;
       this.peripherals = [
         chipTimer(cpu, attiny85Timer0Config),
@@ -2149,7 +2150,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         // decoder reads it there and answers with SDA held low (the level the
         // USI samples): see getBusBinding. Rebuilt with every CPU, like the
         // rest of the peripherals.
-        new AVRUSI(cpu, this.portB, 0x36 /* PINB */, 0 /* PB0 = SDA */, 2 /* PB2 = SCL */),
+        chipUsiFlags(
+          new AVRUSI(cpu, this.portB, 0x36 /* PINB */, 0 /* PB0 = SDA */, 2 /* PB2 = SCL */),
+          cpu,
+        ),
       ];
     } else {
       const cfg = this.boardVariant === 'mega' ? ATMEGA2560_PERIPHERALS : ATMEGA328P_PERIPHERALS;
@@ -2190,7 +2194,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         );
       }
 
-      this.adc = new AVRADC(cpu, cfg.adc);
+      this.adc = chipAdcFlags(new AVRADC(cpu, cfg.adc));
 
       // ── GPIO ports ──────────────────────────────────────────────────────
       if (this.boardVariant === 'mega') {
@@ -2213,6 +2217,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         this.portC = new AVRIOPort(cpu, portCConfig);
         this.portD = new AVRIOPort(cpu, portDConfig);
       }
+      chipPinFlags(cpu, { EIFR: 0x3c, PCIFR: 0x3b });
     }
 
     this.attachEeprom();
