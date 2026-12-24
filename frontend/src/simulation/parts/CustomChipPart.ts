@@ -1082,7 +1082,8 @@ function hostChip(
         }
       });
 
-      inst.start();
+      if (lines) lines.settle(() => inst.start());
+      else inst.start();
       started = true;
 
       // Overlay extensions (e.g. pro live sensor controls) hook the chip

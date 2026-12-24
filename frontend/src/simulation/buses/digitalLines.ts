@@ -62,6 +62,12 @@ export interface DigitalPartHandle {
    * over them, or took them back from it.
    */
   withhold(pads: readonly string[], onBus: boolean): void;
+  /**
+   * What `begin` does to any line is how things stand, and no edge that takes
+   * its time: a part that starts was on its pins before, as far as the programs
+   * of the boards can tell.
+   */
+  settle(begin: () => void): void;
   dispose(): void;
 }
 
@@ -129,6 +135,8 @@ export class DigitalLines {
   private readonly lead = new FrameLead(() => {
     for (const inbox of this.inboxes.values()) inbox.check();
   });
+  /** A part is starting (DigitalPartHandle.settle). */
+  private settling = false;
 
   constructor(boards: LineBoards) {
     this.boards = boards;
@@ -150,6 +158,15 @@ export class DigitalLines {
           else part.withheld.delete(p);
         }
         this.relink();
+      },
+      settle: (begin) => {
+        const outer = this.settling;
+        this.settling = true;
+        try {
+          begin();
+        } finally {
+          this.settling = outer;
+        }
       },
       dispose: () => {
         if (!live()) return;
@@ -373,8 +390,9 @@ export class DigitalLines {
   private deliver(hop: Hop, drive: Drive): void {
     const { from, to } = hop;
     const same = from.boardId === to.boardId;
-    if (same && (from.chip || to.chip)) {
-      this.land(hop, drive); // a chip and a pad of one board, as on that board alone
+    // A chip and a pad of one board, as on that board alone; or how things stand.
+    if ((same && (from.chip || to.chip)) || (this.settling && hop.due === 0)) {
+      this.land(hop, drive);
       return;
     }
     // The clock here is behind the engine's: it is to be told ahead.
