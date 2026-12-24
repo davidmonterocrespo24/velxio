@@ -137,12 +137,12 @@ Arduino Sketch (.ino)
 | Watchdog | Present (reads return 0) |
 | PLL / Clock | `clk_sys` follows PLL_SYS and the CLOCKS registers, also in the middle of a run (`set_sys_clock_khz()`, `machine.freq()`) |
 | PIO | Both blocks: every state machine on the ticks of its own clock divider, with delays, side-set, stalls, FIFOs and IRQs |
+| DMA | 12 channels, paced by the requests of the peripherals (of the PIO for sound over I2S, for instance) |
 
 ### Peripherals NOT Emulated
 
 - **WiFi/BLE** (Pico W: CYW43439 wireless chip)
 - **USB device stack** (USB device enumeration)
-- **DMA transfers** (DMA control registers return 0)
 
 ---
 
@@ -562,7 +562,6 @@ This enables the built-in logic analyzer to display accurate waveforms for signa
 | Single-core only | RP2040 is dual-core; emulator runs core 0 only. Code that uses `multicore_launch_core1()` will not execute on core 1 |
 | No WiFi (Pico W) | The CYW43439 wireless chip is not emulated; `WiFi.begin()` will not connect |
 | No USB device | USB HID, CDC, and MIDI device modes are not emulated |
-| No DMA | DMA transfers return without moving data; memcpy-based alternatives work fine |
 | No hardware FPU | ARM Cortex-M0+ has no floating-point unit; float operations are emulated in software (slower, but correct) |
 | Timing accuracy | Emulation runs at variable speed; `micros()` and `millis()` track simulated time, not wall-clock time |
 | Flash writes | `LittleFS`, `EEPROM.commit()`, and other flash-write operations may not persist across simulated resets |
