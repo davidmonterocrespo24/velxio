@@ -11,7 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import type { PinVolts } from '../simulation/PinManager';
 import { boardPinGroupFor, dacDriveOf } from '../simulation/spice/boardPinGroups';
-import { dacPinVolts, dacUnloaded } from '../simulation/spice/dacOutput';
+import { dacOutputCards, dacPinVolts, dacUnloaded } from '../simulation/spice/dacOutput';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
 import { buildInputFromStore } from '../simulation/spice/storeAdapter';
 import type { PinSourceState } from '../simulation/spice/types';
@@ -281,5 +281,11 @@ describe('the current of an analog output', () => {
     // A 10 MOhm meter takes 0.3 uA: nothing to a buffer, 4 mV of a bare converter.
     expect(dacUnloaded(3.3e-7, figures, true)).toBe(true);
     expect(dacUnloaded(3.3e-7, figures, false)).toBe(false);
+    // A chip that cannot turn its buffer off has it, whatever is said of it, in the deck too.
+    const always = { ...figures, bareOhms: undefined };
+    expect(dacUnloaded(1e-4, always, false)).toBe(false);
+    expect(dacOutputCards('x', 'p', 'n', 3.3, always, false)).toEqual(
+      dacOutputCards('x', 'p', 'n', 3.3, always, true),
+    );
   });
 });

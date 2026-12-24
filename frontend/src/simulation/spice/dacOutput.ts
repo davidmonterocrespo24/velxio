@@ -26,6 +26,10 @@ const BUFFERED_OHMS = 1;
 /** What an output nothing loads may be off its converter's voltage by, V: one step of 12 bits. */
 const FREE_WITHIN_V = 8e-4;
 
+/** What the converter is behind with its buffer off, on a chip that can turn it off. */
+const bareOhms = (dac: DacDrive | undefined, buffered: boolean): number | undefined =>
+  buffered ? undefined : dac?.bareOhms;
+
 /**
  * The cards from the converter's source on node `pad` to the pin's net. `vcc`
  * is the supply of the buffer's last stage. One whose figures are not known
@@ -39,9 +43,10 @@ export function dacOutputCards(
   dac: DacDrive | undefined,
   buffered: boolean,
 ): string[] {
-  const ohms = dac && !buffered && dac.bareOhms !== undefined ? dac.bareOhms : BUFFERED_OHMS;
+  const bare = bareOhms(dac, buffered);
+  const ohms = bare ?? BUFFERED_OHMS;
   const cards = [`R_${id}_out ${pad} ${net} ${ohms}`];
-  if (!dac || ohms !== BUFFERED_OHMS) return cards;
+  if (!dac || bare !== undefined) return cards;
   const held = `(V(${pad})-V(${net}))/${ohms}`;
   const most = `(${vcc}-V(${net}))/${dac.stageOhms}`;
   const least = `(0-V(${net}))/${dac.stageOhms}`;
@@ -56,8 +61,7 @@ export function dacOutputCards(
  * gives now, `amps`, would not take it off that anywhere up to the rails.
  */
 export function dacUnloaded(amps: number, dac: DacDrive | undefined, buffered: boolean): boolean {
-  const ohms =
-    dac && !buffered ? (dac.bareOhms ?? BUFFERED_OHMS) : (dac?.stageOhms ?? BUFFERED_OHMS);
+  const ohms = bareOhms(dac, buffered) ?? dac?.stageOhms ?? BUFFERED_OHMS;
   return Math.abs(amps) * ohms <= FREE_WITHIN_V;
 }
 

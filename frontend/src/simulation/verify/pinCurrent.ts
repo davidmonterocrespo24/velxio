@@ -18,9 +18,10 @@
  * three pins that carry less than the rest, and on some chips a limit for
  * all the I/O pins together (velxio/velxio-prod#364).
  *
- * None of the three is for a pin that a DAC holds. Its output is an amplifier's,
- * and the data sheet gives the least load it is specified with (DacDrive), far
- * lighter than what a digital output carries: past it the voltage is off.
+ * A pin that a DAC holds counts in the sum, but the two limits of a pin are not
+ * for it. Its output is an amplifier's, and the data sheet gives the least load
+ * it is specified with (DacDrive), far lighter than what a digital output
+ * carries: past it the voltage is off.
  *
  * Pure: the run's monitor (parts/runtimeBurnout) feeds it each solve. The
  * pre-flight does not, because it forces every wired pin HIGH and an input
