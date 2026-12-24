@@ -11,13 +11,14 @@ import { codePieces } from './codePieces';
 
 /**
  * A line that includes a Bluetooth library (Arduino's own and those that keep
- * to its names, and the two hosts of ESP-IDF) or imports MicroPython's.
+ * to its names, those of the game controllers, and the two hosts of ESP-IDF)
+ * or imports MicroPython's.
  */
 const TAKES_IN = new RegExp(
   String.raw`^[ \t]*(?:` +
-    String.raw`#[ \t]*include[ \t]*[<"](?<header>(?:(?:NimBLE|BLE|Ble|Bluetooth)[A-Z\d]\w*|(?:Arduino|Simple)BLE|esp_gap_(?:ble|bt)_api|nimble\/nimble_port)\.h)[>"]|` +
+    String.raw`#[ \t]*include[ \t]*[<"](?<header>(?:(?:NimBLE|BLE|Ble|Bluetooth)[A-Z\d]\w*|(?:Arduino|Simple)BLE|[Pp][Ss][345]Controller|Bluepad32|DabbleESP32|esp_gap_(?:ble|bt)_api|nimble\/nimble_port)\.h)[>"]|` +
     String.raw`from[ \t]+(?:u?bluetooth|aioble)\b|` +
-    String.raw`import[ \t]+(?:[\w. \t]+,)*[ \t]*(?:u?bluetooth|aioble)\b)`,
+    String.raw`import[ \t]+(?:[\w.][\w. \t]*,[ \t]*)*(?:u?bluetooth|aioble)\b)`,
   'gm',
 );
 
@@ -27,7 +28,7 @@ const SOURCE = /\.(ino|c|cpp|h|hpp|py)$/i;
 function usesBluetooth(files: ReadonlyArray<{ name: string; content: string }>): boolean {
   const lastLine = (code: string) =>
     [...code.matchAll(TAKES_IN)]
-      .filter(({ groups }) => !files.some((f) => f.name === groups?.header))
+      .filter(({ groups }) => !files.some((f) => f.name.split('/').at(-1) === groups?.header))
       .at(-1);
   return files.some(({ name, content }) => {
     const line = SOURCE.test(name) && lastLine(content);

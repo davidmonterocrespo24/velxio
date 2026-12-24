@@ -58,6 +58,8 @@ describe('a program that uses Bluetooth', () => {
     ['sketch.ino', '  #  include "BluetoothSerial.h"  // the HC-05 of the tutorials'],
     ['sketch.ino', '#include <BleKeyboard.h>'],
     ['sketch.ino', '#include <ArduinoBLE.h>'],
+    ['sketch.ino', '#include <PS4Controller.h>'],
+    ['sketch.ino', '#include <Bluepad32.h>'],
     ['radio.cpp', '#include "esp_gap_ble_api.h"'],
     ['main.c', '#include "nimble/nimble_port.h"'],
     ['radio.h', '#pragma once\r\n#include <BLEServer.h>\r\n'],
@@ -90,6 +92,14 @@ describe('a program that uses Bluetooth', () => {
     const include = '#include "BLEDevice.h"\n';
     expect(told('sketch.ino', include, ['BLEDevice.h', 'struct Button {};\n'])).toBe(false);
     expect(told('sketch.ino', include, ['BLEDevice.h', '#include <NimBLEDevice.h>\n'])).toBe(true);
+    expect(told('src/button.cpp', include, ['src/BLEDevice.h', 'struct Button {};\n'])).toBe(false);
+  });
+
+  it('is looked for in one pass, however long a line is', () => {
+    const before = performance.now();
+    expect(told('main.py', `import ${' '.repeat(100_000)}time\n`)).toBe(false);
+    expect(told('main.py', `import ${'time, '.repeat(20_000)}machine\n`)).toBe(false);
+    expect(performance.now() - before).toBeLessThan(2000);
   });
 
   it('is told what is true of its board', () => {
