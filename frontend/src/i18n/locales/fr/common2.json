@@ -343,7 +343,9 @@
       "auto": "Auto",
       "clear": "Effacer la sortie",
       "close": "Fermer",
-      "empty": "Aucune sortie de compilation pour l'instant. Cliquez sur Compiler pour commencer."
+      "empty": "Aucune sortie de compilation pour l'instant. Cliquez sur Compiler pour commencer.",
+      "bluetooth": "Velxio ne simule pas le Bluetooth de cette carte : le programme s'arrêtera là où il l'active. Le WiFi, lui, fonctionne.",
+      "bluetoothNoRadio": "L'ESP32-P4 n'a pas de radio, et Velxio ne simule pas le Bluetooth de la puce qui l'accompagne : son activation échouera. Le WiFi, lui, fonctionne."
     },
     "compileProgress": {
       "compiling": "Compilation de {{board}}…",

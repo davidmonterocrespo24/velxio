@@ -36,6 +36,7 @@ import {
   isStm32BoardKind,
 } from '../types/board';
 import { annotateSerialChunk } from '../utils/serialDiagnostics';
+import { bluetoothNote } from '../utils/bluetoothNote';
 import { blockedByBoardGate, reportBoardRunRefused } from '../lib/proBoardGate';
 import { getSerialTxInterceptor } from '../lib/proHardwareSerial';
 import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../utils/boardGeometry';
@@ -1636,6 +1637,12 @@ function sketchFiles(board: BoardInstance) {
   const { fileGroups, files } = useEditorStore.getState();
   const own = fileGroups[board.activeFileGroupId];
   return own?.length ? own : files;
+}
+
+/** Ahead of what the program prints: it uses Bluetooth, which the simulator does not have. */
+function noteBluetooth(board: BoardInstance): void {
+  const note = bluetoothNote(board.boardKind, sketchFiles(board));
+  if (note) appendSimulatorNote(board.id, note);
 }
 
 /**
@@ -4846,6 +4853,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             esp32Bridge.loadFirmware(board.compiledProgram);
           }
 
+          // Run All and the canvas can both ask for the same run.
+          if (!board.running) noteBluetooth(board);
           esp32Bridge.connect();
         }
       } else if (isStm32BoardKind(board.boardKind)) {
@@ -4995,6 +5004,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             // Run was pressed meanwhile, or the board is gone or has another bridge
             if (esp32Bridge.connected || getEsp32Bridge(boardId) !== esp32Bridge) return;
             useOscilloscopeStore.getState().boardStarted(boardId);
+            noteBluetooth(board);
             esp32Bridge.connect();
             set((s) => ({
               boards: s.boards.map((b) => (b.id === boardId ? { ...b, running: true } : b)),

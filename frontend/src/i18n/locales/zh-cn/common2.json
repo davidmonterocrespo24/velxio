@@ -343,7 +343,9 @@
       "auto": "自动",
       "clear": "清除输出",
       "close": "关闭",
-      "empty": "尚无编译输出。点击“编译”开始。"
+      "empty": "尚无编译输出。点击“编译”开始。",
+      "bluetooth": "Velxio 不仿真这块开发板的蓝牙：程序会停在启用蓝牙的地方。WiFi 可以正常使用。",
+      "bluetoothNoRadio": "ESP32-P4 本身没有无线功能，Velxio 也不仿真它旁边芯片的蓝牙：启用蓝牙会失败。WiFi 可以正常使用。"
     },
     "compileProgress": {
       "compiling": "正在编译 {{board}}…",

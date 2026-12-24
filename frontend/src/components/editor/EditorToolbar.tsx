@@ -41,6 +41,7 @@ import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET } from '../.
 import type { CompilationLog, CompileTarget } from '../../utils/compilationLogger';
 import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
+import { bluetoothNote } from '../../utils/bluetoothNote';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
 import { showMessageDialog } from '../../store/useMessageDialogStore';
 import { elfFitsBoard, readFirmwareFile } from '../../utils/firmwareLoader';
@@ -376,6 +377,15 @@ export const EditorToolbar = ({
     [setCompileLogs],
   );
 
+  /** Beside the end of a build: its program uses Bluetooth, which the simulator does not have. */
+  const noteBluetooth = useCallback(
+    (kind: BoardKind | undefined, program: Array<{ name: string; content: string }>, target?: CompileTarget) => {
+      const message = kind && bluetoothNote(kind, program);
+      if (message) addLog({ timestamp: new Date(), type: 'warning', message, target });
+    },
+    [addLog],
+  );
+
   /**
    * Make every custom-chip on the canvas runnable: compile its C source to
    * WASM (when it has none yet) and, for programmable CPU chips, assemble or
@@ -553,6 +563,7 @@ export const EditorToolbar = ({
         const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
         await loadMicroPythonProgram(activeBoardId, pyFiles);
         blog('success', 'MicroPython firmware loaded successfully');
+        noteBluetooth(kind, pyFiles, boardTarget);
         setMessage({ type: 'success', text: 'MicroPython ready' });
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : 'Failed to load MicroPython';
@@ -673,6 +684,7 @@ export const EditorToolbar = ({
         files: sourceFiles,
       });
       setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
+      noteBluetooth(kind, sourceFiles, boardTarget);
 
       // Intellisense seam: hand the raw compiler text to the overlay so it
       // can paint file:line markers in the editor. Empty string clears the
@@ -1199,6 +1211,7 @@ export const EditorToolbar = ({
           const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
           await loadMicroPythonProgram(board.id, pyFiles);
           blog('success', 'MicroPython firmware loaded successfully');
+          noteBluetooth(board.boardKind, pyFiles, boardTarget);
           ok++;
         } catch (err) {
           blog('error', err instanceof Error ? err.message : 'Failed to load MicroPython');
@@ -1272,6 +1285,7 @@ export const EditorToolbar = ({
           files: sourceFiles,
         });
         setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
+        noteBluetooth(board.boardKind, sourceFiles, boardTarget);
 
         if (result.success) {
           const program = result.hex_content ?? result.binary_content ?? null;

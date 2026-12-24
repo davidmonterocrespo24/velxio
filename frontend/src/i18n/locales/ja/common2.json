@@ -343,7 +343,9 @@
       "auto": "自動",
       "clear": "出力をクリア",
       "close": "閉じる",
-      "empty": "まだコンパイル出力がありません。「コンパイル」をクリックして開始してください。"
+      "empty": "まだコンパイル出力がありません。「コンパイル」をクリックして開始してください。",
+      "bluetooth": "Velxio はこのボードの Bluetooth をシミュレートしません。プログラムは Bluetooth を有効にする箇所で停止します。WiFi は使えます。",
+      "bluetoothNoRadio": "ESP32-P4 自体には無線機能がなく、Velxio は併載チップの Bluetooth をシミュレートしません。Bluetooth の有効化は失敗します。WiFi は使えます。"
     },
     "compileProgress": {
       "compiling": "{{board}} をコンパイル中…",
