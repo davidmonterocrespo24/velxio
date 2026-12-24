@@ -32,6 +32,7 @@ const SYST_CVR = 0xe000e018;
 const PIO0 = 0x50200000;
 const CTRL = PIO0;
 const FSTAT = PIO0 + 0x04;
+const IRQ = PIO0 + 0x30;
 const TXF0 = PIO0 + 0x10;
 const RXF0 = PIO0 + 0x20;
 const INSTR_MEM0 = PIO0 + 0x48;
@@ -59,13 +60,21 @@ const JMP = { always: 0, '!x': 1, 'x--': 2, '!y': 3, 'y--': 4, 'x!=y': 5, pin: 6
 const set = (to: 'pins' | 'x' | 'y', value: number, delay = 0) =>
   0xe000 | ({ pins: 0, x: 1, y: 2 }[to] << 5) | value | (delay << 8);
 const wait = (level: 0 | 1, gpio: number) => 0x2000 | (level << 7) | gpio;
+const WAIT_1_IRQ_0 = 0x20c0; // and takes it down
+const IRQ_0 = 0xc000;
 const NOP = 0xa042;
+const IN_1_PIN = 0x4001;
 const PULL_BLOCK = 0x80a0;
 const PULL = 0x8080;
 const PUSH = 0x8000;
+const MOV_PINS_PINS = 0xa000;
+const MOV_PINS_X = 0xa001;
+const MOV_X_ISR = 0xa026;
 const MOV_X_OSR = 0xa027;
+const MOV_Y_X = 0xa041;
 const MOV_Y_OSR = 0xa047;
 const MOV_ISR_X = 0xa0c1;
+const MOV_ISR_NULL = 0xa0c3;
 
 type Mcu = NonNullable<ReturnType<RP2040Simulator['getMCU']>>;
 
@@ -386,6 +395,107 @@ describe('a state machine that waits', () => {
       expect(Math.abs(turns * 2 - ns / 5)).toBeLessThanOrEqual(6);
     }
     expect(steps()).toBeLessThan(40);
+  });
+
+  /** A machine whose `in pins`, `mov pins` and `jmp pin` are all about one pin that it reads and one that it drives. */
+  function poll(mcu: Mcu, sm: number, from: number, to: number, ops: number[]): void {
+    mcu.writeUint32(PADS_BANK0 + 4 + 4 * from, 0x52); // input enabled, no pull
+    program(mcu, sm, to, ops);
+    const at = 8 * sm;
+    mcu.writeUint32(SM(sm) + EXECCTRL, (from << 24) | ((at + ops.length - 1) << 12) | (at << 7));
+    mcu.writeUint32(SM(sm) + SHIFTCTRL, 1 << 19); // IN shifts to the left
+    mcu.writeUint32(SM(sm) + PINCTRL, (1 << 26) | (1 << 20) | (from << 15) | (to << 5) | to);
+  }
+
+  it('polls at no cost while nothing moves, and is no later for it', () => {
+    const { sim, mcu } = pico(CORE.sleeps);
+    const IN = 10;
+    // Copies the pin every 34 cycles.
+    poll(mcu, 0, IN, 2, [MOV_PINS_PINS, set('x', 31), jmp('x--', 2)]);
+    // Compares it with what it was, as the reader of an encoder does.
+    poll(mcu, 1, IN, 3, [
+      MOV_ISR_NULL,
+      IN_1_PIN,
+      MOV_X_ISR,
+      jmp('x!=y', 5),
+      jmp('always', 0),
+      MOV_Y_X,
+      MOV_PINS_X,
+    ]);
+    mcu.writeUint32(SM(1) + INSTR, set('y', 0));
+    // Asks its FIFO, which gives it X while there is nothing in it.
+    poll(mcu, 2, IN, 4, [PULL, MOV_X_OSR, MOV_PINS_X, jmp('always', 0)]);
+    mcu.writeUint32(SM(2) + INSTR, set('x', 0));
+    const edges = [2, 3, 4].map((pin) => edgesOf(sim, pin));
+    const steps = [0, 1, 2].map((sm) => countSteps(mcu, sm));
+    start(mcu, 0, 1, 2);
+    const from = [sim.getCurrentCycles(), sim.getCurrentNanos()];
+    // In counts of 8 ns, none of them where a cycle starts.
+    const moves = [1003, 1021, 200_004, 1_200_007];
+    moves.forEach((at, i) => sim.schedulePinChange(IN, i % 2 === 0, from[0] + at));
+    const words: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      run(sim, 2.5001);
+      words.push((sim.getCurrentNanos() - from[1]) / 5);
+      mcu.writeUint32(TXF0 + 8, 1 - (i % 2));
+    }
+    run(sim, 0.1);
+
+    // The first of its looks, one a turn, that is not before a time.
+    const look = (at: number, first: number, turn: number) =>
+      first + Math.max(0, Math.ceil((at - first) / turn)) * turn;
+    const times = moves.map((at) => at * 1.6);
+    expect(edges[0]).toEqual(times.map((at) => look(at, 1, 34)));
+    let next = 2;
+    expect(edges[1]).toEqual(
+      times.map((at) => {
+        const seen = look(at, next, 5);
+        next = seen + 6;
+        return seen + 4;
+      }),
+    );
+    expect(edges[2]).toEqual(words.map((at) => look(Math.floor(at) + 1, 1, 4) + 2));
+    for (const count of steps) expect(count()).toBeLessThan(150);
+  });
+
+  it('sees a level that the override of its pin turns over', () => {
+    const { sim, mcu } = pico(CORE.sleeps);
+    const IN = 10;
+    poll(mcu, 0, IN, 2, [wait(1, IN), set('pins', 1), wait(0, IN), set('pins', 0)]);
+    poll(mcu, 1, IN, 3, [
+      jmp('pin', 2),
+      jmp('always', 0),
+      set('pins', 1),
+      jmp('pin', 3),
+      set('pins', 0),
+    ]);
+    poll(mcu, 2, IN, 4, [MOV_PINS_PINS]);
+    const edges = [2, 3, 4].map((pin) => edgesOf(sim, pin));
+    start(mcu, 0, 1, 2);
+    const from = sim.getCurrentNanos();
+    const turned: number[] = [];
+    for (const override of [1, 0]) {
+      run(sim, 0.1);
+      turned.push((sim.getCurrentNanos() - from) / 5);
+      mcu.writeUint32(IO_BANK0 + 8 * IN + 4, (override << 16) | 5); // INOVER, inverted or not
+    }
+    run(sim, 0.1);
+    for (const at of edges) {
+      expect(at.length).toBe(2);
+      at.forEach((edge, i) => {
+        expect(edge).toBeGreaterThan(turned[i]);
+        expect(edge).toBeLessThan(turned[i] + 5);
+      });
+    }
+  });
+
+  it('takes a flag down at every turn, whatever else its turns leave as it was', () => {
+    const { sim, mcu } = pico(CORE.sleeps);
+    program(mcu, 0, 2, [set('x', 31), IRQ_0, jmp('x--', 1), jmp('always', 3)]);
+    program(mcu, 1, 3, [WAIT_1_IRQ_0, NOP]);
+    start(mcu, 0, 1);
+    run(sim, 0.01);
+    expect(mcu.readUint32(IRQ) & 1).toBe(0);
   });
 
   it('shows its registers as they are at that moment', () => {

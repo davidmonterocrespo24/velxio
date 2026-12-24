@@ -14,6 +14,10 @@ const CLKDIV = 0x00;
 const SHIFTCTRL = 0x08;
 const INSTR = 0x10;
 
+// The CTRL of a pin holds its input override. STATUS and CTRL of the 30 pins come first in the bank.
+const IO_BANK0 = 0x40014000;
+const GPIO29_CTRL = 0xec;
+
 const EXECCTRL_SIDE_EN = 1 << 30;
 const EXECCTRL_EXEC_STALLED = 1 << 31;
 /** `nop` as it is assembled, `mov y, y`, without its delay and side-set. */
@@ -21,13 +25,29 @@ const NOP = 0xa042;
 /** The engine's WaitType.IRQ, which it does not export. */
 const WAIT_IRQ = 4;
 
-/** Turns of a loop of jumps: what each takes, in ticks and off X and Y, and whether it looks at a pin. */
+/** Turns of a loop: what each takes, in ticks and off X and Y, and the pins that it looks at, a bit for each. */
 interface Loop {
   turns: number;
   ticks: number;
   x: number;
   y: number;
-  pin: boolean;
+  pins: number;
+}
+
+/** True if an instruction looks at an IRQ flag or moves one, or runs another that may. */
+function usesFlags(opcode: number): boolean {
+  switch (opcode >>> 13) {
+    case 1: // wait irq
+      return (opcode & 0x60) === 0x40;
+    case 3: // out exec
+      return (opcode & 0xe0) === 0xe0;
+    case 5: // mov exec
+      return (opcode & 0xe0) === 0x80;
+    case 6: // irq
+      return true;
+    default:
+      return false;
+  }
 }
 
 /** True if the side-set of an instruction leaves the pins as they are. */
@@ -59,7 +79,7 @@ function workOut(sm: StateMachine): Loop | null {
   let x = sm.x >>> 0;
   let y = sm.y >>> 0;
   let ticks = 0;
-  let pin = false;
+  let pins = 0;
   // The least that a condition found in X, in Y and in X - Y, and the most in X - Y.
   let leastX = Infinity;
   let leastY = Infinity;
@@ -101,7 +121,7 @@ function workOut(sm: StateMachine): Loop | null {
         }
         default: // always, pin, !osre
           taken = sm.jmpCondition(condition);
-          if (condition === 6) pin = true;
+          if (condition === 6) pins = 1 << sm.jmpPin;
       }
     }
     ticks += 1 + ((opcode >> 8) & 0x1f & ((1 << (5 - sm.sidesetCount)) - 1));
@@ -117,7 +137,7 @@ function workOut(sm: StateMachine): Loop | null {
     else if (offX > offY) turns = Math.min(turns, leastGap);
     else if (offY > offX) turns = Math.min(turns, 2 ** 32 - mostGap);
     // A condition that found its counter at zero finds something else next time.
-    return { turns: Math.max(1, turns), ticks, x: offX, y: offY, pin };
+    return { turns: Math.max(1, turns), ticks, x: offX, y: offY, pins };
   }
   return null;
 }
@@ -140,6 +160,10 @@ class Machine {
   private period = PARTS;
   private first = 0;
   private loop: Loop | null = null;
+  /** Nothing has moved since its last jump back but its registers, by its own doing or another's. */
+  private idle = false;
+  /** Its tick at that jump and its registers, if that was so of the turn before as well. */
+  private seen: number[] | null = null;
   /** It is running an instruction, so a stall it comes to is its own to look at. */
   private busy = false;
   /** The instruction it is stalled on came through SMx_INSTR, not from the program. */
@@ -148,7 +172,7 @@ class Machine {
   constructor(sm: StateMachine, block: Block) {
     this.sm = sm;
     this.block = block;
-    const { checkWait, restart, writeUint32 } = sm;
+    const { checkWait, readFIFO, restart, writeFIFO, writeUint32 } = sm;
 
     // The engine asks wherever a stall may be over, and goes on from there. The
     // chip looks at the next tick of the machine, and not at all while it is
@@ -167,6 +191,14 @@ class Machine {
       this.forced = false;
       // `wait 1 irq` has taken its flag down, and the engine tells nobody.
       if (sm.waitType === WAIT_IRQ && sm.waitPolarity) sm.pio.irqUpdated();
+    };
+    sm.readFIFO = () => {
+      this.stir();
+      return readFIFO.call(sm);
+    };
+    sm.writeFIFO = (value) => {
+      this.stir();
+      writeFIFO.call(sm, value);
     };
     sm.restart = () => {
       restart.call(sm);
@@ -220,12 +252,47 @@ class Machine {
   /** It is due. */
   step(): void {
     const { sm, loop } = this;
-    const { pc } = sm;
+    const { pc, pio } = sm;
     if (loop) this.turn(loop, loop.turns);
+    const opcode = pio.instructions[pc];
+    const { pinDirections, pinValues } = pio;
     this.execute();
+    if (
+      sm.waiting ||
+      pio.pinValues !== pinValues ||
+      pio.pinDirections !== pinDirections ||
+      usesFlags(opcode)
+    )
+      this.idle = false;
     this.due = sm.waiting ? Infinity : this.next;
-    this.loop = !sm.waiting && sm.pc <= pc ? workOut(sm) : null;
+    if (!sm.waiting && sm.pc <= pc) this.loop = workOut(sm) ?? this.idleTurn();
     if (this.loop) this.due += this.loop.turns * this.loop.ticks * this.period;
+  }
+
+  /**
+   * The loop it has just gone round, if that turn left everything as it was. A
+   * program that polls, for an encoder or a chip select, goes round like this
+   * until a pin or a FIFO moves.
+   */
+  private idleTurn(): Loop | null {
+    const { sm, idle, next, seen } = this;
+    this.idle = true;
+    this.seen = idle
+      ? [
+          next,
+          sm.pc,
+          sm.x,
+          sm.y,
+          sm.inputShiftReg,
+          sm.inputShiftCount,
+          sm.outputShiftReg,
+          sm.outputShiftCount,
+          sm.rxFIFO.itemCount,
+          sm.txFIFO.itemCount,
+        ]
+      : null;
+    if (!seen || !this.seen?.every((value, i) => i === 0 || value === seen[i])) return null;
+    return { turns: Infinity, ticks: (next - seen[0]) / this.period, x: 0, y: 0, pins: -1 };
   }
 
   /** The instruction it is at, or another look at the one it is stalled on. */
@@ -257,17 +324,20 @@ class Machine {
   /** Puts its registers where they are in this cycle, before they are read or changed. */
   settle(): void {
     const { loop } = this;
+    this.idle = false;
     if (!loop) return;
     const { end } = this.block;
     const gone = Math.max(0, Math.floor((end - 1 - this.next) / (loop.ticks * this.period)));
     this.turn(loop, Math.min(gone, loop.turns));
-    if (gone < loop.turns) while (this.next < end) this.execute();
     this.due = this.next;
+    while (this.due < end) this.step();
+    this.settle(); // the turn may have a loop of its own in it
   }
 
-  /** The same before a pin moves, for a loop that looks at it. */
-  inputMoves(pin: number): void {
-    if (!this.loop?.pin || this.sm.jmpPin !== pin) return;
+  /** The same before something moves that a loop looks at: these pins, or its FIFOs. */
+  stir(pins = -1): void {
+    this.idle = false;
+    if (!this.loop || (this.loop.pins & pins) === 0) return;
     this.settle();
     this.block.arm();
   }
@@ -378,7 +448,8 @@ class Block {
  * and no tick is lost or gained.
  *
  * A machine costs nothing while nothing comes of it. It sits out a delay or a
- * stall, and a loop of jumps is worked out in one go (`workOut`).
+ * stall, and it goes in one go round a loop of jumps (`workOut`) and round one
+ * that polls and finds nothing new (`idleTurn`).
  */
 export function clockPio(clock: Rp2040Clock): void {
   const { mcu } = clock;
@@ -390,8 +461,17 @@ export function clockPio(clock: Rp2040Clock): void {
   for (const gpio of mcu.gpio) {
     const { setInputValue } = gpio;
     gpio.setInputValue = (value) => {
-      for (const machine of machines) machine.inputMoves(gpio.index);
+      for (const machine of machines) machine.stir(1 << gpio.index);
       setInputValue.call(gpio, value);
     };
   }
+  // An override turns what the PIO reads of a pin as a level does, and the engine tells nobody.
+  const io = mcu.findPeripheral(IO_BANK0);
+  const { writeUint32 } = io;
+  io.writeUint32 = (offset, value) => {
+    const ofPin = offset <= GPIO29_CTRL;
+    if (ofPin) for (const machine of machines) machine.stir();
+    writeUint32.call(io, offset, value);
+    if (ofPin) for (const sm of mcu.pio.flatMap((pio) => pio.machines)) sm.checkWait();
+  };
 }

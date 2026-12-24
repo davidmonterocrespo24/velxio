@@ -488,7 +488,7 @@ This allows `delay(1000)` to complete in microseconds of real time instead of si
 
 ### PIO
 
-`rp2040js` knows what an instruction of a state machine does, not when. `simulation/rp2040Pio.ts` runs every state machine on the ticks of its own divider, from an alarm on the engine's clock, so its edges come at their nanosecond whether the CPU works, sleeps or has a wait skipped for it. A state machine that waits costs nothing until it is due: it sits out a stall or a delay, and a loop of jumps (`jmp x--` to itself, the pulse of a servo) is worked out in one go.
+`rp2040js` knows what an instruction of a state machine does, not when. `simulation/rp2040Pio.ts` runs every state machine on the ticks of its own divider, from an alarm on the engine's clock, so its edges come at their nanosecond whether the CPU works, sleeps or has a wait skipped for it. A state machine that waits costs nothing until it is due: it sits out a stall or a delay, a loop of jumps (`jmp x--` to itself, the pulse of a servo) is worked out in one go, and a program that polls a pin or its FIFO (the reader of an encoder) goes round for nothing until one of them moves.
 
 ### Variable Speed
 
