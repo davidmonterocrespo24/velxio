@@ -1,7 +1,7 @@
 import { deviceFiles } from '../utils/projectOnlyFiles';
 import axios from 'axios';
 import { getApiBase } from '../lib/apiBase';
-import type { ESP32BoardOptions, SpiffsFile } from '../types/boardOptions';
+import type { BoardOptions, SpiffsFile } from '../types/boardOptions';
 import { implicitBoardOptions } from '../types/boardOptions';
 
 export interface SketchFile {
@@ -16,7 +16,7 @@ export interface SketchFile {
  * (if non-empty) are baked into a SPIFFS partition image via `mkspiffs`.
  */
 export interface CompileExtras {
-  boardOptions?: ESP32BoardOptions;
+  boardOptions?: BoardOptions;
   spiffsFiles?: SpiffsFile[];
   // P2.3 — declared library manifest (the loaded example/project's libraries).
   // Sent as the ESP-IDF resolution SCOPE; null/omitted = legacy scan-all.
@@ -298,7 +298,7 @@ export async function compileCode(
   );
 
   // Translate camelCase frontend keys to snake_case backend keys. Backend
-  // only inspects these fields for esp32:* FQBNs — other boards pass them
+  // inspects these fields for ESP32 and STM32 FQBNs — other boards pass them
   // through unread.
   // A project that never opened the Board Options modal still has to build for
   // the module it is running on: ask the board what it ships with. Null for

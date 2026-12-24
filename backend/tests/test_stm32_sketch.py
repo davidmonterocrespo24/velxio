@@ -14,6 +14,10 @@ compiled core for the board's next build. So one project's settings went into
 the next one's program, whoever's it was: with bigger serial buffers in the
 first, a sketch that declared a second port printed nothing. In the other order
 the settings did nothing at all.
+
+What a sketch has on the chip's own USB is a menu of the board in the Arduino IDE,
+at "None" when nobody looked: Keyboard.h and Mouse.h stop such a build, and
+SerialUSB is not declared in it.
 """
 
 import asyncio
@@ -23,7 +27,11 @@ from pathlib import Path
 import pytest
 
 from app.services import arduino_cli
-from app.services.arduino_cli import ArduinoCLIService, prepare_stm32_sketch
+from app.services.arduino_cli import (
+    ArduinoCLIService,
+    prepare_stm32_sketch,
+    stm32_fqbn_with_options,
+)
 
 TFT = "#include <Adafruit_GFX.h>\n  #  include <Adafruit_ILI9341.h>\nvoid setup() {}\nvoid loop() {}\n"
 KEYPAD = "#include <Keypad.h>\nvoid setup() {}\nvoid loop() {}\n"
@@ -138,3 +146,69 @@ def test_a_project_the_core_can_read_gets_a_core_of_its_own(monkeypatch, name: s
 )
 def test_the_other_builds_share_the_compiled_core(monkeypatch, fqbn: str, names: tuple[str, ...]):
     assert _build(monkeypatch, fqbn, names)[1] is None
+
+
+@pytest.mark.parametrize(
+    "options, code, usb",
+    [
+        (None, "Serial.println(1);", None),
+        ({}, '#include <Keyboard.h>', "HID"),
+        (None, ' # include "Mouse.h"', "HID"),
+        (None, "SerialUSB.println(1);", "CDC"),
+        # What the board has chosen wins, and None is a choice.
+        ({"usb": "CDCgen"}, "#include <Keyboard.h>", "CDCgen"),
+        ({"usb": "HID"}, "", "HID"),
+        ({"usb": "none"}, "SerialUSB.println(1);", None),
+        # Client JSON: what is not in the menu is no choice.
+        ({"usb": "HID,opt=o3std"}, "", None),
+        ({"usb": ["HID"], "flashMode": "dio"}, "SerialUSB.println(1);", "CDC"),
+        # Not in the program.
+        (None, "// #include <Keyboard.h>\n/* SerialUSB */", None),
+    ],
+)
+def test_what_an_stm32_has_on_its_usb(options, code: str, usb: str | None):
+    fqbn, notes = stm32_fqbn_with_options(BLUE_PILL, options, {"sketch.ino": code})
+    assert fqbn == (f"{BLUE_PILL},usb={usb}" if usb else BLUE_PILL)
+    # The log says it when nobody chose.
+    chosen = isinstance((options or {}).get("usb"), str) and options["usb"] in ("CDCgen", "HID", "none")
+    assert len(notes) == (1 if usb and not chosen else 0)
+    assert all(note.startswith("[velxio] ") and "Board Options" in note for note in notes)
+
+
+def test_a_header_of_the_project_and_its_notes_are_not_the_cores():
+    own = {"sketch.ino": '#include "Keyboard.h"', "src/Keyboard.h": "class Keyboard {};"}
+    assert stm32_fqbn_with_options(BLUE_PILL, None, own) == (BLUE_PILL, [])
+    told = {"sketch.ino": "", "README.md": "Prints on SerialUSB."}
+    assert stm32_fqbn_with_options(BLUE_PILL, None, told) == (BLUE_PILL, [])
+
+
+def test_an_fqbn_keeps_the_usb_it_has_and_gets_one_with_no_options():
+    said = f"{BLUE_PILL},usb=none"
+    assert stm32_fqbn_with_options(said, {"usb": "HID"}, {}) == (said, [])
+    assert stm32_fqbn_with_options("STMicroelectronics:stm32:Disco", {"usb": "CDC"}, {}) == (
+        "STMicroelectronics:stm32:Disco:usb=CDC", [],
+    )
+
+
+def test_the_build_is_run_with_it(monkeypatch):
+    seen: dict[str, str] = {}
+
+    def run(cmd, **_kwargs):
+        seen["fqbn"] = cmd[cmd.index("--fqbn") + 1]
+        return subprocess.CompletedProcess(cmd, 1, stdout="the compiler", stderr="")
+
+    service = ArduinoCLIService.__new__(ArduinoCLIService)
+    service.cli_path = "arduino-cli"
+    monkeypatch.setattr(arduino_cli.subprocess, "run", run)
+    monkeypatch.setattr(arduino_cli, "materialize_library_scope", lambda *_a, **_k: None)
+
+    def build(fqbn: str, options: dict | None, code: str) -> str:
+        files = [{"name": "sketch.ino", "content": code}]
+        return asyncio.run(service.compile(files, fqbn, board_options=options))["stdout"] or ""
+
+    assert "Mouse.h" in build(BLUE_PILL, None, "#include <Mouse.h>\n")
+    assert seen["fqbn"] == f"{BLUE_PILL},usb=HID"
+    build(BLUE_PILL, {"usb": "CDCgen"}, "")
+    assert seen["fqbn"] == f"{BLUE_PILL},usb=CDCgen"
+    build("arduino:avr:leonardo", {"usb": "CDCgen"}, "#include <Mouse.h>\n")
+    assert seen["fqbn"] == "arduino:avr:leonardo"
