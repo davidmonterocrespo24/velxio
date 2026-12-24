@@ -219,7 +219,8 @@ export class Esp32Bridge {
   sdImage: Uint8Array | undefined = undefined;
 
   // Callbacks wired up by useSimulatorStore
-  onSerialData: ((char: string, uart?: number) => void) | null = null;
+  /** Console text. `source` 'usb': it came over the board's USB and was on no UART's wire. */
+  onSerialData: ((char: string, uart?: number, source?: 'usb') => void) | null = null;
   /**
    * The bytes the guest transmitted on a UART, as they were on the pin, for
    * the fabric's UART port of this board (project board-buses-2026-09, F6):

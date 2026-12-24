@@ -375,6 +375,59 @@ def prepare_stm32_sketch(sketch_dir: Path, sources: dict[str, str]) -> list[str]
     return notes
 
 
+# The STM32 core's `usb` menu ("USB support" in the Arduino IDE): what a sketch has on
+# the chip's own USB. The board's `usb` option is one of its values.
+_STM32_USB_MENU = {
+    "none": "None",
+    "CDCgen": "CDC (generic 'Serial' supersede U(S)ART)",
+    "CDC": "CDC (no generic 'Serial')",
+    "HID": "HID (keyboard and mouse)",
+}
+# What a sketch cannot be built without: the core's Keyboard.h and Mouse.h stop a build
+# that has no HID, and SerialUSB is declared with a serial port there alone.
+_STM32_USB_NEEDS = [
+    ("Keyboard.h", re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Keyboard\.h[>"]', re.MULTILINE), "HID"),
+    ("Mouse.h", re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Mouse\.h[>"]', re.MULTILINE), "HID"),
+    ("SerialUSB", re.compile(r"\bSerialUSB\b"), "CDC"),
+]
+_NO_CODE = frozenset((".md", ".txt", ".json", ".csv", ".html"))
+
+
+def stm32_fqbn_with_options(
+    fqbn: str, board_options: dict | None, sources: dict[str, str],
+) -> tuple[str, list[str]]:
+    """The FQBN an STM32 build is run with, and what the build log says of it.
+
+    `usb` of the board's options is the core's menu of that name. Without it the sketch
+    gets what it cannot be built without. `sources` is the project, text by file name:
+    a Keyboard.h of its own is not the core's. An option the FQBN carries stays.
+    """
+    parts = fqbn.split(":")
+    if len(parts) not in (3, 4) or (len(parts) == 4 and re.search(r"(^|,)usb=", parts[3])):
+        return fqbn, []
+    chosen = _option_text((board_options if isinstance(board_options, dict) else {}).get("usb"))
+    notes: list[str] = []
+    if chosen not in _STM32_USB_MENU:
+        chosen = None
+        files = {Path(name).name for name in sources}
+        code = [text for name, text in sources.items() if Path(name).suffix.lower() not in _NO_CODE]
+        for word, pattern, value in _STM32_USB_NEEDS:
+            # The comments are taken out of a file only when it has the word somewhere.
+            if word not in files and any(
+                pattern.search(text) and pattern.search(_strip_comments(text)) for text in code
+            ):
+                chosen = value
+                notes.append(
+                    f"[velxio] building with USB support, {_STM32_USB_MENU[value]}: the sketch "
+                    f"uses {word} (in the Arduino IDE it is chosen under Tools, here under "
+                    "Board Options)"
+                )
+                break
+    if chosen is None or chosen == "none":
+        return fqbn, notes
+    return f"{fqbn}{',' if len(parts) == 4 else ':'}usb={chosen}", notes
+
+
 _FQBN_BOARD_OK = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+")
 
 # `board details` answers per board FQBN, kept for the life of the process:
@@ -832,12 +885,13 @@ class ArduinoCLIService:
         name matches the directory ("sketch").  If none exists we promote the
         first .ino file to sketch.ino automatically.
 
-        `board_options` are the ESP32 Board Options of the UI (partition
-        scheme, CPU frequency, flash, PSRAM, debug level, cores). For an
-        ESP32 board they become the FQBN's menu options, kept to what the
-        board offers (esp32_fqbn_with_options); a partitions.csv among the
-        files replaces the scheme's table when it is usable. Other families
-        have no such options and ignore them.
+        `board_options` are the Board Options of the UI. An ESP32's
+        (partition scheme, CPU frequency, flash, PSRAM, debug level, cores)
+        become the FQBN's menu options, kept to what the board offers
+        (esp32_fqbn_with_options); a partitions.csv among the files replaces
+        the scheme's table when it is usable. An STM32's say what it has on
+        the chip's USB (stm32_fqbn_with_options). Other families have none
+        and ignore them.
 
         `allowed_libraries` is the per-board manifest = library resolution SCOPE
         (P2.1f). When set, ONLY those libraries are made visible to arduino-cli
@@ -1012,15 +1066,16 @@ class ArduinoCLIService:
                             )
                     cmd += ["--output-dir", str(build_dir), str(sketch_dir)]
                 else:
+                    fqbn = board_fqbn
                     if self._is_stm32_board(board_fqbn):
-                        build_notes += prepare_stm32_sketch(
-                            sketch_dir, {f["name"]: f["content"] for f in files},
-                        )
-                        if stm32_core_reads_the_project(f["name"] for f in files):
+                        sources = {f["name"]: f["content"] for f in files}
+                        fqbn, build_notes = stm32_fqbn_with_options(fqbn, board_options, sources)
+                        build_notes += prepare_stm32_sketch(sketch_dir, sources)
+                        if stm32_core_reads_the_project(sources):
                             compile_env["ARDUINO_BUILD_CACHE_PATH"] = str(
                                 Path(temp_dir) / "build-cache"
                             )
-                    cmd = [self.cli_path, "compile", "--fqbn", board_fqbn,
+                    cmd = [self.cli_path, "compile", "--fqbn", fqbn,
                            "--output-dir", str(build_dir),
                            str(sketch_dir)]
                 print(f"Running command: {' '.join(cmd)}")

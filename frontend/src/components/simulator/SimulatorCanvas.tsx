@@ -100,7 +100,8 @@ import {
   requestFlashDialog,
   type OpenFlashDetail,
 } from '../../lib/flashRequest';
-import { isEsp32Family } from '../../types/boardOptions';
+import { isEsp32Family, type ESP32BoardOptions } from '../../types/boardOptions';
+import { boardOptionsDialogOf } from '../../lib/boardOptionsDialog';
 import { BoardOptionsModal } from './BoardOptionsModal';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { resolveProbe } from '../../simulation/probeResolve';
@@ -4149,7 +4150,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           const element = document.getElementById(boardContextMenu.boardId);
           const boardPins = element ? (element as any).pinInfo : [];
           const actions: InspectorAction[] = [];
-          if (isEsp32Family(board.boardKind)) {
+          if (isEsp32Family(board.boardKind) || boardOptionsDialogOf(board.boardKind)) {
             actions.push({
               id: 'board-options',
               label: t('editor.canvas.boardOptions'),
@@ -4562,18 +4563,28 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           );
         })()}
 
-      {/* Board Options modal (ESP32 only) */}
+      {/* Board Options modal: the ESP32 family's, or the one an extension has for the kind */}
       {boardOptionsModalFor &&
         (() => {
           const b = boards.find((x) => x.id === boardOptionsModalFor);
           if (!b) return null;
+          const Dialog = boardOptionsDialogOf(b.boardKind);
+          if (Dialog) {
+            return (
+              <Dialog
+                board={b}
+                onApply={(opts) => updateBoard(b.id, { boardOptions: opts })}
+                onClose={() => setBoardOptionsModalFor(null)}
+              />
+            );
+          }
           return (
             <BoardOptionsModal
               isOpen={true}
               boardId={b.id}
               boardName={b.name}
               boardKind={b.boardKind}
-              currentOptions={b.boardOptions}
+              currentOptions={b.boardOptions as ESP32BoardOptions | undefined}
               spiffsFiles={b.spiffsFiles ?? []}
               onClose={() => setBoardOptionsModalFor(null)}
               onApply={(opts) => updateBoard(b.id, { boardOptions: opts })}
