@@ -4,9 +4,8 @@
  *
  * State machine 0 of PIO0 sets A, B, DIG1, DIG2 on GPIO 2..5 (digit 1 shows
  * segment A, digit 2 segment B) while the CPU sits in delay() (the
- * rp2040-blink fixture). While the CPU idles, RP2040Simulator steps the PIO
- * through the whole skip and moves the board's clock (totalCycles) only after
- * it, so the PIO edges of one skip read the cycle the skip started at.
+ * rp2040-blink fixture). The board's clock has to be right at each of those
+ * edges, though the CPU takes no part in them.
  *
  * Two displays hear the same pins: one bound to the board as DynamicComponent
  * binds it, and a control bound to the same board with a clock that reads the
@@ -61,9 +60,6 @@ function run(loop: number[], clkdiv: number): { real: string[]; control: string[
   const program = [set('pindirs', 0b1111), ...loop];
   program.forEach((op, i) => pio0.writeUint32(INSTR_MEM0 + 4 * i, op));
   pio0.writeUint32(SM0_PINCTRL, (2 << 5) | (4 << 26)); // SET_BASE 2, SET_COUNT 4
-  // rp2040js steps the disabled state machines too (from PC 0, same program):
-  // give them no SET pins so they cannot touch GPIO 2..5.
-  for (const pinctrl of [0xf4, 0x10c, 0x124]) pio0.writeUint32(pinctrl, 0);
   pio0.writeUint32(SM0_EXECCTRL, ((program.length - 1) << 12) | (1 << 7)); // wrap last -> 1
   pio0.writeUint32(SM0_CLKDIV, clkdiv << 16);
   for (const pin of [2, 3, 4, 5]) mcu.gpio[pin].ctrl = 6; // FUNCSEL PIO0

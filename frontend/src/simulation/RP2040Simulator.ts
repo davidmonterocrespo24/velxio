@@ -8,6 +8,8 @@ import { I2cScopeSynth, SpiScopeSynth, UartScopeSynth, type ScopeSink } from './
 import { bootromB1 } from './rp2040-bootrom';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
+import { Rp2040Clock } from './rp2040Clock';
+import { clockPio } from './rp2040Pio';
 import { seedPull } from './pullSeeds';
 import { USE_OF_STATE, type PadUse } from './readBack/PadReadBack';
 import {
@@ -45,7 +47,7 @@ import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
  * RP2040Simulator — Emulates Raspberry Pi Pico (RP2040) using rp2040js
  *
  * Features:
- * - ARM Cortex-M0+ dual-core Cortex-M0+ CPU at 125 MHz (single-core emulated)
+ * - Dual-core ARM Cortex-M0+ (single-core emulated), at the clk_sys the guest sets
  * - 30 GPIO pins (GPIO0-GPIO29)  xc fv       nn
  * - 2× UART, 2× SPI, 2× I2C
  * - ADC on GPIO26-GPIO29 (A0-A3) + internal temp sensor (ch4)
@@ -72,30 +74,30 @@ import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
  */
 const PIO_PERIPHERAL_PINS = new Set([23, 24, 25, 29]);
 
-// The rate this wrapper runs the core at: every CPU cycle is 8 ns of guest
-// time, whatever clk_sys the guest programs. It is NOT the guest's clk_sys:
-// arduino-pico sets its PLL to 200 MHz (pico-sdk 2.1.1), and rp2040js 1.4
-// follows that in `RP2040.clkSys`, which the SysTick, the PWM slices, the DMA
-// timers and (through clk_peri) the UART and SPI rates are counted from. A
-// rate the guest derives from clk_sys is read from `clkSys`; the cycle
-// counter, the PIO step and the frame budget stay on this constant, so the
-// cost of one guest second does not move with the guest's PLL.
+// The rate of the counter that everything outside the chip reads: a count of
+// it is 8 ns of guest time, and `getCurrentCycles()` is the engine's clock in
+// those. It is NOT the rate the core runs at, which is the guest's clk_sys
+// (rp2040Clock.ts): the boot alone moves that one several times. Parts, chips,
+// the wires between boards and the line models ask for the rate once and keep
+// counts, so a counter that followed clk_sys would make every one they hold
+// wrong at each change.
 const F_CPU = 125_000_000; // 125 MHz
-const CYCLE_NANOS = 1e9 / F_CPU; // nanoseconds per cycle (~8 ns)
+const CYCLE_NANOS = 1e9 / F_CPU; // nanoseconds per count (8 ns)
 const FPS = 60;
 const CYCLES_PER_MS = F_CPU / 1000; // 125 000 cycles per simulated millisecond
 
 /** Minimal structural view of the rp2040js clock we drive. */
 interface SimClock {
   /** The first alarm armed, or null: `nanosToNextAlarm` is 0 both for none and for one due now. */
-  readonly nextAlarm?: object | null;
+  readonly nextAlarm: { readonly nanos: number } | null;
   readonly nanosToNextAlarm: number;
+  readonly nanos: number;
   tick(nanos: number): void;
 }
 
-// Real-time scheduler.  The RP2040 core is ~8x heavier to emulate than the
-// AVR (125 MHz vs 16 MHz), so a host that cannot execute 125 M instructions
-// per second of wall-clock would otherwise run the simulation in slow motion:
+// Real-time scheduler.  The RP2040 core is ~12x heavier to emulate than the
+// AVR (200 MHz in an arduino-pico sketch vs 16 MHz), so a host that cannot
+// execute that many cycles per second would run the simulation in slow motion:
 // a `delay(1000)` blink renders every 4-5 s.  Two mechanisms keep sim-time
 // locked to wall-time:
 //   1. The frame budget is derived from the MEASURED wall-clock delta (like
@@ -132,7 +134,7 @@ const IDLE_SLICE_PART = 64; // a wait overshoots by 1.6 % at most
  * when a backward branch closes a loop iteration, so the hot path stays cheap.
  *
  * Reports a spin only once the SAME loop has iterated `threshold` times with
- * NO GPIO change (input or output) — so a bit-bang loop (toggles a pin every
+ * NO GPIO change (input or output), so a bit-bang loop (toggles a pin every
  * iteration) and an input-poll that just saw its pin move are never elided,
  * and neither is a loop that calls out (long forward jump resets the count).
  * A false positive is bounded-harmless: we only ever advance time up to the
@@ -142,10 +144,18 @@ export class IdleSpinDetector {
   private prevPc = -1;
   private loopTarget = -1;
   private iters = 0;
-  private gpioAtLastIter = -1;
+  /** The pins at the last turn, null if it did not look at them. */
+  private gpioAtLastIter: number | null = null;
 
   constructor(
     private readonly threshold = 32,
+    /**
+     * On how many turns before it reports a spin it looks at the pins. On all of
+     * them it sees whatever moves one now and then, a PIO for instance. A board
+     * whose skips stop at every such move can do with the last turns, which show
+     * what the loop itself moves.
+     */
+    private readonly pinTurns = threshold,
     private readonly maxStride = 256,
     /**
      * How wide the loop body may be, in bytes of PC range, and still count as
@@ -176,10 +186,6 @@ export class IdleSpinDetector {
     private readonly maxIterInstructions = 24,
   ) {}
 
-  /** Widest PC seen since this loop started, so a big loop body can be told
-   *  from a tight spin. */
-  private loopLow = 0;
-  private loopHigh = 0;
   /** Instructions seen since the last time this loop closed. */
   private sinceIter = 0;
   /**
@@ -232,77 +238,54 @@ export class IdleSpinDetector {
     if (prev === -1) return false;
     this.sinceIter++;
 
-    // The common case by far — a step forward inside the same code — is
-    // handled here and returns, so the loop-close bookkeeping below runs only
-    // on a backward branch. This function is called once per emulated
-    // instruction; on a 165 M-instruction boot every field access in it is
-    // 165 M field accesses.
-    if (pc >= prev) {
-      if (pc > prev + this.maxStride) {
-        // Long forward jump (call / loop exit) — left the tight spin.
-        this.reset();
-      } else if (pc > this.loopHigh) {
-        this.loopHigh = pc;
-      }
+    // The common case by far, a step forward inside the same code, is
+    // handled here and returns, so the loop-close bookkeeping runs only on a
+    // backward branch. This function is called once per emulated instruction;
+    // on a 165 M-instruction boot every field access in it is 165 M field
+    // accesses, and it is this short so that the engine puts it into the loop
+    // that calls it.
+    if (pc < prev) return this.closeTurn(prev, pc, gpio, regs);
+    // Long forward jump (call / loop exit): left the tight spin.
+    if (pc > prev + this.maxStride) this.reset();
+    return false;
+  }
+
+  /** Backward branch from `prev` to `pc`: one loop iteration just closed. */
+  private closeTurn(
+    prev: number,
+    pc: number,
+    gpio: () => number,
+    regs?: ArrayLike<number>,
+  ): boolean {
+    const iterLength = this.sinceIter;
+    this.sinceIter = 0;
+    const another =
+      // Too much work in one turn of the loop to be a wait.
+      iterLength > this.maxIterInstructions ||
+      // First time we land on this loop top (or the loop moved).
+      this.loopTarget !== pc ||
+      // Too wide to be a busy-wait: a turn only goes up from the loop's top to
+      // its branch back. An interpreter's dispatch loop looks exactly like a
+      // spin from the outside, and eliding it races the clock ahead of work
+      // that is really happening.
+      prev - pc > this.maxLoopSpan;
+    this.loopTarget = pc;
+    this.iters = another ? 1 : this.iters + 1;
+    const g = this.threshold - this.iters > this.pinTurns ? null : gpio();
+    // A pin changed during the iteration: real work (bit-bang) or an input
+    // arrived.  Not idle; restart the count from this iteration.
+    const moved = g !== null && this.gpioAtLastIter !== null && g !== this.gpioAtLastIter;
+    this.gpioAtLastIter = g;
+    if (another || moved) {
+      this.spin++;
+      this.iters = 1;
       return false;
     }
-
-    // A backward branch is the loop's top, so it is also its lowest PC.
-    if (pc < this.loopLow) this.loopLow = pc;
-
-    {
-      // Backward branch — one loop iteration just closed.
-      const g = gpio();
-      const iterLength = this.sinceIter;
-      this.sinceIter = 0;
-      if (iterLength > this.maxIterInstructions) {
-        // Too much work in one turn of the loop to be a wait.
-        this.spin++;
-        this.loopTarget = pc;
-        this.gpioAtLastIter = g;
-        this.iters = 1;
-        this.loopLow = pc;
-        this.loopHigh = prev;
-        return false;
-      }
-      if (this.loopTarget !== pc) {
-        // First time we land on this loop top (or the loop moved): start over.
-        this.spin++;
-        this.loopTarget = pc;
-        this.gpioAtLastIter = g;
-        this.iters = 1;
-        this.loopLow = pc;
-        this.loopHigh = prev;
-        return false;
-      }
-      if (this.loopHigh - this.loopLow > this.maxLoopSpan) {
-        // Too wide to be a busy-wait. An interpreter's dispatch loop looks
-        // exactly like a spin from the outside, and eliding it races the clock
-        // ahead of work that is really happening.
-        this.spin++;
-        this.iters = 1;
-        this.loopLow = pc;
-        this.loopHigh = prev;
-        this.gpioAtLastIter = g;
-        return false;
-      }
-      if (g !== this.gpioAtLastIter) {
-        // A pin changed during the iteration — real work (bit-bang) or an
-        // input arrived.  Not idle; restart the count from this iteration.
-        this.spin++;
-        this.gpioAtLastIter = g;
-        this.iters = 1;
-        return false;
-      }
-      this.iters++;
-      if (regs && this.keepsCount(regs)) {
-        this.iters = 1; // look again: the count may end in a wait
-        return false;
-      }
-      return this.iters >= this.threshold;
+    if (regs && this.keepsCount(regs)) {
+      this.iters = 1; // look again: the count may end in a wait
+      return false;
     }
-
-    return false;
+    return this.iters >= this.threshold;
   }
 
   /** Call right after eliding a slice so the firmware re-checks its deadline
@@ -316,9 +299,7 @@ export class IdleSpinDetector {
     this.prevPc = -1;
     this.loopTarget = -1;
     this.iters = 0;
-    this.gpioAtLastIter = -1;
-    this.loopLow = 0;
-    this.loopHigh = 0;
+    this.gpioAtLastIter = null;
     this.sinceIter = 0;
   }
 }
@@ -587,6 +568,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    */
   private externalScope = new ExternalPinScopeFeed(() => this.clockMs());
   private flashCopy: Uint8Array | null = null;
+  /** The cycle count as last told (getCurrentCycles), from which it goes on when the chip is replaced. */
   private totalCycles = 0;
   /** Where the cycle counter's zero is on the engine's own clock (ns). */
   private cycleZeroNanos = 0;
@@ -596,7 +578,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private scheduledPinChanges: Array<{ cycle: number; pin: number; state: boolean }> = [];
   /** Line-owning sensor models hosted on this CPU (simulation/line). Built lazily: it closes over the port. */
   private lines: LineSensorHub | null = null;
-  private pioStepAccum = 0;
+  /** clk_sys of the chip that is in (paceChip). One put in by hand runs at the engine's 125 MHz. */
+  private sys: Pick<Rp2040Clock, 'cycleNanos'> = { cycleNanos: CYCLE_NANOS };
   private usbCDC: USBCDC | null = null;
   /** The guest configured its CDC device: there is a port to type into. */
   private usbConsoleOpen = false;
@@ -606,7 +589,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   /** The cycles that TURN_WALL_MS left of the last frame, and what goes on with them. */
   private owed = 0;
   private rest: ReturnType<typeof setTimeout> | undefined;
-  private readonly idleDetector = new IdleSpinDetector();
+  // The scan of the pins costs more than a turn. Whatever moves them beside the
+  // program is an alarm or a scheduled change, and no skip goes past those.
+  private readonly idleDetector = new IdleSpinDetector(32, COUNT_TURNS);
   /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
   private padMoves = 0;
 
@@ -876,7 +861,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   /**
    * Fires for every GPIO pin transition with a millisecond timestamp.
    * Used by the oscilloscope / logic analyzer.
-   * timeMs is derived from the RP2040 cycle counter (cycles / F_CPU * 1000).
+   * timeMs is the engine's own clock.
    */
   public onPinChangeWithTime: ((pin: number, state: boolean, timeMs: number) => void) | null = null;
 
@@ -1094,18 +1079,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.rp2040.adc.channelValues[3] = 2048;
     this.rp2040.adc.channelValues[4] = 876;
 
-    // Patch PIO (same as initMCU)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const pio of (this.rp2040 as any).pio) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      pio.run = function (this: any) {
-        if (this.runTimer) {
-          clearTimeout(this.runTimer);
-          this.runTimer = null;
-        }
-      };
-    }
-    this.pioStepAccum = 0;
+    this.paceChip(this.rp2040);
 
     // The PIO-peripheral hooks were installed on the RP2040 instance that
     // existed at board-creation time. loadMicroPython just swapped in a fresh
@@ -1501,26 +1475,18 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     // For 27°C: V = 0.706V → ADC = 0.706/3.3 * 4095 ≈ 876
     this.rp2040.adc.channelValues[4] = 876;
 
-    // ── Patch PIO to use synchronous stepping instead of setTimeout ──
-    // rp2040js PIO uses setTimeout(() => this.run(), 0) which deadlocks
-    // when the CPU busy-waits for PIO FIFO space (e.g. pio_sm_put_blocking).
-    // We step PIO synchronously in the execute loop instead.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const pio of (this.rp2040 as any).pio) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      pio.run = function (this: any) {
-        if (this.runTimer) {
-          clearTimeout(this.runTimer);
-          this.runTimer = null;
-        }
-        // No-op: execute loop calls pio.step() synchronously
-      };
-    }
-    this.pioStepAccum = 0;
+    this.paceChip(this.rp2040);
 
     // ── Set up GPIO listeners ────────────────────────────────────────
     this.setupGpioListeners();
     this.busMcuReset();
+  }
+
+  /** A new chip runs on its own clk_sys, core and PIO. */
+  private paceChip(mcu: RP2040): void {
+    const sys = new Rp2040Clock(mcu);
+    clockPio(sys);
+    this.sys = sys;
   }
 
   /**
@@ -1800,7 +1766,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.lastTimestamp = 0;
     this.owed = 0;
     this.idleDetector.reset();
-    console.log('[RP2040] Starting simulation at 125 MHz...');
+    console.log('[RP2040] Starting simulation...');
 
     const execute = (timestamp: number) => {
       if (!this.running || !this.rp2040) return;
@@ -1840,7 +1806,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    * Returns counters for tests. Keeps simulated time locked to wall-clock:
    * idle spins (busy-wait `delay()`) and WFI sleeps advance the clock instead
    * of executing every idle cycle, so timing stays correct even when the host
-   * cannot emulate 125 MHz in real time. Exposed (not private) so the
+   * cannot emulate the core in real time. Exposed (not private) so the
    * real-time scheduler can be driven deterministically in tests without rAF.
    * The frame ends after `wallMs` of the page's time, done or not.
    */
@@ -1874,18 +1840,18 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.pumpUart(0);
     this.pumpUart(1);
     const { core } = this.rp2040;
-    const clock = (this.rp2040 as unknown as { clock?: SimClock }).clock ?? null;
-    const pioDiv = this.getPIOClockDiv();
+    const clock = this.rp2040.clock as unknown as SimClock;
     // The levels of the 30 inputs, and above them a count of the outputs' moves.
     const gpioSnapshot = () => this.rp2040!.gpioValues + (this.padMoves % 0x100000) * 2 ** 32;
 
+    const began = clock.nanos;
+    const end = began + cyclesTarget * CYCLE_NANOS;
     const until = performance.now() + wallMs;
     let turns = 0;
-    let cyclesDone = 0;
     let instructionsExecuted = 0;
-    while (cyclesDone < cyclesTarget && this.holds === 0) {
+    while (clock.nanos < end && this.holds === 0) {
       if ((++turns & 1023) === 0 && performance.now() > until) {
-        this.owed = cyclesTarget - cyclesDone;
+        this.owed = (end - clock.nanos) / CYCLE_NANOS;
         break;
       }
       if (core.waiting) {
@@ -1895,13 +1861,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         // neither, the frame's time passes all the same: a guest that waits
         // for a pin alone used to stop its own clock, so the level another
         // board had placed on that clock never came and it slept for good.
-        if (!clock) {
-          this.stepPIO();
-          break;
-        }
-        const jumped = this.advanceClock(cyclesTarget - cyclesDone, pioDiv, clock);
-        if (jumped <= 0 && core.waiting) break;
-        cyclesDone += jumped;
+        if (!this.advanceClock(end, clock) && core.waiting) break;
       } else if (this.idleDetector.observe(core.PC, gpioSnapshot, core.registers)) {
         // Detected a side-effect-free busy-wait spin (e.g. delay()): advance
         // the clock over it instead of grinding every cycle. Capped at the
@@ -1916,32 +1876,30 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         // same (LineTimeline). The WFI branch above is exempt: a sleeping core
         // retires nothing. `skipBudget` is 0 while the floor holds; the frame
         // then executes the instruction it would have skipped.
+        const now = this.getCurrentCycles();
         if (this.idleDetector.spin !== this.waitSpin) {
           this.waitSpin = this.idleDetector.spin;
-          this.waitFrom = this.totalCycles;
+          this.waitFrom = now;
         }
         const slice = Math.min(
           IDLE_SLICE_MAX_CYCLES,
-          Math.max(IDLE_SLICE_MIN_CYCLES, Math.floor((this.totalCycles - this.waitFrom) / IDLE_SLICE_PART)),
+          Math.max(IDLE_SLICE_MIN_CYCLES, Math.floor((now - this.waitFrom) / IDLE_SLICE_PART)),
         );
-        const budget = this.lines
-          ? this.lines.skipBudget(Math.min(cyclesTarget - cyclesDone, slice), this.totalCycles)
-          : Math.min(cyclesTarget - cyclesDone, slice);
-        const jumped = this.advanceClock(budget, pioDiv, clock);
-        if (jumped <= 0) {
-          cyclesDone += this.execOne(core, clock, pioDiv);
-          instructionsExecuted++;
-        } else {
-          cyclesDone += jumped;
+        const budget = this.lines ? this.lines.skipBudget(slice, now) : slice;
+        if (this.advanceClock(Math.min(end, clock.nanos + budget * CYCLE_NANOS), clock)) {
           // One more turn of the loop is all a wait needs to see its deadline.
           this.idleDetector.noteElided(1);
+        } else {
+          this.execOne(core, clock);
+          instructionsExecuted++;
         }
       } else {
-        cyclesDone += this.execOne(core, clock, pioDiv);
+        this.execOne(core, clock);
         instructionsExecuted++;
       }
       if (this.readBack?.due) this.readBack.settle();
     }
+    const cyclesDone = (clock.nanos - began) / CYCLE_NANOS;
     if (this.holds > 0) this.restOfFrame = cyclesTarget - cyclesDone;
     // The Wire and SPI edges the clock reached this frame go to the scope
     // in one go; the ones drawn ahead of it wait (busScope.ts).
@@ -1977,35 +1935,21 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     sink(pin, state, timeMs);
   };
 
-  /** Execute one ARM instruction in the production loop, advancing the clock
-   *  and stepping PIO. Returns the cycles it took. */
-  private execOne(
-    core: { executeInstruction(): number },
-    clock: SimClock | null,
-    pioDiv: number,
-  ): number {
-    const cycles: number = core.executeInstruction();
-    if (clock) clock.tick(cycles * CYCLE_NANOS);
-    this.totalCycles += cycles;
-    this.pioStepAccum += cycles;
-    while (this.pioStepAccum >= pioDiv) {
-      this.pioStepAccum -= pioDiv;
-      this.stepPIO();
-    }
-    this.flushScheduledPinChanges();
-    return cycles;
+  /** Execute one ARM instruction in the production loop, with the time it takes. */
+  private execOne(core: { executeInstruction(): number }, clock: SimClock): void {
+    clock.tick(core.executeInstruction() * this.sys.cycleNanos);
+    if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
   }
 
   /**
-   * Advance the simulated clock by up to `budgetCycles` WITHOUT executing
-   * instructions, stepping PIO at the PIO clock rate so GPIO timestamps stay
-   * accurate. Never advances past the next timer alarm or the next scheduled
-   * pin change (so those still fire at their exact simulated time), and stops
-   * where something along the way (a chip's timer, a PIO edge) wakes a core
-   * that was asleep. Returns the number of cycles actually advanced.
+   * Advance the simulated clock to `until` at most, in its nanoseconds, WITHOUT
+   * executing instructions. Never advances past the next alarm (a timer, an
+   * edge of the PWM or of the PIO) or the next scheduled pin change, so those
+   * still fire at their exact simulated time. False if there was nothing to
+   * skip.
    */
-  private advanceClock(budgetCycles: number, pioDiv: number, clock: SimClock | null): number {
-    if (budgetCycles <= 0 || !clock) return 0;
+  private advanceClock(until: number, clock: SimClock): boolean {
+    if (until <= clock.nanos) return false;
     const core = this.rp2040?.core;
     const asleep = core?.waiting === true;
     // What is due by now goes first: a level another board placed on this
@@ -2016,34 +1960,19 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       clock.tick(0);
       due = true;
     }
-    if (asleep ? !core!.waiting : due) return 0;
-    const alarmNanos: number = clock.nanosToNextAlarm ?? 0;
-    const alarmCycles = alarmNanos > 0 ? Math.ceil(alarmNanos / CYCLE_NANOS) : Infinity;
-    const nextPin =
-      this.scheduledPinChanges.length > 0
-        ? this.scheduledPinChanges[0].cycle - this.totalCycles
-        : Infinity;
-    let jumped = Math.min(budgetCycles, alarmCycles, nextPin > 0 ? nextPin : Infinity);
-    if (!Number.isFinite(jumped) || jumped <= 0) return 0;
-    jumped = Math.ceil(jumped);
-
-    // Both blocks stopped: nothing to step, and the skip is one tick.
-    const pioSteps = this.pioRuns() ? Math.min(Math.floor(jumped / pioDiv), 50000) : 0;
-    let done = 0;
-    for (let i = 0; i < pioSteps; i++) {
-      clock.tick(pioDiv * CYCLE_NANOS);
-      done += pioDiv;
-      this.stepPIO();
-      const next = this.scheduledPinChanges[0];
-      if ((asleep && !core!.waiting) || (next && next.cycle <= this.totalCycles + done)) {
-        jumped = done; // the PIO woke the guest, or put a level on a pin for now
-        break;
-      }
-    }
-    if (jumped > done) clock.tick((jumped - done) * CYCLE_NANOS);
-    this.totalCycles += jumped;
+    if (asleep ? !core!.waiting : due) return false;
+    const nextPin = this.scheduledPinChanges[0];
+    const stop = Math.min(
+      until,
+      clock.nextAlarm?.nanos ?? Infinity,
+      nextPin ? this.cycleZeroNanos + nextPin.cycle * CYCLE_NANOS : Infinity,
+    );
+    // Whole cycles of the chip, as its instructions take, and one at least: a
+    // level placed at a fraction of a count is due when that count is over.
+    const { cycleNanos } = this.sys;
+    clock.tick(Math.max(1, Math.ceil((stop - clock.nanos) / cycleNanos)) * cycleNanos);
     this.flushScheduledPinChanges();
-    return jumped;
+    return true;
   }
 
   stop(): void {
@@ -2088,17 +2017,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         // The same ports as every other rebuild: never a bare loopback,
         // which is what used to deafen every SPI part after this reset.
         this.wireSpi(this.rp2040);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for (const pio of (this.rp2040 as any).pio) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          pio.run = function (this: any) {
-            if (this.runTimer) {
-              clearTimeout(this.runTimer);
-              this.runTimer = null;
-            }
-          };
-        }
-        this.pioStepAccum = 0;
+        this.paceChip(this.rp2040);
         this.setupGpioListeners();
         this.busMcuReset();
       } else {
@@ -2136,7 +2055,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     return clk?.nanos != null ? clk.nanos / 1_000_000 : 0;
   }
 
-  /** The rate the core is run at, in cycles per guest second (not the guest's clk_sys). */
+  /** The rate `getCurrentCycles()` counts at, per guest second: always the same, and not the guest's clk_sys. */
   getClockHz(): number {
     return F_CPU;
   }
@@ -2147,26 +2066,23 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   }
 
   /**
-   * Total CPU cycles since the last reset or load: the engine's clock, in
-   * cycles. The counter the frame loop keeps is behind it inside a tick (an
-   * alarm's callback, a PIO step of a skip), by as much as the skip is long.
+   * The time since the last reset or load, in cycles of `getClockHz()`: the
+   * engine's clock, so it is right inside a tick as well (an alarm's callback,
+   * an edge of the PIO in a skip).
    */
   getCurrentCycles(): number {
     const nanos = this.rp2040?.clock?.nanos;
-    if (typeof nanos !== 'number') return this.totalCycles;
-    return Math.max(this.totalCycles, Math.floor((nanos - this.cycleZeroNanos) / CYCLE_NANOS));
+    if (typeof nanos === 'number') {
+      this.totalCycles = Math.floor((nanos - this.cycleZeroNanos) / CYCLE_NANOS);
+    }
+    return this.totalCycles;
   }
 
   /**
    * Simulated time in NANOSECONDS, or -1 before the chip exists.
    *
-   * A CPU cycle count is the wrong ruler for anything a PERIPHERAL emits. The
-   * PIO runs off its own divider and steps between instructions, so several
-   * PIO edges can land inside one CPU cycle and read back as simultaneous —
-   * which is what made a WS2812 driven from PIO (every RP2040 NeoPixel, see
-   * Adafruit_Neopixel_RP2.cpp) decode as zero-width pulses. rp2040js advances
-   * this clock per instruction in execOne, before stepPIO, so it separates
-   * edges the cycle counter cannot.
+   * The finer ruler of the two: at 200 MHz the chip makes edges 5 ns apart, and
+   * a count of `getCurrentCycles()` is 8 ns.
    */
   getCurrentNanos(): number {
     const clock = (this.rp2040 as unknown as { clock?: { nanos?: number } } | null)?.clock;
@@ -2183,44 +2099,13 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.scheduledPinChanges.splice(i, 0, { cycle: atCycle, pin, state });
   }
 
-  /** Get the PIO clock divider from the first enabled state machine. */
-  private getPIOClockDiv(): number {
-    if (!this.rp2040) return 64;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const pio of (this.rp2040 as any).pio) {
-      if (pio.stopped) continue;
-      for (const m of pio.machines) {
-        if (m.enabled) {
-          return Math.max(1, m.clockDivInt || 1);
-        }
-      }
-    }
-    return 64; // default
-  }
-
-  /** A PIO block has a state machine running. */
-  private pioRuns(): boolean {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pio = (this.rp2040 as any)?.pio;
-    return (pio?.[0] && !pio[0].stopped) || (pio?.[1] && !pio[1].stopped) || false;
-  }
-
-  /** Step PIO state machines synchronously (prevents setTimeout deadlock). */
-  private stepPIO(): void {
-    if (!this.rp2040) return;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pio = (this.rp2040 as any).pio;
-    if (pio[0] && !pio[0].stopped) pio[0].step();
-    if (pio[1] && !pio[1].stopped) pio[1].step();
-  }
-
   /** Put the levels due by now on their pins; true if there was any. */
   private flushScheduledPinChanges(): boolean {
     if (this.scheduledPinChanges.length === 0) return false;
     let any = false;
     while (
       this.scheduledPinChanges.length > 0 &&
-      this.scheduledPinChanges[0].cycle <= this.totalCycles
+      this.scheduledPinChanges[0].cycle <= this.getCurrentCycles()
     ) {
       const { pin, state } = this.scheduledPinChanges.shift()!;
       this.setPinState(pin, state);
@@ -2325,34 +2210,32 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   }
 
   /**
-   * Execute one ARM instruction synchronously and return the number
-   * of CPU cycles it took.  Mirrors `AVRSimulator.step()` for tests
+   * Execute one ARM instruction synchronously and return how long it
+   * took, as `getCurrentCycles()` counts.  Mirrors `AVRSimulator.step()` for tests
    * that need deterministic single-stepping outside the
    * `requestAnimationFrame` loop used in production.  No-op if the
    * firmware has not been loaded.
    *
-   * Does NOT advance PIO or fire scheduled pin changes — for those
-   * use the production `start()` loop or call `stepCycles(n)`.
+   * Does NOT fire scheduled pin changes: for those use the production
+   * `start()` loop.
    */
   step(): number {
     if (!this.rp2040) return 0;
-    const core = this.rp2040.core;
-    const clock = this.rp2040.clock;
+    const { core } = this.rp2040;
+    const clock = this.rp2040.clock as unknown as SimClock;
+    const { cycleNanos } = this.sys;
     if (core.waiting) {
       // CPU is in WFE/WFI — advance clock to the next alarm so an
       // interrupt can wake it.  Without this, single-stepping a
       // waiting CPU spins indefinitely.
-      // Whole cycles, so the counter and the engine's clock stay in step.
-      const jump = Math.max(1, Math.ceil((clock?.nanosToNextAlarm ?? 0) / CYCLE_NANOS));
-      if (clock) clock.tick(jump * CYCLE_NANOS);
-      this.totalCycles += jump;
-      return jump;
+      const jump = Math.max(1, Math.ceil(clock.nanosToNextAlarm / cycleNanos)) * cycleNanos;
+      clock.tick(jump);
+      return jump / CYCLE_NANOS;
     }
-    const cycles: number = core.executeInstruction();
-    if (clock) clock.tick(cycles * CYCLE_NANOS);
-    this.totalCycles += cycles;
+    const nanos = core.executeInstruction() * cycleNanos;
+    clock.tick(nanos);
     if (this.readBack?.due) this.readBack.settle();
-    return cycles;
+    return nanos / CYCLE_NANOS;
   }
 
   /**

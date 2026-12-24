@@ -2,7 +2,7 @@
 
 > Status: **Functional** · In-browser emulation · No backend dependencies
 > Engine: **rp2040js** — ARM Cortex-M0+ emulator in TypeScript
-> Platform: **RP2040 @ 125 MHz** — dual-core ARM Cortex-M0+ (single core emulated)
+> Platform: **RP2040 at the clock its program sets** (200 MHz in an arduino-pico sketch, 125 MHz in MicroPython), dual-core ARM Cortex-M0+ (single core emulated)
 > Available on: all platforms (Windows, macOS, Linux, Docker)
 > Applies to: **Raspberry Pi Pico**, **Raspberry Pi Pico W**
 
@@ -91,7 +91,7 @@ Arduino Sketch (.ino)
         │
         ▼  PC reset to 0x10000000 (FLASH_START_ADDRESS)
   CortexM0Core.executeInstruction()  ←  requestAnimationFrame @ 60 FPS
-        │                                2,083,333 cycles/frame (125 MHz ÷ 60)
+        │                                the time since the last frame, at the guest's clk_sys
         ├── GPIO listener → PinManager → visual component update
         ├── UART0/UART1 byte → onSerialData → Serial Monitor
         ├── ADC channel read → channelValues[ch] → analogRead()
@@ -135,16 +135,14 @@ Arduino Sketch (.ino)
 | PWM | Available on any GPIO |
 | Timers | Used internally for `delay()`, `millis()` |
 | Watchdog | Present (reads return 0) |
-| PLL / Clock | Simulated at fixed 125 MHz |
+| PLL / Clock | `clk_sys` follows PLL_SYS and the CLOCKS registers, also in the middle of a run (`set_sys_clock_khz()`, `machine.freq()`) |
+| PIO | Both blocks: every state machine on the ticks of its own clock divider, with delays, side-set, stalls, FIFOs and IRQs |
+| DMA | 12 channels, paced by the requests of the peripherals (of the PIO for sound over I2S, for instance) |
 
 ### Peripherals NOT Emulated
 
 - **WiFi/BLE** (Pico W: CYW43439 wireless chip)
 - **USB device stack** (USB device enumeration)
-- **DMA transfers** (DMA control registers return 0)
-- **PIO state machines** (PIO registers return 0)
-
-> PIO in particular is a significant limitation — `PicoLED`, `WS2812` (NeoPixel), `DHT`, and other timing-critical libraries that rely on PIO will not function.
 
 ---
 
@@ -459,36 +457,38 @@ Visual PWM feedback (LED dimming) in the simulator canvas uses the `onPwmChange`
 
 ## 13. Simulation Execution Loop
 
-The simulation runs at **60 FPS** using `requestAnimationFrame`. Each frame executes enough CPU cycles to match a 125 MHz clock:
+The simulation runs at **60 FPS** using `requestAnimationFrame`. Each frame moves the guest's clock on by the time that has gone by on the page. That clock is the engine's own, in nanoseconds, and there are two counts of it:
 
 ```
-F_CPU            = 125,000,000 Hz
-CYCLE_NANOS      = 1e9 / F_CPU  = 8 ns/cycle
-CYCLES_PER_FRAME = F_CPU / 60   = 2,083,333 cycles/frame
+clk_sys          what the program set its PLL to, 5 ns a cycle at 200 MHz: the core,
+                 the SysTick, the PWM and the PIO run on it (rp2040Clock.ts)
+getClockHz()     125,000,000 always, 8 ns a count: what getCurrentCycles() tells to
+                 parts, chips, buses and other boards
 ```
+
+The second one is fixed on purpose. A boot alone changes `clk_sys` several times, and whoever keeps a count of cycles would hold a wrong one after each change.
 
 ### WFI Optimization
 
-When the ARM core executes a **WFI** (Wait For Interrupt) instruction — which Arduino uses during `delay()` and `sleep()` — the loop skips ahead to the next pending timer alarm instead of executing millions of NOP-equivalent cycles:
+When the ARM core executes a **WFI** or **WFE** (Wait For Interrupt, Wait For Event) instruction, which the cores use in `delay()` and `sleep()`, the loop goes straight to the next pending alarm instead of executing millions of NOP-equivalent cycles:
 
 ```typescript
-while (cyclesDone < cyclesTarget) {
+while (clock.nanos < end) {
   if (core.waiting) {
-    // CPU is sleeping — jump to next alarm
-    const jump = clock.nanosToNextAlarm;
-    if (jump <= 0) break;
-    clock.tick(jump);
-    cyclesDone += Math.ceil(jump / CYCLE_NANOS);
+    // CPU is sleeping: on to the next alarm (a timer, an edge of the PWM or the PIO)
+    advanceClock(end, clock);
   } else {
     // Execute one ARM instruction
-    const cycles = core.executeInstruction();
-    clock.tick(cycles * CYCLE_NANOS);
-    cyclesDone += cycles;
+    clock.tick(core.executeInstruction() * sys.cycleNanos);
   }
 }
 ```
 
-This allows `delay(1000)` to complete in microseconds of real time instead of simulating all 125 million cycles.
+This allows `delay(1000)` to complete in microseconds of real time instead of simulating all 200 million cycles. A loop that only polls the timer is skipped over in the same way (`IdleSpinDetector`).
+
+### PIO
+
+`rp2040js` knows what an instruction of a state machine does, not when. `simulation/rp2040Pio.ts` runs every state machine on the ticks of its own divider, from an alarm on the engine's clock, so its edges come at their nanosecond whether the CPU works, sleeps or has a wait skipped for it. A state machine that waits costs nothing until it is due: it sits out a stall or a delay, a loop of jumps (`jmp x--` to itself, the pulse of a servo) is worked out in one go, and a program that polls a pin or its FIFO (the reader of an encoder) goes round for nothing until one of them moves.
 
 ### Variable Speed
 
@@ -535,7 +535,7 @@ The RP2040 emulator provides timestamps for every GPIO transition using the inte
 // Callback fires on every GPIO state change
 simulator.onPinChangeWithTime = (pin: number, state: boolean, timeMs: number) => {
   // timeMs = rp2040.clock.timeUs / 1000
-  // Accurate to ~8 ns (one ARM clock cycle)
+  // Accurate to one cycle of clk_sys, 5 ns at 200 MHz
 };
 ```
 
@@ -560,10 +560,8 @@ This enables the built-in logic analyzer to display accurate waveforms for signa
 | Limitation | Detail |
 | ---------- | ------ |
 | Single-core only | RP2040 is dual-core; emulator runs core 0 only. Code that uses `multicore_launch_core1()` will not execute on core 1 |
-| No PIO | PIO state machines return 0. Libraries that depend on PIO (WS2812 NeoPixels, DHT sensors, I2S audio, quadrature encoders) will not work |
 | No WiFi (Pico W) | The CYW43439 wireless chip is not emulated; `WiFi.begin()` will not connect |
 | No USB device | USB HID, CDC, and MIDI device modes are not emulated |
-| No DMA | DMA transfers return without moving data; memcpy-based alternatives work fine |
 | No hardware FPU | ARM Cortex-M0+ has no floating-point unit; float operations are emulated in software (slower, but correct) |
 | Timing accuracy | Emulation runs at variable speed; `micros()` and `millis()` track simulated time, not wall-clock time |
 | Flash writes | `LittleFS`, `EEPROM.commit()`, and other flash-write operations may not persist across simulated resets |
@@ -601,16 +599,16 @@ npm test -- RP2040
 | Engine | `rp2040js` (browser) | `avr8js` (browser) | `RiscVCore.ts` (browser) | QEMU backend (WebSocket) |
 | Backend dependency | **No** | **No** | **No** | Yes |
 | Architecture | ARM Cortex-M0+ | AVR 8-bit | RISC-V RV32IMC | Xtensa LX6 |
-| Clock speed | 125 MHz | 16 MHz | 160 MHz | 240 MHz |
+| Clock speed | As the program sets it (125 to 200 MHz) | 16 MHz | 160 MHz | 240 MHz |
 | Binary format | `.bin` (raw) | `.hex` (Intel HEX) | `.bin` (merged flash) | `.bin` (merged flash) |
 | Arduino framework | Full | Full | Partial (no FreeRTOS) | Full |
 | Serial | UART0 + UART1 | USART0 | UART0 | UART0 |
 | ADC | 4 external + 1 temp | 6 channels (10-bit) | Not emulated | Emulated |
 | I2C | 2 buses + virtual devices | Not emulated | Not emulated | Emulated |
 | SPI | 2 buses (loopback) | Not emulated | Not emulated | Emulated |
-| PIO | **Not emulated** | N/A | N/A | N/A |
+| PIO | Both blocks | N/A | N/A | N/A |
 | PWM | All GPIO pins | Timer-based | Not emulated | LEDC (mapped) |
-| Oscilloscope support | Yes (8 ns resolution) | Yes | Yes | No |
+| Oscilloscope support | Yes (5 ns resolution) | Yes | Yes | No |
 | CI tests | Yes (Vitest) | Yes | Yes | No |
 
 ---
@@ -620,6 +618,8 @@ npm test -- RP2040
 | File | Description |
 | ---- | ----------- |
 | `frontend/src/simulation/RP2040Simulator.ts` | Main emulator wrapper (GPIO, UART, ADC, I2C, SPI, RAF loop) |
+| `frontend/src/simulation/rp2040Clock.ts` | `clk_sys`: how long a cycle takes, and which one it is now |
+| `frontend/src/simulation/rp2040Pio.ts` | The state machines of the PIO on the ticks of their clock dividers |
 | `frontend/src/simulation/rp2040-bootrom.ts` | RP2040 B1 bootrom binary (required for flash XIP) |
 | `frontend/src/simulation/PinManager.ts` | Routes GPIO events to visual components on canvas |
 | `frontend/src/store/useSimulatorStore.ts` | Zustand store — `compileBoardProgram()`, `startBoard()`, serial wiring |
