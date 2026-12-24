@@ -18,25 +18,32 @@ import { hostsChipsInWorker } from '../customChips/simulatorBridges';
 import { b64ToBytes, inflateZlib, spliceFramebufferRows } from '../customChips/inflateZlib';
 import type { ChipFramebufferFrame } from '../Esp32Bridge';
 import { chipVirtualPin } from '../customChips/chipVirtualPin';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { getBoardPinManager, getBoardSimulator, useSimulatorStore } from '../../store/useSimulatorStore';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { normalizeChipPinNames, normalizeChipPulls } from '../customChips/chipJson';
 import { clearChipDrives } from '../customChips/chipPinDrives';
 import { isSyntheticChipPin, syntheticChipPin } from '../customChips/syntheticPins';
+import { chipHome, chipOnSeveralBoards, chipPinKey, noteChipPads, rankChipHomes } from '../customChips/chipHome';
 import { resolveChipNetMembers } from '../customChips/chipNets';
+import { readChipPads } from '../customChips/chipPads';
 import { requestElectricalResolve } from '../spice/electricalResolveHook';
 import { runChipAttachExtensions } from '../customChips/chipAttachExtensions';
 import { chipUartOwner } from '../customChips/ChipRuntime';
 import { padVoltsFor, samePadVolts } from '../customChips/padVolts';
 import { seedRailPads } from '../customChips/chipRailPads';
+import { seatChip } from '../customChips/chipSeats';
 import { readChipUartPads } from '../customChips/chipUartPads';
+import { withPartPinOwnership } from '../partPinOwnership';
 import { setAdcVoltage, analogRailVolts } from './partUtils';
-import { attachUartEndpoint } from '../buses';
+import { attachDigitalPins, attachUartEndpoint } from '../buses';
+import { busRegistry } from '../buses/registry';
 import { bytesToBase64 } from '../buses/busChips';
 import { setBoardPinPull, type BoardPinHost } from '../customChips/busNets';
+import type { BusKind } from '../buses/pinFunctions';
 import { isBusCapable, type GuestClock, type UartHandle } from '../buses/types';
 import {
   CUSTOM_CHIP_ID,
+  chipBackedPart,
   recordChipBackedPart,
   type ChipBackedPartSpec,
 } from '../customChips/chipBackedParts';
@@ -222,6 +229,13 @@ export function chipRunsInWorker(
     hostsChipsInWorker(sim)
   );
 }
+
+// Of the boards a chip has pins on, its home is one whose time it can keep.
+rankChipHomes((boardId, metadataId) => {
+  if (busRegistry.hasClock(boardId)) return 'clock';
+  const { hostInWorker } = chipBackedPart(metadataId) ?? {};
+  return chipRunsInWorker(getBoardSimulator(boardId), { metadataId, hostInWorker }) ? 'worker' : 'none';
+});
 
 /** Shortest gap between two saves of a running chip's blobs. A sketch that
  *  writes its EEPROM in loop() would otherwise re-encode it every frame. */
@@ -543,10 +557,58 @@ function watchOutputPads(
 }
 
 /**
- * Run `model` as the chip of `componentId` on `simulator`: in the board's
- * worker when chipRunsInWorker says so, else in this tab. Returns the detach.
+ * Run `model` as the chip of `componentId`. On a canvas with one board that is
+ * on `simulator`, its pins resolved by `getArduinoPin`; with several, on the
+ * board the circuit and the chip's own code say (customChips/chipHome), which
+ * a chip that is still to be compiled waits for. Returns the detach.
  */
 export function attachChipHost(
+  simulator: unknown,
+  getArduinoPin: (componentPinName: string) => number | null,
+  componentId: string,
+  model: ChipHostModel,
+): () => void {
+  const canvas = useSimulatorStore.getState();
+  if (canvas.boards.length < 2) return hostChip(simulator, getArduinoPin, componentId, model);
+
+  let detach = (): void => {};
+  let gone = false;
+  const host = (module: WebAssembly.Module | null): void => {
+    if (gone) return;
+    const pads = module && readChipPads(module, model);
+    if (pads) noteChipPads(componentId, pads);
+    const home = chipHome(useSimulatorStore.getState(), componentId);
+    const sim = home === null ? null : (getBoardSimulator(home) ?? null);
+    detach = hostChip(
+      sim === null ? simulator : withPartPinOwnership(sim, home, componentId, model.metadataId),
+      (pad) => chipPinKey(useSimulatorStore.getState(), componentId, pad, home),
+      componentId,
+      model,
+    );
+  };
+  const compiled = model.module?.() ?? compiledChipModule(model.wasmBase64) ?? null;
+  if (compiled || !chipOnSeveralBoards(canvas, componentId)) host(compiled);
+  else {
+    // The one that is hosted says what is wrong with code that does not compile.
+    WebAssembly.compile(decodeWasmBase64(model.wasmBase64) as BufferSource).then(
+      (module) => {
+        rememberChipModule(model.wasmBase64, module);
+        host(module);
+      },
+      () => host(null),
+    );
+  }
+  return () => {
+    gone = true;
+    detach();
+  };
+}
+
+/**
+ * The chip on one simulator: in the board's worker when chipRunsInWorker says
+ * so, else in this tab.
+ */
+function hostChip(
   simulator: unknown,
   getArduinoPin: (componentPinName: string) => number | null,
   componentId: string,
@@ -847,6 +909,24 @@ export function attachChipHost(
     pins.filter(Boolean).map((name): [string, string] => [name, padOf(name)]),
     wires,
   );
+  // A chip may have pins on several boards. It keeps them all on the board
+  // whose simulator this is, and one that is wired to another board has the
+  // chip's own key here: its line on the bus fabric brings what that board does
+  // to it and takes what the chip does, from before chip_setup reads a level.
+  const boardId =
+    useSimulatorStore.getState().boards.find((b) => getBoardPinManager(b.id) === sim.pinManager)?.id ?? null;
+  const unseat = seatChip(componentId, { boardId, pinManager: sim.pinManager });
+  const lines =
+    boardId === null
+      ? null
+      : attachDigitalPins({
+          componentId,
+          boardId,
+          pins: [...wires].map(([name, key]) => ({ pad: padOf(name), key })),
+        });
+  const farPins = new Set(
+    [...wires].filter(([, key]) => isSyntheticChipPin(key) && busRegistry.onLine(boardId ?? '', key)).map(([name]) => name),
+  );
   // The pads the chip names apart from its pins: the fabric resolves a bus
   // pin by the pad, and padVolts / vx_pin_wired read the pad's net.
   const busPads = Object.keys(model.pads).length > 0 ? { ...model.pads } : null;
@@ -931,6 +1011,8 @@ export function attachChipHost(
         unwired,
         busPads,
         pulls,
+        farPins,
+        onBusPads: (named: readonly string[], bus: BusKind | null) => lines?.withhold(named, bus !== null),
         attrs,
         strAttrs,
         display,
@@ -1167,6 +1249,8 @@ export function attachChipHost(
     saveBlobs(true);
     if (instance) instance.dispose();
     instance = null;
+    lines?.dispose();
+    unseat();
     // Drop this chip's SPICE voltage sources so a stopped chip stops
     // driving its nets, and re-solve so the LEDs fall dark.
     clearChipDrives(componentId);

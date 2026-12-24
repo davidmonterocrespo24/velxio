@@ -28,6 +28,7 @@ import { isBoardComponent, boardPinToNumber } from '../../utils/boardPinMapping'
 import { syntheticNetPin } from './syntheticPins';
 import { breadboardGroupKey } from '../../utils/breadboardNets';
 import { isChipPad } from './chipBackedParts';
+import { chipHome } from './chipHome';
 
 // Structural view of the slice of simulator state this module needs. The real
 // useSimulatorStore state is a superset, so it satisfies this shape directly —
@@ -78,10 +79,6 @@ interface NetInfo {
   /** Distinct chip endpoint keys on the net: custom-chip pins and the chip
    *  pads of chip-backed parts (customChips/chipBackedParts). */
   chipEndpoints: Set<string>;
-  /** Board component ids with a numbered pin on this net. Used to work out
-   *  which board owns a chip, and so whether a chip-to-chip net crosses two
-   *  backend workers (see resolveChipNetMembers). */
-  boardIds: Set<string>;
 }
 
 interface ChipNetIndex {
@@ -181,7 +178,6 @@ function buildIndex(state: ChipNetState): ChipNetIndex {
         canonical: key,
         hasBoardPin: false,
         chipEndpoints: new Set(),
-        boardIds: new Set(),
       };
       nets.set(root, info);
     }
@@ -193,10 +189,7 @@ function buildIndex(state: ChipNetState): ChipNetIndex {
       const kind = board?.boardKind ?? componentId;
       // A real numbered board pin (including -1 power/GND) means a board owns
       // this net; defer to traceDetailed's board-priority rule.
-      if (boardPinToNumber(kind, pinName) !== null) {
-        info.hasBoardPin = true;
-        info.boardIds.add(componentId);
-      }
+      if (boardPinToNumber(kind, pinName) !== null) info.hasBoardPin = true;
     } else if (isChipPad(compById.get(componentId)?.metadataId, pinName)) {
       // A chip-backed part's chip pads are chip pins like a custom chip's:
       // two of them wired to each other (a shift register's serial out on
@@ -266,36 +259,28 @@ export interface ChipNetMember {
   remote: boolean;
 }
 
-/** Board that owns a chip: the board on any net the chip's pins reach. Ties
- *  resolve to the lexicographically smallest id so the answer does not depend
- *  on Map iteration order. */
-function chipOwnerBoard(idx: ChipNetIndex, chipId: string): string | null {
-  let owner: string | null = null;
-  for (const info of idx.nets.values()) {
-    let touches = false;
-    for (const ep of info.chipEndpoints) {
-      if (parseEpKey(ep).componentId === chipId) {
-        touches = true;
-        break;
-      }
-    }
-    if (!touches) continue;
-    for (const b of info.boardIds) if (owner === null || b < owner) owner = b;
-  }
-  return owner;
-}
-
 /**
- * The board a chip belongs to: the board its pins reach through the wires.
- * Null for a chip wired to no board at all (a board-less canvas, or a chip
- * wired only to other chips). Used to pick the UART pin table for the chip's
- * board and to tell a cross-worker net from a local one.
+ * The board a chip belongs to (chipHome), the one its host attaches it to.
+ * Used to tell a net between two boards' chips from one within a board. Null
+ * with no board on the canvas.
  */
 export function resolveChipOwnerBoardId(
   state: ChipNetState,
   componentId: string,
 ): string | null {
-  return chipOwnerBoard(getChipNetIndex(state), componentId);
+  return chipHome(state, componentId);
+}
+
+/** The chips on the nets of chips alone that `componentId` is on, and how many of those each shares. */
+export function chipNeighbours(state: ChipNetState, componentId: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const info of getChipNetIndex(state).nets.values()) {
+    if (info.hasBoardPin || info.chipEndpoints.size < 2) continue;
+    const chips = new Set(Array.from(info.chipEndpoints, (ep) => parseEpKey(ep).componentId));
+    if (!chips.delete(componentId)) continue;
+    for (const id of chips) out.set(id, (out.get(id) ?? 0) + 1);
+  }
+  return out;
 }
 
 /**
@@ -313,7 +298,7 @@ export function resolveChipNetMembers(
   const idx = getChipNetIndex(state);
   const owners = new Map<string, string | null>();
   const ownerOf = (chipId: string): string | null => {
-    if (!owners.has(chipId)) owners.set(chipId, chipOwnerBoard(idx, chipId));
+    if (!owners.has(chipId)) owners.set(chipId, chipHome(state, chipId));
     return owners.get(chipId) ?? null;
   };
 
@@ -359,7 +344,7 @@ export function resolveCrossBoardChipNets(state: ChipNetState): CrossBoardChipNe
   const idx = getChipNetIndex(state);
   const owners = new Map<string, string | null>();
   const ownerOf = (chipId: string): string | null => {
-    if (!owners.has(chipId)) owners.set(chipId, chipOwnerBoard(idx, chipId));
+    if (!owners.has(chipId)) owners.set(chipId, chipHome(state, chipId));
     return owners.get(chipId) ?? null;
   };
   const out: CrossBoardChipNet[] = [];
