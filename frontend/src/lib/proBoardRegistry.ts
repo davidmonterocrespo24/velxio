@@ -18,6 +18,7 @@
  */
 import type React from 'react';
 import type { ESP32BoardOptions } from '../types/boardOptions';
+import type { BoardFirmware } from './boardFirmware';
 import type { PinDrive, PowerInputRange, ResetPin } from '../simulation/spice/boardPinGroups';
 import type { ComponentRating } from '../simulation/verify/componentRatings';
 import {
@@ -216,6 +217,11 @@ export interface ProBoardDef {
   /** In-browser simulator factory (e.g. the RP2350/Hazard3 emulator). The pm
    *  argument is the store's PinManager instance. */
   createSimulator?: (pm: unknown) => ProBoardSimulator;
+  /** What the board takes as a program (its chip, the form `loadFirmware`
+   *  reads, its flash), which "Upload firmware" turns a file into. An ESP32
+   *  board has it from its esp32Family; without either the board takes no
+   *  firmware file. */
+  firmware?: BoardFirmware;
   /** Load compiled firmware into a createSimulator() instance at run time —
    *  the overlay owns the whole sequence (PIO attach, binary load, the
    *  board's own I2C chips, ...). `program` is the compiled artifact exactly as the store

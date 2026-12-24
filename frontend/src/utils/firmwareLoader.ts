@@ -1,44 +1,44 @@
 /**
- * Firmware file loader — reads .hex, .bin, and .elf files and converts them
- * into the string format expected by compileBoardProgram().
- *
- * - AVR boards expect Intel HEX text
- * - RP2040 boards expect base64-encoded raw binary
- * - ESP32 boards expect base64-encoded binary (merged flash image or raw app)
- * - STM32 boards take an ELF whole, in base64, as a compile leaves it
+ * "Upload firmware": a .hex, .bin, .elf or .uf2 turned into the program string
+ * the board's loader reads (compileBoardProgram), by the board's row in
+ * lib/boardFirmware.ts. A file the board cannot run is refused with the reason:
+ * one for another chip, with nothing where the chip starts, or larger than its
+ * flash.
  */
 
-import { BOARD_KIND_FQBN, isStm32BoardKind, type BoardKind } from '../types/board';
+import i18next from 'i18next';
+import { isKnownBoardKind, type BoardKind } from '../types/board';
 import { esp32ChipOf } from '../types/boardOptions';
+import { boardFirmware, CHIP_OF_TARGET, type BoardFirmware } from '../lib/boardFirmware';
+import {
+  binaryToIntelHex,
+  FirmwareRefusal,
+  isElf,
+  isUf2,
+  readElf,
+  readIntelHex,
+  readUf2,
+  type Segment,
+} from './firmwareFormats';
+import { b64ToBytes, bytesToB64 } from './sdCardFiles';
 
 // ── Format detection ─────────────────────────────────────────────────────────
 
-export type FirmwareFormat = 'hex' | 'bin' | 'elf';
-
-const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46]; // \x7FELF
+export type FirmwareFormat = 'hex' | 'bin' | 'elf' | 'uf2';
 
 export function detectFirmwareFormat(filename: string, bytes: Uint8Array): FirmwareFormat {
-  // Check ELF magic
-  if (
-    bytes.length >= 4 &&
-    bytes[0] === ELF_MAGIC[0] &&
-    bytes[1] === ELF_MAGIC[1] &&
-    bytes[2] === ELF_MAGIC[2] &&
-    bytes[3] === ELF_MAGIC[3]
-  ) {
-    return 'elf';
-  }
+  // What the file says of itself goes first
+  if (isElf(bytes)) return 'elf';
+  if (isUf2(bytes)) return 'uf2';
 
   // Check file extension
   const ext = filename.toLowerCase().split('.').pop() ?? '';
   if (ext === 'hex' || ext === 'ihex') return 'hex';
-  if (ext === 'elf') return 'elf';
+  if (ext === 'elf' || ext === 'uf2') return ext;
 
-  // Check if content looks like Intel HEX (first non-empty line starts with ':')
-  const firstByte = bytes[0];
-  if (firstByte === 0x3a) return 'hex'; // ':' character
-
-  return 'bin';
+  // An Intel HEX file begins with a record: a colon, and eight digits at least
+  const start = new TextDecoder().decode(bytes.subarray(0, 9));
+  return /^:[0-9a-f]{8}$/i.test(start) ? 'hex' : 'bin';
 }
 
 // ── ELF architecture detection ───────────────────────────────────────────────
@@ -92,185 +92,136 @@ export function detectArchitectureFromElf(bytes: Uint8Array): ElfInfo | null {
   return { machine, is32bit, isLittleEndian, suggestedBoard, architectureName };
 }
 
-/** The processor an Arduino core builds for, by the core's architecture (the second field of an FQBN). */
-const CORE_MACHINES: Record<string, number> = {
-  avr: EM_AVR,
-  nrf52: EM_ARM,
-  nrf54l15clean: EM_ARM,
-  renesas_uno: EM_ARM,
-  rp2040: EM_ARM,
-  samd: EM_ARM,
-  silabs: EM_ARM,
-  stm32: EM_ARM,
-};
+// ── What the board gets ─────────────────────────────────────────────────────
 
-/** Of the rp2040 core's boards, the ones with a RP2350 have cores of both kinds, and their FQBN names one. */
-const HAS_BOTH_KINDS = /:arch=/;
+const inHex = (n: number) => `0x${n.toString(16)}`;
 
-/** Whether an ELF is for the kind of processor the board has. A board nothing here knows takes any. */
-export function elfFitsBoard(elf: ElfInfo, boardKind: BoardKind): boolean {
-  const esp32 = esp32ChipOf(boardKind);
-  if (esp32) {
-    return elf.machine === (esp32 === 'esp32' || esp32 === 'esp32-s3' ? EM_XTENSA : EM_RISCV);
-  }
-  const fqbn = BOARD_KIND_FQBN[boardKind] ?? '';
-  const machine = CORE_MACHINES[fqbn.split(':')[1] ?? ''];
-  if (machine === undefined || elf.machine === machine) return true;
-  return elf.machine === EM_RISCV && HAS_BOTH_KINDS.test(fqbn);
+/** A size as people read it, rounded up: 32 KB, 41.7 KB, 16 MB. */
+function inBytes(n: number): string {
+  const [size, unit] = n < 1024 * 1024 ? [n / 1024, 'KB'] : [n / 1024 / 1024, 'MB'];
+  return `${Math.ceil(size * 10) / 10} ${unit}`;
 }
 
-// ── ELF program extraction ───────────────────────────────────────────────────
+const otherChip = (theirs: string, chip: string) =>
+  new FirmwareRefusal('otherChip', `This file is for another chip: ${theirs}, not ${chip}`, {
+    theirs,
+    chip,
+  });
 
-/** A piece of a program and the physical address it goes to. */
-interface LoadSegment {
-  paddr: number;
-  data: Uint8Array;
-}
-
-/** The size of the header an ELF32 file starts with. */
-const ELF32_HEADER = 52;
-
-/** Where the flash ends in the ELF files of avr-gcc: the RAM, the EEPROM and the fuses come after it. */
-const AVR_FLASH_END = 0x800000;
-
-/**
- * The loadable (PT_LOAD) segments of a 32-bit ELF file, by address. Throws, with
- * the reason, for a file that is no such ELF and for one that is not whole.
- */
-function loadSegmentsOf(bytes: Uint8Array): LoadSegment[] {
-  if (ELF_MAGIC.some((byte, i) => bytes[i] !== byte)) {
-    throw new Error('This is not an ELF file');
+/** The pieces of the file that are for the board's chip. */
+function segmentsFor(board: BoardFirmware, format: FirmwareFormat, bytes: Uint8Array): Segment[] {
+  if (format === 'bin') {
+    // It says nothing of its address: it goes where a chip would start it, or to the flash's first byte.
+    const address = board.startsAt.find((at) => board.chipOf(bytes, at)) ?? board.flash.base;
+    return [{ address, data: bytes }];
   }
-  if (bytes.length < ELF32_HEADER) {
-    throw new Error('The ELF file is cut short: its header is not whole');
-  }
-
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const is32bit = bytes[4] === 1;
-  const isLE = bytes[5] === 1;
-
-  if (!is32bit) {
-    throw new Error('Only 32-bit ELF files are supported');
-  }
-
-  const u16 = (off: number) => (isLE ? view.getUint16(off, true) : view.getUint16(off, false));
-  const u32 = (off: number) => (isLE ? view.getUint32(off, true) : view.getUint32(off, false));
-
-  // ELF32 header fields
-  const e_phoff = u32(28); // program header table offset
-  const e_phentsize = u16(42); // program header entry size
-  const e_phnum = u16(44); // number of program header entries
-
-  if (e_phoff === 0 || e_phnum === 0) {
-    throw new Error('ELF file has no program headers');
-  }
-
-  // Collect PT_LOAD segments
-  const PT_LOAD = 1;
-  const segments: LoadSegment[] = [];
-
-  for (let i = 0; i < e_phnum; i++) {
-    const phOff = e_phoff + i * e_phentsize;
-    if (phOff + e_phentsize > bytes.length) {
-      throw new Error('The ELF file is cut short: its program headers are not whole');
+  if (format === 'elf') {
+    const info = detectArchitectureFromElf(bytes);
+    if (info && !board.cores.includes(info.architectureName)) {
+      const { architectureName, machine } = info;
+      throw otherChip(
+        architectureName === 'Unknown' ? `ELF machine ${machine}` : architectureName,
+        board.chip,
+      );
     }
-
-    const p_type = u32(phOff);
-    if (p_type !== PT_LOAD) continue;
-
-    const p_offset = u32(phOff + 4);
-    const p_paddr = u32(phOff + 12);
-    const p_filesz = u32(phOff + 16);
-
-    if (p_filesz === 0) continue;
-    if (p_offset + p_filesz > bytes.length) {
-      throw new Error(`ELF segment at offset 0x${p_offset.toString(16)} extends beyond file`);
-    }
-
-    segments.push({
-      paddr: p_paddr,
-      data: bytes.slice(p_offset, p_offset + p_filesz),
-    });
+    return readElf(bytes);
   }
-
-  if (segments.length === 0) {
-    throw new Error('No loadable segments found in ELF file');
-  }
-
-  return segments.sort((a, b) => a.paddr - b.paddr);
-}
-
-/** A program's segments in one image, from its lowest physical address on. */
-function flatImage(segments: LoadSegment[]): Uint8Array {
-  const baseAddr = segments[0].paddr;
-  const lastSeg = segments[segments.length - 1];
-  const totalSize = lastSeg.paddr - baseAddr + lastSeg.data.length;
-  const result = new Uint8Array(totalSize);
-
-  for (const seg of segments) {
-    result.set(seg.data, seg.paddr - baseAddr);
-  }
-
-  return result;
+  const all = format === 'uf2' ? readUf2(bytes) : readIntelHex(new TextDecoder().decode(bytes));
+  const chipOf = ({ target }: Segment) =>
+    target === undefined ? board.chip : (CHIP_OF_TARGET[target] ?? inHex(target));
+  const own = all.filter((segment) => chipOf(segment) === board.chip);
+  if (own.length === 0 && all.length > 0) throw otherChip(chipOf(all[0]), board.chip);
+  return own;
 }
 
 /**
- * Extract loadable (PT_LOAD) segments from a 32-bit ELF file.
- * Returns a flat binary image starting at the lowest physical address.
+ * How far from the flash's base an address is still meant for it. avr-gcc puts
+ * the RAM, the EEPROM and the fuses from here on, and the other chips have
+ * their option bytes farther away.
  */
-export function extractLoadSegmentsFromElf(bytes: Uint8Array): Uint8Array {
-  return flatImage(loadSegmentsOf(bytes));
+const FLASH_REACH = 0x800000;
+
+/** The board's flash with the program in it, up to its last byte: 0xff where the file has nothing. */
+function flashWith(segments: Segment[], { base, size }: BoardFirmware['flash']): Uint8Array {
+  const reach = Math.max(size, FLASH_REACH);
+  const own = segments.filter(({ address }) => address >= base && address < base + reach);
+  let end = 0;
+  for (const { address, data } of own) end = Math.max(end, address - base + data.length);
+  const flash = new Uint8Array(end).fill(0xff);
+  for (const { address, data } of own) flash.set(data, address - base);
+  // A file filled up to the flash of a larger chip has no more than its program.
+  while (end > size && flash[end - 1] === 0xff) end--;
+  return flash.subarray(0, end);
 }
 
-// ── Binary ↔ Intel HEX conversion ───────────────────────────────────────────
-
-/** One line of an Intel HEX file. */
-function hexRecord(type: number, address: number, data: ArrayLike<number>): string {
-  const bytes = [data.length, (address >> 8) & 0xff, address & 0xff, type, ...Array.from(data)];
-  // Two's complement checksum
-  bytes.push(-bytes.reduce((sum, b) => sum + b, 0) & 0xff);
-  return ':' + bytes.map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join('');
-}
-
-/** Convert a flat binary to Intel HEX text format (16 bytes per data record). */
-export function binaryToIntelHex(data: Uint8Array): string {
-  const lines: string[] = [];
-  const BYTES_PER_LINE = 16;
-
-  for (let addr = 0; addr < data.length; addr += BYTES_PER_LINE) {
-    // A data record has the low 16 bits of its address: the others go before each next 64 KB.
-    if (addr > 0 && (addr & 0xffff) === 0) {
-      lines.push(hexRecord(0x04, 0, [(addr >>> 24) & 0xff, (addr >>> 16) & 0xff]));
-    }
-    lines.push(hexRecord(0x00, addr, data.subarray(addr, addr + BYTES_PER_LINE)));
+/** A file in the form the board's loader reads. Throws a FirmwareRefusal for one the board cannot run. */
+function programFor(boardKind: BoardKind, format: FirmwareFormat, bytes: Uint8Array): string {
+  const board = boardFirmware(boardKind);
+  const asItIs = () => (format === 'hex' ? new TextDecoder().decode(bytes) : bytesToB64(bytes));
+  if (!board) {
+    // One whose kind the overlay has yet to register: savedProgramFor reads it then.
+    if (!isKnownBoardKind(boardKind)) return asItIs();
+    throw new FirmwareRefusal('takesNone', 'This board takes no firmware file');
   }
 
-  lines.push(hexRecord(0x01, 0, []));
-  return lines.join('\n');
-}
+  const { chip, form, startsAt, chipOf } = board;
+  const { base, size } = board.flash;
+  const segments = segmentsFor(board, format, bytes);
+  if (form === 'file' && format !== 'uf2') return asItIs();
 
-/** Convert ArrayBuffer to base64 string. */
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const flash = flashWith(segments, board.flash);
+  const theirs = startsAt.map((at) => chipOf(flash.subarray(at - base), at)).find(Boolean);
+  if (theirs && theirs !== chip) throw otherChip(theirs, chip);
+  if (!theirs) {
+    const address = inHex(startsAt[0]);
+    throw esp32ChipOf(boardKind)
+      ? new FirmwareRefusal(
+          'needsMerged',
+          `This file has no bootloader for the ${chip} at ${address}, so it is not the merged .bin`,
+          { chip },
+        )
+      : new FirmwareRefusal(
+          'nothingToStart',
+          `This file has no program at ${address}, where the ${chip} starts`,
+          { chip, address },
+        );
   }
-  return btoa(binary);
+  if (flash.length > size) {
+    throw new FirmwareRefusal(
+      'tooLarge',
+      `The program is too large: it takes ${flash.length} bytes, and the flash has ${size}`,
+      { size: inBytes(flash.length), max: inBytes(size) },
+    );
+  }
+  if (form === 'image') return bytesToB64(flash);
+  return format === 'hex' ? asItIs() : binaryToIntelHex(flash, base);
 }
 
-// ── Board classification helpers ─────────────────────────────────────────────
-
-const AVR_BOARDS = new Set<BoardKind>(['arduino-uno', 'arduino-nano', 'arduino-mega', 'attiny85']);
-
-const RP2040_BOARDS = new Set<BoardKind>(['raspberry-pi-pico', 'pi-pico-w']);
-
-function isAvrBoard(kind: BoardKind): boolean {
-  return AVR_BOARDS.has(kind);
+/** The same for a program the store kept, in whatever form it is. */
+export function savedProgramFor(boardKind: BoardKind, program: string): string {
+  const isHex = /^\s*:/.test(program);
+  let bytes: Uint8Array;
+  try {
+    bytes = isHex ? new TextEncoder().encode(program) : b64ToBytes(program);
+  } catch {
+    throw new FirmwareRefusal('unreadable', 'The saved program is neither Intel HEX nor base64');
+  }
+  try {
+    return programFor(boardKind, isHex ? 'hex' : detectFirmwareFormat('', bytes), bytes);
+  } catch (err) {
+    // A build for a larger flash than the engine has: it runs as it did when it was compiled.
+    if (err instanceof FirmwareRefusal && err.code === 'tooLarge') return program;
+    throw err;
+  }
 }
 
-function isRp2040Board(kind: BoardKind): boolean {
-  return RP2040_BOARDS.has(kind);
+/** What the user reads of a load that failed: a refusal, in the language of the page. */
+export function refusalText(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (!(err instanceof FirmwareRefusal)) return message;
+  return (
+    i18next.t(`editor.firmware.${err.code}`, { ...err.params, defaultValue: message }) ?? message
+  );
 }
 
 // ── Main entry point ─────────────────────────────────────────────────────────
@@ -286,7 +237,13 @@ export interface FirmwareLoadResult {
   message: string;
 }
 
-const MAX_FILE_SIZE = 16 * 1024 * 1024; // 16 MB absolute max
+/**
+ * What a page reads at once. It says nothing of the program: an ELF can have
+ * tens of MB of debug information, and a UF2 is twice its program.
+ */
+const MAX_FILE_SIZE = 64 * 1024 * 1024;
+
+const FORMAT_NAMES = { hex: 'Intel HEX', bin: 'binary', elf: 'ELF', uf2: 'UF2' };
 
 /**
  * Read a firmware file and convert it to the format expected by compileBoardProgram().
@@ -299,72 +256,17 @@ export async function readFirmwareFile(
   file: File,
   boardKind: BoardKind,
 ): Promise<FirmwareLoadResult> {
+  const size = inBytes(file.size);
   if (file.size > MAX_FILE_SIZE) {
-    throw new Error(
-      `File too large (${(file.size / 1024 / 1024).toFixed(1)} MB). Max ${MAX_FILE_SIZE / 1024 / 1024} MB.`,
-    );
+    const max = inBytes(MAX_FILE_SIZE);
+    throw new FirmwareRefusal('tooLarge', `File too large (${size}). Max ${max}.`, { size, max });
   }
 
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  const bytes = new Uint8Array(await file.arrayBuffer());
   const format = detectFirmwareFormat(file.name, bytes);
-
-  let elfInfo: ElfInfo | null = null;
-  let program: string;
-  let message: string;
-
-  switch (format) {
-    case 'hex': {
-      // Intel HEX — read as text
-      const text = new TextDecoder().decode(bytes);
-      if (isAvrBoard(boardKind)) {
-        // AVR/RISC-V: pass HEX text directly
-        program = text;
-      } else {
-        // Non-AVR boards: we could parse HEX → binary → base64, but loadHex also exists
-        // for ESP32-C3 and RISC-V. Pass as text and let compileBoardProgram route it.
-        program = text;
-      }
-      message = `Loaded Intel HEX firmware (${(file.size / 1024).toFixed(1)} KB)`;
-      break;
-    }
-
-    case 'bin': {
-      // Raw binary — convert to base64
-      program = arrayBufferToBase64(buffer);
-      message = `Loaded binary firmware (${(file.size / 1024).toFixed(1)} KB)`;
-      break;
-    }
-
-    case 'elf': {
-      elfInfo = detectArchitectureFromElf(bytes);
-      const archName = elfInfo?.architectureName ?? 'unknown';
-
-      // Every board refuses a file that is not whole, here, where the user reads why.
-      const segments = loadSegmentsOf(bytes);
-
-      if (isStm32BoardKind(boardKind)) {
-        // Its segments say where in the flash each part goes, which the flat
-        // image below does not: a program linked behind a bootloader would
-        // run from the wrong place.
-        program = arrayBufferToBase64(buffer);
-        message = `Loaded ELF firmware (${archName}, ${(file.size / 1024).toFixed(1)} KB)`;
-        break;
-      }
-
-      if (isAvrBoard(boardKind)) {
-        // AVR needs Intel HEX text, of what goes to the flash
-        const flash = segments.filter((segment) => segment.paddr < AVR_FLASH_END);
-        program = binaryToIntelHex(flatImage(flash.length > 0 ? flash : segments));
-        message = `Loaded ELF firmware (${archName}, ${(file.size / 1024).toFixed(1)} KB) → Intel HEX`;
-      } else {
-        // RP2040/ESP32 need base64 binary
-        program = arrayBufferToBase64(flatImage(segments).buffer);
-        message = `Loaded ELF firmware (${archName}, ${(file.size / 1024).toFixed(1)} KB) → binary`;
-      }
-      break;
-    }
-  }
-
+  const program = programFor(boardKind, format, bytes);
+  const elfInfo = format === 'elf' ? detectArchitectureFromElf(bytes) : null;
+  const details = elfInfo ? `${elfInfo.architectureName}, ${size}` : size;
+  const message = `Loaded ${FORMAT_NAMES[format]} firmware (${details})`;
   return { program, format, elfInfo, message };
 }

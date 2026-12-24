@@ -40,6 +40,7 @@ import { bluetoothNote } from '../utils/bluetoothNote';
 import { blockedByBoardGate, reportBoardRunRefused } from '../lib/proBoardGate';
 import { getSerialTxInterceptor } from '../lib/proHardwareSerial';
 import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../utils/boardGeometry';
+import { refusalText, savedProgramFor } from '../utils/firmwareLoader';
 import { calculatePinPosition } from '../utils/pinPositionCalculator';
 import { useOscilloscopeStore, type OscRun, type OscSample } from './useOscilloscopeStore';
 import { RaspberryPi3Bridge } from '../simulation/RaspberryPi3Bridge';
@@ -1585,6 +1586,8 @@ const bridgeMap = new Map<string, RaspberryPi3Bridge>();
 const esp32BridgeMap = new Map<string, Esp32Bridge>();
 // STM32 bridge — created lazily, only when isStm32BoardKind(boardKind).
 const stm32BridgeMap = new Map<string, Stm32Bridge>();
+/** The instant engine's run each board is on (lib/instantEngine.ts). */
+const instantRuns = new Map<string, Promise<void> | undefined>();
 
 export const getBoardSimulator = (id: string) => simulatorMap.get(id);
 export const getBoardPinManager = (id: string) => pinManagerMap.get(id);
@@ -2045,6 +2048,8 @@ interface SimulatorState {
    * settings in `buildSettings`), so code typed while it compiled makes it
    * stale; without them the live sources and settings stand in. `sourceHash`
    * carries a fingerprint already taken (the same build, into another runtime).
+   * Throws when the board's loader does not take the program: the board keeps
+   * the one it had.
    */
   compileBoardProgram: (boardId: string, program: string, extras?: {
     wifiRewritten?: boolean;
@@ -2568,6 +2573,34 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     };
   }
 
+  /** The program the store keeps of a board. MicroPython leaves a mark in its place, which is none. */
+  const keptProgram = (board?: BoardInstance): string | null =>
+    board?.compiledProgram === 'micropython-loaded' ? null : (board?.compiledProgram ?? null);
+
+  /**
+   * Gives a bridge with no program the one the store kept (after a page
+   * refresh, say). False for one the board cannot run: this Run ends with the
+   * reason in the serial monitor, and the next one compiles.
+   */
+  function restoreProgram(
+    board: BoardInstance,
+    bridge: Pick<Esp32Bridge | Stm32Bridge, 'hasFirmware' | 'loadFirmware'>,
+  ): boolean {
+    const program = keptProgram(board);
+    if (!program || bridge.hasFirmware()) return true;
+    try {
+      bridge.loadFirmware(savedProgramFor(board.boardKind, program));
+      return true;
+    } catch (err) {
+      get().updateBoard(board.id, { compiledProgram: null });
+      makeRunRefusedHandler(board.id, board.boardKind, () => {})(
+        refusalText(err),
+        'firmware_refused',
+      );
+      return false;
+    }
+  }
+
   /**
    * What an ESP32's bridge says of a run, wherever the bridge is made: a line
    * of ours, the end of the run with its reason, a crash for the notice on the
@@ -2839,12 +2872,19 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }));
       // A build that finished while the board waited goes into the new runtime.
       const built = get().boards.find((b) => b.id === id);
-      if (built?.compiledProgram) {
+      const program = keptProgram(built);
+      if (!program) continue;
+      try {
         // Keep the build metadata when attaching the same program to a new runtime.
-        get().compileBoardProgram(id, built.compiledProgram, {
-          wifiRewritten: built.wifiRewritten,
-          sourceHash: built.compiledSourceHash,
+        get().compileBoardProgram(id, savedProgramFor(kind, program), {
+          wifiRewritten: built?.wifiRewritten,
+          sourceHash: built?.compiledSourceHash,
         });
+      } catch (err) {
+        // The boards behind it still get theirs, and this one's next Run compiles.
+        console.error(`[${kind}] ${id}: the board does not take its program:`, err);
+        get().updateBoard(id, { compiledProgram: null });
+        appendSimulatorNote(id, refusalText(err), 'error');
       }
     }
   }
@@ -4254,38 +4294,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         // Fallback: browser-only RV32IMC emulation (no WiFi/BLE support).
         // Currently unreachable because isEsp32Kind() above includes C3 boards.
         const sim = getBoardSimulator(boardId);
-        if (sim instanceof Esp32C3Simulator) {
-          try {
-            sim.loadFlashImage(program);
-          } catch (err) {
-            console.error(`[Esp32C3Simulator] loadFlashImage failed for ${boardId}:`, err);
-            return;
-          }
-        }
+        if (sim instanceof Esp32C3Simulator) sim.loadFlashImage(program);
       } else {
         const sim = getBoardSimulator(boardId);
         if (sim && !isPiBoardKind(board.boardKind)) {
-          try {
-            // Only the firmware goes in. The I2C bus holds what the canvas
-            // wires to it and nothing else: a bus with no parts does not
-            // answer, and nothing is put on it that a real part at the same
-            // address, on this board or another, could collide with
-            // (board-buses D-010).
-            if (sim instanceof AVRSimulator) {
-              sim.loadHex(program);
-            } else if (sim instanceof RP2040Simulator) {
-              sim.loadBinary(program);
-            } else if (isProBoardSimulator(sim)) {
-              // Overlay-registered board: the overlay owns the whole load
-              // sequence (PIO/peripheral attach, binary format, board devices).
-              getProBoard(board.boardKind)?.loadFirmware?.(sim, program, {
-                boardKind: board.boardKind,
-                boardId,
-              });
-            }
-          } catch (err) {
-            console.error(`compileBoardProgram(${boardId}):`, err);
-            return;
+          // Only the firmware goes in. The I2C bus holds what the canvas
+          // wires to it and nothing else: a bus with no parts does not
+          // answer, and nothing is put on it that a real part at the same
+          // address, on this board or another, could collide with
+          // (board-buses D-010).
+          if (sim instanceof AVRSimulator) {
+            sim.loadHex(program);
+          } else if (sim instanceof RP2040Simulator) {
+            sim.loadBinary(program);
+          } else if (isProBoardSimulator(sim)) {
+            // Overlay-registered board: the overlay owns the whole load
+            // sequence (PIO/peripheral attach, binary format, board devices).
+            getProBoard(board.boardKind)?.loadFirmware?.(sim, program, {
+              boardKind: board.boardKind,
+              boardId,
+            });
           }
         }
       }
@@ -4721,8 +4749,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ...(s.activeBoardId === boardId ? { running: true } : {}),
         }));
         if (decision.engine === 'instant') {
-          const instant = getInstantEngine();
-          void instant?.run(boardId).finally(() => {
+          const run = getInstantEngine()?.run(boardId);
+          instantRuns.set(boardId, run);
+          void run?.finally(() => {
+            // Stopped, or started again since: the flag is not this run's any more.
+            if (instantRuns.get(boardId) !== run) return;
             set((s) => {
               const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
               const isActive = s.activeBoardId === boardId;
@@ -4847,12 +4878,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             simulatorMap.get(boardId) as { syncBuiltinSdCard?: () => void } | undefined
           )?.syncBuiltinSdCard?.();
 
-          // Ensure firmware is loaded into the bridge (handles page-refresh case
-          // where _pendingFirmware is lost but compiledProgram is still in store).
-          if (!esp32Bridge.hasFirmware() && board.compiledProgram) {
-            esp32Bridge.loadFirmware(board.compiledProgram);
-          }
-
+          if (!restoreProgram(board, esp32Bridge)) return;
           // Run All and the canvas can both ask for the same run.
           if (!board.running) noteBluetooth(board);
           esp32Bridge.connect();
@@ -4889,9 +4915,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           stm32Bridge.setSensors(sensors);
           stm32Bridge.sdImage = builtInSdImage(board);
 
-          if (!stm32Bridge.hasFirmware() && board.compiledProgram) {
-            stm32Bridge.loadFirmware(board.compiledProgram);
-          }
+          if (!restoreProgram(board, stm32Bridge)) return;
           stm32Bridge.connect();
         }
       } else {
@@ -4957,8 +4981,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       getBoardPinManager(boardId)?.hardResetPinStates();
 
       if (isPiBoardKind(board.boardKind)) {
-        if (board.engineMode === 'instant') getInstantEngine()?.stop(boardId);
-        else getBoardBridge(boardId)?.disconnect();
+        if (board.engineMode === 'instant') {
+          instantRuns.delete(boardId);
+          getInstantEngine()?.stop(boardId);
+        } else getBoardBridge(boardId)?.disconnect();
         // The shim holds no process, but it may hold a chip-select from an
         // unfinished transfer.
         getBoardSimulator(boardId)?.stop();

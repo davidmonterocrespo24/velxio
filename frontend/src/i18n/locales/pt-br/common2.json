@@ -29,7 +29,7 @@
       },
       "import": "Importar projeto (.vlx Velxio ou .zip Wokwi)",
       "export": "Exportar o projeto atual como um arquivo .zip",
-      "uploadFirmware": "Carregar firmware (.hex, .bin, .elf, .ihex) para bypassar compilação",
+      "uploadFirmware": "Carregar firmware (.hex, .bin, .elf, .uf2, .ihex) para bypassar compilação",
       "toggleConsole": "Alternar Console de Saída",
       "libHint": {
         "message": "Faltando biblioteca? Instale-a pelo",
@@ -56,6 +56,14 @@
         "active": "ativa"
       },
       "dismissError": "Fechar erro"
+    },
+    "firmware": {
+      "unreadable": "Este arquivo de firmware está danificado ou incompleto. Compile-o ou baixe-o novamente.",
+      "otherChip": "Este firmware é para outro chip ({{theirs}}). Esta placa usa o {{chip}}.",
+      "nothingToStart": "Este firmware não tem nenhum programa para esta placa: o {{chip}} inicia a partir de {{address}}, e não há nenhum ali.",
+      "needsMerged": "Este firmware não traz o bootloader do {{chip}}, e sem ele o chip não inicia. Envie o .bin completo: o *.merged.bin que o Arduino gera ou o que o esptool merge-bin grava.",
+      "tooLarge": "Este firmware é grande demais: {{size}}. Esta placa aceita no máximo {{max}}.",
+      "takesNone": "Esta placa não aceita arquivos de firmware."
     },
     "fileExplorer": {
       "workspace": "WORKSPACE",

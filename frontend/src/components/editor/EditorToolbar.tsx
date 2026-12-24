@@ -44,7 +44,7 @@ import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
 import { bluetoothNote } from '../../utils/bluetoothNote';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
 import { showMessageDialog } from '../../store/useMessageDialogStore';
-import { elfFitsBoard, readFirmwareFile } from '../../utils/firmwareLoader';
+import { readFirmwareFile, refusalText } from '../../utils/firmwareLoader';
 import {
   trackCompileCode,
   trackRunSimulation,
@@ -1622,17 +1622,6 @@ export const EditorToolbar = ({
 
       const result = await readFirmwareFile(file, boardKind);
 
-      // Architecture mismatch warning for ELF files
-      if (result.elfInfo && !elfFitsBoard(result.elfInfo, boardKind)) {
-        const detected = result.elfInfo.architectureName;
-        const current = activeBoard ? boardDisplayName(activeBoard) : boardKind;
-        addLog({
-          timestamp: new Date(),
-          type: 'info',
-          message: `Note: Detected ${detected} architecture, but current board is ${current}. Loading anyway.`,
-        });
-      }
-
       // A binary built elsewhere never passed through our compiler, so its
       // WiFi SSID was never rewritten for the emulator — and the emulated
       // radio only ever broadcasts EMULATED_WIFI_SSIDS. The firmware boots
@@ -1650,9 +1639,10 @@ export const EditorToolbar = ({
         setMessage({ type: 'success', text: `Firmware loaded: ${file.name}` });
       }
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Failed to load firmware';
-      addLog({ timestamp: new Date(), type: 'error', message: errMsg });
-      setMessage({ type: 'error', text: errMsg });
+      console.warn('[firmware]', err);
+      const why = refusalText(err);
+      addLog({ timestamp: new Date(), type: 'error', message: why });
+      setMessage({ type: 'error', text: why });
     }
   };
 
@@ -2184,7 +2174,7 @@ export const EditorToolbar = ({
             <input
               ref={firmwareInputRef}
               type="file"
-              accept=".hex,.bin,.elf,.ihex"
+              accept=".hex,.bin,.elf,.uf2,.ihex"
               style={{ display: 'none' }}
               onChange={handleFirmwareUpload}
             />
