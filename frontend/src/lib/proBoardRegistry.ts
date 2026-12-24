@@ -235,9 +235,8 @@ export interface ProBoardDef {
    *  Mic toggle that streams the computer's microphone into it. */
   builtInMicrophone?: boolean;
   /** The board carries a camera fed from the host webcam (CameraToggle in the
-   *  canvas header; the bridge implements pushCameraFrame). An object form
-   *  caps the injected JPEG size for drivers with tight frame buffers. */
-  builtInCamera?: boolean | { maxFrameBytes?: number };
+   *  board's dock; the bridge implements sendCameraFrame). */
+  builtInCamera?: boolean;
   /** Display-controller identity for panel autodetect probes. Vendor
    *  libraries (M5GFX and friends) identify a board by reading the panel's
    *  RDDID over SPI with the display's own chip-select — and reject the
