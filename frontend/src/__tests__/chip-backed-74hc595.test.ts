@@ -331,6 +331,33 @@ describe('a 74HC595 moves the nets its outputs are on', () => {
   });
 });
 
+// ── SPI.transfer() ───────────────────────────────────────────────────────────
+
+describe('a byte of the hardware SPI', () => {
+  it('reaches the chip by the names of its pads, and the latch puts that byte on Q0-Q7', () => {
+    circuit(
+      [part('sr', '74hc595')],
+      [
+        [BOARD, '11', 'sr', 'DS'],
+        [BOARD, '13', 'sr', 'SHCP'],
+        [BOARD, '9', 'sr', 'STCP'],
+      ],
+    );
+    const { sim, con } = uno(CONSOLE_HEX);
+    attach595(sim, 'sr');
+    run(sim, con);
+
+    con.cmd('t A5');
+    expect(drivenByte('sr')).toBe(0x00);
+    latch(con, 9);
+    expect(drivenByte('sr')).toBe(0xa5);
+    con.cmd('t 3C');
+    expect(drivenByte('sr')).toBe(0xa5);
+    latch(con, 9);
+    expect(drivenByte('sr')).toBe(0x3c);
+  });
+});
+
 // ── setup() ──────────────────────────────────────────────────────────────────
 
 describe('the first shiftOut() in setup()', () => {

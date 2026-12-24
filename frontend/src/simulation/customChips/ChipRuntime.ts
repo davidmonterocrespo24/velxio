@@ -1778,18 +1778,15 @@ export class ChipInstance {
    */
   private _joinSpiBus(entry: SpiEntry, handle: number): BusHandle | null {
     const { cfg } = entry;
-    const pinName = (h: number): string | undefined => {
-      const p = h >= 0 ? this.pins[h] : undefined;
-      return p && p.name ? p.name : undefined;
-    };
-    const sck = pinName(cfg.sck);
+    const sck = this._busPad(cfg.sck);
     if (!this.componentId || !sck) return null;
-    const drivesMiso = pinName(cfg.miso) !== undefined;
+    const miso = this._busPad(cfg.miso);
+    const drivesMiso = miso !== undefined;
     return attachSpiDevice(
       {
         owner: `${this.componentId}:spi${handle}`,
         componentId: this.componentId,
-        pins: { sck, mosi: pinName(cfg.mosi), miso: pinName(cfg.miso), cs: pinName(cfg.cs) },
+        pins: { sck, mosi: this._busPad(cfg.mosi), miso, cs: this._busPad(cfg.cs) },
         // The mode the chip was written for, and the order it shifts in: the
         // ABI has no bit-order field (velxio-chip.h: a chip exchanges bytes
         // MSB first, the way every part datasheet the gallery models does), so
