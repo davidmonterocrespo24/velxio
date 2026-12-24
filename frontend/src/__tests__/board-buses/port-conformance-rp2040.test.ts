@@ -686,7 +686,8 @@ describe('RP2040 microSD with SD.h (bus matrix d2: the card mounts on a Pico)', 
     // Nobody drives the line: every one of them reads the pad's pull-down, and
     // no R1, which would have the idle bit.
     expect(run.reply).toEqual(new Array(8).fill(0x00));
-  }, 60_000);
+    // SdFat asks for two seconds of the guest, and never sleeps.
+  }, 120_000);
 
   // Closed by the N_CR fill byte the card now leaves in front of every
   // response (ProtocolParts.ts microsd-card: processCmd queues 0xFF before the

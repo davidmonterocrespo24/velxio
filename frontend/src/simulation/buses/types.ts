@@ -797,8 +797,11 @@ export interface EngineBinding {
    * board is reported (`uart-no-clock`) instead of silently hearing nothing.
    */
   clock?: GuestClock;
-  /** MCU reset notifications (Stop/Run, reset, reload). */
-  setResetHandler?(handler: (() => void) | null): void;
+  /**
+   * MCU reset notifications (Stop/Run, reset, reload). `runsOn`: its own
+   * program restarted it, and the clock goes on with the edges scheduled on it.
+   */
+  setResetHandler?(handler: ((runsOn?: boolean) => void) | null): void;
 }
 
 /** Implemented by any simulator that exposes its buses to the fabric. */

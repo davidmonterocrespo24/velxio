@@ -13,7 +13,9 @@
  *
  * Guest time throughout, never the wall clock: an engine under load runs a
  * fraction of real time, and a bit measured in wall time is nowhere near a
- * bit to the sketch.
+ * bit to the sketch. A chip that restarts by itself (esp_restart, a deep-sleep
+ * wake) starts its cycle counter over and tells nobody, and what was scheduled
+ * on it is gone: a count below one seen before is such a restart, for both.
  */
 
 import type { BoardPins, GuestClock } from './types';
@@ -39,6 +41,8 @@ export class SoftUartDecoder {
   private readonly dec: UartBitDecoder;
   private cancel: (() => void) | null = null;
   private armedAt: number | null = null;
+  /** Guest cycle of the last edge. */
+  private lastEdge = 0;
   private readonly offs: Array<() => void> = [];
   private readonly pins: BoardPins;
   private readonly clock: GuestClock;
@@ -74,8 +78,12 @@ export class SoftUartDecoder {
 
   /** The MCU was reset: whatever frame was open is gone. */
   restart(): void {
+    this.forget(this.line());
+  }
+
+  private forget(level: boolean): void {
     this.disarm();
-    this.dec.reset(this.line());
+    this.dec.reset(level);
   }
 
   /**
@@ -98,6 +106,9 @@ export class SoftUartDecoder {
    */
   private onChange(): void {
     const t = this.clock.now();
+    // The line of a chip that has started over was idle until this edge.
+    if (t < this.lastEdge) this.forget(true);
+    this.lastEdge = t;
     if (t < this.mutedUntil()) return;
     const rate = this.rate();
     if (!rate) return this.restart();
@@ -128,8 +139,8 @@ export class SoftUartDecoder {
 }
 
 export class SoftUartEmitter {
-  /** Guest cycle the wire is busy until: the next frame starts no earlier. */
-  busyUntil = 0;
+  /** The last frame: the guest cycle it was put on the wire at, and the one the wire is free again at. */
+  private last = { placed: 0, end: 0 };
   private readonly pins: BoardPins;
   private readonly clock: GuestClock;
   readonly pin: number;
@@ -138,6 +149,11 @@ export class SoftUartEmitter {
     this.pins = pins;
     this.clock = clock;
     this.pin = pin;
+  }
+
+  /** Guest cycle the wire is busy until: the next frame starts no earlier. */
+  get busyUntil(): number {
+    return this.clock.now() < this.last.placed ? 0 : this.last.end;
   }
 
   /** Put the wire at its idle level now (a receiver waits for a falling edge). */
@@ -169,16 +185,18 @@ export class SoftUartEmitter {
   /** `edges` from the moment the wire is free, which is theirs for `length` cycles. */
   private put(edges: Array<[level: boolean, after: number]>, length: number): void {
     const { clock, pin } = this;
-    const t0 = Math.max(clock.now(), this.busyUntil);
-    this.busyUntil = t0 + length;
+    const placed = clock.now();
+    const t0 = Math.max(placed, this.busyUntil);
+    const end = t0 + length;
+    this.last = { placed, end };
     const timed = edges.map(([level, after]) => [level, Math.round(t0 + after)] as const);
-    if (clock.scheduleFrame) clock.scheduleFrame(pin, timed, Math.round(this.busyUntil));
+    if (clock.scheduleFrame) clock.scheduleFrame(pin, timed, Math.round(end));
     else for (const [level, at] of timed) clock.scheduleEdge(pin, level, at);
   }
 
   /** The MCU was reset: the engine dropped its scheduled edges, so does the wire. */
   reset(): void {
-    this.busyUntil = 0;
+    this.last = { placed: 0, end: 0 };
     this.rest();
   }
 }

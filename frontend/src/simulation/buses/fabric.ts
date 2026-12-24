@@ -197,7 +197,7 @@ export class BoardBusFabric {
     this.releaseBinding();
     this.binding = binding;
     if (binding) {
-      binding.setResetHandler?.(() => this.onMcuReset());
+      binding.setResetHandler?.((runsOn) => this.onMcuReset(runsOn));
       this.slots = binding.spi.map((port) => ({ port, bus: null, cs: [] }));
       for (const slot of this.slots) {
         const { port } = slot;
@@ -1093,13 +1093,14 @@ export class BoardBusFabric {
     return () => this.resetListeners.delete(cb);
   }
 
-  private onMcuReset(): void {
+  private onMcuReset(runsOn = false): void {
     this.hwLevel.clear();
     for (const bus of this.spiBuses.values()) bus.boardReset();
     for (const d of this.i2cDecoders.values()) d.restart();
     for (const bus of this.i2cBuses.values()) bus.boardReset();
     for (const decoders of this.uartDecoders.values()) for (const d of decoders.values()) d.restart();
-    for (const e of this.uartEmitters.values()) e.reset();
+    // The frames on their way to a board that runs on still come.
+    if (!runsOn) for (const e of this.uartEmitters.values()) e.reset();
     // Once per endpoint, not per leg: a modem with both legs here is one chip.
     const told = new Set<UartEndpoint>();
     for (const net of this.uartNets.values()) {

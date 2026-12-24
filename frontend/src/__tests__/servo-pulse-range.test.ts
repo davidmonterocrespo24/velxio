@@ -17,9 +17,13 @@
  * duty. A pulse its sketch makes itself (the STM32's Servo library raises and
  * drops the pin from a timer's interrupt) is only edges, and the horn never
  * moved: they are timed on the guest's clock, where the board has one here.
+ *
+ * A Pico tells its edges with their time, exact to the cycle: a pulse stands for
+ * its angle whatever the servo has seen before.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { PinManager } from '../simulation/PinManager';
+import { RP2040Simulator } from '../simulation/RP2040Simulator';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import '../simulation/parts/ComplexParts';
 
@@ -90,6 +94,27 @@ describe('servo pulse range (velxio/velxio-prod#168)', () => {
     expect(el.angle).toBe(93);
     pulse(10_000);
     expect(el.angle).toBe(93);
+  });
+});
+
+describe('a servo on a Pico', () => {
+  it('reads each pulse on its own, whatever came before it', () => {
+    const sim = new RP2040Simulator(new PinManager());
+    const el = { angle: 90 } as { angle: number };
+    PartSimulationRegistry.get('servo')!.attachEvents!(
+      el as unknown as HTMLElement,
+      sim as never,
+      (n: string) => (n === 'PWM' ? SIG : null),
+      'servo1',
+    );
+    let ms = 0;
+    const angles = [1000, 2500, 500, 1472, 50].map((us) => {
+      sim.onPinChangeWithTime!(SIG, true, ms);
+      sim.onPinChangeWithTime!(SIG, false, ms + us / 1000);
+      ms += 20;
+      return el.angle;
+    });
+    expect(angles).toEqual([44, 180, 0, 90, 90]);
   });
 });
 

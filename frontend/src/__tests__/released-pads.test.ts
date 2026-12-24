@@ -116,7 +116,7 @@ function place(kind = 'stm32-bluepill') {
     releasePinState: (pin: number) => void said.push(`${pin} let go`),
     setAdcVoltage: (pin: number, volts: number) => (said.push(`${pin} at ${volts} V`), true),
     clearAdcVoltage: (pin: number) => void said.push(`${pin} at no voltage`),
-    setAdcWaveform: (pin: number, samples: Uint16Array) => (said.push(`${pin} wave of ${samples.length}`), true),
+    setAdcWaveform: (pin: number, samples: Uint16Array) => (said.push(`${pin} ${samples.length > 0 ? 'on' : 'off'} a wave`), true),
   });
   return {
     id,
@@ -482,10 +482,10 @@ describe('an ADC input', () => {
     const pill = wired();
     const nets = { [pill.pad('PA0')]: 'n1', 'pot:SIG': 'n1' };
     solve(nets, { n1: 1 }, { timeWaveforms: repeating('n1', [1, 2, 1]) });
-    expect(pill.told()).toEqual(['0 at 1 V', '0 wave of 3']);
+    expect(pill.told()).toEqual(['0 at 1 V', '0 on a wave']);
     draw();
     solve({ 'pot:SIG': 'n1' }, { n1: 1 }, { timeWaveforms: repeating('n1', [1, 2, 1]) });
-    expect(pill.told().sort()).toEqual(['0 at no voltage', '0 wave of 0']);
+    expect(pill.told().sort()).toEqual(['0 at no voltage', '0 off a wave']);
   });
 
   it('keeps what a part without a model wrote, and goes with the wire', () => {
