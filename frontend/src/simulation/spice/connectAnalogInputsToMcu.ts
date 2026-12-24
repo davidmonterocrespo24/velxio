@@ -847,6 +847,7 @@ export function connectAnalogInputsToMcu(): () => void {
   const unsubGivenBack = onPadsGivenBack(() => {
     oneShotFed.clear();
     injectVoltagesIntoADC();
+    pushEsp32Waveforms();
     feedOneShot();
   });
 

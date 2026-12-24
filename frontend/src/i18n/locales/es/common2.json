@@ -173,6 +173,7 @@
       "addComponentTitle": "Añadir componente",
       "add": "Añadir",
       "dismiss": "Descartar",
+      "engineFailed": "La simulación de {{board}} se detuvo: {{reason}}",
       "removeBoard": "Eliminar placa",
       "wireCount_one": "{{count}} cable",
       "wireCount_other": "{{count}} cables",
@@ -342,7 +343,9 @@
       "auto": "Auto",
       "clear": "Limpiar salida",
       "close": "Cerrar",
-      "empty": "Aún no hay salida de compilación. Haz clic en Compilar para empezar."
+      "empty": "Aún no hay salida de compilación. Haz clic en Compilar para empezar.",
+      "bluetooth": "Velxio no simula el Bluetooth de esta placa: el programa se va a detener donde lo enciende. El WiFi sí funciona.",
+      "bluetoothNoRadio": "El ESP32-P4 no tiene radio propia, y Velxio no simula el Bluetooth del chip que lo acompaña: encenderlo va a fallar. El WiFi sí funciona."
     },
     "compileProgress": {
       "compiling": "Compilando {{board}}…",

@@ -187,6 +187,13 @@ export interface WifiStatus {
    *  in-chip HTTP server can't answer. Unset = server runs backend-side. */
   inBrowser?: boolean;
 }
+/** What a camera sensor puts out: pictures of this size, as JPEG or in the pixel format named. */
+export interface CameraMode {
+  format: string;
+  width: number;
+  height: number;
+}
+
 export interface BleStatus {
   status: string;
 }
@@ -1133,6 +1140,10 @@ export class Esp32Bridge {
       data: { fmt: 'jpeg', w: width, h: height, b64 },
     });
   }
+
+  /** What the program has set the camera sensor to put out: null until it has.
+   *  Only of a bridge whose engine knows; the one on the server does not tell. */
+  cameraMode?(): CameraMode | null;
 
   /** Drop the queued frame. Call when the user stops the webcam. */
   sendCameraDetach(): void {
