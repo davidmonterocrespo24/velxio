@@ -702,7 +702,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private spiCsActive: [boolean, boolean] = [false, false];
   /** Releases CSn when the TX FIFO has run dry (SPH = 1), per unit. */
   private spiCsAlarms: [RpAlarm | null, RpAlarm | null] = [null, null];
-  private busResetHandler: (() => void) | null = null;
+  private busResetHandler: ((runsOn: boolean) => void) | null = null;
   private readonly busBinding: EngineBinding;
   /**
    * Pads a bus target is holding low right now (an I2C ACK or a 0 bit on SDA,
@@ -903,18 +903,18 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    * level the old run left on it), and only then are the buses told, as
    * F2-SPEC orders it. Routing starts over from the new SoC's funcsel.
    */
-  private busMcuReset(): void {
+  private busMcuReset(runsOn: boolean): void {
     this.pinManager.hardResetPinStates(this.outside);
     this.readBack?.restart();
-    // The new SoC's clock starts over, and the buses' cursors with it.
-    for (const scope of this.scopes) scope.reset();
+    const ms = this.clockMs();
+    for (const scope of this.scopes) scope.reset(ms);
     this.refreshSpiRouting(0);
     this.refreshSpiRouting(1);
     this.refreshI2cRouting(0);
     this.refreshI2cRouting(1);
     this.refreshUartRouting(0);
     this.refreshUartRouting(1);
-    this.busResetHandler?.();
+    this.busResetHandler?.(runsOn);
   }
 
   /**
@@ -1052,6 +1052,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   /** Set a part's timer on the clock of the chip that runs now. */
   private armPartTimer(timer: PartTimer): void {
     const mcu = this.rp2040!;
+    // A part that heard of a restart may have set it on this chip already.
+    timer.alarm?.cancel();
     timer.alarm = mcu.clock.createAlarm(() => {
       if (this.rp2040 !== mcu) return;
       this.partTimers.delete(timer);
@@ -1507,14 +1509,17 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     // The voltages at the pads are not the chip's either.
     Object.assign(next.adc, { channelValues: last.adc.channelValues });
 
-    // Every pad is let go of, and has the pull-down it starts with.
+    // Every pad is let go of, as the pin manager has it after a reset: whoever
+    // follows a pad event by event has to end up with the same.
     const cycle = this.getCurrentCycles();
-    for (const { index } of last.gpio) this.pinManager.reportPad(index, 'z', 2, cycle);
-    this.wireChip(next);
-    for (const { index, outputEnable } of last.gpio) {
+    for (const { index } of last.gpio) this.pinManager.reportPad(index, 'z', 0, cycle);
+    this.wireChip(next, true);
+    for (const { index } of last.gpio) {
+      // Told to the scope whatever it was told last: a controller may have drawn on the pad since.
+      this.externalScope.forget(index);
       const level = this.outside.get(index);
       if (level !== undefined) this.putPad(index, level);
-      else if (outputEnable) this.externalScope.emit(this.padScope, index, false);
+      else this.externalScope.emit(this.padScope, index, false);
     }
     for (const timer of this.partTimers) this.armPartTimer(timer);
     // The run's files are the store's: the new radio opens the network with its first frame.
@@ -1531,9 +1536,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
 
   /**
    * Put `mcu` on the board: its controllers at the ports, its console and its
-   * pads. Every path that makes a chip ends here.
+   * pads. Every path that makes a chip ends here. `runsOn`: in the run of the
+   * chip before.
    */
-  private wireChip(mcu: RP2040): void {
+  private wireChip(mcu: RP2040, runsOn = false): void {
     this.rp2040 = mcu;
     this.anchorCycles();
     this.pioStepAccum = 0;
@@ -1567,7 +1573,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     if (this.micropythonMode) this.powerCyclePioPeripheral();
 
     this.setupGpioListeners();
-    this.busMcuReset();
+    this.busMcuReset(runsOn);
   }
 
   /**

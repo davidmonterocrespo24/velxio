@@ -719,6 +719,32 @@ describe('the clock and the pads', () => {
     expect(edges.filter((e) => e.pin === SCL && e.state)).toHaveLength(1 + 18 + 1);
   });
 
+  it('a reset takes back what the clock had not reached, and nothing after it is drawn before it', () => {
+    const { sink, edges } = sinkFor([SDA, SCL, SCK, MOSI, MISO, TX]);
+    const clock = { now: 1 };
+    const wire = i2c(clock, sink);
+    const bus = spi({ enabled: true, mode: 0, bitOrder: 'msb', bits: 8, hz: 1_000_000 }, clock, sink);
+    const line = uart(clock, sink);
+    const send = () => {
+      writeTransaction(wire, 2);
+      for (const byte of [0xa5, 0x0f]) bus.frame(byte, 0x3c, 8);
+      line.frame(0x55);
+    };
+    send();
+    const t = 1.006;
+    clock.now = t;
+    for (const synth of [wire, bus, line]) synth.reset(t);
+    const before = edges.splice(0);
+    expect(new Set(before.map((e) => e.pin))).toEqual(new Set([SDA, SCL, SCK, MOSI, MISO, TX]));
+    expect(before.every((e) => e.timeMs <= t)).toBe(true);
+    send();
+    for (const synth of [wire, bus, line]) synth.flush();
+    expect(Math.min(...edges.map((e) => e.timeMs))).toBe(t);
+    // At the clock, not where the ones cut short would have ended.
+    expect(edges.find((e) => e.pin === SCK && e.state)!.timeMs).toBeLessThan(t + 0.002);
+    expect(edges.filter((e) => e.pin === SCL && e.state)).toHaveLength(1 + 27 + 1);
+  });
+
   it('SPI: frames drawn ahead give way to a pad edge on MOSI', () => {
     const { sink, edges } = sinkFor([SCK, MOSI, MISO]);
     const clock = { now: 0 };

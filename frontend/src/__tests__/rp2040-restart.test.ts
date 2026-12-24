@@ -55,16 +55,19 @@ const SCRATCH = WATCHDOG + 0xc;
 const AIRCR = 0xe000ed0c;
 const SYSRESETREQ = 0x05fa0004;
 const TIMERAWL = 0x40054028;
-const UART0_CR = 0x40034030;
+const UART0 = 0x40034000;
+const UART0_CR = UART0 + 0x30;
 const OUT_SET = 0xd0000014;
 const OE = 0xd0000020;
 const OE_SET = 0xd0000024;
 const IN = 0xd0000004;
 const FUNCSEL = (pin: number) => 0x40014004 + 8 * pin;
+const UART = 2;
 const SIO = 5;
 const PAD = (pin: number) => 0x4001c004 + 4 * pin;
 /** The input buffer on, no pull. */
 const INPUT = 0x42;
+const PULL_UP = 1 << 3;
 
 type Store = [address: number, value: number];
 const END: Store = [0, 0];
@@ -84,6 +87,16 @@ const high = (pin: number): Store[] => [
   [OUT_SET, 1 << pin],
   [OE_SET, 1 << pin],
   [FUNCSEL(pin), SIO],
+];
+
+/** UART0 on GP0 at 96 kbaud, and `text` sent. */
+const say = (text: string): Store[] => [
+  [FUNCSEL(0), UART],
+  [UART0 + 0x24, 81], // IBRD
+  [UART0 + 0x28, 24], // FBRD
+  [UART0 + 0x2c, 0x70], // LCR_H: eight bits, the FIFO on
+  [UART0_CR, 0x301],
+  ...Array.from(text, (c): Store => [UART0, c.charCodeAt(0)]),
 ];
 
 /** A Pico that is to do what `list` says. */
@@ -280,6 +293,27 @@ describe('what is around a Pico that restarts', () => {
     expect(sim.pinManager.getOutputPins().size).toBe(0);
   });
 
+  it('hears one edge of a pad that was driven high while the outside holds it low', () => {
+    const { sim, run } = pico(...high(4), ...runOut(2));
+    run(1);
+    sim.setPinState(4, false);
+    const heard = vi.fn();
+    sim.pinManager.onPinChange(4, (_, level) => heard(level));
+    run(2);
+    expect(heard.mock.calls).toEqual([[false]]);
+  });
+
+  it('has the rows of a keypad as they were in the first boot', () => {
+    const wires = [4, 5, 6, 7].map((pin): Store => [PAD(pin), INPUT]);
+    const { sim, read, run } = pico(...wires, ...runOut(2), ...wires);
+    sim.lineHub().attach({ sensor_type: 'matrix-keypad', pin: 4, rows: [4, 5], cols: [6, 7] });
+    const rows = () => (read(IN) >>> 4) & 3;
+    run(1);
+    const first = rows();
+    run(2);
+    expect([read(BOOTS), first, rows()]).toEqual([2, 3, 3]);
+  });
+
   it('gives nothing back that the circuit had from the program before', () => {
     const inputs = [4, 5].map((pin): Store => [PAD(pin), INPUT]);
     const { sim, read, run } = pico(...inputs, ...high(4), ...runOut(1), ...inputs);
@@ -316,21 +350,53 @@ describe('what is around a Pico that restarts', () => {
     sim.setADCValue(1, 1234);
     const voltages = chip().adc.channelValues;
     run(3);
-    expect(heard).toHaveBeenCalledTimes(1);
+    expect(heard.mock.calls).toEqual([[true]]);
     expect(chip().adc.channelValues).toBe(voltages);
     expect(voltages.slice(0, 5)).toEqual([2048, 1234, 2048, 2048, 876]);
+    sim.reset();
+    expect(heard).toHaveBeenLastCalledWith(false);
   });
 
-  it('shows the scope a pad that falls', () => {
-    const { sim, run } = pico(...high(4), ...runOut(1));
-    const samples: Array<[number, boolean]> = [];
-    sim.onPinChangeWithTime = (pin, level, ms) => {
-      if (pin === 4) samples.push([Math.round(ms), level]);
-    };
+  it('hears once of a timer that a part sets as it is told of the restart', () => {
+    const { sim, run } = pico(...runOut(1));
+    const { clock, setResetHandler } = sim.getBusBinding();
+    const fired = vi.fn();
+    setResetHandler!(() => clock!.at(clock!.now() + 1000, fired));
     run(3);
-    expect(samples.slice(-2)).toEqual([
+    expect(fired).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the scope the pads that fall, one that was driven and one under its pull-up', () => {
+    const { sim, run } = pico(...high(4), [PAD(5), INPUT | PULL_UP], ...runOut(1));
+    const last = new Map<number, [ms: number, level: boolean]>();
+    sim.onPinChangeWithTime = (pin, level, ms) => last.set(pin, [Math.round(ms), level]);
+    run(0.5);
+    expect([last.get(4), last.get(5)]).toEqual([
       [0, true],
+      [0, true],
+    ]);
+    run(3);
+    expect([last.get(4), last.get(5)]).toEqual([
+      [1, false],
       [1, false],
     ]);
+  });
+
+  it('shows the scope no bit that its UART had still to send', () => {
+    const { sim, run } = pico(...say('ABCDEFGH'), ...TRIGGER, ...say('x'));
+    const samples: Array<[ms: number, level: boolean]> = [];
+    const scope = (pin: number, level: boolean, ms: number) => {
+      if (pin === 0) samples.push([ms, level]);
+    };
+    sim.onPinChangeWithTime = Object.assign(scope, { wants: () => true });
+    run(5);
+    const times = samples.map(([ms]) => ms);
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    // The pad falls and is at rest again, then 'x' (0x78): 0000, 1111, 0 and the stop bit.
+    expect(samples.slice(-6).map(([, level]) => level)).toEqual([
+      ...[false, true],
+      ...[false, true, false, true],
+    ]);
+    expect(times.at(-1)).toBeLessThan(0.2);
   });
 });

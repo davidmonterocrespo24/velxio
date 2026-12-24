@@ -466,14 +466,16 @@ export class PinManager {
    *
    * `held` is for a chip that starts over while the board stays on: the level
    * that something outside it gives each pin. A pin that is at that level
-   * already keeps it, and nobody hears an edge that is not on the wire.
+   * already keeps it, and the caller puts the others at it: nobody hears an
+   * edge that is not on the wire, nor one twice.
    */
   hardResetPinStates(held?: ReadonlyMap<number, boolean>): void {
     const wereHigh: number[] = [];
     for (const [pin, state] of this.pinStates) {
-      if (held?.get(pin) === state) continue;
+      const level = held?.get(pin);
+      if (level === state) continue;
       this.pinStates.delete(pin);
-      if (state) wereHigh.push(pin);
+      if (state && level === undefined) wereHigh.push(pin);
     }
     // Cutting power also stops the PWM peripherals. Their duty is a
     // SEPARATE channel from pinStates and used to survive the reset: on a
