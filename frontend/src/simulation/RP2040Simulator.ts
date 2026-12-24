@@ -17,6 +17,7 @@ import {
   type ReadBackSeat,
 } from './readBack/seat';
 import { requestElectricalResolve } from './spice/electricalResolveHook';
+import { carryOver, onRestart, type RestartCause } from './rp2040Restart';
 import {
   USB_CDC_LINK,
   rpUartLink,
@@ -84,6 +85,14 @@ const F_CPU = 125_000_000; // 125 MHz
 const CYCLE_NANOS = 1e9 / F_CPU; // nanoseconds per cycle (~8 ns)
 const FPS = 60;
 const CYCLES_PER_MS = F_CPU / 1000; // 125 000 cycles per simulated millisecond
+
+/** A timer that a part asked of the guest's clock (guestClock). */
+interface PartTimer {
+  atCycle: number;
+  cb: () => void;
+  /** It runs on the clock of the chip that runs now. */
+  alarm: RpAlarm | null;
+}
 
 /** Minimal structural view of the rp2040js clock we drive. */
 interface SimClock {
@@ -609,6 +618,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private readonly idleDetector = new IdleSpinDetector();
   /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
   private padMoves = 0;
+  /** The program asked for a restart of its chip (restartChip). The hold ends the run after that instruction. */
+  private restartDue: { cause: RestartCause; release: () => void } | null = null;
+  /** The level that something outside the chip gave each pad last. */
+  private readonly outside = new Map<number, boolean>();
+  private readonly partTimers = new Set<PartTimer>();
 
   // ── Generic PIO/gSPI bus peripheral (e.g. the pro WiFi co-processor). Null
   //    in OSS (no factory installed); attached for boards a factory supports.
@@ -643,9 +657,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   // ── SPI: one controller port per PL022 (project board-buses-2026-09) ─────
   //
   // SPI0 and SPI1 each have a port that lives as long as this simulator. Every
-  // path that builds a new SoC (initMCU, loadMicroPython, the MicroPython
-  // reset) calls wireSpi(), which points the new SoC's onTransmit at
-  // clockSpiFrame and nothing else: one frame in, one completeTransmit out.
+  // path that builds a new SoC (wireChip) calls wireSpi(), which points the
+  // new SoC's onTransmit at clockSpiFrame and nothing else: one frame in, one
+  // completeTransmit out.
 
   private readonly spiPorts: [RpSpiPort, RpSpiPort];
   /** Where each controller's signals are right now, from the pads' funcsel. */
@@ -857,10 +871,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    * F2-SPEC orders it. Routing starts over from the new SoC's funcsel.
    */
   private busMcuReset(): void {
-    // The new SoC's pads start undriven; whatever a bus target still holds is
-    // put back by the target itself (the fabric restarts its decoders below).
-    this.busHeldLow.clear();
-    this.pinManager.hardResetPinStates();
+    this.pinManager.hardResetPinStates(this.outside);
     this.readBack?.restart();
     // The new SoC's clock starts over, and the buses' cursors with it.
     for (const scope of this.scopes) scope.reset();
@@ -983,9 +994,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   /**
    * The guest's clock for the software UART: the cycle counter every pin
    * callback runs on, the edge queue the line models use, and a timer on the
-   * engine's own alarm list, which advanceClock never jumps past. An alarm
-   * belongs to the SoC it was set on; a rebuilt SoC drops it with its clock,
-   * and the fabric restarts its decoders on that reset anyway.
+   * engine's own alarm list, which advanceClock never jumps past. A board that
+   * is switched on again drops the timers, and the fabric restarts its
+   * decoders on that reset anyway; a program that restarts its chip does not.
    */
   private guestClock(): GuestClock {
     return {
@@ -993,19 +1004,32 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       clockHz: () => this.getClockHz(),
       scheduleEdge: (pin, level, atCycle) => this.schedulePinChange(pin, level, atCycle),
       at: (atCycle, cb) => {
-        const mcu = this.rp2040;
-        if (!mcu) return () => {};
-        const alarm = mcu.clock.createAlarm(() => {
-          if (this.rp2040 === mcu) cb();
-        });
-        // From the engine's clock, not from the cycle counter: an alarm that
-        // arms the next one runs inside a tick of that clock, and the counter
-        // only moves when the instruction, or the whole skip, is over. A 1 ms
-        // timer beside a sleeping guest came 0 to 2 ms after the last one.
-        alarm.schedule(Math.max(0, this.cycleZeroNanos + atCycle * CYCLE_NANOS - mcu.clock.nanos));
-        return () => alarm.cancel();
+        if (!this.rp2040) return () => {};
+        const timer: PartTimer = { atCycle, cb, alarm: null };
+        this.partTimers.add(timer);
+        this.armPartTimer(timer);
+        return () => {
+          timer.alarm?.cancel();
+          this.partTimers.delete(timer);
+        };
       },
     };
+  }
+
+  /** Set a part's timer on the clock of the chip that runs now. */
+  private armPartTimer(timer: PartTimer): void {
+    const mcu = this.rp2040!;
+    timer.alarm = mcu.clock.createAlarm(() => {
+      if (this.rp2040 !== mcu) return;
+      this.partTimers.delete(timer);
+      timer.cb();
+    });
+    // From the engine's clock, not from the cycle counter: an alarm that
+    // arms the next one runs inside a tick of that clock, and the counter
+    // only moves when the instruction, or the whole skip, is over. A 1 ms
+    // timer beside a sleeping guest came 0 to 2 ms after the last one.
+    const nanos = this.cycleZeroNanos + timer.atCycle * CYCLE_NANOS;
+    timer.alarm.schedule(Math.max(0, nanos - mcu.clock.nanos));
   }
 
   /**
@@ -1023,8 +1047,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
 
     console.log(`[RP2040] Binary size: ${bytes.length} bytes`);
     this.flashCopy = bytes;
-
-    this.initMCU(bytes);
+    this.micropythonMode = false;
+    const mcu = this.newChip();
+    mcu.flash.set(bytes);
+    this.powerOn(mcu);
     console.log('[RP2040] CPU initialized with bootrom, UART, I2C, SPI, GPIO');
   }
 
@@ -1055,71 +1081,21 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     const firmware = await getFirmware(variant, onProgress);
 
     // 2. Create fresh RP2040 instance
-    this.rp2040 = new RP2040();
-    this.anchorCycles();
-    this.rp2040.logger = new ConsoleLogger(LogLevel.Error, false);
-    this.rp2040.loadBootrom(bootromB1);
+    const mcu = this.newChip();
 
     // 3. Load UF2 firmware into flash
-    loadUF2(firmware, this.rp2040.flash);
+    loadUF2(firmware, mcu.flash);
     console.log(`[RP2040] MicroPython UF2 loaded (${firmware.length} bytes)`);
 
     // 4. Create LittleFS with user files and load into flash (variant-specific
     //    flash offset — the Pico W FS lives higher than the plain Pico's).
-    await loadUserFiles(files, this.rp2040.flash, variant);
+    await loadUserFiles(files, mcu.flash, variant);
     console.log(`[RP2040] LittleFS loaded with ${files.length} file(s)`);
 
     // Keep a flash copy for reset
-    this.flashCopy = new Uint8Array(this.rp2040.flash);
-
-    // 5. The REPL is on the USB CDC port (instead of a UART).
-    this.attachUsbConsole();
-    // The REPL is a USB device endpoint: no wire, no baud, the terminal's setting is
-    // discarded here exactly as it is on the real board.
-    this.onBaudRateChange?.(0, USB_CDC_LINK);
-
-    // 6. Set PC to flash start
-    this.rp2040.core.PC = 0x10000000;
-
-    // 7. Wire peripherals (UART, I2C, SPI, ADC, PIO, GPIO, same as Arduino
-    // mode). The console is the USB-CDC here, so neither UART reaches it:
-    // machine.UART(n) talks to the parts on its pins, through the fabric.
-    this.wireUart(this.rp2040);
-    this.wireI2C(0);
-    this.wireI2C(1);
-    this.wireSpi(this.rp2040);
-    this.rp2040.adc.channelValues[0] = 2048;
-    this.rp2040.adc.channelValues[1] = 2048;
-    this.rp2040.adc.channelValues[2] = 2048;
-    this.rp2040.adc.channelValues[3] = 2048;
-    this.rp2040.adc.channelValues[4] = 876;
-
-    // Patch PIO (same as initMCU)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const pio of (this.rp2040 as any).pio) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      pio.run = function (this: any) {
-        if (this.runTimer) {
-          clearTimeout(this.runTimer);
-          this.runTimer = null;
-        }
-      };
-    }
-    this.pioStepAccum = 0;
-
-    // The PIO-peripheral hooks were installed on the RP2040 instance that
-    // existed at board-creation time. loadMicroPython just swapped in a fresh
-    // RP2040, so those hooks now point at the discarded instance. Re-install
-    // them on the new PIO FIFOs or the peripheral never sees the bus traffic.
-    if (this.pioPeripheral) {
-      this.powerCyclePioPeripheral();
-      this.pioHookedFifos = [];
-      this.installPioPeripheralHooks();
-    }
-
-    this.setupGpioListeners();
+    this.flashCopy = new Uint8Array(mcu.flash);
     this.micropythonMode = true;
-    this.busMcuReset();
+    this.powerOn(mcu);
     console.log('[RP2040] MicroPython ready');
   }
 
@@ -1204,10 +1180,15 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     // for a pi-pico-w board.
     this.boardKind = boardKind;
     this.pioBoardId = boardId;
-    if (this.pioPeripheral) return this.pioPeripheral;
-    const peripheral = createPioPeripheral(boardKind, boardId);
-    if (!peripheral) return null;
+    if (!this.pioPeripheral) this.plugPioPeripheral();
+    return this.pioPeripheral;
+  }
+
+  /** Make the board's peripheral, where it has one, and put it on the PIO of the chip that runs. */
+  private plugPioPeripheral(): void {
+    const peripheral = createPioPeripheral(this.boardKind, this.pioBoardId!);
     this.pioPeripheral = peripheral;
+    if (!peripheral) return;
 
     // Drive WL_HOST_WAKE (GPIO24, active-high). The driver gates poll_device on
     // this pin until it has received its first packet, so without it the first
@@ -1222,7 +1203,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     });
 
     this.installPioPeripheralHooks();
-    return peripheral;
   }
 
   /**
@@ -1237,44 +1217,20 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    * registers, IOCTL replies came back zeroed, and the first call that waited
    * on the chip blocked forever. Only the first Run after a page load worked.
    *
-   * Called from the paths that rebuild the MCU, before the FIFO hooks are
-   * re-installed, so the new chip is what gets wired to the new PIO.
+   * Called wherever the MCU is rebuilt, so the new chip is what gets wired to
+   * the new PIO.
    */
   private powerCyclePioPeripheral(): void {
-    if (!this.pioPeripheral || !this.pioBoardId) return;
-    const kind = this.boardKind;
-    const boardId = this.pioBoardId;
-    try {
-      this.pioPeripheral.detach?.();
-    } catch {
-      /* the old chip is being thrown away either way */
-    }
-    for (const h of this.pioHookedFifos) {
-      try {
-        h.restore();
-      } catch {
-        /* noop */
-      }
-    }
-    this.pioHookedFifos = [];
-    this.pioPeripheral = null;
-    const fresh = createPioPeripheral(kind, boardId);
-    if (!fresh) return;
-    this.pioPeripheral = fresh;
-    fresh.onHostWake((active: boolean) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      try {
-        (this.rp2040 as any)?.gpio?.[24]?.setInputValue(active);
-      } catch {
-        /* noop */
-      }
-    });
+    if (!this.pioPeripheral) return;
+    this.detachPioPeripheral();
+    this.plugPioPeripheral();
   }
 
   /** Detach the PIO peripheral (called from teardown). */
   detachPioPeripheral(): void {
     for (const h of this.pioHookedFifos) h.restore();
     this.pioHookedFifos = [];
+    this.pioRxQueue = [];
     try {
       this.pioPeripheral?.detach?.();
     } catch {
@@ -1447,66 +1403,35 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
 
   // ── Private initialization ───────────────────────────────────────────────
 
-  private initMCU(programBytes: Uint8Array): void {
-    this.rp2040 = new RP2040();
-    this.anchorCycles();
+  /** A chip as it is after power on, its flash empty. */
+  private newChip(): RP2040 {
+    const mcu = new RP2040();
 
     // Suppress noisy internal logs (only show errors)
-    this.rp2040.logger = new ConsoleLogger(LogLevel.Error, false);
+    mcu.logger = new ConsoleLogger(LogLevel.Error, false);
 
-    // Load RP2040 B1 bootrom — needed for proper boot sequence
-    this.rp2040.loadBootrom(bootromB1);
-
-    // Load binary into flash starting at offset 0 (maps to 0x10000000)
-    this.rp2040.flash.set(programBytes, 0);
-
-    // Set PC to flash start (boot vector)
-    this.rp2040.core.PC = 0x10000000;
-
-    // ── Wire UART0 (default Serial port for Arduino-Pico) ────────────
-    // The line it clocks goes to the monitor: Serial.begin(9600) on the Pico is
-    // a real PL011 divisor, and a terminal at 115200 really decodes garbage.
-    watchRpUartLine(this.rp2040.uart[0], (link) =>
-      this.onBaudRateChange?.(link.baud, link),
-    );
-    // arduino-pico parks clk_peri on the 48 MHz USB PLL at boot
-    // (set_sys_clock_khz). The engine follows CLK_PERI_CTRL itself and
-    // re-reports a programmed divisor's rate through onBaudRateChange, the
-    // slot watchRpUartLine took: the line is republished from there.
-    // Both PL011s clock into their ports (the console is UART0's, in
-    // uartTransmitted); the fabric hears them from there.
-    this.wireUart(this.rp2040);
-
-    // ── The USB CDC port: `Serial` of a firmware built for the hardware ──
-    this.micropythonMode = false;
-    this.attachUsbConsole();
-
-    // ── Wire I2C0 and I2C1 ───────────────────────────────────────────
-    this.wireI2C(0);
-    this.wireI2C(1);
-
-    // ── Wire SPI0 and SPI1 to their ports ────────────────────────────
-    // A device the fabric bound before this SoC existed is still on the same
-    // ports, so it hears this SoC from its first frame.
-    this.wireSpi(this.rp2040);
+    // RP2040 B1 bootrom, for the functions in it: the program starts at the
+    // boot vector, the start of the flash. Not with loadBootrom(), which
+    // fills the 16 MB of flash a second time.
+    mcu.bootrom.set(bootromB1);
+    mcu.core.reset();
+    mcu.core.PC = 0x10000000;
 
     // ── Set default ADC values ───────────────────────────────────────
     // Channel 0-3: GPIO26-29, channel 4: internal temp sensor
     // Default to mid-range (~1.65V on 3.3V ref, 12-bit)
-    this.rp2040.adc.channelValues[0] = 2048;
-    this.rp2040.adc.channelValues[1] = 2048;
-    this.rp2040.adc.channelValues[2] = 2048;
-    this.rp2040.adc.channelValues[3] = 2048;
     // Internal temp sensor: T = 27 - (V - 0.706) / 0.001721
     // For 27°C: V = 0.706V → ADC = 0.706/3.3 * 4095 ≈ 876
-    this.rp2040.adc.channelValues[4] = 876;
+    [2048, 2048, 2048, 2048, 876].forEach((value, channel) => {
+      mcu.adc.channelValues[channel] = value;
+    });
 
     // ── Patch PIO to use synchronous stepping instead of setTimeout ──
     // rp2040js PIO uses setTimeout(() => this.run(), 0) which deadlocks
     // when the CPU busy-waits for PIO FIFO space (e.g. pio_sm_put_blocking).
     // We step PIO synchronously in the execute loop instead.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    for (const pio of (this.rp2040 as any).pio) {
+    for (const pio of (mcu as any).pio) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       pio.run = function (this: any) {
         if (this.runTimer) {
@@ -1516,9 +1441,97 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         // No-op: execute loop calls pio.step() synchronously
       };
     }
-    this.pioStepAccum = 0;
 
-    // ── Set up GPIO listeners ────────────────────────────────────────
+    onRestart(mcu, (cause) => {
+      if (this.rp2040 === mcu) this.restartDue ??= { cause, release: this.holdGuest() };
+    });
+    return mcu;
+  }
+
+  /** Switch the board on with `mcu`: what was on the pads and on the chip's clock went with the last run. */
+  private powerOn(mcu: RP2040): void {
+    this.restartDue?.release();
+    this.restartDue = null;
+    this.outside.clear();
+    this.busHeldLow.clear();
+    this.partTimers.clear();
+    this.wireChip(mcu);
+  }
+
+  /**
+   * The program restarted its chip (rp2040Restart.ts). Another one takes its
+   * place, between two instructions, and runs on in the same run. The rest of
+   * the board does not start over: its time goes on, with what is set for a
+   * moment of it, and so do the parts and the levels they give the pads.
+   */
+  private restartChip(): void {
+    const last = this.rp2040!;
+    const { cause, release } = this.restartDue!;
+    this.restartDue = null;
+    const next = this.newChip();
+    carryOver(last, next, cause);
+    // The voltages at the pads are not the chip's either.
+    Object.assign(next.adc, { channelValues: last.adc.channelValues });
+
+    // Every pad is let go of, and has the pull-down it starts with.
+    const cycle = this.getCurrentCycles();
+    for (const { index } of last.gpio) this.pinManager.reportPad(index, 'z', 2, cycle);
+    this.wireChip(next);
+    for (const { index, outputEnable } of last.gpio) {
+      const level = this.outside.get(index);
+      if (level !== undefined) this.putPad(index, level);
+      else if (outputEnable) this.externalScope.emit(this.padScope, index, false);
+    }
+    for (const timer of this.partTimers) this.armPartTimer(timer);
+    // The run's files are the store's: the new radio opens the network with its first frame.
+    if (this.micropythonMode) this.pioPeripheral?.onSimulationStart?.([]);
+    // The circuit still has the pads as the program drove them.
+    requestElectricalResolve();
+
+    release();
+    if (this.holds > 0) return;
+    // The page has its turn first: a program may restart for ever.
+    this.owed = this.restOfFrame;
+    this.restOfFrame = 0;
+  }
+
+  /**
+   * Put `mcu` on the board: its controllers at the ports, its console and its
+   * pads. Every path that makes a chip ends here.
+   */
+  private wireChip(mcu: RP2040): void {
+    this.rp2040 = mcu;
+    this.anchorCycles();
+    this.pioStepAccum = 0;
+    this.idleDetector.reset();
+
+    if (this.micropythonMode) {
+      // The REPL is a USB device endpoint: no wire, no baud, the terminal's setting is
+      // discarded here exactly as it is on the real board.
+      this.onBaudRateChange?.(0, USB_CDC_LINK);
+    } else {
+      // ── UART0 (default Serial port for Arduino-Pico) ───────────────
+      // The line it clocks goes to the monitor: Serial.begin(9600) on the Pico is
+      // a real PL011 divisor, and a terminal at 115200 really decodes garbage.
+      // arduino-pico parks clk_peri on the 48 MHz USB PLL at boot
+      // (set_sys_clock_khz). The engine follows CLK_PERI_CTRL itself and
+      // re-reports a programmed divisor's rate through onBaudRateChange, the
+      // slot watchRpUartLine takes: the line is republished from there.
+      watchRpUartLine(mcu.uart[0], (link) => this.onBaudRateChange?.(link.baud, link));
+    }
+    // ── The USB CDC port: the REPL, or `Serial` of a firmware built for the hardware ──
+    this.attachUsbConsole();
+
+    // A device the fabric bound before this SoC existed is still on the same
+    // ports, so it hears this SoC from its first frame.
+    this.wireUart(mcu);
+    this.wireI2C(0);
+    this.wireI2C(1);
+    this.wireSpi(mcu);
+    // The driver of the radio is MicroPython's. With the hooks on, no FIFO of the
+    // PIO is ever full, which the strip of a compiled sketch would feel.
+    if (this.micropythonMode) this.powerCyclePioPeripheral();
+
     this.setupGpioListeners();
     this.busMcuReset();
   }
@@ -1946,6 +1959,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     // The Wire and SPI edges the clock reached this frame go to the scope
     // in one go; the ones drawn ahead of it wait (busScope.ts).
     this.releaseScopeEdges();
+    if (this.restartDue) this.restartChip();
     return { cyclesAdvanced: cyclesDone, instructionsExecuted };
   }
 
@@ -2065,47 +2079,17 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.totalCycles = 0;
     this.anchorCycles();
     this.scheduledPinChanges = [];
-    this.lines?.reset();
     this.externalScope.reset();
     this.idleDetector.reset();
     if (this.rp2040 && this.flashCopy) {
-      if (this.micropythonMode) {
-        // In MicroPython mode, restore the full flash snapshot (UF2 + LittleFS)
-        this.rp2040 = new RP2040();
-        this.anchorCycles();
-        this.rp2040.logger = new ConsoleLogger(LogLevel.Error, false);
-        this.rp2040.loadBootrom(bootromB1);
-        this.rp2040.flash.set(this.flashCopy);
-        this.rp2040.core.PC = 0x10000000;
-
-        this.attachUsbConsole();
-        this.onBaudRateChange?.(0, USB_CDC_LINK);
-
-        // Re-wire peripherals: the same ports as every other rebuild.
-        this.wireUart(this.rp2040);
-        this.wireI2C(0);
-        this.wireI2C(1);
-        // The same ports as every other rebuild: never a bare loopback,
-        // which is what used to deafen every SPI part after this reset.
-        this.wireSpi(this.rp2040);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        for (const pio of (this.rp2040 as any).pio) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          pio.run = function (this: any) {
-            if (this.runTimer) {
-              clearTimeout(this.runTimer);
-              this.runTimer = null;
-            }
-          };
-        }
-        this.pioStepAccum = 0;
-        this.setupGpioListeners();
-        this.busMcuReset();
-      } else {
-        this.initMCU(this.flashCopy);
-      }
+      const mcu = this.newChip();
+      // In MicroPython mode, the full flash snapshot (UF2 + LittleFS)
+      mcu.flash.set(this.flashCopy);
+      this.powerOn(mcu);
       console.log('[RP2040] CPU reset');
     }
+    // After that: it is the new chip that finds the lines of the sensors at rest.
+    this.lines?.reset();
   }
 
   isRunning(): boolean {
@@ -2127,13 +2111,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
 
   /** Guest time in ms, the base every digital scope sample on this board uses. */
   private clockMs(): number {
-    // IClock interface exposes `nanos` (not `timeUs`)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const clk = this.rp2040
-      ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ((this.rp2040 as any).clock as { nanos?: number } | undefined)
-      : undefined;
-    return clk?.nanos != null ? clk.nanos / 1_000_000 : 0;
+    return Math.max(0, this.getCurrentNanos()) / 1_000_000;
   }
 
   /** The rate the core is run at, in cycles per guest second (not the guest's clk_sys). */
@@ -2147,9 +2125,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   }
 
   /**
-   * Total CPU cycles since the last reset or load: the engine's clock, in
-   * cycles. The counter the frame loop keeps is behind it inside a tick (an
-   * alarm's callback, a PIO step of a skip), by as much as the skip is long.
+   * Total CPU cycles since the last reset: the engine's clock, in cycles. The
+   * counter the frame loop keeps is behind it inside a tick (an alarm's
+   * callback, a PIO step of a skip), by as much as the skip is long.
    */
   getCurrentCycles(): number {
     const nanos = this.rp2040?.clock?.nanos;
@@ -2158,7 +2136,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   }
 
   /**
-   * Simulated time in NANOSECONDS, or -1 before the chip exists.
+   * Simulated time in NANOSECONDS since the last reset, or -1 before the chip
+   * exists. The engine's clock starts over with every chip, this does not.
    *
    * A CPU cycle count is the wrong ruler for anything a PERIPHERAL emits. The
    * PIO runs off its own divider and steps between instructions, so several
@@ -2169,8 +2148,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    * edges the cycle counter cannot.
    */
   getCurrentNanos(): number {
-    const clock = (this.rp2040 as unknown as { clock?: { nanos?: number } } | null)?.clock;
-    return typeof clock?.nanos === 'number' ? clock.nanos : -1;
+    const nanos = this.rp2040?.clock?.nanos;
+    return typeof nanos === 'number' ? nanos - this.cycleZeroNanos : -1;
   }
 
   /**
@@ -2245,6 +2224,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    */
   setPinState(arduinoPin: number, state: boolean): void {
     if (this.readBack?.serves(arduinoPin)) return;
+    this.outside.set(arduinoPin, state);
     this.putPad(arduinoPin, state);
   }
 
@@ -2280,8 +2260,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    */
   releasePinState(pin: number): void {
     const gpio = this.rp2040?.gpio[pin];
-    if (!gpio || gpio.outputEnable || this.busHeldLow.has(pin)) return;
-    if (gpio.pullupEnabled !== gpio.pulldownEnabled) this.setPinState(pin, gpio.pullupEnabled);
+    if (!gpio || this.busHeldLow.has(pin)) return;
+    if (!gpio.outputEnable && gpio.pullupEnabled !== gpio.pulldownEnabled) {
+      this.setPinState(pin, gpio.pullupEnabled);
+    }
+    this.outside.delete(pin);
   }
 
   /**
@@ -2346,12 +2329,14 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       const jump = Math.max(1, Math.ceil((clock?.nanosToNextAlarm ?? 0) / CYCLE_NANOS));
       if (clock) clock.tick(jump * CYCLE_NANOS);
       this.totalCycles += jump;
+      if (this.restartDue) this.restartChip();
       return jump;
     }
     const cycles: number = core.executeInstruction();
     if (clock) clock.tick(cycles * CYCLE_NANOS);
     this.totalCycles += cycles;
     if (this.readBack?.due) this.readBack.settle();
+    if (this.restartDue) this.restartChip();
     return cycles;
   }
 
