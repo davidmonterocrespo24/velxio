@@ -218,7 +218,7 @@ export class IdleSpinDetector {
    * turn. One that holds the timer does not: the timer counts microseconds and
    * a turn of at most `maxIterInstructions` takes a fraction of one.
    */
-  private readonly lastRegs = new Uint32Array(13);
+  private readonly lastRegs = new Uint32Array(32);
   /** The registers that moved on each of the turns compared so far, as bits. */
   private movedEachTurn = 0;
   /** The spin already found to keep no count of its own. */
@@ -230,7 +230,7 @@ export class IdleSpinDetector {
     const turnsLeft = this.threshold - this.iters;
     if (turnsLeft > COUNT_TURNS) return false;
     let moved = 0;
-    for (let r = 0; r < 13; r++) {
+    for (let r = 0; r < regs.length; r++) {
       if (regs[r] !== this.lastRegs[r]) moved |= 1 << r;
       this.lastRegs[r] = regs[r];
     }
