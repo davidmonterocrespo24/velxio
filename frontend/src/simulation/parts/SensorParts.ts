@@ -651,10 +651,9 @@ export function createNeopixelDecoder(
   // bit decoded as 0, and the part painted #000000 on every frame. Reading
   // black off a real signal looks exactly like a part that does nothing.
   // Prefer NANOSECONDS. A cycle count is the wrong ruler for a signal a
-  // PERIPHERAL emits: the RP2040/RP2350 PIO steps between CPU instructions off
-  // its own divider, so several pixel edges land inside one cycle and read back
-  // as simultaneous. Cycles remain the fallback for cores that bit-bang from
-  // CPU code (the AVR), where they are exact.
+  // PERIPHERAL emits: an RP2350 brings its own up to date once a frame, so the
+  // edges its PIO makes read back as simultaneous. Cycles remain the fallback
+  // for cores that bit-bang from CPU code (the AVR), where they are exact.
   let unitHz = Number(simulator.getClockHz?.()) || 16_000_000;
   const readNanos = (): number => {
     const ns = simulator.getCurrentNanos?.();
@@ -678,10 +677,9 @@ export function createNeopixelDecoder(
   // Classify each bit AGAINST ITS OWN BIT PERIOD, not against an absolute
   // width. A WS2812 '1' holds the line high for ~56% of the bit period and a
   // '0' for ~28%, and that RATIO is the one thing every engine reproduces: it
-  // is 70/125 vs 35/125 on real silicon, 2/3 vs 1/3 under rp2040js (which does
-  // not model PIO instruction delays, so its waveform is ~3x fast), and 7/10 vs
-  // 2/10 under rp2350js. An absolute threshold is right for exactly one of
-  // those three and silently reads 0x00 or 0xFF for the others.
+  // is 70/125 vs 35/125 in the pixel's datasheet, and 7/10 vs 2/10 from the PIO
+  // program of an RP2040 or an RP2350. An absolute threshold is right only where
+  // the whole waveform is, and silently reads 0x00 or 0xFF anywhere else.
   //
   // WHERE the ratio is cut matters as much. The pixel samples the line a fixed
   // time after the rising edge (about 0.48 us: T0H is at most 380 ns, T1H at

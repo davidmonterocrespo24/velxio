@@ -269,7 +269,6 @@ describe('a PIO beside a Pico that sleeps', () => {
     ];
     program.forEach((op, i) => pio0.writeUint32(0x48 + 4 * i, op));
     pio0.writeUint32(0xdc, (PIO_PIN << 5) | (1 << 26)); // SM0: SET_BASE 3, SET_COUNT 1
-    for (const pinctrl of [0xf4, 0x10c, 0x124]) pio0.writeUint32(pinctrl, 0);
     pio0.writeUint32(0xcc, 31 << 12); // SM0: wrap at the end of the memory
     pio0.writeUint32(0xc8, 2 << 16); // SM0: clkdiv 2
     mcu.writeUint32(IO_BANK0 + 8 * PIO_PIN + 4, 6); // FUNCSEL PIO0
