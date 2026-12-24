@@ -114,6 +114,9 @@ export {
   sensorRecordOwnsPin,
 } from './sensorModels';
 
+/** How long a waveform that the guest has is not sent again, in ms. */
+const WAVEFORM_AGAIN_MS = 1000;
+
 const API_BASE = (): string => {
   // The desktop shell injects the sidecar URL at runtime (random port) via
   // window.__VELXIO_API_BASE__; honor it first so the QEMU-board WebSocket
@@ -354,6 +357,11 @@ export class Esp32Bridge {
   onSerialLink: ((link: SerialLink | null) => void) | null = null;
 
   private socket: WebSocket | null = null;
+  /** The waveform that the guest has on each ADC channel, and when it was sent. */
+  private readonly sentWaveforms = new Map<
+    number,
+    { samples: Uint16Array; periodNs: number; at: number }
+  >();
   private _connected = false;
   private _pendingFirmware: string | null = null;
   private _pendingSensors: Array<Record<string, unknown>> = [];
@@ -507,6 +515,8 @@ export class Esp32Bridge {
           wifi_enabled: this.wifiEnabled,
         },
       });
+      // What went before the start reached no guest.
+      this.sentWaveforms.clear();
     };
 
     socket.onmessage = (event: MessageEvent) => {
@@ -721,6 +731,8 @@ export class Esp32Bridge {
           if (evt === 'crash') {
             this.onCrash?.(msg.data);
           }
+          // A new guest has no waveform, also after a hot reload.
+          if (evt === 'booted') this.sentWaveforms.clear();
           // The worker took a line sensor it has no model for. It is the only
           // side that knows, which is why the declaration above carries no
           // list; the gap reaches the user through the circuit check.
@@ -932,8 +944,21 @@ export class Esp32Bridge {
    * Samples are sent as base64-encoded uint16 little-endian. Clearing the
    * waveform (returning to DC `setAdc` behavior) is done by passing an
    * empty `samples` array.
+   *
+   * The feed pushes a waveform again at every line that a program prints, and
+   * QEMU plays it from its beginning each time that it gets it. A guest that
+   * restarts can lose it, so the same one still goes once in a while.
    */
   setAdcWaveform(channel: number, samples: Uint16Array, periodNs: number): void {
+    const sent = this.sentWaveforms.get(channel);
+    const at = performance.now();
+    if (
+      sent?.samples === samples &&
+      sent.periodNs === periodNs &&
+      at - sent.at < WAVEFORM_AGAIN_MS
+    )
+      return;
+    this.sentWaveforms.set(channel, { samples, periodNs, at });
     // Encode little-endian uint16 → base64 (transport-safe for JSON stdin/WS).
     const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
     let binary = '';
@@ -948,6 +973,7 @@ export class Esp32Bridge {
 
   /** Clear a previously-pushed ADC waveform, reverting to DC `setAdc`. */
   clearAdcWaveform(channel: number): void {
+    this.sentWaveforms.delete(channel);
     this._send({
       type: 'esp32_adc_waveform',
       data: { channel: this.workerAdcSlot(channel), samples_u12_b64: '', period_ns: 0 },

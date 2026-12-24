@@ -70,16 +70,23 @@ describe('the solved circuit reaches an STM32 ADC', () => {
         time: [0, 0.005, 0.01, 0.015, 0.02],
         nodes: new Map([['n0', [1.65, 3.3, 1.65, -0.2, 1.65]]]),
         branches: new Map(),
+        period: 0.02,
       },
     } as never);
   const PB1 = 17;
   const PERIOD = [PB1, [2048, 4095, 2048, 0, 2048], 20_000_000];
+  /** A waveform by its codes a quarter of it apart. */
+  const inQuarters = ([pin, codes, periodNs]: [number, number[], number]) => [
+    pin,
+    [0, 1, 2, 3, 4].map((n) => codes[(n * (codes.length - 1)) / 4]),
+    periodNs,
+  ];
 
   it('a signal that repeats goes as one period of 12-bit codes, clamped at the rails', () => {
     const { id, waves } = place('stm32-bluepill');
     signalOnPb1(id);
     connectAnalogInputsToMcu()();
-    expect(waves).toEqual([PERIOD]);
+    expect(waves.map(inQuarters)).toEqual([PERIOD]);
   });
 
   it('a signal that repeats is on its pad again when the read-back gives the pad back, with no new solve', () => {
@@ -90,7 +97,7 @@ describe('the solved circuit reaches an STM32 ADC', () => {
     expect(waves).toEqual([]);
     setPadsServed(id, [PB1], false);
     stop();
-    expect(waves).toEqual([PERIOD]);
+    expect(waves.map(inQuarters)).toEqual([PERIOD]);
   });
 });
 
