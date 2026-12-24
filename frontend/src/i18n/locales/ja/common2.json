@@ -29,7 +29,7 @@
       },
       "import": "プロジェクトをインポート (.vlx Velxio または .zip Wokwi)",
       "export": "現在のプロジェクトを.zipファイルとしてエクスポート",
-      "uploadFirmware": "ファームウェアをアップロード (.hex, .bin, .elf, .ihex) してコンパイルをバイパス",
+      "uploadFirmware": "ファームウェアをアップロード (.hex, .bin, .elf, .uf2, .ihex) してコンパイルをバイパス",
       "toggleConsole": "出力コンソールの表示切替",
       "libHint": {
         "message": "ライブラリがありませんか？",
@@ -56,6 +56,14 @@
         "active": "アクティブ"
       },
       "dismissError": "エラーを閉じる"
+    },
+    "firmware": {
+      "unreadable": "このファームウェアファイルは破損しているか、途中で切れています。もう一度ビルドするか、ダウンロードし直してください。",
+      "otherChip": "このファームウェアは別のチップ ({{theirs}}) 用です。このボードのチップは {{chip}} です。",
+      "nothingToStart": "このファームウェアには、このボードで動くプログラムがありません。{{chip}} は {{address}} から起動しますが、そこにプログラムがありません。",
+      "needsMerged": "このファームウェアには {{chip}} のブートローダーが入っていないため、チップは起動できません。結合済みの .bin をアップロードしてください。Arduino が出力する *.merged.bin か、esptool merge-bin で作成したファイルです。",
+      "tooLarge": "このファームウェアは大きすぎます ({{size}})。このボードに入るのは最大 {{max}} です。",
+      "takesNone": "このボードはファームウェアファイルに対応していません。"
     },
     "fileExplorer": {
       "workspace": "ワークスペース",
