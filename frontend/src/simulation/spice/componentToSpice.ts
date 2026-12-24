@@ -122,6 +122,8 @@ export interface MapperContext {
    *  what hangs there can follow that pad from its own part logic, as it
    *  follows a board pin. Absent: no net does. */
   padDriven?: (net: string) => boolean;
+  /** Every output of a chip is let go, whatever it drives (BuildNetlistInput.chipsOff). */
+  chipsOff?: boolean;
 }
 
 export type Mapper = (
@@ -728,18 +730,21 @@ export function chipDriveEmission(
 function chipBackedMapper(metadataId: string): Mapper | undefined {
   const spec = chipBackedPart(metadataId);
   if (!spec) return undefined;
-  return (comp, netLookup) =>
-    chipDriveEmission(
-      comp,
-      netLookup,
-      (pin) => chipPinPad(spec, pin),
-      (pad) => spec.outputDrive?.(pad) ?? HC_STANDARD_OUTPUT,
-    );
+  return (comp, netLookup, ctx) =>
+    ctx.chipsOff
+      ? null
+      : chipDriveEmission(
+          comp,
+          netLookup,
+          (pin) => chipPinPad(spec, pin),
+          (pad) => spec.outputDrive?.(pad) ?? HC_STANDARD_OUTPUT,
+        );
 }
 
 const MAPPERS: Record<string, Mapper> = {
   // Custom chip: its pins are its pads.
-  'custom-chip': (comp, netLookup) => chipDriveEmission(comp, netLookup, (pin) => pin),
+  'custom-chip': (comp, netLookup, ctx) =>
+    ctx.chipsOff ? null : chipDriveEmission(comp, netLookup, (pin) => pin),
 
   // Passive — Velxio existing parts
   resistor: (comp, netLookup) => {

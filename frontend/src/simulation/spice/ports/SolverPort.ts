@@ -125,6 +125,16 @@ export interface SolveOptions {
   vectorsOfInterest: readonly string[];
 }
 
+/** A new value for one element of the loaded deck. */
+export type Alteration = { source: string; volts: number } | { resistor: string; ohms: number };
+
+/** The `alter` command of a change (ngspice manual, chapter 17.5.3). */
+export function alterCommand(change: Alteration): string {
+  return 'source' in change
+    ? `alter ${change.source} dc ${change.volts}`
+    : `alter ${change.resistor} ${change.ohms}`;
+}
+
 /**
  * The port itself.  An adapter (real WASM, fake, etc.) implements
  * this; domain code accepts an instance via constructor injection.
@@ -133,7 +143,8 @@ export interface SolveOptions {
  *   1. `init()` — boot the underlying engine (WASM, native, etc.).
  *      Idempotent; safe to await multiple times.
  *   2. `loadCircuit(netlist)` — submit the SPICE netlist string.
- *      Replaces any previously loaded circuit.
+ *      Replaces any previously loaded circuit. What is asked from then
+ *      on is about this one, also before the promise resolves.
  *   3. `solve(analysis)` — run the requested analysis.  Pure: doesn't
  *      mutate the circuit, only reads from the engine state.
  *   4. `alterSource(name, dcValue)` — update a voltage source between
@@ -155,12 +166,12 @@ export interface SolverPort {
    */
   alterSources?(changes: ReadonlyArray<{ source: string; volts: number }>): Promise<void>;
   /**
-   * Alter several sources and run the analysis and read the vectors in
+   * Alter several elements and run the analysis and read the vectors in
    * ONE round trip, when the engine offers it. The circuit service solves
    * every pad state this way; callers fall back to alterSources + solve.
    */
   solveAltered?(
-    changes: ReadonlyArray<{ source: string; volts: number }>,
+    changes: ReadonlyArray<Alteration>,
     analysis: SolveAnalysis,
     options: SolveOptions,
   ): Promise<SolveResult>;

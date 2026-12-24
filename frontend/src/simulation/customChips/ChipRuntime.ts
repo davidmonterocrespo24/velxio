@@ -12,6 +12,7 @@ import { attachI2cTarget, attachSpiDevice, attachUartEndpoint } from '../buses';
 import type { BusKind } from '../buses/pinFunctions';
 import type { BusHandle, GuestClock, I2cTarget, SpiMode, UartHandle } from '../buses/types';
 import { WasiShim, type SimNanosFn, type WriteStdoutFn } from './WasiShim';
+import { chipDriveChanged } from './chipDriveWatch';
 import { setChipPinDrive } from './chipPinDrives';
 import { isSyntheticChipPin, isSyntheticNetPin } from './syntheticPins';
 import { requestElectricalResolve } from '../spice/electricalResolveHook';
@@ -1060,7 +1061,7 @@ export class ChipInstance {
     // it back. The solve that re-publishes the outputs (_watchSupply) used to
     // drop it here as soon as any pin of the chip was an OUTPUT_LOW/HIGH.
     if (p.dacVolts !== undefined) {
-      if (setChipPinDrive(this.componentId, p.name, p.dacVolts)) requestElectricalResolve();
+      if (setChipPinDrive(this.componentId, p.name, p.dacVolts)) this._driveChanged(p.name);
       return;
     }
     if (this.farPins.has(p.name)) {
@@ -1076,7 +1077,12 @@ export class ChipInstance {
       ? setChipPinDrive(this.componentId, p.name, this.pinManager.getPinState(p.arduinoPin) ? supply : 0, supply)
       : setChipPinDrive(this.componentId, p.name, null);
     if (isOutput) this._watchSupply();
-    if (changed) requestElectricalResolve();
+    if (changed) this._driveChanged(p.name);
+  }
+
+  private _driveChanged(pin: string): void {
+    chipDriveChanged(this.componentId, pin);
+    requestElectricalResolve();
   }
 
   /**
@@ -1222,7 +1228,7 @@ export class ChipInstance {
     // it until a digital write or a mode change (dacVolts).
     if (this.componentId && p.name && isSyntheticChipPin(p.arduinoPin) && !this._isBusPin(p)) {
       p.dacVolts = voltage;
-      if (setChipPinDrive(this.componentId, p.name, voltage)) requestElectricalResolve();
+      if (setChipPinDrive(this.componentId, p.name, voltage)) this._driveChanged(p.name);
     } else if (this._isBoardPin(p) && (!this.drivesWires || this.drivesWires())) {
       // On a board's pad the solve has no card for the chip: held until the
       // same two calls, over what a solve without the chip says of the pad.
@@ -1821,18 +1827,15 @@ export class ChipInstance {
    */
   private _joinSpiBus(entry: SpiEntry, handle: number): BusHandle | null {
     const { cfg } = entry;
-    const pinName = (h: number): string | undefined => {
-      const p = h >= 0 ? this.pins[h] : undefined;
-      return p && p.name ? p.name : undefined;
-    };
-    const sck = pinName(cfg.sck);
+    const sck = this._busPad(cfg.sck);
     if (!this.componentId || !sck) return null;
-    const drivesMiso = pinName(cfg.miso) !== undefined;
+    const miso = this._busPad(cfg.miso);
+    const drivesMiso = miso !== undefined;
     return attachSpiDevice(
       {
         owner: `${this.componentId}:spi${handle}`,
         componentId: this.componentId,
-        pins: { sck, mosi: pinName(cfg.mosi), miso: pinName(cfg.miso), cs: pinName(cfg.cs) },
+        pins: { sck, mosi: this._busPad(cfg.mosi), miso, cs: this._busPad(cfg.cs) },
         // The mode the chip was written for, and the order it shifts in: the
         // ABI has no bit-order field (velxio-chip.h: a chip exchanges bytes
         // MSB first, the way every part datasheet the gallery models does), so

@@ -156,18 +156,18 @@ describe('a board that stops, starts over or leaves', () => {
     ],
   };
 
-  it('hears the chip again after a reset of either', async () => {
-    const { board, frames } = await build(circuit);
+  it('hears the chip again after a reset of either and another Run', async () => {
+    const { board, start } = await build(circuit);
     const [uno, pico] = [board('A'), board('B')];
     await uno.cmd('h 7');
     expect(await pico.cmd('r 4')).toBe('0');
     await uno.cmd('l 7');
     expect(await pico.cmd('r 4')).toBe('1');
     useSimulatorStore.getState().resetBoard(pico.id);
-    await frames(2);
+    start('B');
     expect(await pico.cmd('r 4')).toBe('1');
     useSimulatorStore.getState().resetBoard(uno.id);
-    await frames(30);
+    start('A');
     await uno.cmd('h 7');
     expect(await pico.cmd('r 4')).toBe('0');
   });

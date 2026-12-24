@@ -36,6 +36,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { boardPinGroupFor } from './boardPinGroups';
 import { pinNameToArduinoPin } from './collectPinStates';
 import type { CircuitSimulationService } from './CircuitSimulationService';
+import { isFromSolve } from '../solvedLevels';
 import { guestMsOf } from './guestClock';
 
 /**
@@ -168,7 +169,7 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
         // making `analogWrite(pin, 128)` look like a binary blink instead
         // of a steady 2.5 V (Fade-LED example regression).
         if (pm.getPwmValue(pin) > 0) return;
-        void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim));
+        void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim), isFromSolve());
       });
       subs.push(unsub);
 

@@ -103,7 +103,9 @@ export interface Bench {
   start(letters: string): void;
 }
 
+/** A frame of a display at 60 Hz, and the short ones a command is run in, which take less of the test's time. */
 const FRAME_MS = 1000 / 60;
+const CMD_FRAME_MS = 5;
 /** What an edge from one board to another takes at most: each has its own clock, and they run in turn. */
 const LINE_FRAMES = 6;
 
@@ -217,9 +219,9 @@ export function boardsBench(): (circuit: Circuit) => Promise<Bench> {
         };
         const us = () => (sim.getCurrentCycles() / sim.getClockHz()) * 1e6;
         const until = async (done: () => boolean, what: string): Promise<void> => {
-          for (let n = 0; n < 600; n++) {
+          for (let n = 0; n < 1000; n++) {
             if (done()) return;
-            await frames(1);
+            await frames(1, CMD_FRAME_MS);
           }
           throw new Error(`${what}; it printed ${JSON.stringify(out)}`);
         };
@@ -241,7 +243,7 @@ export function boardsBench(): (circuit: Circuit) => Promise<Bench> {
               sim.serialWrite(`${line}\n`);
               const answer = () => /=([^\r\n]*)\r?\n/.exec(out.slice(from));
               await until(() => answer() !== null, `no answer to "${line}"`);
-              await frames(LINE_FRAMES);
+              await frames(LINE_FRAMES, CMD_FRAME_MS);
               return answer()![1].trim();
             },
           },

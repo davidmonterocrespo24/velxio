@@ -21,6 +21,8 @@ import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
 import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
 import { seedPull } from '../simulation/pullSeeds';
+import { fromSolve } from '../simulation/solvedLevels';
+import type { BridgeDesk, ReadBackDesk, ReadBackSeat } from '../simulation/readBack/seat';
 import { ledcSignalForChannel } from '../simulation/esp32-signals';
 import type { Wire, WireInProgress, WireEndpoint } from '../types/wire';
 import type { BoardKind, BoardInstance, LanguageMode, WifiStatus } from '../types/board';
@@ -405,6 +407,14 @@ export class Esp32BridgeShim {
     const pull = pullLevel(this.pinManager, pin);
     this.bridge.releasePinEvent?.(pin, pull);
     if (pull !== undefined) this.reportExternalLevel(pin, pull);
+  }
+
+  /** What the program reads through the circuit (simulation/readBack/), of an engine that can ask. */
+  seatReadBack(desk: ReadBackDesk): ReadBackSeat | null {
+    const bridge = this.bridge as { seatReadBack?: (desk: BridgeDesk) => ReadBackSeat | null };
+    const level = (pin: number, state: boolean) =>
+      fromSolve(() => this.reportExternalLevel(pin, state));
+    return bridge.seatReadBack?.({ ...desk, level }) ?? null;
   }
 
   /**

@@ -569,6 +569,13 @@ export class BusRegistry {
     return null;
   }
 
+  /** Does a bus put its own levels on this pad: the select of a slave, or the answers of a device? */
+  drivesPad(boardId: string, pin: number): boolean {
+    return (
+      this.padDriver(boardId, pin) !== null || (this.fabrics.get(boardId)?.answersOn(pin) ?? false)
+    );
+  }
+
   /**
    * In how long, from `to`'s present, a level lands there that `from` puts now
    * on another wire between them, in seconds; null when no bus holds the two

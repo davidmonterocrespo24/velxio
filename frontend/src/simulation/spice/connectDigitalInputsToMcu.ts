@@ -49,6 +49,10 @@
  * altogether. So it is with a pad on the wire of a UART: the deck has the
  * UART's TX at rest, and its frames come as edges.
  *
+ * A fifth the program reads just after it moved another pin of its board, and
+ * the read-back has the level of it for that very moment (readBack/). The solve
+ * has it as it was some milliseconds before.
+ *
  * A pad that was fed, here or by such a part, and nothing drives any more (its
  * wire was deleted, or the contact it hangs from opened) is let go of once,
  * after a solve in which nothing holds it: the simulator takes it back to the
@@ -57,8 +61,9 @@
 import { useSimulatorStore, getBoardSimulator, getBoardPinManager } from '../../store/useSimulatorStore';
 import { busRegistry } from '../buses/registry';
 import { edgesDue, joinedPads, levelsHanded, LINK_MAX_AHEAD_S } from '../Interconnect';
-import { isPartOwnedPin } from '../partPinOwnership';
-import { fromSolve } from '../solveWrites';
+import { isPadTaken, isPartOwnedPin } from '../partPinOwnership';
+import { isServedPad, onPadsGivenBack } from '../readBack/servedPads';
+import { fromSolve } from '../solvedLevels';
 import { boardPinHeld, drivenFromAfar, setCircuitLevels } from '../customChips/busNets';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { deckDrives, gpioOfPad, padSourceName } from './deckPads';
@@ -137,8 +142,7 @@ export function connectDigitalInputsToMcu(): () => void {
       const prefix = `${board.id}:`;
       const { rise: vHigh, fall: vLow } = boardInputSwitch(board.boardKind);
       const gpioOf = (pinName: string): number => gpioOfPad(board.boardKind, pinName);
-      const isOwned = (gpio: number): boolean =>
-        isPartOwnedPin(board.id, gpio) || (sim.ownsPin?.(gpio) ?? false);
+      const isOwned = (gpio: number): boolean => isPadTaken(board.id, sim, gpio);
       const heldOn = (gpio: number) => (pm ? boardPinHeld(pm, gpio) : undefined);
       /** A chip or a module of this tab has the line: the guest reads that. */
       const hold = (gpio: number, level: boolean): void => {
@@ -191,6 +195,11 @@ export function connectDigitalInputsToMcu(): () => void {
           if (line) atRest.set(stateKey, level);
         };
         if (driven.has(gpio)) continue; // the MCU drives this pin (digitalWrite)
+        if (isServedPad(board.id, gpio)) {
+          live.add(gpio);
+          fed.add(sim, gpio);
+          continue;
+        }
         // A deck that still carries this pad's OWN source is stale: the pad
         // was an output when the netlist was built and has since been reset
         // (Stop, Reset) or released (pinMode(INPUT)). Its net solves at the
@@ -366,11 +375,20 @@ export function connectDigitalInputsToMcu(): () => void {
       forget();
     }
   });
+  // A pad the read-back had is not at what was pushed here before.
+  const unsubGivenBack = onPadsGivenBack((boardId, pins) => {
+    for (const pin of pins) {
+      lastLevel.delete(`${boardId}:${pin}`);
+      lastHeld.delete(`${boardId}:${pin}`);
+    }
+    injectDigitalInputs();
+  });
   // Initial pass for examples that pre-populate the store before mount.
   injectDigitalInputs();
   return () => {
     unsubResult();
     unsubBoards();
+    unsubGivenBack();
     if (later !== null) clearTimeout(later);
   };
 }

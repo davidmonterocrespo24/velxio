@@ -40,7 +40,7 @@ import { settleTogether } from '../customChips/busKernel';
 import { chipBusEnabled } from '../customChips/chipNets';
 import { isSyntheticChipPin } from '../customChips/syntheticPins';
 import { isPullSeed } from '../pullSeeds';
-import { isSolveWrite } from '../solveWrites';
+import { isFromSolve } from '../solvedLevels';
 import type { BoardBusFabric } from './fabric';
 import { FrameLead } from './frameLead';
 import { LineInbox } from './lineInbox';
@@ -315,7 +315,7 @@ export class DigitalLines {
       if (isNetLevel(host, pin)) put = end.put === level ? level : undefined;
       // What a pull makes of the line depends on what else holds it, and it is
       // said as a pull; what the solve makes of it, every pad of it is told.
-      else if (!isSolveWrite() && padPull(host, pin) !== level && !(sim && isPullSeed(sim, pin, level))) put = level;
+      else if (!isFromSolve() && padPull(host, pin) !== level && !(sim && isPullSeed(sim, pin, level))) put = level;
     }
     this.setPut(end, put);
     this.send(end);

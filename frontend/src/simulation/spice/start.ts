@@ -10,6 +10,8 @@
  *      and pushes voltages into MCU ADCs.
  *   3. connectMcuEdgesToService — MCU pin transitions trigger
  *      scheduler.alterSource + republish via the service.
+ *   4. connectReadBack — what a program reads on one pin right after it
+ *      moved another, from a solver of its own.
  *
  * Replaces the old EditorPage useEffect that chained the legacy
  * wireElectricalSolver + connectLegacySolverToMixedMode +
@@ -38,6 +40,7 @@ import { setElectricalResolveHook } from './electricalResolveHook';
 import { startAnalogScopeFeed } from './analogScopeFeed';
 import { pickSolverError, startSolverFaultReporter } from './solverFaultReporter';
 import { collectPinStates } from './collectPinStates';
+import { connectReadBack } from '../readBack/connectReadBack';
 
 /**
  * Adapt useElectricalStore to the ElectricalStorePort. Every field of the
@@ -112,6 +115,7 @@ export function startSimulation(): () => void {
   const unsubResetPins = connectResetPinsToMcu();
   const unsubChipIn = connectChipInputsToSolve();
   const unsubEdges = connectMcuEdgesToService(service);
+  const unsubReadBack = connectReadBack();
   // Bridge transient captures into the oscilloscope's analog channels. Costs
   // nothing until the user actually probes a wire: with no analog channel it
   // forces no transient and runs no timer.
@@ -218,10 +222,12 @@ export function startSimulation(): () => void {
       trailingResolve = null;
     }
     unsubService();
+    service.stop();
     unsubAdc();
     unsubDigitalIn();
     unsubResetPins();
     unsubChipIn();
     unsubEdges();
+    unsubReadBack();
   };
 }

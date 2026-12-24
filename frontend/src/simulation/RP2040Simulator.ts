@@ -9,6 +9,13 @@ import { bootromB1 } from './rp2040-bootrom';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
 import { seedPull } from './pullSeeds';
+import { USE_OF_STATE, type PadUse } from './readBack/PadReadBack';
+import {
+  PageReadBack,
+  type ReadBackBoard,
+  type ReadBackDesk,
+  type ReadBackSeat,
+} from './readBack/seat';
 import { requestElectricalResolve } from './spice/electricalResolveHook';
 import {
   USB_CDC_LINK,
@@ -100,6 +107,11 @@ interface SimClock {
 //      side-effect-free spin and we advance the clock over it instead of
 //      executing it — exactly what the WFI path already does for sleep().
 const MAX_DELTA_MS = 50; // clamp the wall-clock delta (paused/backgrounded tab)
+// What the board may take of the page's time in one go. A program that never waits
+// needs ten times its own time here, so a frame of 50 ms of it was more than half
+// a second in which the page drew nothing and heard no click. What is left goes on
+// as soon as the page has had its turn: such a program runs a tenth slower for it.
+const TURN_WALL_MS = 12;
 // When an idle spin is elided with no timer alarm to anchor the jump, the
 // firmware is let re-check its deadline after a slice of the wait: what a wait
 // can overshoot by is one slice. The slice follows how long the guest has spun
@@ -339,6 +351,28 @@ const FUNCSEL_I2C = 3;
  * UART1 on 4-11, 20-27 (the same table as boardPinTables/rp2040.ts).
  */
 const FUNCSEL_UART = 2;
+/** GPIO function selects of a pad that is the program's own: F5 (SIO), and none, after a reset. */
+const FUNCSEL_SIO = 5;
+const FUNCSEL_NULL = 0x1f;
+/** GPIOx_STATUS: the level on the pad. */
+const INFROMPAD = 1 << 17;
+
+/** A pad of an RP2040 or an RP2350, as far as the read-back looks at it. */
+interface RpPad {
+  readonly functionSelect: number;
+  readonly value: number;
+  readonly status: number;
+}
+
+/** What the chip does with a pad; null while a peripheral or a PIO has it. */
+export function rpPadUse(pad: RpPad | undefined): PadUse | null {
+  const fn = pad?.functionSelect;
+  return pad && (fn === FUNCSEL_SIO || fn === FUNCSEL_NULL) ? USE_OF_STATE[pad.value]! : null;
+}
+
+/** The level on the pad, whatever the core drives. */
+export const rpPadLevel = (pad: RpPad): boolean => (pad.status & INFROMPAD) !== 0;
+
 /** What an F2 pad carries, by GPIO number mod 4. */
 const UART_PAD_SIGNAL = ['tx', 'rx', 'cts', 'rts'] as const;
 /** PL011 data register: a read pulls one byte out of the RX FIFO. */
@@ -528,7 +562,7 @@ class RpSpiPort implements SpiControllerPort {
   }
 }
 
-export class RP2040Simulator implements LineCapable, BusCapableSimulator {
+export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBackBoard {
   /** Wire and SPI transfers are drawn on the scope (busScope.ts). */
   readonly scopeDrawsHardwareBuses = true;
   // Drive digital INPUT pins from the solved circuit (connectDigitalInputsToMcu)
@@ -569,7 +603,12 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   private micropythonMode = false;
   // Real-time scheduler state (see IdleSpinDetector + runFrameForTime).
   private lastTimestamp = 0;
+  /** The cycles that TURN_WALL_MS left of the last frame, and what goes on with them. */
+  private owed = 0;
+  private rest: ReturnType<typeof setTimeout> | undefined;
   private readonly idleDetector = new IdleSpinDetector();
+  /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
+  private padMoves = 0;
 
   // ── Generic PIO/gSPI bus peripheral (e.g. the pro WiFi co-processor). Null
   //    in OSS (no factory installed); attached for boards a factory supports.
@@ -822,6 +861,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     // put back by the target itself (the fabric restarts its decoders below).
     this.busHeldLow.clear();
     this.pinManager.hardResetPinStates();
+    this.readBack?.restart();
     // The new SoC's clock starts over, and the buses' cursors with it.
     for (const scope of this.scopes) scope.reset();
     this.refreshSpiRouting(0);
@@ -1628,6 +1668,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
       if (!gpio) continue;
 
       const unsub = gpio.addListener((state: GPIOPinState) => {
+        if (gpio.functionSelect === FUNCSEL_SIO) this.padMoves++;
         // rp2040js reports the pin's MODE here, not its external value: Low/High
         // mean the MCU is driving the pad (outputEnable), while Input/
         // InputPullUp/InputPullDown/InputBusKeeper mean it's a high-Z input
@@ -1719,6 +1760,36 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     return this.holds > 0;
   }
 
+  // ── What the program reads through the circuit (readBack/) ─────────────────
+
+  /** None while no pin of this board reaches another one through the circuit. */
+  private readBack: PageReadBack | null = null;
+  /** The cycles that a hold left of a frame. */
+  private restOfFrame = 0;
+
+  seatReadBack(desk: ReadBackDesk): ReadBackSeat {
+    this.readBack = new PageReadBack(this.pinManager, desk, {
+      use: (pin) => rpPadUse(this.rp2040?.gpio[pin]),
+      put: (pin, level, volts) => {
+        const gpio = this.rp2040?.gpio[pin];
+        if (!gpio) return;
+        if (volts !== null && pin >= 26) {
+          this.rp2040!.adc.channelValues[pin - 26] = Math.round(
+            (Math.max(0, Math.min(3.3, volts)) / 3.3) * 4095,
+          );
+        }
+        // A level that is there already would latch the edge it came with again.
+        if (level !== null && level !== rpPadLevel(gpio)) this.putPad(pin, level);
+      },
+      hold: () => this.holdGuest(),
+      resume: () => {
+        if (this.running && this.holds === 0 && this.restOfFrame > 0)
+          this.turn(() => this.runCycles(this.restOfFrame, TURN_WALL_MS));
+      },
+    });
+    return this.readBack;
+  }
+
   start(): void {
     if (this.running || !this.rp2040) {
       console.warn('[RP2040] Already running or not initialized');
@@ -1727,6 +1798,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
 
     this.running = true;
     this.lastTimestamp = 0;
+    this.owed = 0;
     this.idleDetector.reset();
     console.log('[RP2040] Starting simulation at 125 MHz...');
 
@@ -1740,18 +1812,27 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
       const deltaMs = this.lastTimestamp === 0 ? 1000 / FPS : timestamp - this.lastTimestamp;
       this.lastTimestamp = timestamp;
 
-      try {
-        this.runFrameForTime(deltaMs);
-      } catch (error) {
-        console.error('[RP2040] Simulation error:', error);
-        this.stop();
-        return;
-      }
-
       this.animationFrame = requestAnimationFrame(execute);
+      this.turn(() => this.runFrameForTime(deltaMs, TURN_WALL_MS));
     };
 
     this.animationFrame = requestAnimationFrame(execute);
+  }
+
+  /** The guest has the page's thread, and has it again after the page's own turn while something is left to do. */
+  private turn(run: () => void): void {
+    clearTimeout(this.rest);
+    try {
+      run();
+    } catch (error) {
+      console.error('[RP2040] Simulation error:', error);
+      this.stop();
+    }
+    if (!this.running || this.owed === 0) return;
+    this.rest = setTimeout(() => {
+      if (this.running && this.holds === 0)
+        this.turn(() => this.runCycles(this.owed, TURN_WALL_MS));
+    }, 0);
   }
 
   /**
@@ -1761,26 +1842,52 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    * of executing every idle cycle, so timing stays correct even when the host
    * cannot emulate 125 MHz in real time. Exposed (not private) so the
    * real-time scheduler can be driven deterministically in tests without rAF.
+   * The frame ends after `wallMs` of the page's time, done or not.
    */
-  runFrameForTime(deltaMs: number): { cyclesAdvanced: number; instructionsExecuted: number } {
-    if (!this.rp2040 || this.holds > 0) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
+  runFrameForTime(
+    deltaMs: number,
+    wallMs = Infinity,
+  ): { cyclesAdvanced: number; instructionsExecuted: number } {
     // Guard against NaN/negative deltas and clamp the upper bound so a single
     // frame never simulates more than MAX_DELTA_MS of CPU time (a paused or
     // backgrounded tab must not trigger a multi-second catch-up burst).
     let dt = deltaMs > 0 ? deltaMs : 1000 / FPS;
     if (dt > MAX_DELTA_MS) dt = MAX_DELTA_MS;
-    const cyclesTarget = Math.max(1, Math.floor(CYCLES_PER_MS * dt * this.speed));
+    const due = Math.min(
+      CYCLES_PER_MS * dt * this.speed + this.owed,
+      CYCLES_PER_MS * MAX_DELTA_MS * this.speed,
+    );
+    return this.runCycles(Math.max(1, Math.floor(due)), wallMs);
+  }
+
+  private runCycles(
+    cyclesTarget: number,
+    wallMs: number,
+  ): {
+    cyclesAdvanced: number;
+    instructionsExecuted: number;
+  } {
+    this.restOfFrame = 0;
+    this.owed = 0;
+    if (!this.rp2040 || this.holds > 0) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
     // A byte that waited for the guest to open its UART goes now.
     this.pumpUart(0);
     this.pumpUart(1);
     const { core } = this.rp2040;
     const clock = (this.rp2040 as unknown as { clock?: SimClock }).clock ?? null;
     const pioDiv = this.getPIOClockDiv();
-    const gpioSnapshot = () => this.rp2040!.gpioValues;
+    // The levels of the 30 inputs, and above them a count of the outputs' moves.
+    const gpioSnapshot = () => this.rp2040!.gpioValues + (this.padMoves % 0x100000) * 2 ** 32;
 
+    const until = performance.now() + wallMs;
+    let turns = 0;
     let cyclesDone = 0;
     let instructionsExecuted = 0;
     while (cyclesDone < cyclesTarget && this.holds === 0) {
+      if ((++turns & 1023) === 0 && performance.now() > until) {
+        this.owed = cyclesTarget - cyclesDone;
+        break;
+      }
       if (core.waiting) {
         // CPU asleep (WFI/WFE): jump to the next timer alarm or level due on a
         // pin, but never past this frame's wall-clock budget, so a long sleep
@@ -1833,7 +1940,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
         cyclesDone += this.execOne(core, clock, pioDiv);
         instructionsExecuted++;
       }
+      if (this.readBack?.due) this.readBack.settle();
     }
+    if (this.holds > 0) this.restOfFrame = cyclesTarget - cyclesDone;
     // The Wire and SPI edges the clock reached this frame go to the scope
     // in one go; the ones drawn ahead of it wait (busScope.ts).
     this.releaseScopeEdges();
@@ -1940,6 +2049,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
   stop(): void {
     if (!this.running) return;
     this.running = false;
+    clearTimeout(this.rest);
     if (this.animationFrame !== null) {
       cancelAnimationFrame(this.animationFrame);
       this.animationFrame = null;
@@ -2123,7 +2233,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    *  the scope, never the wire's level channel (see the pad listener). */
   private seedInputLevel(pin: number, level: boolean): void {
     const gpio = this.rp2040?.gpio[pin];
-    if (!gpio) return;
+    if (!gpio || this.readBack?.serves(pin)) return;
     gpio.setInputValue(level);
     if (gpio.outputEnable) return;
     this.externalScope.emit(this.padScope, pin, level);
@@ -2134,6 +2244,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
    * GPIO n = Arduino D(n) for Raspberry Pi Pico.
    */
   setPinState(arduinoPin: number, state: boolean): void {
+    if (this.readBack?.serves(arduinoPin)) return;
+    this.putPad(arduinoPin, state);
+  }
+
+  private putPad(arduinoPin: number, state: boolean): void {
     if (!this.rp2040) return;
     const gpio = this.rp2040.gpio[arduinoPin];
     if (!gpio) return;
@@ -2236,6 +2351,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator {
     const cycles: number = core.executeInstruction();
     if (clock) clock.tick(cycles * CYCLE_NANOS);
     this.totalCycles += cycles;
+    if (this.readBack?.due) this.readBack.settle();
     return cycles;
   }
 
