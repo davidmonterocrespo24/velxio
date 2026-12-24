@@ -131,12 +131,12 @@ const IDLE_SLICE_PART = 64; // a wait overshoots by 1.6 % at most
  * Detects a side-effect-free busy-wait spin (e.g. arduino-pico `delay()`,
  * which polls the timer in a tight loop instead of sleeping).  Fed the PC
  * about to execute on every instruction; reads the GPIO snapshot lazily, only
- * on the last turns before it reports a spin, so the hot path stays cheap.
+ * when a backward branch closes a loop iteration, so the hot path stays cheap.
  *
- * Reports a spin only once the SAME loop has iterated `threshold` times, the
- * last ones with NO GPIO change (input or output), so a bit-bang loop (toggles
- * a pin every iteration) and an input-poll that just saw its pin move are never
- * elided, and neither is a loop that calls out (long forward jump resets the count).
+ * Reports a spin only once the SAME loop has iterated `threshold` times with
+ * NO GPIO change (input or output), so a bit-bang loop (toggles a pin every
+ * iteration) and an input-poll that just saw its pin move are never elided,
+ * and neither is a loop that calls out (long forward jump resets the count).
  * A false positive is bounded-harmless: we only ever advance time up to the
  * wall-clock budget, never past the next timer alarm or scheduled pin change.
  */
@@ -144,11 +144,18 @@ export class IdleSpinDetector {
   private prevPc = -1;
   private loopTarget = -1;
   private iters = 0;
-  /** The pins at the last turn that looked at them, null if none of this spin has. */
+  /** The pins at the last turn, null if it did not look at them. */
   private gpioAtLastIter: number | null = null;
 
   constructor(
     private readonly threshold = 32,
+    /**
+     * On how many turns before it reports a spin it looks at the pins. On all of
+     * them it sees whatever moves one now and then, a PIO for instance. A board
+     * whose skips stop at every such move can do with the last turns, which show
+     * what the loop itself moves.
+     */
+    private readonly pinTurns = threshold,
     private readonly maxStride = 256,
     /**
      * How wide the loop body may be, in bytes of PC range, and still count as
@@ -221,8 +228,8 @@ export class IdleSpinDetector {
 
   /**
    * @param pc   program counter about to execute
-   * @param gpio thunk returning the current GPIO snapshot (called only on the
-   *             last turns of a spin, so the 30-pin scan stays off the hot path)
+   * @param gpio thunk returning the current GPIO snapshot (called only on a
+   *             backward branch, so the 30-pin scan stays off the hot path)
    * @returns true when a stable, side-effect-free spin is detected
    */
   observe(pc: number, gpio: () => number, regs?: ArrayLike<number>): boolean {
@@ -252,7 +259,7 @@ export class IdleSpinDetector {
   ): boolean {
     const iterLength = this.sinceIter;
     this.sinceIter = 0;
-    if (
+    const another =
       // Too much work in one turn of the loop to be a wait.
       iterLength > this.maxIterInstructions ||
       // First time we land on this loop top (or the loop moved).
@@ -261,35 +268,24 @@ export class IdleSpinDetector {
       // its branch back. An interpreter's dispatch loop looks exactly like a
       // spin from the outside, and eliding it races the clock ahead of work
       // that is really happening.
-      prev - pc > this.maxLoopSpan
-    ) {
-      this.loopTarget = pc;
-      this.startOver();
-      return false;
-    }
-    this.iters++;
-    // The scan of the pins costs more than a whole turn, and what moves them
-    // from inside a loop does so on its last turns too.
-    if (this.threshold - this.iters > COUNT_TURNS) return false;
-    const g = gpio();
-    if (this.gpioAtLastIter !== null && g !== this.gpioAtLastIter) {
-      // A pin changed during the iteration: real work (bit-bang) or an
-      // input arrived.  Not idle; restart the count from this iteration.
-      this.startOver();
-      return false;
-    }
+      prev - pc > this.maxLoopSpan;
+    this.loopTarget = pc;
+    this.iters = another ? 1 : this.iters + 1;
+    const g = this.threshold - this.iters > this.pinTurns ? null : gpio();
+    // A pin changed during the iteration: real work (bit-bang) or an input
+    // arrived.  Not idle; restart the count from this iteration.
+    const moved = g !== null && this.gpioAtLastIter !== null && g !== this.gpioAtLastIter;
     this.gpioAtLastIter = g;
+    if (another || moved) {
+      this.spin++;
+      this.iters = 1;
+      return false;
+    }
     if (regs && this.keepsCount(regs)) {
       this.iters = 1; // look again: the count may end in a wait
       return false;
     }
     return this.iters >= this.threshold;
-  }
-
-  private startOver(): void {
-    this.spin++;
-    this.iters = 1;
-    this.gpioAtLastIter = null;
   }
 
   /** Call right after eliding a slice so the firmware re-checks its deadline
@@ -593,7 +589,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   /** The cycles that TURN_WALL_MS left of the last frame, and what goes on with them. */
   private owed = 0;
   private rest: ReturnType<typeof setTimeout> | undefined;
-  private readonly idleDetector = new IdleSpinDetector();
+  // The scan of the pins costs more than a turn. Whatever moves them beside the
+  // program is an alarm or a scheduled change, and no skip goes past those.
+  private readonly idleDetector = new IdleSpinDetector(32, COUNT_TURNS);
   /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
   private padMoves = 0;
 
