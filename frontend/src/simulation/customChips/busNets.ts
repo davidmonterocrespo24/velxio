@@ -264,6 +264,11 @@ export function setCircuitLevels(host: BoardPinHost, levels: ReadonlyMap<number,
   circuitLevels.set(host, levels);
 }
 
+/** Is a chip, a bus or a module's resistor right on this pad? Then its level is resolved here. */
+export function hasBoardNet(host: BoardPinHost, pin: number): boolean {
+  return boardNets.get(host)?.has(pin) ?? false;
+}
+
 /**
  * What the parts of this tab hold `pin` at: the level its chips drive
  * (`driven`), or with none driving the one a module's resistor gives it.

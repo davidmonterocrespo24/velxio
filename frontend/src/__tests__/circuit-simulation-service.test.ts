@@ -19,6 +19,7 @@ import {
   __setSchedulerSolverFactoryForTests,
 } from '../simulation/spice/MixedModeScheduler';
 import { FakeSolverAdapter } from '../simulation/spice/adapters/FakeSolverAdapter';
+import { startSimulation } from '../simulation/spice/start';
 
 // Tracks unsubscribe handles + services so afterEach can fully shut
 // the orchestrator down. Two leaks fixed together:
@@ -839,6 +840,40 @@ describe('a publish window never outlives the deck it was recorded on', () => {
     expect(bad).toEqual([]);
     // The new deck really did carry both pads, so the race was on.
     expect(fake.calls.loadCircuit.at(-1) ?? '').toMatch(/V_uno_10 /);
+  });
+});
+
+describe('CircuitSimulationService — the end', () => {
+  it('publishes nothing of what it was solving when it was stopped', async () => {
+    const fake = new FakeSolverAdapter({ vectors: { 'v(vcc_rail)': 5 }, solveDelayMs: 20 });
+    __setSchedulerSolverFactoryForTests(() => fake);
+    const sim = makeSimStore(simpleBoardWithBoard);
+    const elec = makeElectricalStore();
+    const service = new CircuitSimulationService(
+      sim.port,
+      elec.port,
+      getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
+      { collectBoardPinStates: () => ({ '5V': { type: 'digital', v: 5 } }) },
+    );
+    startTracked(service);
+    await until(() => expect(fake.calls.solve.length).toBe(1));
+    void service.tick();
+    service.stop();
+    await until(() => expect(getMixedModeScheduler().getLastResult()).not.toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(elec.snapshots).toEqual([]);
+    expect(fake.calls.loadCircuit.length).toBe(1);
+  });
+
+  it('comes with the end of the simulation that mounted it', () => {
+    const page = {} as { __spiceDebug(): { edgePath: object } };
+    vi.stubGlobal('window', page);
+    __setSchedulerSolverFactoryForTests(() => new FakeSolverAdapter());
+    startSimulation()();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(page.__spiceDebug().edgePath).toMatchObject({ stopped: true });
+    log.mockRestore();
+    vi.unstubAllGlobals();
   });
 });
 

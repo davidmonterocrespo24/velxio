@@ -263,6 +263,15 @@ function switchSettleS(components: StoreSnapshot['components']): number | undefi
   return reactiveSettle(components)?.settleS;
 }
 
+/** The parts that conduct: one that burnt out is open, as if it were not there. */
+export function liveParts<Part extends { id: string }>(state: {
+  components: Part[];
+  burntComponents?: ReadonlySet<string>;
+}): Part[] {
+  const { components, burntComponents: burnt } = state;
+  return burnt?.size ? components.filter((c) => !burnt.has(c.id)) : components;
+}
+
 export interface StoreSnapshot {
   components: Array<{
     id: string;

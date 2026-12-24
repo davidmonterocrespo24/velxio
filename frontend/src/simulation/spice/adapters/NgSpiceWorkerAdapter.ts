@@ -18,8 +18,10 @@
  */
 import { EngineDeadError, NgSpiceInteractive } from '../wasm/NgSpiceInteractive';
 import {
+  alterCommand,
   initialConditionCommands,
   tranCommand,
+  type Alteration,
   type SolverPort,
   type SolveAnalysis,
   type SolveResult,
@@ -47,10 +49,10 @@ function analysisToCommand(analysis: SolveAnalysis): string {
 export class NgSpiceWorkerAdapter implements SolverPort {
   private client: NgSpiceInteractive;
   private initPromise: Promise<void> | null = null;
-  /** The deck the engine holds, and what its sources were altered to since:
-   *  what another engine needs to take over from this one. */
+  /** The deck the engine holds, and the last alteration of each of its
+   *  elements: what another engine needs to take over from this one. */
   private deck: string | null = null;
-  private readonly altered = new Map<string, number>();
+  private readonly altered = new Map<string, Alteration>();
   /** Set when the deck killed two engines in a row (see `ask`). */
   private fault: EngineDeadError | null = null;
 
@@ -75,12 +77,9 @@ export class NgSpiceWorkerAdapter implements SolverPort {
     // No options here: each load resets the engine, and they would be gone
     // with the first circuit. What a deck needs it carries (`.options`).
     await this.client.init();
-    if (this.deck !== null) await this.load(this.deck);
-    if (this.altered.size > 0) {
-      await this.client.commands(
-        [...this.altered].map(([source, volts]) => `alter ${source} dc ${volts}`),
-      );
-    }
+    if (this.deck !== null) await this.client.loadNetlist(this.deck);
+    if (this.altered.size > 0)
+      await this.client.commands([...this.altered.values()].map(alterCommand));
   }
 
   /** Drop the engine; the next `init` boots another, which also gets what
@@ -128,25 +127,12 @@ export class NgSpiceWorkerAdapter implements SolverPort {
     this.deck = null;
     this.altered.clear();
     this.fault = null;
-    await this.ask(() => this.load(netlist));
+    await this.ask(() => this.client.loadNetlist(netlist));
     this.deck = netlist;
   }
 
-  private async load(netlist: string): Promise<void> {
-    // Drop the previous circuit deck so leftover state doesn't leak
-    // into the new solve.  Mirrors the Node adapter's loadCircuit.
-    try {
-      await this.client.command('remcirc');
-    } catch (err) {
-      if (err instanceof EngineDeadError) throw err;
-      // No previous circuit — ignore.
-    }
-    await this.client.loadNetlist(netlist);
-  }
-
-  /** Remember what sources are being altered to. */
-  private note(changes: ReadonlyArray<{ source: string; volts: number }>): void {
-    for (const { source, volts } of changes) this.altered.set(source, volts);
+  private note(changes: ReadonlyArray<Alteration>): void {
+    for (const c of changes) this.altered.set('source' in c ? c.source : c.resistor, c);
   }
 
   solve(analysis: SolveAnalysis, options: SolveOptions): Promise<SolveResult> {
@@ -201,17 +187,14 @@ export class NgSpiceWorkerAdapter implements SolverPort {
   }
 
   async solveAltered(
-    changes: ReadonlyArray<{ source: string; volts: number }>,
+    changes: ReadonlyArray<Alteration>,
     analysis: SolveAnalysis,
     options: SolveOptions,
   ): Promise<SolveResult> {
     const t0 = performance.now();
     const res = await this.ask(() =>
       this.client.solveState(
-        [
-          ...changes.map((c) => `alter ${c.source} dc ${c.volts}`),
-          ...initialConditionCommands(analysis),
-        ],
+        [...changes.map(alterCommand), ...initialConditionCommands(analysis)],
         analysisToCommand(analysis),
         options.vectorsOfInterest,
       ),
@@ -238,9 +221,7 @@ export class NgSpiceWorkerAdapter implements SolverPort {
 
   async alterSources(changes: ReadonlyArray<{ source: string; volts: number }>): Promise<void> {
     if (changes.length === 0) return;
-    await this.ask(() =>
-      this.client.commands(changes.map((c) => `alter ${c.source} dc ${c.volts}`)),
-    );
+    await this.ask(() => this.client.commands(changes.map(alterCommand)));
     this.note(changes);
   }
 

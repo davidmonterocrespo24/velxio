@@ -103,7 +103,7 @@ const parts = new Map<string, ChipBackedPartSpec>();
  */
 export function recordChipBackedPart(metadataId: string, spec: ChipBackedPartSpec): void {
   parts.set(metadataId, spec);
-  registerChipLikePads(metadataId, spec.outputs);
+  registerChipLikePads(metadataId, spec.outputs, { chip: true });
 }
 
 /** The spec a chip-backed part was registered with, if `metadataId` is one. */

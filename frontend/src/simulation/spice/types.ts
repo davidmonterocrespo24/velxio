@@ -240,6 +240,11 @@ export interface BuildNetlistInput {
    * examples' helper) says so here.
    */
   boardless?: boolean;
+  /**
+   * Leave out what the chips put out (customChips/chipPinDrives): the circuit
+   * that is there in every state of theirs (readBack/planGroups).
+   */
+  chipsOff?: boolean;
   analysis: AnalysisMode;
   /** Extra cards to append verbatim (e.g., `.options abstol=1n`). */
   extraCards?: string[];

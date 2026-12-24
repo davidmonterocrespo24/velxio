@@ -11,6 +11,7 @@ import { SPIDevice } from './SPIBus';
 import { attachI2cTarget, attachSpiDevice, attachUartEndpoint } from '../buses';
 import type { BusHandle, GuestClock, I2cTarget, SpiMode, UartHandle } from '../buses/types';
 import { WasiShim, type SimNanosFn, type WriteStdoutFn } from './WasiShim';
+import { chipDriveChanged } from './chipDriveWatch';
 import { setChipPinDrive } from './chipPinDrives';
 import { isSyntheticChipPin, isSyntheticNetPin } from './syntheticPins';
 import { requestElectricalResolve } from '../spice/electricalResolveHook';
@@ -1028,7 +1029,7 @@ export class ChipInstance {
     // it back. The solve that re-publishes the outputs (_watchSupply) used to
     // drop it here as soon as any pin of the chip was an OUTPUT_LOW/HIGH.
     if (p.dacVolts !== undefined) {
-      if (setChipPinDrive(this.componentId, p.name, p.dacVolts)) requestElectricalResolve();
+      if (setChipPinDrive(this.componentId, p.name, p.dacVolts)) this._driveChanged(p.name);
       return;
     }
     const isOutput =
@@ -1038,7 +1039,12 @@ export class ChipInstance {
       ? setChipPinDrive(this.componentId, p.name, this.pinManager.getPinState(p.arduinoPin) ? supply : 0, supply)
       : setChipPinDrive(this.componentId, p.name, null);
     if (isOutput) this._watchSupply();
-    if (changed) requestElectricalResolve();
+    if (changed) this._driveChanged(p.name);
+  }
+
+  private _driveChanged(pin: string): void {
+    chipDriveChanged(this.componentId, pin);
+    requestElectricalResolve();
   }
 
   /**
@@ -1177,7 +1183,7 @@ export class ChipInstance {
     // it until a digital write or a mode change (dacVolts).
     if (this.componentId && p.name && isSyntheticChipPin(p.arduinoPin) && !this._isBusPin(p)) {
       p.dacVolts = voltage;
-      if (setChipPinDrive(this.componentId, p.name, voltage)) requestElectricalResolve();
+      if (setChipPinDrive(this.componentId, p.name, voltage)) this._driveChanged(p.name);
     } else if (this._isBoardPin(p) && (!this.drivesWires || this.drivesWires())) {
       // On a board's pad the solve has no card for the chip: held until the
       // same two calls, over what a solve without the chip says of the pad.
