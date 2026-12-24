@@ -49,6 +49,7 @@ import { isUartWire } from '../utils/boardProtocols';
 import { busRegistry } from './buses/registry';
 import { railOf } from './buses/railOf';
 import { joinedBoardPads, type BoardPad, type TraceState } from './PinTrace';
+import { onChipPadsNoted } from './customChips/chipHome';
 import { isPullSeed } from './pullSeeds';
 import { isFromSolve } from './solvedLevels';
 import {
@@ -151,7 +152,8 @@ function propagateChipNet(net: string, fromBoardId: string, level: boolean, ts: 
 }
 
 /** Rebuild the cross-board chip-net links from the diagram. Called with every
- *  wire update; idempotent. */
+ *  wire update, and when the code of a chip says it lives on another board;
+ *  idempotent. */
 function updateChipNetLinks(): void {
   for (const u of chipNetUnsubs) u();
   chipNetUnsubs = [];
@@ -171,6 +173,8 @@ function updateChipNetLinks(): void {
     }
   }
 }
+
+onChipPadsNoted(updateChipNetLinks);
 
 function nowNs(): number {
   return Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6);

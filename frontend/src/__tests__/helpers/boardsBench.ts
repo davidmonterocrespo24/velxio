@@ -106,14 +106,28 @@ export interface Bench {
 /** A frame of a display at 60 Hz, and the short ones a command is run in, which take less of the test's time. */
 const FRAME_MS = 1000 / 60;
 const CMD_FRAME_MS = 5;
-/** What an edge from one board to another takes at most: each has its own clock, and they run in turn. */
-const LINE_FRAMES = 6;
+/** What an edge from one board to another takes at most, and some: each has its own clock, and they run in turn. */
+const LINE_MS = 50;
 
+/** The boards of the canvas, for the turns of the page. */
+let live: BenchBoard[] = [];
+
+/**
+ * A board that needs more of the page's time than a frame may take of it goes
+ * on in the page's next turns, which it has here until its frame is run.
+ */
 async function frames(n: number, ms = FRAME_MS): Promise<void> {
   for (let i = 0; i < n; i++) {
     displayMs += ms;
+    const { boards } = useSimulatorStore.getState();
+    const due = live
+      .filter(({ id }) => boards.find((b) => b.id === id)?.running)
+      .map((b) => ({ b, at: b.us() + 1000 * ms - 100 }));
     for (const [h, cb] of [...waiting]) if (waiting.delete(h)) cb(displayMs);
     await Promise.resolve();
+    for (let turns = 0; turns < 40 && due.some(({ b, at }) => b.us() < at); turns++) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
 }
 
@@ -132,6 +146,7 @@ async function takeDown(): Promise<void> {
   if (root) act(() => root!.unmount());
   root = null;
   for (const b of useSimulatorStore.getState().boards.slice(1)) removeBoard(b.id);
+  live = [];
   waiting.clear();
   clear();
   await new Promise((r) => setTimeout(r, 0));
@@ -148,13 +163,12 @@ export function boardsBench(): (circuit: Circuit) => Promise<Bench> {
     for (const say of ['log', 'info', 'debug'] as const) vi.spyOn(console, say).mockImplementation(() => {});
     clear();
     const store = () => useSimulatorStore.getState();
+    // A canvas starts with an Uno: the first one is that.
+    if (circuit.boards[0] !== 'arduino-uno') throw new Error('the first board of the bench is an Uno');
     const ids = [store().boards[0].id];
-    // A canvas starts with an Uno. Any other first board takes its place.
-    if (circuit.boards[0] !== 'arduino-uno') ids[0] = store().addBoard(circuit.boards[0] as never, 0, 0);
     for (const [i, kind] of circuit.boards.slice(1).entries()) {
       ids.push(store().addBoard(kind as never, 600 * (i + 1), 100));
     }
-    for (const b of store().boards) if (!ids.includes(b.id)) store().removeBoard(b.id);
     const idOf = (letter: string): string => ids[letter.charCodeAt(0) - 65];
 
     const components = circuit.chips.map((chip, i) => ({
@@ -243,13 +257,14 @@ export function boardsBench(): (circuit: Circuit) => Promise<Bench> {
               sim.serialWrite(`${line}\n`);
               const answer = () => /=([^\r\n]*)\r?\n/.exec(out.slice(from));
               await until(() => answer() !== null, `no answer to "${line}"`);
-              await frames(LINE_FRAMES, CMD_FRAME_MS);
+              await frames(LINE_MS / CMD_FRAME_MS, CMD_FRAME_MS);
               return answer()![1].trim();
             },
           },
         ];
       }),
     );
+    live = [...boards.values()];
     const start = (letters: string): void => {
       for (const letter of letters) store().startBoard(idOf(letter));
     };

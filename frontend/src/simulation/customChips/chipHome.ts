@@ -47,10 +47,19 @@ export interface ChipPads {
 }
 
 const padsOf = new Map<string, ChipPads>();
+const padsListeners = new Set<() => void>();
 
 /** The host of a chip knows its pads as soon as it has the chip's code. */
 export function noteChipPads(chipId: string, pads: ChipPads): void {
+  const known = wordOf(padsOf.get(chipId)) === wordOf(pads);
   padsOf.set(chipId, pads);
+  if (!known) for (const cb of [...padsListeners]) cb();
+}
+
+/** The code of a chip was read, and it may live on another board than before. */
+export function onChipPadsNoted(listener: () => void): () => void {
+  padsListeners.add(listener);
+  return () => void padsListeners.delete(listener);
 }
 
 const homes = new WeakMap<Walked, Map<string, string | null>>();
@@ -67,9 +76,9 @@ function wordOf(pads: ChipPads | undefined): string {
 }
 
 /**
- * The board of chip `chipId`: by its own pins, then the one of the chips it is
- * wired to, then the one that feeds it, then any. Of two alike the first on
- * the canvas. Null with no board there.
+ * The board of chip `chipId`: by its own pins, then by the chips it is wired
+ * to, the one that feeds it if those are at odds, then by its supply alone,
+ * then any. Of two alike the first on the canvas. Null with no board there.
  */
 export function chipHome(state: Circuit, chipId: string): string | null {
   const { boards } = state;
@@ -140,6 +149,13 @@ function findHome(state: Circuit, chipId: string, kinds: readonly HomeKind[]): s
   };
   const own = bySignal(chipId);
   if (own !== null) return own;
+  /** How many of its pads each board feeds. */
+  const fed = new Map<string, number>();
+  for (const pad of wiredPads(state, chipId)) {
+    for (const { boardId } of boardPadsOnNode(state as unknown as TraceState, chipId, pad).rails) {
+      if (boardId) fed.set(boardId, (fed.get(boardId) ?? 0) + 1);
+    }
+  }
   // By the chips it is wired to, the nearest that have one: they share a clock.
   const seen = new Set([chipId]);
   for (let ring = [chipId]; ring.length > 0; ) {
@@ -151,21 +167,14 @@ function findHome(state: Circuit, chipId: string, kinds: readonly HomeKind[]): s
         seen.add(other);
         next.push(other);
         const board = bySignal(other);
-        if (board !== null) votes.set(board, [(votes.get(board)?.[0] ?? 0) + lines]);
+        if (board !== null) votes.set(board, [(votes.get(board)?.[0] ?? 0) + lines, fed.get(board) ?? 0]);
       }
     }
     const theirs = elect(state, votes, kinds);
     if (theirs !== null) return theirs;
     ring = next;
   }
-  // By its supply.
-  const votes = new Map<string, Claims>();
-  for (const pad of wiredPads(state, chipId)) {
-    for (const { boardId } of boardPadsOnNode(state as unknown as TraceState, chipId, pad).rails) {
-      if (boardId) votes.set(boardId, [(votes.get(boardId)?.[0] ?? 0) + 1]);
-    }
-  }
-  return elect(state, votes, kinds) ?? elect(state, new Map(state.boards.map((b) => [b.id, [0]])), kinds)!;
+  return elect(state, new Map(state.boards.map((b) => [b.id, [fed.get(b.id) ?? 0]])), kinds)!;
 }
 
 /**
