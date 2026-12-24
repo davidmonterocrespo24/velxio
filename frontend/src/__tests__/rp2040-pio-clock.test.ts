@@ -455,7 +455,11 @@ describe('a state machine that waits', () => {
       }),
     );
     expect(edges[2]).toEqual(words.map((at) => look(Math.floor(at) + 1, 1, 4) + 2));
-    for (const count of steps) expect(count()).toBeLessThan(150);
+    // Every edge of a pad has them look again, those of their own pins too.
+    const looks = steps.map((count) => count());
+    for (const count of looks) expect(count).toBeLessThan(300);
+    run(sim, 10);
+    expect(steps.map((count) => count())).toEqual(looks);
   });
 
   it('sees a level that the override of its pin turns over', () => {
