@@ -10,8 +10,8 @@
  * write(0) and write(180) never moved the horn at all. A real servo has a
  * dead band of about 10 us (Tower Pro SG90 datasheet) and hard stops at both
  * ends (Wokwi's servo); driving past an end is a high-current state at the
- * stop (Arduino Servo docs), not a pulse it ignores. The ESP32 path and the
- * unwired fallback already accepted 200-4000 us and clamped the angle.
+ * stop (Arduino Servo docs), not a pulse it ignores. The ESP32 path already
+ * accepted 200-4000 us and clamped the angle.
  *
  * A board behind a bridge has no cycle counter to offer and tells its PWM as a
  * duty. A pulse its sketch makes itself (the STM32's Servo library raises and
