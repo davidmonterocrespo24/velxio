@@ -36,7 +36,7 @@ export interface BridgeDesk extends ReadBackDesk {
 }
 
 /** What an engine that runs on the page does for its read-back. */
-export interface PageEngine extends Pick<PadHost, 'use' | 'put' | 'hold'> {
+export interface PageEngine extends Pick<PadHost, 'use' | 'put' | 'hold' | 'due'> {
   /** The guest may go on with the frame that a hold cut short. */
   resume(): void;
 }
@@ -62,6 +62,7 @@ export class PageReadBack extends PadReadBack implements ReadBackSeat {
       chips: (group) => desk.chips(group),
       ask: (...question) => desk.ask(...question),
       served: (pins, on) => desk.served(pins, on),
+      due: engine.due,
       now: () => performance.now(),
     });
     this.pads = pads;

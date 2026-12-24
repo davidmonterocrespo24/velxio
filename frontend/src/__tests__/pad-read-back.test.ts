@@ -16,7 +16,7 @@ function board(pins = [2, 3]) {
   const chip = { out: '', holds: true };
   const readBack = new PadReadBack({
     use: (pin) => pads.get(pin)!,
-    chips: () => chip.out,
+    chips: (group) => (group === 'g' ? chip.out : ''),
     put: (pin, level, volts) =>
       seen.put.push(`${pin}=${level === null ? '?' : level ? 1 : 0}@${volts}`),
     hold: () => {
@@ -166,6 +166,120 @@ describe('the pads a program reads back', () => {
     expect(b.take('put')).toEqual(['2=0@0', '3=0@0']);
   });
 
+  it('has nothing of the circuit of before for a program that begins', () => {
+    const b = board();
+    b.plan(1);
+    b.does(2, 'l');
+    b.answer(1, 'lz', [false, true]);
+    // The circuit changes after Stop, and then the program starts.
+    b.does(2, 'z');
+    b.plan(2);
+    b.readBack.restart();
+    b.take('asked');
+    b.does(2, 'l');
+    expect(b.take('asked')).toEqual(['2:lz!']);
+    b.answer(2, 'lz', [false, false]);
+
+    // It changes once more, and is told when the chip has started already.
+    b.does(2, 'z');
+    b.readBack.restart();
+    b.plan(3);
+    b.take('asked');
+    b.does(2, 'l');
+    expect(b.take('asked')).toEqual(['3:lz!']);
+    // A circuit that has not changed is known as it was.
+    b.answer(3, 'lz', [false, true]);
+    b.does(2, 'z');
+    b.readBack.restart();
+    b.take('asked');
+    b.does(2, 'l');
+    expect(b.take('asked')).toEqual([]);
+  });
+
+  it('waits for the rest of a new circuit once the program has noticed something of it', () => {
+    const b = board();
+    b.plan(1);
+    b.does(2, 'l');
+    b.answer(1, 'lz', [false, true]);
+    b.does(2, 'z');
+    b.answer(1, 'zz', [true, true]);
+    b.does(2, 'l');
+
+    // A key is pressed. A scan that goes on reads what it read before for a while.
+    b.plan(2);
+    b.does(2, 'z');
+    expect(b.seen.held).toBe(0);
+    b.does(2, 'l');
+    b.take('put');
+    // Then the pad falls, which may have woken the program: what it reads next is of the same circuit.
+    b.answer(2, 'lz', [false, false]);
+    expect(b.take('put')).toEqual(['2=0@0', '3=0@0']);
+    b.does(2, 'z');
+    expect(b.take('put')).toEqual([]);
+    expect(b.seen.held).toBe(1);
+    b.answer(2, 'zz', [true, true]);
+    expect(b.take('put')).toEqual(['2=1@5', '3=1@5']);
+    expect(b.seen.held).toBe(0);
+
+    // Where nothing is new to it there is nothing to wait for, and nor where it cannot.
+    b.plan(3);
+    b.answer(3, 'zz', [true, true]);
+    b.does(2, 'l');
+    expect(b.seen.held).toBe(0);
+    b.answer(3, 'lz', [false, true]);
+    b.chip.holds = false;
+    b.take('put');
+    b.does(2, 'z');
+    b.plan(4);
+    b.answer(4, 'zz', [false, false]);
+    b.does(2, 'l');
+    expect(b.take('put').slice(-2)).toEqual(['2=0@0', '3=1@5']);
+  });
+
+  it('does not stop a board whose pads all drive', () => {
+    const b = board([2, 3, 4]);
+    b.plan(1);
+    for (const pin of [2, 3, 4]) b.does(pin, 'l');
+    b.answer(1, 'lzz', [false, false, false]);
+    b.answer(1, 'llz', [false, false, false]);
+    b.take('put');
+    b.take('asked');
+    // A display that is refreshed: nobody reads.
+    for (const pin of [3, 2, 4]) {
+      b.pads.set(pin, 'h');
+      b.readBack.moved(pin);
+      b.readBack.chipsMoved('g');
+      expect(b.readBack.due).toBe(false);
+    }
+    expect([b.take('put'), b.take('asked')]).toEqual([[], []]);
+    // One that is let go of reads what the others make of it, from the level it had.
+    b.does(3, 'z');
+    expect(b.take('asked')).toEqual(['1:hzh!']);
+    b.answer(1, 'hzh', [true, null, true]);
+    expect(b.take('put')).toEqual(['2=1@5', '3=1@2.5', '4=1@5']);
+
+    // When the group is given back the pads have the levels they drove last.
+    b.does(3, 'h');
+    b.does(4, 'l');
+    expect(b.take('put')).toEqual(['2=1@null', '3=1@null', '4=1@null']);
+    b.does(2, null);
+    expect(b.take('put')).toEqual(['2=1@null', '3=1@null', '4=0@null']);
+    expect(b.take('served').at(-1)).toBe('2+3+4 off');
+
+    // The same when they have all begun to drive with one write.
+    const port = board([2, 3, 4]);
+    port.plan(1);
+    for (const pin of [2, 3, 4]) port.pads.set(pin, 'h');
+    port.readBack.moved(2);
+    port.readBack.settle();
+    port.pads.set(4, 'l');
+    port.readBack.moved(4);
+    expect([port.readBack.due, port.take('put'), port.take('asked')]).toEqual([false, [], []]);
+    port.does(3, 'z');
+    port.answer(1, 'hzl', [true, null, false]);
+    expect(port.take('put')).toEqual(['2=1@5', '3=1@2.5', '4=0@0']);
+  });
+
   it('asks again for a circuit whose question was dropped with it', () => {
     const b = board();
     b.plan(1);
@@ -278,14 +392,14 @@ describe('the pads a program reads back', () => {
     expect(b.seen.held).toBe(0);
   });
 
-  it('waits for 64 states whatever they take, for 1.5 s more, and then three hundredths of the time', () => {
+  it('waits for 64 states whatever they take and for 1.5 s more, and then rests', () => {
     const b = board();
     b.plan(1);
     let n = 0;
     const next = (ms: number) => {
       b.chip.out = `|${n++}`;
       b.readBack.chipsMoved('g');
-      b.readBack.settle();
+      if (b.readBack.due) b.readBack.settle();
       const { held } = b.seen;
       b.seen.now += ms;
       b.answer(1, `zz${b.chip.out}`, [false, false]);
@@ -294,14 +408,69 @@ describe('the pads a program reads back', () => {
     b.does(2, 'z');
     const scan = () => Array.from({ length: 64 }, () => next(500));
     expect(new Set(scan())).toEqual(new Set([1]));
+    b.take('served');
     expect([next(700), next(700), next(200), next(10)]).toEqual([1, 1, 1, 0]);
-    b.seen.now += 2_900;
-    expect(next(10)).toBe(0);
-    b.seen.now += 1_000;
-    expect(next(20)).toBe(1);
-    expect(next(20)).toBe(0);
+    // Whoever has the pads without it has them for some seconds, and the board does not stop.
+    expect(b.take('served')).toEqual(['2+3 off']);
+    b.take('asked');
+    for (let i = 0; i < 50; i++) {
+      next(100);
+      expect(b.readBack.due).toBe(false);
+    }
+    expect([b.take('asked'), b.take('served')]).toEqual([[], []]);
+    // It gets three hundredths of the time.
+    b.seen.now += 5_000;
+    expect([next(100), next(100), next(100), next(100)]).toEqual([1, 1, 1, 0]);
     b.readBack.restart();
     expect(new Set(scan())).toEqual(new Set([1]));
+  });
+
+  it('serves a scan beside a group that rests', () => {
+    const b = board([2, 3, 5, 6]);
+    const group = (id: string, circuit: number, pins: number[]) => ({
+      ...{ id, circuit, pins },
+      chips: false,
+      known: [],
+    });
+    b.readBack.plan([group('g', 1, [2, 3]), group('keys', 2, [5, 6])]);
+    // States without end, until there is nothing left to wait with.
+    for (let n = 0; n < 64 + 5; n++) {
+      b.chip.out = `|${n}`;
+      b.readBack.chipsMoved('g');
+      if (b.readBack.due) b.readBack.settle();
+      b.seen.now += 400;
+      b.answer(1, `zz|${n}`, [false, false]);
+    }
+    b.readBack.chipsMoved('g');
+    expect(b.readBack.due).toBe(false);
+    b.take('asked');
+    // The first scan of the keys does not wait, and the second has its answers.
+    const scan = () => {
+      b.does(5, 'l');
+      const had = b.readBack.serves(6);
+      b.readBack.answered('keys', 2, 'lz', { levels: [false, false], volts: [0, 0] });
+      b.does(5, 'z');
+      b.readBack.answered('keys', 2, 'zz', { levels: [false, false], volts: [0, 0] });
+      return had;
+    };
+    expect([scan(), scan(), scan()]).toEqual([false, true, true]);
+    expect(b.take('asked')).toEqual(['2:lz', '2:zz']);
+  });
+
+  it('has no more than 64 questions under way that nobody waits for', () => {
+    const b = board();
+    b.chip.holds = false;
+    b.plan(1);
+    b.does(2, 'l');
+    for (let n = 1; n < 100; n++) {
+      b.chip.out = `|${n}`;
+      b.readBack.chipsMoved('g');
+      b.readBack.settle();
+    }
+    expect(b.take('asked')).toHaveLength(64);
+    b.answer(1, 'lz', [false, false]);
+    b.does(2, 'l');
+    expect(b.take('asked')).toEqual(['1:lz|99']);
   });
 
   it('ends the hold with whatever it was for', () => {
