@@ -21,8 +21,12 @@
  * whatever controller is routed there; a leg that reaches no board pin is on
  * no wire. Nothing here picks a UART for a part (no boards[0], no default
  * unit): the wire decides, or the guest's clock does on a plain GPIO.
+ *
+ * A chip's pin on none of these is a digital line's (digitalLines.ts): the
+ * pads its wire joins on every board, each with what drives it there.
  */
 
+import { DigitalLines, type DigitalPartDescriptor, type DigitalPartHandle } from './digitalLines';
 import { BoardBusFabric, type HardwareBusSignal } from './fabric';
 import type { I2cBus, I2cMember } from './i2cBus';
 import { nameOf } from './nameOf';
@@ -238,6 +242,12 @@ export class BusRegistry {
    * "already sent" while the host holds B.
    */
   private readonly sentAttrs = new Map<string, string>();
+  private readonly lines = new DigitalLines({
+    resolver: () => this.resolver,
+    fabric: (boardId) => this.fabrics.get(boardId),
+    aheadOf: (from, to) => this.aheadOf(from, to),
+    padDriver: (boardId, pin) => this.padDriver(boardId, pin),
+  });
 
   // ── Circuit ───────────────────────────────────────────────────────────────
 
@@ -322,6 +332,8 @@ export class BusRegistry {
     } finally {
       this.relinking = false;
     }
+    // A line leaves a slave's select to its bus.
+    this.lines.relink();
   }
 
   private linkSlaves(want: Map<string, SlaveLink>): void {
@@ -607,6 +619,8 @@ export class BusRegistry {
           this.relinkSlaves();
         }),
         f.onReset(() => this.rewatch(fab)),
+        f.onBind(() => this.lines.restarted(boardId)),
+        f.onReset(() => this.lines.restarted(boardId)),
       ];
       this.fabricHooks.set(boardId, hooks);
       this.fabrics.set(boardId, f);
@@ -657,8 +671,50 @@ export class BusRegistry {
     this.fabricHooks.delete(boardId);
     f.dispose();
     this.fabrics.delete(boardId);
+    this.lines.forget(boardId);
     // The other boards' nets on a wire to this one still name its nets.
     this.relinkUart();
+  }
+
+  /** Whether the board has a guest clock, for a part that has to keep one. */
+  hasClock(boardId: string): boolean {
+    return (this.fabrics.get(boardId)?.clock ?? null) !== null;
+  }
+
+  // ── Digital lines ─────────────────────────────────────────────────────────
+
+  /**
+   * Put the pins of a part on the lines its wires make, over every board they
+   * reach. The pads the part then puts on an SPI, I2C or UART bus are the
+   * bus's: the handle withholds them.
+   */
+  attachDigital(desc: DigitalPartDescriptor): DigitalPartHandle {
+    return this.lines.attach(desc);
+  }
+
+  /** Whether two pads of boards are on one of those lines, which then carries what the first does to the second. */
+  sharesLine(fromBoard: string, fromPin: number, toBoard: string, toPin: number): boolean {
+    return this.lines.joins(fromBoard, fromPin, toBoard, toPin);
+  }
+
+  /** Whether a pin of a board, or the key of a chip's there, is on one of those lines. */
+  onLine(boardId: string, pin: number): boolean {
+    return this.lines.has(boardId, pin);
+  }
+
+  /** Whether a line has an edge on its way to this pin, which has not landed. */
+  lineEdgesDue(boardId: string, pin: number): boolean {
+    return this.lines.due(boardId, pin);
+  }
+
+  /** How many edges the lines have put on this pin so far. */
+  lineLandings(boardId: string, pin: number): number {
+    return this.lines.landings(boardId, pin);
+  }
+
+  /** The board pads on one line with this pin, which may be the key of a chip's. */
+  linePads(boardId: string, pin: number): Array<{ boardId: string; pin: number }> {
+    return this.lines.padsWith(boardId, pin);
   }
 
   // ── SPI devices ───────────────────────────────────────────────────────────
@@ -1643,6 +1699,7 @@ export class BusRegistry {
 
   /** Drop everything. Tests only. */
   clear(): void {
+    this.lines.clear();
     for (const owner of Array.from(this.spi.keys())) this.detachSpi(owner);
     for (const owner of Array.from(this.i2c.keys())) this.detachI2c(owner);
     for (const owner of Array.from(this.uart.keys())) this.detachUart(owner);

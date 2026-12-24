@@ -19,6 +19,7 @@ import type { BusKind } from './pinFunctions';
 import type { SpiBus } from './spiBus';
 import type { UartFrameErrors } from './uartFrame';
 import type { BoardPinHost } from '../customChips/busNets';
+import type { PinLine } from '../pinLines';
 
 // ── Pins ────────────────────────────────────────────────────────────────────
 
@@ -81,6 +82,23 @@ export interface NetResolver {
   running?(boardId: string): boolean;
   /** Whether two pins of one board are on one node (a jumper from MOSI to MISO). */
   joined?(boardId: string, a: number, b: number): boolean;
+  /**
+   * Every pad of every board on the line of a part's pin, and whether a supply
+   * or ground holds it. Optional: without it no line goes over two boards.
+   */
+  line?(ref: ComponentPinRef): PinLine;
+  /** What the page has of a board beside its engine's binding (BoardSeat). */
+  seat?(boardId: string): BoardSeat | null;
+}
+
+/** A board's two objects on the page: some bindings leave out their PinManager, and none says what these do. */
+export interface BoardSeat {
+  readonly pins: BoardPinHost | null;
+  /** Its simulator: pull seeds are noted by it (pullSeeds), and its clock may run behind its engine's. */
+  readonly sim: {
+    setPinState?(pin: number, level: boolean): void;
+    linkClock?(): { readonly deferred?: boolean } | null;
+  } | null;
 }
 
 // ── SPI ─────────────────────────────────────────────────────────────────────

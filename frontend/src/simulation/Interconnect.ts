@@ -47,7 +47,8 @@ import type { Wire } from '../types/wire';
 import { getProBoard } from '../lib/proBoardRegistry';
 import { isUartWire } from '../utils/boardProtocols';
 import { busRegistry } from './buses/registry';
-import { railOf } from './buses/storeResolver';
+import { railOf } from './buses/railOf';
+import { isSolveWrite } from './solveWrites';
 import { joinedBoardPads, type BoardPad, type TraceState } from './PinTrace';
 import { isPullSeed } from './pullSeeds';
 import {
@@ -655,6 +656,11 @@ function handEdge(pad: string, dst: TimedSim, hz: number, cycles: number, atCycl
  * QEMU bridges). A sender behind a bridge (an ESP32 whose engine runs in the
  * tab or in a worker) times its edges the same way, from the clock its shim
  * offers (linkClock), and so does such a receiver.
+ *
+ * A wire with the pin of a chip on it is a line of the bus fabric
+ * (buses/digitalLines): the chip drives and releases it, and a level alone does
+ * not say which. The fabric carries what each pad of it does to the others, and
+ * this link stays out.
  */
 function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, toPin: number) {
   const fromPad = `${fromBoardId}:${fromPin}`;
@@ -672,10 +678,12 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
   return (state: boolean, pulled = false) => {
     if (busRegistry.padDriver(toBoardId, toPin) !== null) return;
     if (busRegistry.padDriver(fromBoardId, fromPin) === toBoardId) return;
+    // The two are on a line of the bus fabric, with what drives it and how hard.
+    if (busRegistry.sharesLine(fromBoardId, fromPin, toBoardId, toPin)) return;
     const receiver = runtime?.getBoardSimulator(toBoardId);
     if (receiver?.spiceDrivenInputs) {
       // It has the level of a solve from there, as every pad of the line does.
-      if (solving) return;
+      if (isSolveWrite()) return;
       // So it has what a pull makes of the line, which depends on what else
       // holds it. The link takes back only the level it gave.
       if (pulled && sent !== !state) return;
@@ -1150,23 +1158,6 @@ export function updateWires(wires: readonly Wire[]): void {
 }
 
 // ── Links and the circuit's solve ────────────────────────────────────────────
-//
-// A solve gives every pad of a line its level, a frame or more after the
-// circuit was read. An edge a link carries lands at its moment, so on a line
-// that moves the solve is behind: written over a frame of SoftwareSerial, an
-// old level is one more start bit (one line in thirty was lost to it).
-
-let solving = false;
-
-/** Runs `write`, which puts the levels of a solve on a board's pads: no link passes them on. */
-export function fromSolve(write: () => void): void {
-  solving = true;
-  try {
-    write();
-  } finally {
-    solving = false;
-  }
-}
 
 /** The pads of boards on one line with this one. */
 export function joinedPads(boardId: string, pin: number): readonly BoardPad[] {

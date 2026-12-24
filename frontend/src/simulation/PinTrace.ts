@@ -699,11 +699,20 @@ export function traceBoardGpio(
   pinName: string,
   boardId?: string,
 ): number | null {
+  return traceBoardPad(state, componentId, pinName, boardId)?.arduinoPin ?? null;
+}
+
+/** The same pad with what the walk crossed on its way to it. */
+export function traceBoardPad(
+  state: TraceState,
+  componentId: string,
+  pinName: string,
+  boardId?: string,
+): TraceResult | null {
   const hit = walk(state, componentId, pinName, 0, false, new Map(), true, boardId);
-  if (hit.arduinoPin === null) return null;
-  if (hit.arduinoPin < 0 || hit.arduinoPin >= SYNTHETIC_CHIP_PIN_BASE) return null;
+  if (!isBoardPin(hit.arduinoPin)) return null;
   if (boardId !== undefined && hit.boardId !== undefined && hit.boardId !== boardId) return null;
-  return hit.arduinoPin;
+  return hit;
 }
 
 /**
