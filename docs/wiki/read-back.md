@@ -82,8 +82,9 @@ them. What is left falls apart into **groups** that do not feel each other. This
 is exact and no estimate: the nodal equations of two groups have no unknown in
 common.
 
-- All the nodes a card names count, also those it only senses (the gate of a
-  MOSFET, the control pair of a switch, the `V(x)` of a B source).
+- All the nodes a card names count, also those it only looks at (the gate of a
+  MOSFET, the control pair of a switch, the `V(x)` of a B source): what they do
+  decides about the others.
 - A contact that may be open joins its two sides: pressing a key must not change
   which pads are together.
 - The groups are read from the deck of the canvas with every pad released and
@@ -95,8 +96,10 @@ common.
 
 - its operating point is all there is to it: no capacitor or inductor, no source
   that moves by itself, no part with a memory (a relay's armature, a latch);
-- all its pads are of one board, and it has at least two, or one and an output
-  of a chip;
+- all its pads are of one board, and one of them can be moved by another one, or
+  by an output of a chip (`Deck.moves`): what conducts passes a level on both
+  ways, a card passes on what it looks at to what it drives and not back. The
+  inputs of a motor driver make no group, until a pad reads one of its outputs;
 - no net of it holds a pad of the board and a pin of a chip right on it: that is
   the [digital net's](./custom-chips-chip-nets.md).
 
@@ -118,12 +121,15 @@ The outputs of chips in the group (a 74HC595 that scans the rows) follow it, wit
 their volts and their output stage.
 
 A pad has no letter while something else has it: a PWM, a peripheral, a part that
-drives the line by itself (`partPinOwnership`), a digital net, a bus between
+drives the line by itself or that the board runs on its own clock (a DHT22:
+`isPadTaken` in `partPinOwnership.ts` knows both), a digital net, a bus between
 boards, or something soldered to the board. While one of its pads has none, a
 group is not served, and its pads get their levels as before.
 
-A state in which no pad is let go of asks nothing. A display or a motor driver
-costs nothing.
+A state in which no pad is let go of asks nothing, and as long as all pads go on
+driving their moves do not stop the board. What a display costs is its `setup()`:
+its pads become outputs one after the other, and each of the states on the way is
+asked about once.
 
 ### Answers
 
@@ -146,7 +152,9 @@ A state is then a few `alter` commands, an `op` and one read, all in one message
 to the worker: about 1.2 ms.
 
 The deck is its own name. A press, a knob or a light makes another circuit, and
-one that comes back finds its answers again.
+one that comes back finds its answers again. A part whose cards change while none
+of its properties does (a DAC that the program writes) has to say so:
+`partCircuitChanged(id)` in `spice/electricalResolveHook.ts`.
 
 ## When a program gets its answer
 
@@ -158,8 +166,10 @@ state is looked up:
 1. Its answer is there: it goes on the pins at once.
 2. It is there from before the last press: it goes on the pins at once too, and
    the state is asked again for the circuit as it is now, with nobody waiting. A
-   scan that goes on is right a few milliseconds after a press and never stands
-   still.
+   scan that goes on is right a few milliseconds after a press and does not stand
+   still. As soon as the program has read a level that the circuit of before did
+   not have, it waits for the other states too: one that a key has woken would not
+   find the key that did it.
 3. It is not there: the guest is **held** where it is. Its clock does not move,
    so to the program nothing happened. The state is solved, its answer goes on
    the pins, and the guest goes on with the rest of the frame.
@@ -175,10 +185,11 @@ first state on in which one of them drives while another is let go of.
 
 A press makes a circuit that may have no answers yet, and a click may be over
 before it is solved. So the states of the scan (the last 16 different ones) are
-asked for together as soon as the circuit changes, and what the canvas is after a
-key or a knob is told a program once it has had the time to see what it was
-before: as long as the canvas was like that, 100 ms at most. An edit of parts,
-wires or boards is told at once.
+asked for together as soon as the circuit changes, and what a hand does to the
+canvas is told a program step by step, in order: each key once it has had the time
+to see what was before it, as long as the canvas was like that, 100 ms at most.
+What is told is never more than a second behind. Of a knob that turns only where
+it is counts, and an edit of parts, wires or boards is told at once.
 
 ### What it may cost
 
@@ -186,9 +197,11 @@ A hold takes wall time from the board, never guest time. The first 64 of a run
 are not counted, so that a slow machine reads its first scan right too. After
 them there is a purse: 1.5 s to begin with, filled again at 3 % of the time that
 passes. A scan never empties it. A group with ever new states (an LED matrix
-whose lines are let go of) does, and stays with the levels of the published
-solve for a while. No hold lasts longer than 2 s; the very first of a page may
-last 10, since the solver may have to start for it.
+whose lines are let go of) does. If it has come with more than 64 that nothing was
+known of, it is left to the published solve until there are 150 ms in the purse
+again, which takes 5 s; a small scan on the same board goes on. No hold lasts longer
+than 2 s; the first of a board may last 10, since the solver may have to start for
+it.
 
 ## A solver of its own
 
@@ -222,7 +235,7 @@ A board takes part when its simulator has `seatReadBack(desk)`
 (`ReadBackBoard`). It is given a **desk** to ask at and returns the **seat** that
 hears the plans and the answers, or null when the engine that runs the board
 cannot be asked. For an engine on the page `PageReadBack` is that seat, and the
-simulator hands it four things (`PageEngine`):
+simulator hands it these (`PageEngine`):
 
 | | What it does |
 |---|---|
@@ -230,12 +243,16 @@ simulator hands it four things (`PageEngine`):
 | `put(pin, level, volts, use)` | gives the pad the circuit's level, and its ADC channel the volts |
 | `hold()` | stops the guest after the instruction under way and returns what lets it go; null when it cannot stop now (a slave whose master waits for it) |
 | `resume()` | runs the rest of the frame that a hold cut short |
+| `due()` | optional, for an engine that runs many instructions in one go: a pad of a group has moved, hand back after this one |
 
 And it does four things with it:
 
 1. After **each instruction**, before the next: `if (readBack.due)
    readBack.settle()`. Not in the middle of one: a single write can move many
    pads, and an answer that comes in between is that of a state that never was.
+   An engine that translates its guest need not leave its batches for that, if it
+   can be made to end one there (`due()` above): run instruction by instruction, a
+   micro:bit had less than half of its speed.
 2. In `setPinState(pin, …)`: nothing for a pad that `readBack.serves(pin)`. The
    read-back's own `put` does not go through that door.
 3. At a reset or a new firmware: `readBack.restart()`.
@@ -250,11 +267,15 @@ itself and calls `moved(pin)`: the class has no imports from the tab, so the sam
 one runs inside a board's worker.
 
 What the callbacks say is only the sign to look. A chip that is reset lets go of
-every pad and may tell nobody, so `use()` reads the registers each time.
+every pad and may tell nobody, so `use()` reads the registers each time. They have
+to be up to date when the callback comes: a pad of a group whose pads all drive is
+looked at there and then.
 
-A new engine is right when the five sketches below read right on it, also with a
-key pressed while no pad moves, after Reset and Stop in the middle of a hold, and
-with the wires exchanged while it runs.
+A new engine is right when these read right on it: a scanned matrix, one whose rows
+are on a 74HC595, a multiplexer with a knob on each channel, a pin that drives
+another one with an interrupt on it, and two pins that both drive before one of them
+reads the other. Also with a key pressed while no pad moves, after Reset and Stop in
+the middle of a hold, and with the wires exchanged while it runs.
 
 ## What it does not cover
 
@@ -263,9 +284,13 @@ with the wires exchanged while it runs.
   path has. A multiplexer that is scanned with a filter capacitor on its output
   stays wrong.
 - **PWM read back** by another pin, such as `pulseIn()` on a jumper from a PWM
-  pin.
-- **Two boards** joined through a resistor, and boards that run on the server
-  (QEMU): nobody can hold them between two instructions.
+  pin. While a row of a matrix is dimmed with a PWM, the matrix has the levels of
+  the published solve.
+- **Two boards on one net** that is not a plain wire: joined through a resistor,
+  or a matrix whose lines are wired to a second board too. Two boards that each
+  scan a matrix of their own are both read back.
+- **Boards that run on the server** (QEMU): nobody can hold them between two
+  instructions.
 - **Inputs of chips** on such a net hear of it from the published solve.
 - **A pin that feeds a chip's supply**: whether an output of the chip is there at
   all depends on it.
@@ -281,11 +306,13 @@ with the wires exchanged while it runs.
 | `readBack/connectReadBack.ts` | the tab's side: when to plan, whom to tell, what a click may ask for |
 | `readBack/stateSolver.ts` | the second solver, and the answers of the circuits it knows |
 | `readBack/servedPads.ts`, `simulation/solvedLevels.ts` | who writes a pad, and which levels come from a solve |
+| `simulation/partPinOwnership.ts` (`isPadTaken`), `spice/electricalResolveHook.ts` (`partCircuitChanged`) | the pads a part drives by itself, and the parts whose cards change by themselves |
 | `customChips/chipDriveWatch.ts`, `chipLikePads.ts` | when a chip's output moves, and which pads of parts are outputs of a chip |
 | `spice/ports/SolverPort.ts` (`solveAltered`), `spice/wasm/ngspice-interactive-worker.js` | several states of one deck in one message |
 | `frontend/src/__tests__/deck-groups.test.ts` | the groups of a deck and their cuts |
 | `read-back-plan.test.ts` | which canvases have a group, and which do not |
 | `pad-read-back.test.ts` | the states, the holds and the purse, with no engine |
+| `connect-read-back.test.ts` | what of the canvas a running board is told, and when |
 | `read-back-state-solver.test.ts`, `solver-worker.test.ts` | the questions, in order, on the real solver worker |
 | `read-back-uno.test.ts` | a whole Uno with its circuit: a matrix, a multiplexer, clicks, edits, Stop and Reset |
 | `helpers/boardBench.ts`, `helpers/solverWorker.ts`, `helpers/avrProgram.ts` | a board of the app with its circuit and the real solver in a test, and programs for it written in the test |
