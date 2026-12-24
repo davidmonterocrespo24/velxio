@@ -222,6 +222,7 @@ export function startSimulation(): () => void {
       trailingResolve = null;
     }
     unsubService();
+    service.stop();
     unsubAdc();
     unsubDigitalIn();
     unsubResetPins();

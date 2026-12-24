@@ -991,11 +991,12 @@ export class CircuitSimulationService {
   ) {}
 
   /**
-   * Permanently stop the orchestration loop. Work already on the chain
-   * still completes (its Promise was already scheduled), but no further
-   * tick, window or edge schedules any. A test fixture that disposes the
-   * scheduler without this would have the next window throw "call
-   * loadCircuit first" from a timer, forever.
+   * Permanently stop the orchestration loop: no further tick, window or edge
+   * schedules any work, and the solve that is under way is the last. Nothing
+   * comes of it, for the next page's service may have the solver and the
+   * store by then.
+   * A test fixture that disposes the scheduler without this would have the
+   * next window throw "call loadCircuit first" from a timer, forever.
    */
   stop(): void {
     this.stopped = true;
@@ -1773,6 +1774,7 @@ export class CircuitSimulationService {
    *  that state (every pad whose level differs from what it holds) and
    *  resolved once. */
   private async vectorsFor(levels: number[], key: string): Promise<StateVectors | null> {
+    if (this.stopped) return null;
     const hit = this.cache.get(key);
     if (hit) {
       this.cacheHitCount++;
@@ -2091,6 +2093,7 @@ export class CircuitSimulationService {
 
     const loadStart = nowMs();
     await this.scheduler.loadCircuit(netlist, pinNetMap);
+    if (this.stopped) return;
     const loadMs = nowMs() - loadStart;
     // A step-response deck the circuit enters from a known state is solved
     // as an operating point first: when the circuit already sits there, the
@@ -2125,6 +2128,7 @@ export class CircuitSimulationService {
     } else {
       await this.scheduler.resolveDc();
     }
+    if (this.stopped) return;
     this.lastRebuildMs = nowMs() - this.rebuildStartedAt;
     if (this.lastRebuildMs > this.maxRebuildMs) this.maxRebuildMs = this.lastRebuildMs;
     this.note({ rebuilt: this.rebuildCount, ms: Math.round(this.lastRebuildMs), loadMs: Math.round(loadMs) });
@@ -2285,7 +2289,7 @@ export class CircuitSimulationService {
     mix?: ReadonlyArray<{ result: SolveResult; weight: number }>,
   ): void {
     const ctx = this.loadedContext;
-    if (!ctx) return;
+    if (!ctx || this.stopped) return;
     // The pad state a step was run into publishes the step beside its
     // operating point: the curve is what the circuit does from the edge on,
     // the operating point where it ends up (ElectricalSnapshot.stepWaveforms).
