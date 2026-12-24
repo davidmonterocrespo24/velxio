@@ -10,7 +10,7 @@ import { createStoreNetResolver } from '../../simulation/buses/storeResolver';
 import { PartSimulationRegistry } from '../../simulation/parts/PartSimulationRegistry';
 import '../../simulation/parts/BasicParts';
 import '../../simulation/parts/ChipParts';
-import { withPartPinOwnership } from '../../simulation/partPinOwnership';
+import { clearPartPinOwnership, withPartPinOwnership } from '../../simulation/partPinOwnership';
 import { traceDetailed } from '../../simulation/PinTrace';
 import { NgSpiceNodeAdapter } from '../../simulation/spice/adapters/NgSpiceNodeAdapter';
 import {
@@ -37,9 +37,18 @@ export interface Part {
   properties?: Record<string, unknown>;
 }
 
+/** A board beside the bench's own. Its id is the one the wires name. */
+export interface OtherBoard {
+  id: string;
+  kind: BoardKind;
+  program: string | Uint8Array;
+}
+
 export interface BoardBench {
   /** What the program sent over its serial port. */
   readonly text: string;
+  /** The same of a board beside it. */
+  textOf(board: string): string;
   /** The simulator of the board, as the store has it now. */
   readonly sim: ReturnType<typeof getBoardSimulator>;
   /** Milliseconds of its own time that the board has run. */
@@ -74,6 +83,7 @@ const cleanups: Array<() => void> = [];
 function clearBench(): void {
   for (const undo of cleanups.splice(0).reverse()) undo();
   __resetMixedModeScheduler();
+  clearPartPinOwnership();
   frames.clear();
 }
 
@@ -90,7 +100,8 @@ const simHeld = () => {
 /**
  * Put a board and its circuit on the canvas, load the program (HEX, or a
  * binary image) and press Run, until the end of the test. `held`:
- * BoardBench.held, for an engine behind a bridge.
+ * BoardBench.held, for an engine behind a bridge. The time of the bench is
+ * that of its own board, not of the others.
  */
 export async function boardBench(
   kind: BoardKind,
@@ -98,13 +109,15 @@ export async function boardBench(
   parts: Part[],
   wires: Array<[End, End]>,
   held: () => boolean | undefined = simHeld,
+  others: OtherBoard[] = [],
 ): Promise<BoardBench> {
   onTestFinished(clearBench);
   const worker = installSolverWorker();
   cleanups.push(worker.restore);
   __setSchedulerSolverFactoryForTests(() => new NgSpiceNodeAdapter());
   const store = useSimulatorStore;
-  store.getState().addBoard(kind, 0, 0, ID);
+  const boards: OtherBoard[] = [{ id: ID, kind, program }, ...others];
+  for (const { id, kind } of boards) store.getState().addBoard(kind, 0, 0, id);
   const place = ([componentId, pinName]: End) => ({ componentId, pinName, x: 0, y: 0 });
   store.setState({
     components: parts.map((p) => ({ x: 0, y: 0, properties: {}, ...p })),
@@ -121,19 +134,22 @@ export async function boardBench(
   const stop = startSimulation();
   cleanups.push(() => {
     stop();
-    store.getState().stopBoard(ID);
-    store.getState().removeBoard(ID);
+    for (const { id } of boards) {
+      store.getState().stopBoard(id);
+      store.getState().removeBoard(id);
+    }
     store.setState({ components: [], wires: [] } as never);
     useElectricalStore.getState().reset();
   });
   await vi.waitUntil(() => useElectricalStore.getState().pinNetMap.size > 0, { timeout: 30_000 });
 
-  store
-    .getState()
-    .compileBoardProgram(
-      ID,
-      typeof program === 'string' ? program : Buffer.from(program).toString('base64'),
-    );
+  for (const { id, program } of boards)
+    store
+      .getState()
+      .compileBoardProgram(
+        id,
+        typeof program === 'string' ? program : Buffer.from(program).toString('base64'),
+      );
   // The parts, as DynamicComponent attaches them.
   for (const { id, metadataId } of parts) {
     const off = PartSimulationRegistry.get(metadataId)?.attachEvents?.(
@@ -145,20 +161,25 @@ export async function boardBench(
     if (off) cleanups.push(off);
   }
 
-  let text = '';
-  const port = (getStm32Bridge(ID) ?? getEsp32Bridge(ID) ?? getBoardSimulator(ID)) as unknown as {
-    onSerialData: (ch: string, uart?: number) => void;
-    isConsoleUart?: (uart: number) => boolean;
-  };
-  port.onSerialData = (ch, uart) => {
-    if (uart === undefined || (port.isConsoleUart?.(uart) ?? uart === 0)) text += ch;
-  };
-  store.getState().startBoard(ID);
+  const texts = new Map<string, string>();
+  const textOf = (id: string) => texts.get(id) ?? '';
+  for (const { id } of boards) {
+    const port = (getStm32Bridge(id) ?? getEsp32Bridge(id) ?? getBoardSimulator(id)) as unknown as {
+      onSerialData: (ch: string, uart?: number) => void;
+      isConsoleUart?: (uart: number) => boolean;
+    };
+    port.onSerialData = (ch, uart) => {
+      if (uart === undefined || (port.isConsoleUart?.(uart) ?? uart === 0))
+        texts.set(id, textOf(id) + ch);
+    };
+    store.getState().startBoard(id);
+  }
   let wall = 1000;
   const bench: BoardBench = {
     get text() {
-      return text;
+      return textOf(ID);
     },
+    textOf,
     get sim() {
       return getBoardSimulator(ID);
     },
@@ -193,7 +214,9 @@ export async function boardBench(
         const found = find();
         if (found !== null && found !== undefined && found !== false) return found;
         if (bench.guestMs() > end)
-          throw new Error(`not in ${ms} ms: ${JSON.stringify(text.slice(-600))}`);
+          throw new Error(
+            `not in ${ms} ms: ${boards.map(({ id }) => JSON.stringify(textOf(id).slice(-600))).join(', ')}`,
+          );
         await bench.run(FRAME_MS);
       }
     },

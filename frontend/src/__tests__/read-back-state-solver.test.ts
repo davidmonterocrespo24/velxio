@@ -185,6 +185,31 @@ describe('StateSolver', () => {
     expect(engine.solves).toHaveLength(1);
   });
 
+  it('knows whether a program still waits to hear what a circuit reads', async () => {
+    const [one, other] = [solver.circuitOf(twoPins('1000')), solver.circuitOf(twoPins('2000'))];
+    expect(solver.asking(one)).toBe(false);
+    ask(one, 'lz');
+    expect([solver.asking(one), solver.asking(other)]).toEqual([true, false]);
+    await settled();
+    expect(solver.asking(one)).toBe(true);
+    engine.solves[0]!.end(0);
+    await settled();
+    expect(solver.asking(one)).toBe(false);
+  });
+
+  it('keeps no more than 512 answers of a circuit, the last ones', async () => {
+    // The output of a chip that wanders: each voltage is a state of its own.
+    const circuit = solver.circuitOf(twoPins('1000'));
+    engine.solveAltered = (async (_changes: unknown, _analysis: unknown, options: any) => ({
+      vectors: new Map(options.vectorsOfInterest.map((v: string) => [v, { real: [0] }])),
+    })) as never;
+    const states = Array.from({ length: 600 }, (_, i) => `lz|${i}/1`);
+    ask(circuit, ...states);
+    while (solver.asking(circuit)) await settled();
+    expect([...circuit.answers.keys()]).toEqual(states.slice(-512));
+    expect(answers).toHaveLength(600);
+  });
+
   it('drops what is still to be asked about circuits that are gone', async () => {
     const one = solver.circuitOf(twoPins('1000'));
     const two = solver.circuitOf(twoPins('2000'));

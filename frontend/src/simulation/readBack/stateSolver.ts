@@ -15,7 +15,7 @@
  */
 import { NgSpiceWorkerAdapter } from '../spice/adapters/NgSpiceWorkerAdapter';
 import type { SolverPort } from '../spice/ports/SolverPort';
-import type { PadLevels } from './PadReadBack';
+import { MAX_STATES, type PadLevels } from './PadReadBack';
 import { alterationsFor, levelsOf, type ReadableGroup } from './planGroups';
 
 /** What lies between the pins of a group: the same object whenever it is the same circuit. */
@@ -64,7 +64,8 @@ export class StateSolver {
   private count = 0;
   private loaded: Kept | null = null;
   private questions: Question[] = [];
-  private underWay = 0;
+  /** Those of them that are with the engine. */
+  private readonly underWay = new Set<Question>();
   private gone = false;
   private readonly answered: (
     circuit: ReadableCircuit,
@@ -113,6 +114,11 @@ export class StateSolver {
     void this.boot().then(() => this.sendNext());
   }
 
+  /** Has a question about a circuit been asked that is still to be answered? */
+  asking(circuit: ReadableCircuit): boolean {
+    return [...this.questions, ...this.underWay].some((q) => q.circuit === circuit);
+  }
+
   /** The circuits of the canvas are these now: what is still to be answered about others is not wanted. */
   only(circuits: ReadonlySet<ReadableCircuit>): void {
     this.questions = this.questions.filter((q) => circuits.has(q.circuit));
@@ -126,36 +132,41 @@ export class StateSolver {
   }
 
   private sendNext(): void {
-    while (this.underWay < AT_ONCE) {
+    while (this.underWay.size < AT_ONCE) {
       const next =
         this.questions.find((q) => q.held) ??
         this.questions.find((q) => q.circuit === this.loaded) ??
         this.questions[0];
       // Another deck is read in when all is said about this one.
-      if (!next || (next.circuit !== this.loaded && this.underWay > 0)) return;
+      if (!next || (next.circuit !== this.loaded && this.underWay.size > 0)) return;
       this.questions.splice(this.questions.indexOf(next), 1);
-      this.underWay++;
+      this.underWay.add(next);
       void this.answer(next)
         // A part that fails over a level it was given does not end it for the others.
         .catch((err) => console.error('[readBack] an answer was of no use:', err))
         .then(() => {
-          this.underWay--;
+          this.underWay.delete(next);
           this.sendNext();
         });
     }
   }
 
-  private async answer({ circuit, state }: Question): Promise<void> {
-    if (this.engine && !circuit.answers.has(state)) {
+  private async answer(question: Question): Promise<void> {
+    const { circuit, state } = question;
+    const { answers } = circuit;
+    if (this.engine && !answers.has(state)) {
       try {
-        circuit.answers.set(state, await this.solve(circuit, state));
+        answers.set(state, await this.solve(circuit, state));
+        // The output of a chip that wanders makes a new state each time.
+        if (answers.size > MAX_STATES) answers.delete(answers.keys().next().value!);
       } catch (err) {
         this.loaded = null;
         if (!this.gone)
           console.warn('[readBack] the solver has no answer for a state of the pins:', err);
       }
     }
-    if (!this.gone) this.answered(circuit, state, circuit.answers.get(state) ?? null);
+    this.underWay.delete(question);
+    if (!this.gone) this.answered(circuit, state, answers.get(state) ?? null);
   }
 
   private async solve(circuit: Kept, state: string): Promise<PadLevels | null> {

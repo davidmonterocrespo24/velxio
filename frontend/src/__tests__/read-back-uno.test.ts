@@ -13,8 +13,9 @@ import { avrProgram } from './helpers/avrProgram';
 vi.hoisted(() => {
   Object.assign(globalThis, { window: globalThis });
 });
+import '../simulation/parts/ProtocolParts';
 import { __setStateEngineForTests } from '../simulation/readBack/stateSolver';
-import { boardBench, type End, type Part } from './helpers/boardBench';
+import { boardBench, type BoardBench, type End, type Part } from './helpers/boardBench';
 import { GatedEngine, readBackHolds } from './helpers/readBackHolds';
 
 const USART = `
@@ -30,7 +31,8 @@ wait_${register}:
 `;
 
 /** Two rows (D2, D3), pulled LOW one at a time, and two columns (D8, D9) with their pull-ups. */
-const SCAN = avrProgram(`
+const scan = (rest: string) =>
+  avrProgram(`
   ${USART}
   ldi r16, 0x03
   out 0x05, r16      ; PORTB: the pull-ups of D8 and D9
@@ -49,6 +51,7 @@ scan:
   lsl r19
   lsl r19
   or r18, r19
+  ${rest}
   cp r18, r17
   breq scan
   mov r17, r18
@@ -56,7 +59,18 @@ scan:
   sts 0xC6, r18
   rjmp scan
 `);
-/** What SCAN sends for the contacts that are closed: bit 2 * row + column is 0. */
+/** As fast as the chip can. */
+const SCAN = scan('');
+/** With most of a millisecond between two scans. */
+const EASY_SCAN = scan(`
+  ldi r25, 16
+rest:
+  dec r24
+  brne rest
+  dec r25
+  brne rest
+`);
+/** What they send for the contacts that are closed: bit 2 * row + column is 0. */
 const keys = (...closed: number[]) =>
   String.fromCharCode(0x40 | closed.reduce((bits, key) => bits & ~(1 << key), 0xf));
 
@@ -117,6 +131,165 @@ describe('an Uno that scans a matrix of single buttons', () => {
     await sleep(60);
     await bench.until(() => bench.text.length > 2);
     expect(bench.text).toBe(keys() + keys(1) + keys());
+  }, 60_000);
+});
+
+describe('an Uno that scans, and somebody who clicks', () => {
+  /** Clicks on key 1, and what the program is to send for them. */
+  async function clicks(bench: BoardBench, count: number, down: number, up: number) {
+    await bench.until(() => bench.text.length > 0);
+    await bench.run(200);
+    let seen = keys();
+    for (let click = 0; click < count; click++) {
+      bench.set('key1', { pressed: true });
+      await bench.run(down);
+      bench.set('key1', { pressed: false });
+      await bench.run(up);
+      seen += keys(1) + keys();
+    }
+    await bench.until(() => bench.text.length >= seen.length);
+    await bench.run(100);
+    expect(bench.text).toBe(seen);
+  }
+
+  it('sees each click of many in a row', async () => {
+    const bench = await boardBench('arduino-uno', EASY_SCAN, buttons, matrix);
+    await clicks(bench, 12, 60, 60);
+  }, 60_000);
+
+  it('sees them beside other pins that it never reads', async () => {
+    // A divider with two taps: A0 and A1 feel each other, and neither drives.
+    const taps: Array<[End, End]> = [
+      [
+        ['board', '5V'],
+        ['r0', '1'],
+      ],
+      [
+        ['r0', '2'],
+        ['board', 'A0'],
+      ],
+      [
+        ['board', 'A0'],
+        ['r1', '1'],
+      ],
+      [
+        ['r1', '2'],
+        ['board', 'A1'],
+      ],
+      [
+        ['board', 'A1'],
+        ['r2', '1'],
+      ],
+      [
+        ['r2', '2'],
+        ['board', 'GND.1'],
+      ],
+    ];
+    const resistors: Part[] = [0, 1, 2].map((n) => ({
+      id: `r${n}`,
+      metadataId: 'resistor',
+      properties: { value: '10000' },
+    }));
+    const bench = await boardBench(
+      'arduino-uno',
+      EASY_SCAN,
+      [...buttons, ...resistors],
+      [...matrix, ...taps],
+    );
+    await clicks(bench, 3, 150, 300);
+  }, 60_000);
+});
+
+/** Feeds a DHT22 from D4, asks it on D2 for a reading, and sends the five bytes of it. */
+const DHT = avrProgram(`
+  ${USART}
+  sbi 0x0a, 4        ; D4 is an output
+  sbi 0x0b, 4        ; and HIGH
+  ldi r25, 100
+  rcall rest
+  sbi 0x0a, 2        ; D2 pulls the line LOW
+  ldi r25, 25
+  rcall rest
+  cbi 0x0a, 2        ; and lets it go
+  rcall low
+  rcall high
+  rcall low          ; the sensor is there
+  ldi r20, 5
+byte:
+  ldi r21, 8
+bit:
+  rcall high
+  ldi r24, 213       ; 40 us: a 0 is over by then
+wait:
+  dec r24
+  brne wait
+  lsl r22
+  sbic 0x09, 2
+  ori r22, 1
+  rcall low
+  dec r21
+  brne bit
+  ${send('r22')}
+  dec r20
+  brne byte
+end:
+  rjmp end
+low:
+  sbic 0x09, 2
+  rjmp low
+  ret
+high:
+  sbis 0x09, 2
+  rjmp high
+  ret
+rest:                ; r25 times 0.8 ms
+  ldi r26, 17
+rest1:
+  dec r24
+  brne rest1
+  dec r26
+  brne rest1
+  dec r25
+  brne rest
+  ret
+`);
+
+describe('a sensor that the board runs on a line that two of its pins feel', () => {
+  it('answers the program', async () => {
+    // The pull-up of the line goes to the pin that feeds the sensor, as in circuits that switch it off.
+    const bench = await boardBench(
+      'arduino-uno',
+      DHT,
+      [
+        { id: 'dht', metadataId: 'dht22', properties: { temperature: 25, humidity: 50 } },
+        { id: 'pull', metadataId: 'resistor', properties: { value: '10000' } },
+      ],
+      [
+        [
+          ['board', '4'],
+          ['dht', 'VCC'],
+        ],
+        [
+          ['board', 'GND.1'],
+          ['dht', 'GND'],
+        ],
+        [
+          ['board', '2'],
+          ['dht', 'SDA'],
+        ],
+        [
+          ['dht', 'SDA'],
+          ['pull', '1'],
+        ],
+        [
+          ['pull', '2'],
+          ['board', '4'],
+        ],
+      ],
+    );
+    await bench.until(() => bench.text.length >= 5);
+    // 50.0 % and 25.0 degrees, in tenths, and the sum of the four.
+    expect([...bench.text].map((ch) => ch.charCodeAt(0))).toEqual([0x01, 0xf4, 0x00, 0xfa, 0xef]);
   }, 60_000);
 });
 
