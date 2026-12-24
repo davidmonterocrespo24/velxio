@@ -58,6 +58,8 @@ export interface BoardPinGroup {
    * figures this table does not carry yet.
    */
   pinDrive?: PinDrive;
+  /** The chip's analog outputs, on a board with no `pinDrive` to carry them (dacDriveOf). */
+  dac?: DacDrive;
   /**
    * What a GPIO pad takes at most: the datasheet's absolute maximum for an
    * I/O pin (VCC + 0.5 V on an ATmega or an ATtiny, IOVDD + 0.5 V on the
@@ -109,8 +111,36 @@ export interface PinDrive {
   ioMaxA?: number;
   /** The pins that carry less than the rest: their GPIO numbers, their names and their limit, A. */
   weakPins?: { gpios: readonly number[]; names: string; maxA: number };
+  /** The chip's analog outputs, where it has a DAC (dacDriveOf). */
+  dac?: DacDrive;
   /** The chip, for the messages. */
   chip: string;
+}
+
+/**
+ * The outputs of a chip's DAC as its datasheet gives them. The output buffer
+ * is an amplifier: it holds the pin at the converter's voltage, with next to
+ * no impedance of its own, for as long as its last stage can carry the load,
+ * and comes no closer to a rail than what the load draws leaves in that stage.
+ */
+export interface DacDrive {
+  /** The least load the buffer is specified with, ohms: under it, a warning. */
+  minLoadOhms: number;
+  /** The buffer's last stage, ohms to either rail. */
+  stageOhms: number;
+  /** The output's impedance with the buffer off, ohms, where the program can turn it off. */
+  bareOhms?: number;
+  /** The chip, for the messages. */
+  chip: string;
+}
+
+/**
+ * What the analog outputs of a board's chip can carry. Undefined for a chip
+ * with none, and for one whose data sheet does not say: its output is then an
+ * ideal source, as a pin with no `pinDrive` is.
+ */
+export function dacDriveOf({ dac, pinDrive }: BoardPinGroup): DacDrive | undefined {
+  return dac ?? pinDrive?.dac;
 }
 
 /**
@@ -161,17 +191,33 @@ const stm32Drive = (chip: string, supplyMaxA: number, ioMaxA?: number): PinDrive
   chip,
 });
 
+/**
+ * The DAC of an STM32F2 or F4 ("DAC electrical characteristics": DS6329 table
+ * 68, DS8626 table 74). Its buffer is specified with a load of 5 kOhm or more,
+ * and gets within 0.2 V of either rail there: 0.2 V at (3.3 - 0.2) V / 5 kOhm,
+ * 320 ohms, the worst they allow, as for the pins above. AN4566 (1.1) calls
+ * its impedance "almost zero thanks to the feedback loop". With the buffer off
+ * the converter's own resistors are in the way, 15 kOhm at most and typically
+ * 12.5 (AN4566, 2.3).
+ */
+const stm32Dac = (chip: string): DacDrive => ({
+  minLoadOhms: 5_000,
+  stageOhms: 320,
+  bareOhms: 12_500,
+  chip,
+});
+
 /** The pin drive of each STM32 a board here or in an overlay carries ("Current characteristics" of its datasheet). */
 export const STM32_PIN_DRIVE = {
   /** DS5319, table 7. */
   F103: stm32Drive('STM32F103', 0.15),
   /** DS6329, table 12. */
-  F205: stm32Drive('STM32F205', 0.12),
+  F205: { ...stm32Drive('STM32F205', 0.12), dac: stm32Dac('STM32F205') },
   /** DS9716 (F401xB/xC) and DS10086 (F401xD/xE), table 12 of each. */
   F401: stm32Drive('STM32F401', 0.16, 0.12),
   /** DS8626, table 12, for both. */
-  F405: stm32Drive('STM32F405', 0.24),
-  F407: stm32Drive('STM32F407', 0.24),
+  F405: { ...stm32Drive('STM32F405', 0.24), dac: stm32Dac('STM32F405') },
+  F407: { ...stm32Drive('STM32F407', 0.24), dac: stm32Dac('STM32F407') },
   /** DS10314, table 12. */
   F411: stm32Drive('STM32F411', 0.16, 0.12),
 } as const satisfies Record<string, PinDrive>;
@@ -363,6 +409,10 @@ export const BOARD_PIN_GROUPS: Record<AllBoardKinds, BoardPinGroup> = {
   'raspberry-pi-3': RASPBERRY_PI,
   'raspberry-pi-4': RASPBERRY_PI,
   'raspberry-pi-5': RASPBERRY_PI,
+  // No `dac` on the boards of the classic ESP32. Its two outputs, GPIO25 and
+  // GPIO26 of 8 bits, are "integrated resistor strings and a buffer" (data
+  // sheet 4.9.2, reference manual 31.4) that no program can turn off, and
+  // neither book gives the buffer's impedance or the load it is good for.
   esp32: {
     vcc: 3.3,
     gnd: ['GND', 'GND.1', 'GND.2'],

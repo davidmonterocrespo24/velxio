@@ -39,6 +39,19 @@ export type AnalogCallback = (pin: number, voltage: number) => void;
 // sample-accurate timing instead of the per-frame delivery instant.
 export type PwmCallback = (pin: number, dutyCycle: number, timeMs?: number) => void;
 
+/** What an analog output of the chip (a channel of its DAC) puts on its pin. */
+export interface PinVolts {
+  /** The voltage the pin is at with nothing on it, V. */
+  volts: number;
+  /**
+   * The chip's output buffer is between the converter and the pin. An STM32's
+   * program can turn it off; a chip that has no such switch says true. The
+   * circuit takes what the output can carry from it (PinDrive.dac).
+   */
+  buffered: boolean;
+}
+export type PinVoltsCallback = (pin: number, output: PinVolts | null) => void;
+
 /**
  * The slowest wave, Hz, that an engine which also plays a timer's edges tells
  * as a duty. The circuit takes a duty as its average voltage, which is what
@@ -65,6 +78,8 @@ export class PinManager {
   // See peekOutsideLevel.
   private outsideLevels: Map<number, boolean> = new Map();
   private pwmValues: Map<number, number> = new Map();
+  private pinVolts: Map<number, PinVolts> = new Map();
+  private pinVoltsListeners: Map<number, Set<PinVoltsCallback>> = new Map();
   // Pins the MCU has driven (digitalWrite / PWM / port-listener fire).
   // Consumed by collectPinStates.ts to emit a SPICE V-source only for
   // real outputs — leaving INPUT pins floating so external sensors
@@ -466,6 +481,7 @@ export class PinManager {
   resetPinStates(): void {
     this.outputPins.clear();
     this.pinDirections.clear();
+    this.pinVolts.clear();
   }
 
   /**
@@ -503,11 +519,13 @@ export class PinManager {
     for (const [pin, duty] of this.pwmValues) {
       if (duty > 0) wereDriven.push(pin);
     }
+    const wereAnalog = [...this.pinVolts.keys()];
     this.outputPins.clear();
     this.pinDirections.clear();
     this.pinPulls.clear();
     this.pwmValues.clear();
     this.pwmFreqs.clear();
+    this.pinVolts.clear();
     // A cold boot releases every pad; the firmware re-configures each one from
     // setup(), and the next `reportPad` must see that as a change.
     this.pads.clear();
@@ -523,6 +541,9 @@ export class PinManager {
         callbacks.forEach((cb) => (cb.length >= 3 ? cb(pin, 0, undefined) : cb(pin, 0)));
       }
     }
+    for (const pin of wereAnalog) this.tellVolts(pin, null);
+    // The deck still has those outputs at the voltage they had (setPinVolts).
+    if (wereAnalog.length > 0) requestElectricalResolve();
     // Every pad is released with no pull now, and a net holding a pin (a
     // module's pull-up, busNets) puts its level back on the wire: a reset
     // button does not cut the module's supply, so its pulled lines stay HIGH.
@@ -582,6 +603,56 @@ export class PinManager {
     return this.pwmFreqs.get(pin) ?? 0;
   }
 
+  // ── Analog outputs ───────────────────────────────────────────────────────
+
+  /** Register callback for what an analog output of the chip puts on a pin; null as it lets go of it. */
+  onPinVoltsChange(pin: number, callback: PinVoltsCallback): () => void {
+    let set = this.pinVoltsListeners.get(pin);
+    if (!set) this.pinVoltsListeners.set(pin, (set = new Set()));
+    set.add(callback);
+    return () => {
+      this.pinVoltsListeners.get(pin)?.delete(callback);
+    };
+  }
+
+  /**
+   * An analog output of the chip (a channel of its DAC) drives a pin at a
+   * voltage, or lets go of it (null). It is neither a level nor a duty, and
+   * the pin is no digital output meanwhile. Not setAnalogVoltage, which goes
+   * the other way: what the circuit puts on an ADC's input.
+   *
+   * The netlist has the pin's source behind what the output can carry, so an
+   * output that comes on, goes off or loses its buffer asks for a new one; a
+   * new voltage does not (connectMcuEdgesToService).
+   */
+  setPinVolts(pin: number, output: PinVolts | null): void {
+    const before = this.pinVolts.get(pin);
+    if (before?.volts === output?.volts && before?.buffered === output?.buffered) return;
+    if (output) this.pinVolts.set(pin, output);
+    else this.pinVolts.delete(pin);
+    if (before?.buffered !== output?.buffered) requestElectricalResolve();
+    this.tellVolts(pin, output);
+  }
+
+  /**
+   * What an analog output of the chip puts on the pin, or null: none is on it,
+   * or the program has made the pin a digital output too, whose transistors
+   * are far the stronger.
+   */
+  getPinVolts(pin: number): PinVolts | null {
+    if (this.pinDirections.get(pin) === 1) return null;
+    return this.pinVolts.get(pin) ?? null;
+  }
+
+  /** The pins that are at the volts of an analog output (getPinVolts). */
+  analogOutputPins(): number[] {
+    return [...this.pinVolts.keys()].filter((pin) => this.getPinVolts(pin) !== null);
+  }
+
+  private tellVolts(pin: number, output: PinVolts | null): void {
+    for (const cb of this.pinVoltsListeners.get(pin) ?? []) cb(pin, output);
+  }
+
   // ── Analog voltage API ───────────────────────────────────────────────────
 
   /**
@@ -620,6 +691,7 @@ export class PinManager {
     this.listeners.clear();
     this.pwmListeners.clear();
     this.analogListeners.clear();
+    this.pinVoltsListeners.clear();
     this.outputPins.clear();
     this.pinDirections.clear();
   }

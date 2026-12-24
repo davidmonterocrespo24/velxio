@@ -43,6 +43,7 @@ import type {
   NodeMemoryCell,
 } from './types';
 import { settledStepS, startUpSeconds } from './settleTime';
+import { dacOutputCards } from './dacOutput';
 
 /** True for any self-driven supply net: ground, the main rail, or an aux rail. */
 export function isRailNet(net: string): boolean {
@@ -591,11 +592,19 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
         continue;
       }
       if (!net) continue;
-      const v = state.type === 'digital' ? state.v : state.duty * board.vcc;
-      const source = `V_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
-      const ohms = board.pinOutputOhms ?? 0;
-      const pad = `pad_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
-      if (ohms === 0 && isRailNet(net)) continue; // already served by a rail source
+      const v = state.type === 'pwm' ? state.duty * board.vcc : state.v;
+      const id = `${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
+      const source = `V_${id}`;
+      const pad = `pad_${id}`;
+      // What stands between the source and the net: a real output pin's
+      // impedance (velxio/velxio-prod#140), or the output of a DAC.
+      const output =
+        state.type === 'analog'
+          ? dacOutputCards(id, pad, net, board.vcc, board.dac, state.buffered)
+          : board.pinOutputOhms
+            ? [`R_${id}_out ${pad} ${net} ${board.pinOutputOhms}`]
+            : [];
+      if (output.length === 0 && isRailNet(net)) continue; // already served by a rail source
       if (drivenLines.has(line)) {
         // The line's driver is at another of its pads. This pad keeps a source
         // of its name, which its readers look up and its edges alter, on a
@@ -605,15 +614,13 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
         continue;
       }
       drivenLines.add(line);
-      if (ohms > 0) {
-        // A real output pin: its driver behind the pin's output impedance
-        // (velxio/velxio-prod#140). The source keeps its name, so the
-        // scheduler's alters and the branch current, which is the pin's
-        // current, are unchanged; its own node sits between the two. A pin on
-        // a rail gets its driver too: driven HIGH into GND it is the short it
-        // is on hardware, which the run checks (verify/pinCurrent).
-        cards.push(`${source} ${pad} 0 DC ${v}`);
-        cards.push(`R_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}_out ${pad} ${net} ${ohms}`);
+      if (output.length > 0) {
+        // The source keeps its name, so the scheduler's alters and the branch
+        // current, which is the pin's current, are those of a pin without an
+        // output of its own; its own node sits between the two. A pin on a
+        // rail gets its driver too: driven HIGH into GND it is the short it is
+        // on hardware, which the run checks (verify/pinCurrent).
+        cards.push(`${source} ${pad} 0 DC ${v}`, ...output);
         padNodes.add(pad);
         if (!isRailNet(net)) sourcedNets.add(net);
         continue;

@@ -20,6 +20,7 @@ import { BridgeScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
 import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
+import { applyPinDac } from '../simulation/pinDac';
 import { seedPull } from '../simulation/pullSeeds';
 import { fromSolve } from '../simulation/solvedLevels';
 import type { BridgeDesk, ReadBackDesk, ReadBackSeat } from '../simulation/readBack/seat';
@@ -42,11 +43,16 @@ import { getSerialTxInterceptor } from '../lib/proHardwareSerial';
 import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../utils/boardGeometry';
 import { refusalText, savedProgramFor } from '../utils/firmwareLoader';
 import { calculatePinPosition } from '../utils/pinPositionCalculator';
-import { useOscilloscopeStore, type OscRun, type OscSample } from './useOscilloscopeStore';
+import {
+  useOscilloscopeStore,
+  type OscRun,
+  type OscSample,
+  type OscSeed,
+} from './useOscilloscopeStore';
 import { RaspberryPi3Bridge } from '../simulation/RaspberryPi3Bridge';
 import { PiBridgeShim } from '../simulation/PiBridgeShim';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
-import type { Ws2812Pixel } from '../simulation/Esp32Bridge';
+import type { PinDac, Ws2812Pixel } from '../simulation/Esp32Bridge';
 import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
 import { Stm32Bridge } from '../simulation/Stm32Bridge';
 import { createStm32Engine } from '../simulation/Stm32EngineFactory';
@@ -821,6 +827,24 @@ export class Esp32BridgeShim {
     return true;
   }
 
+  /** The pins the chip has an analog output (a DAC) on, on an engine that has it too. */
+  get analogOutputs(): readonly number[] {
+    return (this.bridge as unknown as { analogOutputs?: readonly number[] }).analogOutputs ?? [];
+  }
+
+  /**
+   * The ADC pad `pin` is on one wire with `output`, a pin that an analog output
+   * of the chip holds: a conversion reads what the output is at by then, where
+   * a solve has what it was at some time ago. False on an engine with no way
+   * to do it: the pad then takes the solve's voltage, as any other.
+   */
+  followAnalogOutput(pin: number, output: number): boolean {
+    const channel = this.adcChannelForPin(pin);
+    if (channel < 0) return false;
+    const b = this.bridge as unknown as { followAdc?: (channel: number, gpio: number) => boolean };
+    return b.followAdc?.(channel, output) ?? false;
+  }
+
   /**
    * Nothing feeds this ADC pad any more: its voltage goes, and a signal that
    * repeats with it. An overlay's bridge may have a way to say so (`clearAdc`);
@@ -1105,6 +1129,16 @@ function makePinPwmHandler(boardId: string) {
     if (!boardPm) return;
     applyPinPwm(boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
     scopePinPwm(boardId, boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
+  };
+}
+
+/** An analog output of the chip on a pin (Esp32Bridge.onPinDac). */
+function makePinDacHandler(boardId: string) {
+  return (dac: PinDac) => {
+    const boardPm = pinManagerMap.get(boardId);
+    if (!boardPm) return;
+    const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
+    applyPinDac(boardPm, board?.boardKind ?? '', dac);
   };
 }
 
@@ -1626,13 +1660,14 @@ export function scopeUndrawnBusSignal(boardId: string, pin: number): HardwareBus
  * first edge (velxio/velxio-prod#196). null for a board that is not running
  * (every pad starts the run LOW) or keeps no clock.
  */
-export function scopeSeedFor(boardId: string, pin: number): { timeMs: number; state: boolean } | null {
+export function scopeSeedFor(boardId: string, pin: number): OscSeed | null {
   const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
   if (!board?.running) return null;
   const timeMs = boardScopeClockMs(boardId);
   const pm = pinManagerMap.get(boardId);
   if (timeMs === null || !pm) return null;
-  return { timeMs, state: pm.getPinState(pin) };
+  const volts = pm.getPinVolts(pin)?.volts;
+  return { timeMs, state: pm.getPinState(pin), ...(volts === undefined ? {} : { volts }) };
 }
 
 /** The files of a board's sketch; the open ones for a board whose group has none. */
@@ -2926,6 +2961,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     signalRouterMap.set(id, new SignalRouter());
     bridge.onLedcDuty = makeLedcDutyHandler(id);
     bridge.onPinPwm = makePinPwmHandler(id);
+    bridge.onPinDac = makePinDacHandler(id);
     bridge.onGpioRouting = makeGpioRoutingHandler(id);
     bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(id);
     bridge.onPinPull = makePinPullHandler(id);
@@ -5022,7 +5058,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       let runsOn = false;
 
       if (isEsp32Kind(board.boardKind)) {
-        // Reset ESP32: disconnect then reconnect the QEMU bridge
+        // Reset ESP32: disconnect then reconnect the QEMU bridge. Its pads
+        // float from the reset on, whatever its program had on them, and as in
+        // Stop the circuit has to know that first.
+        getBoardPinManager(boardId)?.hardResetPinStates();
         const esp32Bridge = getEsp32Bridge(boardId);
         if (esp32Bridge?.connected) {
           esp32Bridge.disconnect();
@@ -5212,6 +5251,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
+        bridge.onPinDac = makePinDacHandler(boardId);
         bridge.onGpioRouting = makeGpioRoutingHandler(boardId);
         bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(boardId);
         bridge.onPinPull = makePinPullHandler(boardId);
@@ -5357,6 +5397,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
+        bridge.onPinDac = makePinDacHandler(boardId);
         bridge.onGpioRouting = makeGpioRoutingHandler(boardId);
         bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(boardId);
         bridge.onPinPull = makePinPullHandler(boardId);

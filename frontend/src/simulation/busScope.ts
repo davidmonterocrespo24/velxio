@@ -65,6 +65,8 @@ import type { SpiControllerConfig } from './buses/types';
 export interface ScopeSample {
   timeMs: number;
   state: boolean;
+  /** The volts of a pin an analog output of the chip drives (OscSample.volts). */
+  volts?: number;
 }
 
 /** The samples drawn for one pin, in time order. */

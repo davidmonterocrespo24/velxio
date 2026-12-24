@@ -41,16 +41,15 @@ export interface PageEngine extends Pick<PadHost, 'use' | 'put' | 'hold' | 'due'
   resume(): void;
 }
 
+/** Where an engine on the page tells what it does to its pads. */
+type Pads = Pick<PinManager, 'onPadChange' | 'onPwmChange' | 'onPinVoltsChange' | 'getPinVolts'>;
+
 /** The read-back of an engine on the page, which tells its pads on the board's PinManager. */
 export class PageReadBack extends PadReadBack implements ReadBackSeat {
-  private readonly pads: Pick<PinManager, 'onPadChange' | 'onPwmChange'>;
+  private readonly pads: Pads;
   private readonly heard = new Map<number, () => void>();
 
-  constructor(
-    pads: Pick<PinManager, 'onPadChange' | 'onPwmChange'>,
-    desk: ReadBackDesk,
-    engine: PageEngine,
-  ) {
+  constructor(pads: Pads, desk: ReadBackDesk, engine: PageEngine) {
     super({
       use: (pin) => (desk.taken(pin) ? null : engine.use(pin)),
       put: (...what) => fromSolve(() => engine.put(...what)),
@@ -78,9 +77,24 @@ export class PageReadBack extends PadReadBack implements ReadBackSeat {
     for (const pin of pins) {
       if (this.heard.has(pin)) continue;
       const moved = () => this.moved(pin);
-      const stops = [this.pads.onPadChange(pin, moved), this.pads.onPwmChange(pin, moved)];
+      const stops = [
+        this.pads.onPadChange(pin, moved),
+        this.pads.onPwmChange(pin, moved),
+        this.onAnalogOutput(pin, moved),
+      ];
       this.heard.set(pin, () => stops.forEach((stop) => stop()));
     }
     super.plan(groups);
+  }
+
+  /** An analog output that comes on or goes off takes the pad or gives it back. A new voltage of it does neither. */
+  private onAnalogOutput(pin: number, moved: () => void): () => void {
+    const isOn = () => this.pads.getPinVolts(pin) !== null;
+    let was = isOn();
+    return this.pads.onPinVoltsChange(pin, () => {
+      if (isOn() === was) return;
+      was = !was;
+      moved();
+    });
   }
 }
