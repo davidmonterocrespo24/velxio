@@ -167,21 +167,21 @@ describe("a voltage of a board's DAC on a wire to other things", () => {
     await at(bench, 0);
   }, 60_000);
 
-  it('a wave of it is a few states of the circuit with its mean, and it stands where it stops', async () => {
+  it('a wave of it is a few states of the circuit with its mean, and one of its voltages to who samples it', async () => {
     const bench = await boardBench('arduino-uno', UNO, parts, wires);
     out(1);
     await at(bench, 1);
-    const windows: Array<{ states: number; mean: number }> = [];
-    const stop = useElectricalStore.subscribe(({ window, pinNetMap }, prev) => {
+    const windows: Array<{ states: number; mean: number; sampled: number }> = [];
+    const stop = useElectricalStore.subscribe(({ window, pinNetMap, nodeVoltages }, prev) => {
       if (!window || window === prev.window) return;
       const net = pinNetMap.get('dac:25')!;
       const mean = window.states.reduce((sum, s) => sum + s.weight * s.nodeVoltages[net]!, 0);
-      windows.push({ states: window.states.length, mean });
+      windows.push({ states: window.states.length, mean, sampled: nodeVoltages[net]! });
     });
     // 100 Hz from 0.5 V to 2.5 V, a value in each tenth of a millisecond of a frame, for half a second.
+    const wave = Array.from({ length: 100 }, (_, n) => 1.5 + Math.sin((2 * Math.PI * n) / 100));
     for (let frame = 0; frame < 30; frame++) {
-      for (let n = 0; n < 160; n++)
-        out(1.5 + Math.sin(2 * Math.PI * 100 * (frame * 16 + n / 10) * 1e-3));
+      for (let n = 0; n < 160; n++) out(wave[(frame * 160 + n) % 100]!);
       await bench.run(16);
     }
     stop();
@@ -189,6 +189,8 @@ describe("a voltage of a board's DAC on a wire to other things", () => {
     expect(waves.length).toBeGreaterThan(3);
     expect(Math.max(...waves.map(({ states }) => states))).toBeLessThanOrEqual(5);
     expect(waves.reduce((sum, w) => sum + w.mean, 0) / waves.length).toBeCloseTo(1.5, 0);
+    for (const { sampled } of waves)
+      expect(Math.min(...wave.map((v) => Math.abs(v - sampled)))).toBeLessThan(2e-4);
     out(2.2);
     await at(bench, 2.2);
   }, 60_000);

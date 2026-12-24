@@ -57,6 +57,8 @@ function play(
 const over = (w: WindowResult, of: (levels: number[]) => number) =>
   w.states.reduce((sum, s) => sum + of(s.levels) * s.ms, 0) /
   w.states.reduce((sum, s) => sum + s.ms, 0);
+/** The states that the solver has to do once for the whole wave: the one it stops at is another in each window. */
+const lasting = (w: WindowResult) => w.states.filter((s) => s.ms > 0);
 
 describe('a wave of an analog output', () => {
   it.each([100, 440, 1000, 15_000])(
@@ -64,7 +66,7 @@ describe('a wave of an analog output', () => {
     (hz) => {
       const wave = sine(hz);
       const [, w] = play(wave) as [WindowResult, WindowResult];
-      expect(w.states.length).toBeLessThanOrEqual(ANALOG_LEVELS);
+      expect(lasting(w).length).toBeLessThanOrEqual(ANALOG_LEVELS);
       expect(w.states.reduce((sum, s) => sum + s.ms, 0)).toBeCloseTo(WINDOW, 6);
       // Of whole periods, but for the ends of a window of 33 ms.
       const samples = Array.from({ length: 1455 }, (_, n) => wave(WINDOW + n / RATE));
@@ -78,14 +80,29 @@ describe('a wave of an analog output', () => {
   );
 
   it('gives the next window the same states: they are solved already', () => {
-    const keys = play(sine(1000)).map((w) => w.states.map((s) => s.key).sort());
+    const keys = play(sine(1000)).map((w) =>
+      lasting(w)
+        .map((s) => s.key)
+        .sort(),
+    );
     expect(keys[1]).toEqual(keys[0]);
+  });
+
+  it('ends on the voltage that the pin is at then, which is what an ADC samples', () => {
+    for (const hz of [3, 440]) {
+      const windows = play(sine(hz));
+      windows.forEach((w, i) => {
+        const samples = Math.ceil(FRAME * RATE);
+        expect(w.latest.levels[0]).toBe(sine(hz)((2 * i + 1) * FRAME + (samples - 1) / RATE));
+        expect(w.states).toContain(w.latest);
+      });
+    }
   });
 
   it('is weighed by the clock of its board: the voltage a frame ends on does not stand till the next', () => {
     // Up in a frame's 16.5 ms, at once down again: each level lasts as long as any other.
     const [w] = play((ms) => code((3 * (ms % FRAME)) / FRAME)) as [WindowResult];
-    for (const s of w.states) expect(s.ms / WINDOW).toBeCloseTo(1 / ANALOG_LEVELS, 1);
+    for (const s of lasting(w)) expect(s.ms / WINDOW).toBeCloseTo(1 / ANALOG_LEVELS, 1);
     // With no clock the last voltage of each frame has the rest of the frame too.
     const [blind] = play((ms) => code((3 * (ms % FRAME)) / FRAME), { clock: false }) as [
       WindowResult,
@@ -105,15 +122,15 @@ describe('a wave of an analog output', () => {
     }) as [WindowResult, WindowResult];
     expect(over(w, (levels) => (levels[1]! > 0 ? 1 : 0))).toBeCloseTo(0.25, 1);
     expect(over(w, ([v]) => v!)).toBeCloseTo(1.65, 1);
-    expect(w.states.length).toBeLessThanOrEqual(2 * ANALOG_LEVELS);
+    expect(lasting(w).length).toBeLessThanOrEqual(2 * ANALOG_LEVELS);
   });
 
   it('past the edges that a window keeps it still ends where the pin is', () => {
     const [w] = play(sine(1000), { rate: 200 }) as [WindowResult];
     expect(w.overflowed).toBe(true);
     expect(w.edges).toBe(MAX_EDGES_PER_WINDOW);
-    expect(w.states.length).toBeLessThanOrEqual(ANALOG_LEVELS);
-    expect(w.states).toContain(w.latest);
+    expect(lasting(w).length).toBeLessThanOrEqual(ANALOG_LEVELS);
+    expect(w.latest.levels[0]).toBe(sine(1000)(FRAME + (Math.ceil(FRAME * 200) - 1) / 200));
   });
 });
 

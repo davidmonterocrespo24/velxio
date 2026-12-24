@@ -35,11 +35,15 @@
  * had more than ANALOG_LEVELS of them in a window are sorted into that many
  * bands of voltage, and each is taken at the mean of its band: the window's
  * mean is then the output's, and an LED on it, which takes current only above
- * its forward voltage, gets that of the bands above it. Such a window also
- * goes by the board's own clock where it has one. Between two bursts, and
- * from the last one to the close, the guest has not run, and the sample it
- * happened to stop at would take that time from all the others. For the same
- * reason all of a burst counts there that arrives just after the window began.
+ * its forward voltage, gets that of the bands above it. The state the window
+ * ends on is the pads as they are, for what samples the circuit, as the ADC
+ * of another board does.
+ *
+ * Such a window also goes by the board's own clock where it has one. Between
+ * two bursts, and from the last one to the close, the guest has not run, and
+ * the sample it happened to stop at would take that time from all the others.
+ * For the same reason all of a burst counts there that arrives just after the
+ * window began.
  */
 
 export interface PadEdge {
@@ -160,7 +164,7 @@ export class PadTimeline {
     const shown = (index: number, volts: number): number => bands?.get(index)?.(volts) ?? volts;
     const states = new Map<string, WindowState>();
     const levels = this.startLevels.map((volts, index) => shown(index, volts));
-    const now = this.levels.map((volts, index) => shown(index, volts));
+    const now = this.current();
     let key = stateKey(levels);
     const add = (ms: number) => {
       if (ms <= 0) return;
