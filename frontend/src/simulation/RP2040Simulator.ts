@@ -599,6 +599,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   // Real-time scheduler state (see IdleSpinDetector + runFrameForTime).
   private lastTimestamp = 0;
   private readonly idleDetector = new IdleSpinDetector();
+  /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
+  private padMoves = 0;
 
   // ── Generic PIO/gSPI bus peripheral (e.g. the pro WiFi co-processor). Null
   //    in OSS (no factory installed); attached for boards a factory supports.
@@ -1658,6 +1660,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       if (!gpio) continue;
 
       const unsub = gpio.addListener((state: GPIOPinState) => {
+        if (gpio.functionSelect === FUNCSEL_SIO) this.padMoves++;
         // rp2040js reports the pin's MODE here, not its external value: Low/High
         // mean the MCU is driving the pad (outputEnable), while Input/
         // InputPullUp/InputPullDown/InputBusKeeper mean it's a high-Z input
@@ -1843,7 +1846,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     const { core } = this.rp2040;
     const clock = (this.rp2040 as unknown as { clock?: SimClock }).clock ?? null;
     const pioDiv = this.getPIOClockDiv();
-    const gpioSnapshot = () => this.rp2040!.gpioValues;
+    // The levels of the 30 inputs, and above them a count of the outputs' moves.
+    const gpioSnapshot = () => this.rp2040!.gpioValues + (this.padMoves % 0x100000) * 2 ** 32;
 
     let cyclesDone = 0;
     let instructionsExecuted = 0;

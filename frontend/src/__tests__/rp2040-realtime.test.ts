@@ -151,6 +151,26 @@ describe('RP2040Simulator — real-time scheduler', () => {
     expect(clamped).toBeLessThan(50 /*MAX_DELTA_MS*/ * 125_000 + 200_000);
   });
 
+  /** A program that toggles GP0 with every turn of its loop, and never waits. */
+  function withToggler(): void {
+    const MOVS_R2_1 = 0x2201;
+    const STR_R2_R1 = 0x600a; // str r2, [r1]
+    withProgram([MOVS_R2_1, STR_R2_R1, B_BACK_1]);
+    (sim as unknown as { setupGpioListeners(): void }).setupGpioListeners();
+    rp.writeUint32(0x40014004, 5); // GP0 is the SIO's
+    rp.writeUint32(0xd0000024, 1); // and an output
+    rp.core.registers[1] = 0xd000001c; // GPIO_OUT_XOR
+  }
+
+  it('takes no loop that toggles a pin for a wait', () => {
+    withToggler();
+    let edges = 0;
+    rp.gpio[0].addListener(() => edges++);
+    const { cyclesAdvanced } = sim.runFrameForTime(1);
+    // A store and a branch, 3 or 4 cycles: one edge each.
+    expect(edges).toBeGreaterThan(cyclesAdvanced / 5);
+  });
+
   it('still fires scheduled pin changes during an elided frame (not skipped past)', () => {
     withProgram([NOP, B_BACK_1]);
     const setPin = vi.spyOn(sim, 'setPinState');
