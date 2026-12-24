@@ -69,9 +69,10 @@ function board(t: Timer, ticks: number, variant: 'uno' | 'mega' = 'uno') {
     b.poke(t.a, com | (wgm & WGM_A));
     b.poke(t.b, ((wgm & 0x0c) << 1) | clock);
   };
+  const count = (): number => b.peek(t.tcnt) | (t.max === 0xff ? 0 : b.peek(t.tcnt + 1) << 8);
   const edges = (since = 0, pin = t.pin): PinEdge[] =>
     b.edges.filter((e) => e.pin === pin && e.cycle >= since);
-  return { ...b, put, mode, edges };
+  return { ...b, put, mode, count, edges };
 }
 
 /** Each full period from one rising edge to the next, as [period, HIGH time]. */
@@ -233,10 +234,10 @@ describe('phase correct PWM in any order of writing (velxio/velxio-prod#550)', (
     b.run(200);
     b.poke16(TIMER1.icr, 400);
     b.poke16(TIMER1.ocrB, 100);
-    const from = b.peek(TIMER1.tcnt) | (b.peek(TIMER1.tcnt + 1) << 8);
+    const from = b.count();
     b.mode(8);
     b.run(10);
-    expect(b.peek(TIMER1.tcnt) | (b.peek(TIMER1.tcnt + 1) << 8)).toBeGreaterThan(from);
+    expect(b.count()).toBeGreaterThan(from);
   });
 
   it('a top lowered under a counter that goes up costs one turn of it, and one overflow', () => {
@@ -265,15 +266,28 @@ describe('phase correct PWM in any order of writing (velxio/velxio-prod#550)', (
 
   it('a top written as the very value of the counter turns it there', () => {
     const b = board(TIMER1, 0);
-    const count = (): number => b.peek(TIMER1.tcnt) | (b.peek(TIMER1.tcnt + 1) << 8);
     b.poke16(TIMER1.icr, 1_000);
     b.mode(8, COM_B, 5); // over 1024
     b.poke16(TIMER1.tcnt, 0);
     b.run(50 * 1_024 + 500);
-    expect(count()).toBe(50);
+    expect(b.count()).toBe(50);
     b.poke16(TIMER1.icr, 50);
     b.run(10 * 1_024);
-    expect(count()).toBe(40);
+    expect(b.count()).toBe(40);
+  });
+
+  it('a counter that the program puts on its top turns there, as toneAC needs', () => {
+    for (const [wgm, t] of modes) {
+      const b = board(t, 0);
+      b.put(wgm === 8 || wgm === 10 ? t.icr : t.ocrA, top);
+      b.mode(wgm, COM_B, CLOCK_64(t));
+      b.put(t.tcnt, 0);
+      b.run(50 * 64 + 30);
+      expect(b.count(), `mode ${wgm}`).toBe(50);
+      b.put(t.tcnt, top);
+      b.run(10 * 64);
+      expect(b.count(), `mode ${wgm}`).toBe(top - 10);
+    }
   });
 
   it('a top moved while the counter goes down is met on the next way up', () => {

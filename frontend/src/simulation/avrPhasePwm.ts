@@ -68,6 +68,10 @@ const UPDATE_AT_TOP = 1;
  * that comes down from TOP. A real Uno in mode 9 does it at BOTTOM: the first
  * pulse starts there (measured in wokwi/avr8js#111).
  *
+ * A counter that the program puts on its top turns there, though section 16.7.3
+ * has it "continue to 0xFFFF". toneAC does that to a counter above the top of a
+ * new note, and it cured the silences that real boards had there.
+ *
  * A TOP of 0 is outside the datasheet, which asks for 3 at least. The counter
  * stands at 0 until it has another, as in avr8js.
  */
