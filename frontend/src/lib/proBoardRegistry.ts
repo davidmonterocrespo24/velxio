@@ -18,6 +18,7 @@
  */
 import type React from 'react';
 import type { ESP32BoardOptions } from '../types/boardOptions';
+import type { BoardFirmware } from './boardFirmware';
 import type { PinDrive, PowerInputRange, ResetPin } from '../simulation/spice/boardPinGroups';
 import type { ComponentRating } from '../simulation/verify/componentRatings';
 import {
@@ -216,6 +217,11 @@ export interface ProBoardDef {
   /** In-browser simulator factory (e.g. the RP2350/Hazard3 emulator). The pm
    *  argument is the store's PinManager instance. */
   createSimulator?: (pm: unknown) => ProBoardSimulator;
+  /** What the board takes as a program (its chip, the form `loadFirmware`
+   *  reads, its flash), which "Upload firmware" turns a file into. An ESP32
+   *  board has it from its esp32Family; without either the board takes no
+   *  firmware file. */
+  firmware?: BoardFirmware;
   /** Load compiled firmware into a createSimulator() instance at run time —
    *  the overlay owns the whole sequence (PIO attach, binary load, the
    *  board's own I2C chips, ...). `program` is the compiled artifact exactly as the store
@@ -235,9 +241,8 @@ export interface ProBoardDef {
    *  Mic toggle that streams the computer's microphone into it. */
   builtInMicrophone?: boolean;
   /** The board carries a camera fed from the host webcam (CameraToggle in the
-   *  canvas header; the bridge implements pushCameraFrame). An object form
-   *  caps the injected JPEG size for drivers with tight frame buffers. */
-  builtInCamera?: boolean | { maxFrameBytes?: number };
+   *  board's dock; the bridge implements sendCameraFrame). */
+  builtInCamera?: boolean;
   /** Display-controller identity for panel autodetect probes. Vendor
    *  libraries (M5GFX and friends) identify a board by reading the panel's
    *  RDDID over SPI with the display's own chip-select — and reject the

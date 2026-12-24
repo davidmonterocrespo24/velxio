@@ -29,7 +29,7 @@
       },
       "import": "Projekt importieren (.vlx Velxio oder .zip Wokwi)",
       "export": "Aktuelles Projekt als .zip-Datei exportieren",
-      "uploadFirmware": "Firmware hochladen (.hex, .bin, .elf, .ihex) zur Umgehung der Kompilierung",
+      "uploadFirmware": "Firmware hochladen (.hex, .bin, .elf, .uf2, .ihex) zur Umgehung der Kompilierung",
       "toggleConsole": "Ausgabekonsole umschalten",
       "libHint": {
         "message": "Bibliothek fehlt? Installieren Sie sie über den",
@@ -56,6 +56,14 @@
         "active": "aktiv"
       },
       "dismissError": "Fehler schließen"
+    },
+    "firmware": {
+      "unreadable": "Diese Firmware-Datei ist beschädigt oder unvollständig. Kompiliere sie neu oder lade sie noch einmal herunter.",
+      "otherChip": "Diese Firmware ist für einen anderen Chip ({{theirs}}). Dieses Board hat den {{chip}}.",
+      "nothingToStart": "Diese Firmware enthält kein Programm für dieses Board: Der {{chip}} startet ab {{address}}, und dort liegt keines.",
+      "needsMerged": "Dieser Firmware fehlt der Bootloader für den {{chip}}, und ohne ihn startet der Chip nicht. Lade die zusammengeführte .bin hoch: die *.merged.bin von Arduino oder die Datei, die esptool merge-bin schreibt.",
+      "tooLarge": "Diese Firmware ist zu groß: {{size}}. Dieses Board fasst höchstens {{max}}.",
+      "takesNone": "Dieses Board nimmt keine Firmware-Dateien an."
     },
     "fileExplorer": {
       "workspace": "ARBEITSBEREICH",
@@ -173,6 +181,7 @@
       "addComponentTitle": "Komponente hinzufügen",
       "add": "Hinzufügen",
       "dismiss": "Schließen",
+      "engineFailed": "Die Simulation von {{board}} wurde abgebrochen: {{reason}}",
       "removeBoard": "Board entfernen",
       "wireCount_one": "{{count}} Leitung",
       "wireCount_other": "{{count}} Kabel",
@@ -342,7 +351,9 @@
       "auto": "Auto",
       "clear": "Ausgabe löschen",
       "close": "Schließen",
-      "empty": "Noch keine Kompilierungsausgabe. Klicken Sie auf „Kompilieren“, um zu beginnen."
+      "empty": "Noch keine Kompilierungsausgabe. Klicken Sie auf „Kompilieren“, um zu beginnen.",
+      "bluetooth": "Velxio simuliert das Bluetooth dieses Boards nicht: Das Programm bleibt dort stehen, wo es Bluetooth einschaltet. WLAN funktioniert.",
+      "bluetoothNoRadio": "Der ESP32-P4 hat kein eigenes Funkmodul, und Velxio simuliert das Bluetooth des Chips daneben nicht: Das Einschalten schlägt fehl. WLAN funktioniert."
     },
     "compileProgress": {
       "compiling": "{{board}} wird kompiliert…",

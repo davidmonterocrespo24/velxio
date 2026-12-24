@@ -29,7 +29,7 @@
       },
       "import": "Importar proyecto (.vlx Velxio o .zip Wokwi)",
       "export": "Exportar el proyecto actual como archivo .zip",
-      "uploadFirmware": "Subir firmware (.hex, .bin, .elf, .ihex) para omitir la compilación",
+      "uploadFirmware": "Subir firmware (.hex, .bin, .elf, .uf2, .ihex) para omitir la compilación",
       "toggleConsole": "Alternar consola de salida",
       "libHint": {
         "message": "¿Falta una librería? Instálala desde el",
@@ -56,6 +56,14 @@
         "active": "activa"
       },
       "dismissError": "Cerrar error"
+    },
+    "firmware": {
+      "unreadable": "Este archivo de firmware está dañado o incompleto. Compílalo o descárgalo de nuevo.",
+      "otherChip": "Este firmware es para otro chip ({{theirs}}). Esta placa lleva el {{chip}}.",
+      "nothingToStart": "Este firmware no tiene ningún programa para esta placa: el {{chip}} arranca desde {{address}}, y ahí no hay ninguno.",
+      "needsMerged": "Este firmware no trae el bootloader del {{chip}}, y sin él el chip no arranca. Sube el .bin completo: el *.merged.bin que genera Arduino o el que escribe esptool merge-bin.",
+      "tooLarge": "Este firmware es demasiado grande: {{size}}. Esta placa admite {{max}} como máximo.",
+      "takesNone": "Esta placa no admite archivos de firmware."
     },
     "fileExplorer": {
       "workspace": "ESPACIO DE TRABAJO",
@@ -173,6 +181,7 @@
       "addComponentTitle": "Añadir componente",
       "add": "Añadir",
       "dismiss": "Descartar",
+      "engineFailed": "La simulación de {{board}} se detuvo: {{reason}}",
       "removeBoard": "Eliminar placa",
       "wireCount_one": "{{count}} cable",
       "wireCount_other": "{{count}} cables",
@@ -342,7 +351,9 @@
       "auto": "Auto",
       "clear": "Limpiar salida",
       "close": "Cerrar",
-      "empty": "Aún no hay salida de compilación. Haz clic en Compilar para empezar."
+      "empty": "Aún no hay salida de compilación. Haz clic en Compilar para empezar.",
+      "bluetooth": "Velxio no simula el Bluetooth de esta placa: el programa se va a detener donde lo enciende. El WiFi sí funciona.",
+      "bluetoothNoRadio": "El ESP32-P4 no tiene radio propia, y Velxio no simula el Bluetooth del chip que lo acompaña: encenderlo va a fallar. El WiFi sí funciona."
     },
     "compileProgress": {
       "compiling": "Compilando {{board}}…",
