@@ -201,7 +201,7 @@ export interface BoardInstance {
   // canvas context menu. Undefined for AVR / RP2040 / Pi3 and for
   // pre-feature saved projects (compiler falls back to defaults).
   // Types live in `./boardOptions` to avoid a circular import.
-  boardOptions?: import('./boardOptions').ESP32BoardOptions;
+  boardOptions?: import('./boardOptions').BoardOptions;
   spiffsFiles?: import('./boardOptions').SpiffsFile[];
   /** User uploads for a board's BUILT-IN microSD slot (a ProBoardDef with
    *  builtInSd, e.g. the XIAO ESP32S3 Sense). Same shape the

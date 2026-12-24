@@ -885,9 +885,10 @@ function ensureSerialHook(entry: BoardEntry): void {
   if ((bridge as any).__icSerialHookInstalled) return;
   (bridge as any).__icSerialHookInstalled = true;
   entry.origSerialCallback = bridge.onSerialData ?? null;
-  bridge.onSerialData = (ch: string, uart?: number) => {
+  bridge.onSerialData = (ch: string, uart?: number, source?: string) => {
     const liveEntry = boards.get(boardId);
-    liveEntry?.origSerialCallback?.(ch, uart);
+    liveEntry?.origSerialCallback?.(ch, uart, source);
+    if (source === 'usb') return; // as above: on no wire
     const u = uart ?? 0;
     const subs = liveEntry?.serialFanout.get(u);
     if (subs) for (const cb of subs) cb(ch);

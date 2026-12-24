@@ -499,7 +499,7 @@ describe('custom chips on the Pico SPI0', () => {
     await attachChip(sim, 'probe', 'spi-probe', PROBE_JSON, PICO_PROBE);
     deselect(con, 20);
     expect(probeExchange(con, 20, '11 22')).toBe('c0 c1');
-    sim.reset(); // Stop + Reset: initMCU builds a new RP2040 from the same flash
+    sim.reset(); // Stop + Reset: a new RP2040 with the same flash
     run(sim, con);
     deselect(con, 20);
     const miso = probeExchange(con, 20, '44 55');

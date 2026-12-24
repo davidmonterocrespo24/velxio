@@ -37,6 +37,9 @@ export interface I2cPeripheralRig {
 
 const ADDRESS = 8;
 
+/** The addresses of a port without the general call, which some blocks acknowledge from their reset on. */
+const own = (port: I2cPeripheralPort): number[] => port.addresses().filter((a) => a !== 0);
+
 /** A write of `bytes`, up to its STOP or the byte that was not acknowledged. */
 function write({ target }: I2cPeripheralPort, bytes: number[], stop = true): boolean {
   const ack = target.start(ADDRESS, false) && bytes.every((b) => target.write(b));
@@ -75,7 +78,7 @@ export function defineI2cPeripheralConformance(name: string, make: () => Promise
 
     it('has the address its program set, on the pins of its Wire', async () => {
       const port = await up();
-      expect(port.addresses()).toEqual([ADDRESS]);
+      expect(own(port)).toEqual([ADDRESS]);
       expect(port.pins).toEqual(rig.pins);
     });
 
@@ -124,7 +127,7 @@ export function defineI2cPeripheralConformance(name: string, make: () => Promise
       await rig.start();
       await rig.run(30);
       expect(told).toHaveBeenCalled();
-      expect(port.addresses()).toEqual([ADDRESS]);
+      expect(own(port)).toEqual([ADDRESS]);
       expect(read(port, 2)).toEqual([0, 0]); // the program began again
     });
   });
