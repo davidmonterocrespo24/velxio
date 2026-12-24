@@ -7,9 +7,10 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, createElement } from 'react';
+import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CompilationConsole } from '../components/editor/CompilationConsole';
 import { EditorToolbar } from '../components/editor/EditorToolbar';
 import { i18n, loadLocale } from '../i18n';
 import { rp2350, setEsp32FlashSize } from '../lib/boardFirmware';
@@ -24,6 +25,7 @@ import {
   type BoardInstance,
   type BoardKind,
 } from '../types/board';
+import type { CompilationLog } from '../utils/compilationLogger';
 import { binaryToIntelHex } from '../utils/firmwareFormats';
 import { readFirmwareFile, refusalText } from '../utils/firmwareLoader';
 import { hexToUint8Array } from '../utils/hexParser';
@@ -169,18 +171,31 @@ describe('the reason of a refusal', () => {
   });
 });
 
-describe('the toolbar', () => {
+describe('the toolbar and the Output panel', () => {
+  /** As the editor's page has them: an upload opens the panel, and the toolbar then hides its own line. */
+  function Page() {
+    const [open, setOpen] = useState(false);
+    const [logs, setLogs] = useState<CompilationLog[]>([]);
+    const toolbar = {
+      consoleOpen: open,
+      setConsoleOpen: setOpen,
+      compileLogs: logs,
+      setCompileLogs: setLogs,
+    };
+    const output = { isOpen: open, onClose: () => {}, logs, onClear: () => {} };
+    return createElement(
+      'div',
+      null,
+      createElement(EditorToolbar, toolbar),
+      open && createElement(CompilationConsole, output),
+    );
+  }
+
   async function upload(file: File): Promise<string> {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    const props = {
-      consoleOpen: false,
-      setConsoleOpen: () => {},
-      compileLogs: [],
-      setCompileLogs: () => {},
-    };
-    await act(async () => root.render(createElement(EditorToolbar, props)));
+    await act(async () => root.render(createElement(Page)));
     const input = [...host.querySelectorAll<HTMLInputElement>('input[type="file"]')].find((i) =>
       i.accept.split(',').includes('.uf2'),
     )!;

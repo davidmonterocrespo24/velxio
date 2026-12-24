@@ -1625,9 +1625,10 @@ export const EditorToolbar = ({
         setMessage({ type: 'success', text: `Firmware loaded: ${file.name}` });
       }
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Failed to load firmware';
-      addLog({ timestamp: new Date(), type: 'error', message: errMsg });
-      setMessage({ type: 'error', text: refusalText(err) });
+      console.warn('[firmware]', err);
+      const why = refusalText(err);
+      addLog({ timestamp: new Date(), type: 'error', message: why });
+      setMessage({ type: 'error', text: why });
     }
   };
 

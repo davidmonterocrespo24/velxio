@@ -18,7 +18,7 @@ export interface Segment {
 /**
  * Why a board does not take a file. The code names the text the user reads
  * (editor.firmware in the locales, refusalText in utils/firmwareLoader.ts); the
- * message says it in English and with more detail, for the console and the logs.
+ * message says it in English and with more detail, for the browser's console.
  */
 export type RefusalCode =
   | 'unreadable'
