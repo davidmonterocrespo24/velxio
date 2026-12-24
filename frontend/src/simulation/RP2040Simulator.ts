@@ -107,12 +107,11 @@ interface SimClock {
 //      side-effect-free spin and we advance the clock over it instead of
 //      executing it — exactly what the WFI path already does for sleep().
 const MAX_DELTA_MS = 50; // clamp the wall-clock delta (paused/backgrounded tab)
-// What a frame may take of the page's time. A program that never waits needs ten
-// times its own time here, so a frame of 50 ms of it was more than half a second
-// in which the page drew nothing and heard no click. The board runs no slower for
-// the bound: what a frame leaves undone is owed to the next one. Two frames of a
-// 60 Hz screen are 33 ms, and the rest of them is the browser's.
-const FRAME_WALL_MS = 25;
+// What the board may take of the page's time in one go. A program that never waits
+// needs ten times its own time here, so a frame of 50 ms of it was more than half
+// a second in which the page drew nothing and heard no click. What is left goes on
+// as soon as the page has had its turn: such a program runs a tenth slower for it.
+const TURN_WALL_MS = 12;
 // When an idle spin is elided with no timer alarm to anchor the jump, the
 // firmware is let re-check its deadline after a slice of the wait: what a wait
 // can overshoot by is one slice. The slice follows how long the guest has spun
@@ -604,8 +603,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private micropythonMode = false;
   // Real-time scheduler state (see IdleSpinDetector + runFrameForTime).
   private lastTimestamp = 0;
-  /** The cycles that FRAME_WALL_MS left of the last frame. */
+  /** The cycles that TURN_WALL_MS left of the last frame, and what goes on with them. */
   private owed = 0;
+  private rest: ReturnType<typeof setTimeout> | undefined;
   private readonly idleDetector = new IdleSpinDetector();
   /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
   private padMoves = 0;
@@ -1784,7 +1784,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       hold: () => this.holdGuest(),
       resume: () => {
         if (this.running && this.holds === 0 && this.restOfFrame > 0)
-          this.runCycles(this.restOfFrame, FRAME_WALL_MS);
+          this.turn(() => this.runCycles(this.restOfFrame, TURN_WALL_MS));
       },
     });
     return this.readBack;
@@ -1812,18 +1812,27 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       const deltaMs = this.lastTimestamp === 0 ? 1000 / FPS : timestamp - this.lastTimestamp;
       this.lastTimestamp = timestamp;
 
-      try {
-        this.runFrameForTime(deltaMs, FRAME_WALL_MS);
-      } catch (error) {
-        console.error('[RP2040] Simulation error:', error);
-        this.stop();
-        return;
-      }
-
       this.animationFrame = requestAnimationFrame(execute);
+      this.turn(() => this.runFrameForTime(deltaMs, TURN_WALL_MS));
     };
 
     this.animationFrame = requestAnimationFrame(execute);
+  }
+
+  /** The guest has the page's thread, and has it again after the page's own turn while something is left to do. */
+  private turn(run: () => void): void {
+    clearTimeout(this.rest);
+    try {
+      run();
+    } catch (error) {
+      console.error('[RP2040] Simulation error:', error);
+      this.stop();
+    }
+    if (!this.running || this.owed === 0) return;
+    this.rest = setTimeout(() => {
+      if (this.running && this.holds === 0)
+        this.turn(() => this.runCycles(this.owed, TURN_WALL_MS));
+    }, 0);
   }
 
   /**
@@ -2040,6 +2049,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   stop(): void {
     if (!this.running) return;
     this.running = false;
+    clearTimeout(this.rest);
     if (this.animationFrame !== null) {
       cancelAnimationFrame(this.animationFrame);
       this.animationFrame = null;

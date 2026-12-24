@@ -190,6 +190,41 @@ describe('RP2040Simulator — real-time scheduler', () => {
     expect(sim.runFrameForTime(50).cyclesAdvanced).toBeLessThan(50 * 125_000 + 100);
   });
 
+  it('goes on with the rest of a frame once the page has had its turn', () => {
+    withToggler();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now++);
+    let frame = (_at: number) => {};
+    vi.stubGlobal('requestAnimationFrame', (next: typeof frame) => {
+      frame = next;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      sim.start();
+      const began = sim.getCurrentCycles();
+      const done = () => sim.getCurrentCycles() - began;
+      frame(0);
+      const turn = done();
+      expect(turn).toBeLessThan(200_000); // of 2,083,333
+      vi.advanceTimersToNextTimer();
+      expect(done()).toBeGreaterThan(1.9 * turn);
+      expect(done()).toBeLessThan(2.1 * turn);
+      vi.runAllTimers();
+      expect(done() / 125_000).toBeCloseTo(1000 / 60, 2);
+      // One that is stopped does not.
+      frame(17);
+      sim.stop();
+      const stopped = done();
+      vi.runAllTimers();
+      expect(done()).toBe(stopped);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('still fires scheduled pin changes during an elided frame (not skipped past)', () => {
     withProgram([NOP, B_BACK_1]);
     const setPin = vi.spyOn(sim, 'setPinState');
