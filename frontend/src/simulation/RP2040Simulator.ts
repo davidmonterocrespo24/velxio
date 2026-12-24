@@ -1,11 +1,12 @@
-import { RP2040, GPIOPinState, ConsoleLogger, LogLevel, USBCDC } from 'rp2040js';
-import type { RPI2C } from 'rp2040js';
+import { GPIOPinState, ConsoleLogger, LogLevel, USBCDC } from 'rp2040js';
+import type { RP2040, RPI2C } from 'rp2040js';
 import { PinManager } from './PinManager';
 import { ExternalPinScopeFeed } from './externalPinScope';
 import { I2CBusManager, wireRpI2cToBus, nullI2CMaster } from './I2CBusManager';
 import type { I2CDevice } from './I2CBusManager';
 import { I2cScopeSynth, SpiScopeSynth, UartScopeSynth, type ScopeSink } from './busScope';
 import { bootromB1 } from './rp2040-bootrom';
+import { createRp2040, sleeps } from './rp2040Chip';
 import { loadUF2, loadUserFiles, getFirmware } from './MicroPythonLoader';
 import { type PioPeripheral, createPioPeripheral } from './PioPeripheral';
 import { seedPull } from './pullSeeds';
@@ -1055,7 +1056,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     const firmware = await getFirmware(variant, onProgress);
 
     // 2. Create fresh RP2040 instance
-    this.rp2040 = new RP2040();
+    this.rp2040 = createRp2040();
     this.anchorCycles();
     this.rp2040.logger = new ConsoleLogger(LogLevel.Error, false);
     this.rp2040.loadBootrom(bootromB1);
@@ -1448,7 +1449,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   // ── Private initialization ───────────────────────────────────────────────
 
   private initMCU(programBytes: Uint8Array): void {
-    this.rp2040 = new RP2040();
+    this.rp2040 = createRp2040();
     this.anchorCycles();
 
     // Suppress noisy internal logs (only show errors)
@@ -1888,7 +1889,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         this.owed = cyclesTarget - cyclesDone;
         break;
       }
-      if (core.waiting) {
+      if (sleeps(core)) {
         // CPU asleep (WFI/WFE): jump to the next timer alarm or level due on a
         // pin, but never past this frame's wall-clock budget, so a long sleep
         // advances at real time across frames rather than leaping ahead. With
@@ -2071,7 +2072,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     if (this.rp2040 && this.flashCopy) {
       if (this.micropythonMode) {
         // In MicroPython mode, restore the full flash snapshot (UF2 + LittleFS)
-        this.rp2040 = new RP2040();
+        this.rp2040 = createRp2040();
         this.anchorCycles();
         this.rp2040.logger = new ConsoleLogger(LogLevel.Error, false);
         this.rp2040.loadBootrom(bootromB1);
@@ -2338,7 +2339,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     if (!this.rp2040) return 0;
     const core = this.rp2040.core;
     const clock = this.rp2040.clock;
-    if (core.waiting) {
+    if (sleeps(core)) {
       // CPU is in WFE/WFI — advance clock to the next alarm so an
       // interrupt can wake it.  Without this, single-stepping a
       // waiting CPU spins indefinitely.

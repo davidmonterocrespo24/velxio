@@ -132,7 +132,8 @@ Arduino Sketch (.ino)
 | SPI0 | Default loopback; custom handler supported |
 | SPI1 | Default loopback; custom handler supported |
 | ADC | 5 channels (GPIO26–29 + internal temp sensor, ch4) |
-| PWM | Available on any GPIO |
+| PWM | The eight slices, on any GPIO: edge-aligned and phase-correct, the divider's four modes with the B input, wrap interrupts and DREQs |
+| DMA | The 12 channels, paced by the peripherals' DREQs and by the four timers |
 | Timers | Used internally for `delay()`, `millis()` |
 | Watchdog | Present (reads return 0) |
 | PLL / Clock | Simulated at fixed 125 MHz |
@@ -141,7 +142,6 @@ Arduino Sketch (.ino)
 
 - **WiFi/BLE** (Pico W: CYW43439 wireless chip)
 - **USB device stack** (USB device enumeration)
-- **DMA transfers** (DMA control registers return 0)
 - **PIO state machines** (PIO registers return 0)
 
 > PIO in particular is a significant limitation — `PicoLED`, `WS2812` (NeoPixel), `DHT`, and other timing-critical libraries that rely on PIO will not function.
@@ -451,7 +451,9 @@ MISO for the frame, once. There is no per-engine handler to install any more
 
 ## 12. PWM
 
-PWM is available on any GPIO pin through the RP2040's hardware PWM slices. The rp2040js library emulates the PWM peripheral registers, so `analogWrite()` and `ledcWrite()` work at the firmware level.
+PWM is available on any GPIO pin through the RP2040's hardware PWM slices. `simulation/rp2040Pwm.ts` counts them: each slice from one event to the next on the engine's clock, so an edge comes at its time whether the CPU works or sleeps, and a slice that nobody listens to costs nothing between two of its edges. It takes the place of `rp2040js`'s own count, which has no phase-correct mode and no B input.
+
+`simulation/rp2040Chip.ts` is where every Pico of the simulator is made. It puts right what `rp2040js` 1.4.4 has wrong besides: the time between two requests of a DMA pacing timer (a sketch with `PWMAudio` hung), a TIMER alarm that went off up to a microsecond early, and a sleep that began over an interrupt already pending.
 
 Visual PWM feedback (LED dimming) in the simulator canvas uses the `onPwmChange` callback from `PinManager`, which receives the duty cycle as a 0.0–1.0 float and sets `el.style.opacity` on the LED element.
 
@@ -563,7 +565,6 @@ This enables the built-in logic analyzer to display accurate waveforms for signa
 | No PIO | PIO state machines return 0. Libraries that depend on PIO (WS2812 NeoPixels, DHT sensors, I2S audio, quadrature encoders) will not work |
 | No WiFi (Pico W) | The CYW43439 wireless chip is not emulated; `WiFi.begin()` will not connect |
 | No USB device | USB HID, CDC, and MIDI device modes are not emulated |
-| No DMA | DMA transfers return without moving data; memcpy-based alternatives work fine |
 | No hardware FPU | ARM Cortex-M0+ has no floating-point unit; float operations are emulated in software (slower, but correct) |
 | Timing accuracy | Emulation runs at variable speed; `micros()` and `millis()` track simulated time, not wall-clock time |
 | Flash writes | `LittleFS`, `EEPROM.commit()`, and other flash-write operations may not persist across simulated resets |
