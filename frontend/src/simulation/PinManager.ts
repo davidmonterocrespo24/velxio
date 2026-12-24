@@ -342,7 +342,7 @@ export class PinManager {
     // thread until the sim WebSocket timed out.
     const newlyClassified = source === 'mcu' && !this.outputPins.has(pin);
     const resolver = this.levelResolvers.get(pin);
-    const resolved = resolver ? resolver(state, source) : state;
+    const resolved = typeof resolver === 'function' ? resolver(state, source) : state;
     if (source === 'external') this.outsideLevels.set(pin, resolved ?? state);
     if (resolved === undefined) return;
     state = resolved;
