@@ -54,6 +54,7 @@ import { isBoardComponent, boardPinToNumber } from '../../utils/boardPinMapping'
 import { isBreadboard } from '../../utils/breadboardNets';
 import { pickDropSlot } from '../../utils/dropSlot';
 import { registerEditorCommand, setEditingPane } from '../../lib/editorCommands';
+import { registerCanvasPan } from '../../lib/canvasView';
 import { canvasMayTakeFocus } from '../../utils/canvasFocus';
 import {
   autoWireColor,
@@ -2694,6 +2695,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       registerEditorCommand('view.reset', handleResetView),
       registerEditorCommand('view.zoomIn', () => viewCommandsRef.current.zoom(-100)),
       registerEditorCommand('view.zoomOut', () => viewCommandsRef.current.zoom(100)),
+      registerCanvasPan((dx, dy) => {
+        panRef.current = { x: panRef.current.x + dx, y: panRef.current.y + dy };
+        setPan(panRef.current);
+      }),
     ];
     return () => offs.forEach((off) => off());
     // eslint-disable-next-line react-hooks/exhaustive-deps
