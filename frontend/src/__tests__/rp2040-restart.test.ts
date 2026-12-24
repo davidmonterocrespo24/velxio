@@ -222,6 +222,33 @@ describe('a Pico that its own program restarts', () => {
     ]);
   });
 
+  it.each(WAYS)('starts over for a master on another board that runs it, when %s', (_, way) => {
+    const { sim, read } = pico(...way, [WORD, 123]);
+    const { guest } = sim.getBusBinding().i2cPeripheral![0];
+    for (let i = 0; i < 100 && read(WORD) !== 123; i++) guest.run(20e-6, true);
+    expect([read(BOOTS), read(WORD)]).toEqual([2, 123]);
+    guest.run(1e-3);
+    expect(sim.getCurrentNanos() / 1e9).toBeCloseTo(guest.seconds(), 6);
+    expect(read(TIMERAWL)).toBeGreaterThan(900);
+  });
+
+  it('starts over after its frame when a slave of its own runs it into the restart', () => {
+    const { sim, chip, read, run } = pico(...TRIGGER, [WORD, 123]);
+    const { clock, i2cPeripheral } = sim.getBusBinding();
+    const seen = [chip()];
+    clock!.onSlice!(() => {
+      if (seen.push(chip()) > 2) return;
+      i2cPeripheral![0].guest.run(10e-6);
+      seen.push(chip());
+    });
+    run(5);
+    expect(seen[2]).toBe(seen[0]);
+    expect(seen[seen.length - 1]).toBe(chip());
+    expect(chip()).not.toBe(seen[0]);
+    expect([read(BOOTS), read(WORD)]).toEqual([2, 123]);
+    expect(sim.getCurrentNanos()).toBeCloseTo(5e6, -2);
+  });
+
   it('starts from nothing when it is switched off and on', () => {
     const { sim, chip, read, run } = pico([SCRATCH, 11], ...TRIGGER);
     chip().flash[0x100000] = 42;
