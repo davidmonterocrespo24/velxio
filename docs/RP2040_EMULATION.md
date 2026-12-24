@@ -132,12 +132,12 @@ Arduino Sketch (.ino)
 | SPI0 | Default loopback; custom handler supported |
 | SPI1 | Default loopback; custom handler supported |
 | ADC | 5 channels (GPIO26–29 + internal temp sensor, ch4) |
-| PWM | Available on any GPIO |
+| PWM | The eight slices, on any GPIO: edge-aligned and phase-correct, the divider's four modes with the B input, wrap interrupts and DREQs |
 | Timers | Used internally for `delay()`, `millis()` |
 | Watchdog | Counts down, or is triggered, and [restarts the chip](#restarts) |
 | PLL / Clock | `clk_sys` follows PLL_SYS and the CLOCKS registers, also in the middle of a run (`set_sys_clock_khz()`, `machine.freq()`) |
 | PIO | Both blocks: every state machine on the ticks of its own clock divider, with delays, side-set, stalls, FIFOs and IRQs |
-| DMA | 12 channels, paced by the requests of the peripherals (of the PIO for sound over I2S, for instance) |
+| DMA | The 12 channels, paced by the requests of the peripherals (of the PIO for sound over I2S, for instance) and by the four timers |
 
 ### Peripherals NOT Emulated
 
@@ -465,7 +465,9 @@ MISO for the frame, once. There is no per-engine handler to install any more
 
 ## 12. PWM
 
-PWM is available on any GPIO pin through the RP2040's hardware PWM slices. The rp2040js library emulates the PWM peripheral registers, so `analogWrite()` and `ledcWrite()` work at the firmware level.
+PWM is available on any GPIO pin through the RP2040's hardware PWM slices. `simulation/rp2040Pwm.ts` counts them: each slice from one event to the next on the engine's clock, so an edge comes at its time whether the CPU works or sleeps, and a slice that nobody listens to costs nothing between two of its edges. It takes the place of `rp2040js`'s own count, which has no phase-correct mode and no B input.
+
+`simulation/rp2040Chip.ts` is where every Pico of the simulator is made. It puts right what `rp2040js` 1.4.4 has wrong besides: the time between two requests of a DMA pacing timer (a sketch with `PWMAudio` hung), a TIMER alarm that went off up to a microsecond early, and a sleep that began over an interrupt already pending.
 
 Visual PWM feedback (LED dimming) in the simulator canvas uses the `onPwmChange` callback from `PinManager`, which receives the duty cycle as a 0.0–1.0 float and sets `el.style.opacity` on the LED element.
 
