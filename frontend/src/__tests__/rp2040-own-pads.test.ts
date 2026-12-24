@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attachOnboardLeds, type OnboardLedSources } from '../simulation/onboardLeds';
 import { PinManager } from '../simulation/PinManager';
+import { installPioPeripheralFactory, type PioPeripheral } from '../simulation/PioPeripheral';
 import { RP2040Simulator } from '../simulation/RP2040Simulator';
 
 const IN = 0xd0000004;
@@ -36,8 +37,9 @@ const UP = 1 << 3;
 const DOWN = 1 << 2;
 
 /** A Pico that waits: nop, b .-2. */
-function pico() {
+function pico(kind = 'raspberry-pi-pico') {
   const sim = new RP2040Simulator(new PinManager());
+  sim.attachPioPeripheral(kind, 'pico');
   sim.loadBinary(btoa('\x00\xbf\xfd\xe7'));
   const mcu = sim.getMCU()!;
   const write = (address: number, value: number) => mcu.writeUint32(address, value);
@@ -78,12 +80,22 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
 });
 afterEach(() => {
+  installPioPeripheralFactory(null);
   vi.restoreAllMocks();
 });
 
 describe('a pad that the program drives', () => {
-  it('reads the level it is driven at', () => {
-    const { drive, put, level } = pico();
+  it.each(['raspberry-pi-pico', 'pi-pico-w'])('reads the level it is driven at (%s)', (kind) => {
+    // The radio of a Pico W has four of the pads, but only for the driver in MicroPython.
+    const radio: PioPeripheral = {
+      feedWord: () => [],
+      inDiscardableWriteData: () => false,
+      resetFraming: () => {},
+      hostWakeLevel: () => false,
+      onHostWake: () => {},
+    };
+    installPioPeripheralFactory((board) => (board === 'pi-pico-w' ? radio : null));
+    const { drive, put, level } = pico(kind);
     for (let pin = 0; pin < 30; pin++) {
       drive(pin, true);
       const seen = [level(pin)];

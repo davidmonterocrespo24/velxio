@@ -1710,6 +1710,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.setPinState(pin, level);
   }
 
+  /** The radio has this pad. Its driver is MicroPython's: a compiled program has all the pads to itself. */
+  private isRadioPad(pin: number): boolean {
+    return this.micropythonMode && this.pioPeripheral !== null && PIO_PERIPHERAL_PINS.has(pin);
+  }
+
   private setupGpioListeners(): void {
     this.gpioUnsubscribers.forEach((fn) => fn());
     this.gpioUnsubscribers = [];
@@ -1739,7 +1744,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           // input. The host then stops polling the chip, no association event is
           // ever delivered, and the sketch sits forever at status=1 (CONNECTING)
           // while `active()` still reads True. Leave them to the peripheral.
-          if (this.pioPeripheral && PIO_PERIPHERAL_PINS.has(pin)) return;
+          if (this.isRadioPad(pin)) return;
           // INPUT pin. Surface the internal pull so NetlistBuilder stamps the
           // weak resistor; the actual logic level is injected from the SPICE
           // solve by connectDigitalInputsToMcu. It is no output of the MCU, not
@@ -1784,7 +1789,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           return;
         }
         this.driven |= 1 << pin;
-        if (!(this.pioPeripheral && PIO_PERIPHERAL_PINS.has(pin))) this.readDriven(pin, gpio);
+        if (!this.isRadioPad(pin)) this.readDriven(pin, gpio);
         const isHigh = state === GPIOPinState.High;
         this.pinManager.reportPad(pin, isHigh ? 'high' : 'low', 0, this.getCurrentCycles());
         this.pinManager.triggerPinChange(pin, isHigh, 'mcu');
