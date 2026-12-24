@@ -45,18 +45,8 @@ interface BoardDockProps {
   onRemove?: () => void;
 }
 
-/** Boards with an on-board camera: the two OSS kinds plus any overlay board
- *  whose def declares builtInCamera. */
-function cameraFor(boardKind: string): { maxFrameBytes?: number } | null {
-  if (boardKind === 'esp32-cam') return {};
-  // The S3 esp32-camera build allocates width*height/5 bytes for a QVGA JPEG
-  // frame (15360) and stops copying at fb_size - one 1 KiB DMA half-buffer:
-  // frames must stay under ~14336 or the EOI marker is truncated (NO-EOI).
-  if (boardKind === 'xiao-esp32s3-sense') return { maxFrameBytes: 14000 };
-  const cam = getProBoard(boardKind)?.builtInCamera;
-  if (!cam) return null;
-  return typeof cam === 'object' ? { maxFrameBytes: cam.maxFrameBytes } : {};
-}
+/** The boards of this tree with an on-board camera; an overlay board declares builtInCamera. */
+const CAMERA_KINDS = new Set(['esp32-cam', 'xiao-esp32s3-sense']);
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
@@ -74,7 +64,7 @@ export const BoardDock: React.FC<BoardDockProps> = ({
   const { t } = useTranslation();
   const def = getProBoard(board.boardKind);
   const sd = def?.builtInSd !== undefined;
-  const camera = cameraFor(board.boardKind);
+  const camera = def?.builtInCamera === true || CAMERA_KINDS.has(board.boardKind);
   const mic = def?.builtInMicrophone === true;
   const imu = def?.builtInImu === true || boardHasMotion(board.boardKind);
   const battery = def?.builtInBattery === true;
@@ -120,7 +110,7 @@ export const BoardDock: React.FC<BoardDockProps> = ({
         )}
         {/* Overlay extras for this board (e.g. WiFi). Empty in OSS builds. */}
         <span data-velxio-slot="board-dock" data-board-id={board.id} className="board-dock-slot" />
-        {camera && <CameraToggle boardId={board.id} maxFrameBytes={camera.maxFrameBytes} />}
+        {camera && <CameraToggle boardId={board.id} />}
         {mic && <MicrophoneToggle boardId={board.id} />}
         {(imu || battery) && (
           <BoardSensorControls boardId={board.id} showImu={imu} showBattery={battery} />

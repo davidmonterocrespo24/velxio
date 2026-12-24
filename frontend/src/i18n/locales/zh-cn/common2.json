@@ -29,7 +29,7 @@
       },
       "import": "导入项目 (.vlx Velxio 或 .zip Wokwi)",
       "export": "将当前项目导出为 .zip 文件",
-      "uploadFirmware": "上传固件 (.hex, .bin, .elf, .ihex) 以跳过编译",
+      "uploadFirmware": "上传固件 (.hex, .bin, .elf, .uf2, .ihex) 以跳过编译",
       "toggleConsole": "切换输出控制台",
       "libHint": {
         "message": "缺少库？从",
@@ -56,6 +56,14 @@
         "active": "当前"
       },
       "dismissError": "关闭错误提示"
+    },
+    "firmware": {
+      "unreadable": "该固件文件已损坏或不完整。请重新编译或重新下载。",
+      "otherChip": "该固件适用于其他芯片（{{theirs}}）。这块开发板使用的是 {{chip}}。",
+      "nothingToStart": "该固件中没有适合这块开发板的程序：{{chip}} 从 {{address}} 启动，而该位置没有程序。",
+      "needsMerged": "该固件不包含 {{chip}} 的引导加载程序，没有它芯片无法启动。请上传合并后的 .bin：Arduino 生成的 *.merged.bin，或 esptool merge-bin 生成的文件。",
+      "tooLarge": "该固件过大：{{size}}。这块开发板最多支持 {{max}}。",
+      "takesNone": "这块开发板不支持固件文件。"
     },
     "fileExplorer": {
       "workspace": "工作区",
@@ -173,6 +181,7 @@
       "addComponentTitle": "添加元件",
       "add": "添加",
       "dismiss": "忽略",
+      "engineFailed": "{{board}} 的仿真已停止：{{reason}}",
       "removeBoard": "移除板",
       "wireCount_one": "{{count}} 根导线",
       "wireCount_other": "{{count}} 根导线",
@@ -342,7 +351,9 @@
       "auto": "自动",
       "clear": "清除输出",
       "close": "关闭",
-      "empty": "尚无编译输出。点击“编译”开始。"
+      "empty": "尚无编译输出。点击“编译”开始。",
+      "bluetooth": "Velxio 不仿真这块开发板的蓝牙：程序会停在启用蓝牙的地方。WiFi 可以正常使用。",
+      "bluetoothNoRadio": "ESP32-P4 本身没有无线功能，Velxio 也不仿真它旁边芯片的蓝牙：启用蓝牙会失败。WiFi 可以正常使用。"
     },
     "compileProgress": {
       "compiling": "正在编译 {{board}}…",
