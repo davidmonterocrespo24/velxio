@@ -697,6 +697,19 @@ describe('the clock and the pads', () => {
     expect(edges[n]!.timeMs).toBeLessThan(0.07);
   });
 
+  it('a pad that goes LOW where the drawing had its line LOW makes an edge all the same', () => {
+    const { sink, edges } = sinkFor([SDA, SCL]);
+    const synth = i2c({ now: 0 }, sink);
+    writeTransaction(synth, 2);
+    // 14 us: in the first bit of the address, a 0, with SCL LOW.
+    synth.padEdge(SDA, 0.014);
+    for (const pin of [SDA, SCL]) {
+      const [before, last] = edges.filter((e) => e.pin === pin).slice(-2);
+      expect(before!.state).toBe(false);
+      expect(last).toEqual({ pin, state: true, timeMs: 0.014 });
+    }
+  });
+
   it('a pad edge after the drawing ended hands it over first and takes nothing back', () => {
     const { sink, edges, batches } = sinkFor([SDA, SCL]);
     const synth = i2c({ now: 0 }, sink);

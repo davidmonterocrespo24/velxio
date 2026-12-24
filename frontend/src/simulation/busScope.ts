@@ -373,8 +373,9 @@ export class I2cScopeSynth implements I2cScopeTap {
    * next. If this synthesizer draws on that pad, the drawing gives way, so the
    * scope keeps both lines in time order: what was drawn up to `t` is handed
    * over, what was drawn after `t` is taken back (the clock had not reached
-   * it, so the scope never had it), and the other line goes back to the idle
-   * HIGH its pull-up holds a pad at that nothing drives. arduino-pico
+   * it, so the scope never had it), and both lines go back to the idle HIGH
+   * their pull-ups hold a pad at that nothing drives: a pad that goes LOW from
+   * there makes an edge, wherever the drawing had left its line. arduino-pico
    * bit-bangs its address probes on these pads while the drawing of the
    * transfer before is still ahead of the clock; that transfer is then drawn
    * cut short where the probe starts.
@@ -388,7 +389,8 @@ export class I2cScopeSynth implements I2cScopeTap {
       if (this.cursorMs > t) this.cursorMs = t;
       // Nor is the rest of a transaction cut short drawn.
       if (this.open) this.skipping = true;
-      d.restore(onSda ? this.sclLine : this.sdaLine, t, true);
+      d.restore(this.sdaLine, t, true);
+      d.restore(this.sclLine, t, true);
     }
     d.flush(t);
     (onSda ? this.sdaLine : this.sclLine).level = null;
