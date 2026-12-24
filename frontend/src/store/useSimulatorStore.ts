@@ -1584,6 +1584,8 @@ const bridgeMap = new Map<string, RaspberryPi3Bridge>();
 const esp32BridgeMap = new Map<string, Esp32Bridge>();
 // STM32 bridge — created lazily, only when isStm32BoardKind(boardKind).
 const stm32BridgeMap = new Map<string, Stm32Bridge>();
+/** The instant engine's run each board is on (lib/instantEngine.ts). */
+const instantRuns = new Map<string, Promise<void> | undefined>();
 
 export const getBoardSimulator = (id: string) => simulatorMap.get(id);
 export const getBoardPinManager = (id: string) => pinManagerMap.get(id);
@@ -4719,8 +4721,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ...(s.activeBoardId === boardId ? { running: true } : {}),
         }));
         if (decision.engine === 'instant') {
-          const instant = getInstantEngine();
-          void instant?.run(boardId).finally(() => {
+          const run = getInstantEngine()?.run(boardId);
+          instantRuns.set(boardId, run);
+          void run?.finally(() => {
+            // Stopped, or started again since: the flag is not this run's any more.
+            if (instantRuns.get(boardId) !== run) return;
             set((s) => {
               const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
               const isActive = s.activeBoardId === boardId;
@@ -4953,8 +4958,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       getBoardPinManager(boardId)?.hardResetPinStates();
 
       if (isPiBoardKind(board.boardKind)) {
-        if (board.engineMode === 'instant') getInstantEngine()?.stop(boardId);
-        else getBoardBridge(boardId)?.disconnect();
+        if (board.engineMode === 'instant') {
+          instantRuns.delete(boardId);
+          getInstantEngine()?.stop(boardId);
+        } else getBoardBridge(boardId)?.disconnect();
         // The shim holds no process, but it may hold a chip-select from an
         // unfinished transfer.
         getBoardSimulator(boardId)?.stop();
