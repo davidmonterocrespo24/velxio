@@ -39,4 +39,21 @@ describe('the clock of a board', () => {
     expect(guestMsOf(sim)).toBe(ms);
     if (sim) expect(guestMillis(sim as never)).toBe(ms);
   });
+
+  it('goes on for the parts when the program reboots the chip', () => {
+    let ms = 0;
+    const board = { getCurrentNanos: () => ms * 1e6 } as never;
+    const clocks = [2000, 4000, 20, 1000, 0, 5].map((now) => {
+      ms = now;
+      return [guestMsOf(board), guestMillis(board)];
+    });
+    expect(clocks).toEqual([
+      [2000, 2000],
+      [4000, 4000],
+      [20, 4020],
+      [1000, 5000],
+      [0, 5000],
+      [5, 5005],
+    ]);
+  });
 });

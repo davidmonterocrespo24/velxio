@@ -51,6 +51,9 @@ export function getADC(avrSimulator: AnySimulator): any | null {
   return (avrSimulator as any).getADC?.() ?? null;
 }
 
+/** By simulator: what its boots before the present one came to, and its clock as last read. */
+const boots = new WeakMap<object, { before: number; last: number }>();
+
 /**
  * Elapsed GUEST time in milliseconds, or null when this simulator cannot say.
  *
@@ -63,7 +66,10 @@ export function getADC(avrSimulator: AnySimulator): any | null {
  * beat / period measured from `millis()` comes out nowhere near what the part
  * was asked to produce.
  *
- * Which clock that is, by engine: see guestMsOf.
+ * Which clock that is, by engine: see guestMsOf. An engine's clock starts again
+ * from 0 when its program reboots the chip (ESP.restart(), a deep sleep, a
+ * watchdog). A part next to the board knows nothing of that: here its time
+ * goes on from where the boot before had got to.
  *
  * NOTE the cycle path is deliberately NOT reached through a "does this board
  * have cycles?" test: several parts use `getCurrentCycles() >= 0` to tell an
@@ -73,7 +79,13 @@ export function getADC(avrSimulator: AnySimulator): any | null {
  * callers fall back to wall time.
  */
 export function guestMillis(simulator: AnySimulator): number | null {
-  return guestMsOf(simulator);
+  const ms = guestMsOf(simulator);
+  if (ms === null) return null;
+  let run = boots.get(simulator);
+  if (!run) boots.set(simulator, (run = { before: 0, last: ms }));
+  if (ms < run.last) run.before += run.last;
+  run.last = ms;
+  return run.before + ms;
 }
 
 /** A part's one-shot timer: run `cb` once `ms` have passed; the result cancels it. */
