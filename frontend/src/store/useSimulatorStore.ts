@@ -2110,6 +2110,9 @@ interface SimulatorState {
 
   // ── ESP32 crash notification ─────────────────────────────────────────────
   esp32CrashBoardId: string | null;
+  /** What the engine said when it failed; null for a crash that the server's engine reads in what
+   *  the firmware prints. */
+  esp32CrashReason: string | null;
   dismissEsp32Crash: () => void;
 
   // ── Components ──────────────────────────────────────────────────────────
@@ -2515,15 +2518,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   // deep-linked example can call addBoard before the factory exists and would
   // otherwise silently keep the stock QEMU bridge.
   /**
-   * Handler for a backend `error` on a QEMU-Linux (Pi family) or STM32
-   * socket. The message is the server's answer to a start that will not
+   * Handler for the `error` of a board's bridge (a Linux board's, an STM32's,
+   * an ESP32's). The message is the server's answer to a start that will not
    * happen — the board is Pro-gated for this session, a quota ran out,
    * the box is full — and until 2026-09 it went nowhere: the bridges have
    * an onError slot, nothing filled it, so the UI showed a board that was
-   * "running" and a terminal that never booted. Same treatment as the ESP32
-   * branch: write it to the serial monitor, stop the board, open the
-   * monitor. Then tell the gate's owner (an overlay keys its verdict on
-   * state the server just contradicted).
+   * "running" and a terminal that never booted. An engine in the tab says
+   * there why it could not go on. Write it to the serial monitor, stop the
+   * board, open the monitor. Then tell the gate's owner (an overlay keys its
+   * verdict on state the server just contradicted).
    *
    * `disconnect` closes the bridge's socket. The server refuses without
    * closing, and both bridges send their start message from `onopen` and
@@ -2556,6 +2559,18 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }
       reportBoardRunRefused({ boardId: id, kind: boardKind, message, code });
     };
+  }
+
+  /**
+   * What an ESP32's bridge says of a run, wherever the bridge is made: a line
+   * of ours, the end of the run with its reason, a crash for the notice on the
+   * canvas.
+   */
+  function wireRunReports(id: string, boardKind: BoardKind, bridge: Esp32Bridge): void {
+    bridge.onNote = (text) => appendSimulatorNote(id, text);
+    bridge.onError = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
+    bridge.onCrash = ({ message }) =>
+      set({ esp32CrashBoardId: id, esp32CrashReason: typeof message === 'string' ? message : null });
   }
 
   /**
@@ -2693,7 +2708,6 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const engine = createStm32Engine(id, boardKind);
       if (engine) {
         wireEsp32Board(id, boardKind, pm, engine, stm32BridgeMap as unknown as Map<string, Esp32Bridge>);
-        engine.onError = makeRunRefusedHandler(id, boardKind, () => engine.disconnect());
         // The crash notice of wireEsp32Board is about an ESP32. The engine
         // said the fault when it happened (onNote); this is the firmware's
         // end, after the last it printed.
@@ -2846,26 +2860,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       if (shown) appendSerial(id, ch);
     };
     bridge.onSerialData = serialCallback;
-    bridge.onNote = (text) => appendSimulatorNote(id, text);
-    bridge.onError = (message: string) => {
-      // Surface backend/worker errors in the Serial Monitor so the user sees
-      // a clear reason instead of a board that silently never boots. The
-      // canonical case is an ESP32-S3 board: it compiles, but the bundled
-      // QEMU has no esp32s3 machine, so the worker reports a clear message
-      // here rather than crashing cryptically. Stop "running" and pop the
-      // monitor open so the note is visible immediately.
-      console.error(`[esp32:${id}] ${message}`);
-      appendSimulatorNote(id, message, 'error');
-      set((s) => {
-        const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
-        const isActive = s.activeBoardId === id;
-        return {
-          boards,
-          serialMonitorOpen: true,
-          ...(isActive ? { running: false } : {}),
-        };
-      });
-    };
+    wireRunReports(id, boardKind, bridge);
     bridge.onPinChange = (gpioPin, state) => {
       const boardPm = pinManagerMap.get(id);
       if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
@@ -2874,9 +2869,6 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // UART TX bits).  Mirrors what AVR/RP2040 simulators get for free
     // by passing the oscilloscope callback into createSimulator().
     bridge.onPinChangeWithTime = getOscilloscopeCallback(id);
-    bridge.onCrash = () => {
-      set({ esp32CrashBoardId: id });
-    };
     bridge.onDisconnected = () => {
       set((s) => {
         const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
@@ -4690,6 +4682,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // through here. Non-paid web users get the prompt instead of a run.
       if (blockedByBoardGate(board.boardKind, 'run')) return;
 
+      // The notice of a crash is of the run before.
+      if (get().esp32CrashBoardId === boardId) get().dismissEsp32Crash();
+
       useOscilloscopeStore.getState().boardStarted(boardId);
 
       if (isPiBoardKind(board.boardKind)) {
@@ -5126,7 +5121,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     remoteSocket: null,
 
     esp32CrashBoardId: null,
-    dismissEsp32Crash: () => set({ esp32CrashBoardId: null }),
+    esp32CrashReason: null,
+    dismissEsp32Crash: () => set({ esp32CrashBoardId: null, esp32CrashReason: null }),
 
     setBoardType: (type: BoardType) => {
       const { activeBoardId, running, stopSimulation } = get();
@@ -5169,9 +5165,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
         };
         bridge.onPinChangeWithTime = getOscilloscopeCallback(boardId);
-        bridge.onCrash = () => {
-          set({ esp32CrashBoardId: boardId });
-        };
+        wireRunReports(boardId, type as BoardKind, bridge);
         bridge.onDisconnected = () => {
           set((s) => {
             const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
@@ -5316,9 +5310,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
         };
         bridge.onPinChangeWithTime = getOscilloscopeCallback(boardId);
-        bridge.onCrash = () => {
-          set({ esp32CrashBoardId: boardId });
-        };
+        wireRunReports(boardId, boardType as BoardKind, bridge);
         bridge.onDisconnected = () => {
           set((s) => {
             const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));

@@ -173,6 +173,7 @@
       "addComponentTitle": "Adicionar Componente",
       "add": "Adicionar",
       "dismiss": "Dispensar",
+      "engineFailed": "A simulação de {{board}} parou: {{reason}}",
       "removeBoard": "Remover placa",
       "wireCount_one": "{{count}} fio",
       "wireCount_other": "{{count}} fios",

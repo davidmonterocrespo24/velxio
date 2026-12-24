@@ -173,6 +173,7 @@
       "addComponentTitle": "Komponente hinzufügen",
       "add": "Hinzufügen",
       "dismiss": "Schließen",
+      "engineFailed": "Die Simulation von {{board}} wurde abgebrochen: {{reason}}",
       "removeBoard": "Board entfernen",
       "wireCount_one": "{{count}} Leitung",
       "wireCount_other": "{{count}} Kabel",

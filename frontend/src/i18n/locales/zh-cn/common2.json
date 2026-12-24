@@ -173,6 +173,7 @@
       "addComponentTitle": "添加元件",
       "add": "添加",
       "dismiss": "忽略",
+      "engineFailed": "{{board}} 的仿真已停止：{{reason}}",
       "removeBoard": "移除板",
       "wireCount_one": "{{count}} 根导线",
       "wireCount_other": "{{count}} 根导线",

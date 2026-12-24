@@ -416,7 +416,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
   // ESP32 crash notification
   const esp32CrashBoardId = useSimulatorStore((s) => s.esp32CrashBoardId);
+  const esp32CrashReason = useSimulatorStore((s) => s.esp32CrashReason);
   const dismissEsp32Crash = useSimulatorStore((s) => s.dismissEsp32Crash);
+  const crashedBoard = boards.find((b) => b.id === esp32CrashBoardId);
 
   // Component picker modal
   const [showComponentPicker, setShowComponentPicker] = useState(false);
@@ -3204,10 +3206,19 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
           }}
         >
-          <span>
-            ESP32 crash detected on board <strong>{esp32CrashBoardId}</strong> — cache error (IDF
-            incompatibility)
-          </span>
+          {esp32CrashReason ? (
+            <span>
+              {t('editor.canvas.engineFailed', {
+                board: crashedBoard ? boardDisplayName(crashedBoard) : esp32CrashBoardId,
+                reason: esp32CrashReason,
+              })}
+            </span>
+          ) : (
+            <span>
+              ESP32 crash detected on board <strong>{esp32CrashBoardId}</strong> — cache error (IDF
+              incompatibility)
+            </span>
+          )}
           <button
             onClick={dismissEsp32Crash}
             style={{

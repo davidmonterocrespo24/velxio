@@ -173,6 +173,7 @@
       "addComponentTitle": "Add Component",
       "add": "Add",
       "dismiss": "Dismiss",
+      "engineFailed": "The simulation of {{board}} stopped: {{reason}}",
       "removeBoard": "Remove board",
       "wireCount_one": "{{count}} wire",
       "wireCount_other": "{{count}} wires",

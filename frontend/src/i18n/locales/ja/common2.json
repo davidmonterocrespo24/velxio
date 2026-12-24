@@ -173,6 +173,7 @@
       "addComponentTitle": "コンポーネントを追加",
       "add": "追加",
       "dismiss": "閉じる",
+      "engineFailed": "{{board}} のシミュレーションが停止しました: {{reason}}",
       "removeBoard": "ボードを削除",
       "wireCount_one": "{{count}} 本の配線",
       "wireCount_other": "{{count}} 本の配線",

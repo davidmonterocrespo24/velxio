@@ -173,6 +173,7 @@
       "addComponentTitle": "Aggiungi componente",
       "add": "Aggiungi",
       "dismiss": "Ignora",
+      "engineFailed": "La simulazione di {{board}} si è interrotta: {{reason}}",
       "removeBoard": "Rimuovi scheda",
       "wireCount_one": "{{count}} cavo",
       "wireCount_other": "{{count}} cavi",

@@ -173,6 +173,7 @@
       "addComponentTitle": "Ajouter un composant",
       "add": "Ajouter",
       "dismiss": "Ignorer",
+      "engineFailed": "La simulation de {{board}} s'est arrêtée : {{reason}}",
       "removeBoard": "Supprimer la carte",
       "wireCount_one": "{{count}} fil",
       "wireCount_other": "{{count}} fils",

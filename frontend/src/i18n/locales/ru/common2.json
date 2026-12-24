@@ -175,6 +175,7 @@
       "addComponentTitle": "Добавить компонент",
       "add": "Добавить",
       "dismiss": "Закрыть",
+      "engineFailed": "Симуляция {{board}} остановилась: {{reason}}",
       "removeBoard": "Удалить плату",
       "wireCount_one": "{{count}} провод",
       "wireCount_few": "{{count}} провода",
