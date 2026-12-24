@@ -258,7 +258,8 @@ PartSimulationRegistry.register('slide-potentiometer', {
       const max = Number(el.max ?? 1023);
       const value = Number(el.value ?? 0);
       const normalized = (value - min) / (max - min || 1);
-      if (arduinoPin !== null) {
+      // One writer at a time, as with the rotary one above.
+      if (arduinoPin !== null && !solveFeedsAdcPad(avrSimulator, arduinoPin)) {
         const volts = normalized * refVoltage;
         setAdcVoltage(avrSimulator, arduinoPin, volts);
       }
