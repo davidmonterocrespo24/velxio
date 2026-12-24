@@ -382,6 +382,31 @@ export function rpPadUse(pad: RpPad | undefined): PadUse | null {
 /** The level on the pad, whatever the core drives. */
 export const rpPadLevel = (pad: RpPad): boolean => (pad.status & INFROMPAD) !== 0;
 
+const PADS_BANK0_GPIO0 = 0x4001c004;
+const PADS_QSPI_SCLK = 0x40020004;
+/** The chip select of the flash in the package's list of its pads, which has the order of IO_QSPI. */
+const QSPI_SS = 1;
+/** INTR's two bits for the edges of a pad. */
+const PAD_EDGES = 0xc;
+
+/**
+ * The pads as a reset leaves them (RP2040 datasheet 2.19.6.3 and 2.19.6.4):
+ * the input buffer on, 4 mA, and a pull-down, or a pull-up on the chip select
+ * of the flash. rp2040js starts them with the buffer off, and a program that
+ * does not turn it on, as the SDK's gpio_set_function() does, read 0 on every
+ * pin (velxio/velxio-prod#371). On the chip select, which the BOOTSEL button
+ * pulls low, that was a button held down for ever.
+ */
+function resetPads(mcu: RP2040): void {
+  for (const pad of mcu.gpio) mcu.writeUint32(PADS_BANK0_GPIO0 + 4 * pad.index, 0x56);
+  [0x56, 0x52, 0x52, 0x52, 0x52, 0x5a].forEach((value, i) => {
+    mcu.writeUint32(PADS_QSPI_SCLK + 4 * i, value);
+  });
+  mcu.qspi[QSPI_SS].setInputValue(true);
+  // The package takes a buffer that comes on for an edge.
+  for (const pad of [...mcu.gpio, ...mcu.qspi]) pad.updateIRQValue(PAD_EDGES);
+}
+
 /** What an F2 pad carries, by GPIO number mod 4. */
 const UART_PAD_SIGNAL = ['tx', 'rx', 'cts', 'rts'] as const;
 /** PL011 data register: a read pulls one byte out of the RX FIFO. */
@@ -1416,6 +1441,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     mcu.bootrom.set(bootromB1);
     mcu.core.reset();
     mcu.core.PC = 0x10000000;
+    resetPads(mcu);
 
     // ── Set default ADC values ───────────────────────────────────────
     // Channel 0-3: GPIO26-29, channel 4: internal temp sensor
