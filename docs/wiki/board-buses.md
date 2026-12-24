@@ -636,9 +636,24 @@ The registry follows the nets of the slave's pins, through resistors too, to
 the pins of other boards, and puts the slave on the bus of any master it finds
 there (`BusRegistry.relinkSlaves`), as one more device beside the sensors and
 the chips. An engine that wants its boards to be slaves supplies the port;
-there is no code for any pair of boards. Today the ATmega does
-(`AvrSpiSlave.ts`, `AvrTwiSlave` in `AVRSimulator.ts`) and so does the
-in-browser STM32 (pro); the other engines model only the master.
+there is no code for any pair of boards. Today these do: the ATmega
+(`AvrSpiSlave.ts`, `AvrTwiSlave` in `AVRSimulator.ts`), the RP2040 and the RP2350
+(`rpSlaves.ts`) and the in-browser STM32 (pro); the other engines model only the
+master.
+
+An engine on the page has the half that is the same for every chip here, and
+writes the one that is its own:
+
+- `LentGuest` (`buses/lentGuest.ts`) is the `guest`: the program of a board that
+  its own frames run and a master does. `GuestHolds` beside it is what that
+  program stands still for (`holdGuest`): a master has the program's interrupts
+  all the same, and when they are not enough the program does without the answer.
+- `I2cSlaveHost` and `SpiSlaveHost` (`buses/i2cSlaveHost.ts`,
+  `buses/spiSlaveHost.ts`) are the `target` and the `exchange()`: the bits on
+  the wire, their time, and how long the slave may hold SCL.
+- `I2cSlaveUnit` and `SpiSlaveUnit`, in the same files, are what is left: what
+  the block does with a byte, by its manual. `dwI2c.ts` and `pl022Slave.ts` are
+  the RP2040's and the RP2350's.
 
 Every board runs a frame's worth of its own time in one go, so a whole
 transaction of the master's goes by while its slave stands still, and a slave
@@ -672,6 +687,14 @@ Three things go with it:
   interrupt takes to answer. A controller that can wait asks before each step
   and again an SCL period later. And a board that is a master too hears the START
   of another (`I2cTarget.busy`), and keeps off the bus until the STOP.
+
+A Pico, or a board with an RP2350, as an SPI slave does what its block does,
+which a master written for an ATmega may not expect. In modes 0 and 2 it takes
+one byte for each time SS goes low, and the rest are lost: send a byte per
+select, or use mode 1 or 3. It hears of what came at the fourth byte, or 32 bit
+times after the last one, so a master that wants an answer to a byte waits that
+long before the next. And an RP2040 drives its MISO even while it is not
+selected, so it cannot share that line with another slave.
 
 An SPI slave whose SS goes to no pin of its master is never selected, and its
 monitor says so (`spi-cs-floating`); SS to GND selects it for good.
@@ -1165,7 +1188,10 @@ reopened.
 | `buses/slaveLink.ts` | a board on the bus of a master on another: the frames, and the time of the slave |
 | `Interconnect.ts`, `PinTrace.ts` | the lines between boards that are no bus: which pads are one line, and the edges between them |
 | `spice/connectDigitalInputsToMcu.ts` | the levels of a solve on the boards' inputs, and when it leaves a pad to the links |
+| `buses/lentGuest.ts` | the guest of a slave port, and what holds it (for an engine on the page) |
+| `buses/i2cSlaveHost.ts`, `buses/spiSlaveHost.ts` | the wire side of a slave port, over an engine's unit |
 | `AvrSpiSlave.ts` | the ATmega's SPI unit as a slave |
+| `rpSlaves.ts`, `dwI2c.ts`, `pl022Slave.ts` | the slave ports of the RP2040 and the RP2350, and their two blocks |
 | `buses/softSpi.ts`, `softI2c.ts`, `softUart.ts`, `uartFrame.ts` | the software buses and the UART frame maths |
 | `buses/pinFunctions.ts`, `boardPinTables/` | the static routing tables |
 | `buses/storeResolver.ts`, `boardPins.ts` | the store's net resolver and the PinManager adapter |
@@ -1178,6 +1204,7 @@ reopened.
 | `buses/__tests__/` | layer 1: arbitration tables, order permutations, decoders, cross-board I2C and UART |
 | `frontend/src/__tests__/board-buses/` | conformance suites, F0 reproduction rows (`board-buses-repro-*`), the F4 to F7 suites, `board-buses-module-pulls.test.ts`, fixtures |
 | `frontend/src/__tests__/slave-board-frames.test.ts` | two Unos on one bus through the store, the wires and the frame loops |
+| `frontend/src/__tests__/rp2040-slave-blocks.test.ts` | the RP2040's I2C and SPI blocks as slaves, register by register |
 | `frontend/src/__tests__/interconnect-lines.test.ts`, `solve-behind-the-link.test.ts` | the lines between two boards, and what a solve writes on them |
 | `buses/__tests__/soft-i2c-bus-pullups.test.ts` | SoftwareWire with its pull-ups off, on a real PinManager |
 | `test/backend/unit/test_board_buses_*.py`, `test_wasm_chip_*.py`, `test_microsd_wasm_model.py`, `test_pad_model.py` | the worker, the runtime, the microSD golden table, the pad model |
