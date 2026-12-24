@@ -12,16 +12,17 @@
  * pushes the bytes into the QEMU OV2640+I²S peripheral.
  *
  * Implementation notes:
- *   - QVGA (320×240) at 10 fps. Larger sizes work but bandwidth
- *     scales linearly and the firmware's DMA buffer is fixed-size.
- *   - JPEG output is BOUNDED via `encodeBoundedJpeg` so any webcam
- *     on any PC produces frames that fit in the QEMU 8 KiB cap.
- *     Detail-rich scenes get progressively lower quality; HD/4K
- *     webcams fall back to a 240×180 downscale. See encodeBoundedJpeg.
+ *   - 10 fps, each frame in the shape that the program asked of its camera
+ *     and no larger than QVGA (320×240): see pictureFor.
+ *   - JPEG output is BOUNDED via `encodeBoundedJpeg` so any webcam on any
+ *     PC produces frames that fit in the buffer of the camera driver.
+ *     Detail-rich scenes get progressively lower quality, and then a
+ *     smaller picture.
  *   - We use OffscreenCanvas when available (Chrome/Edge); fall back
  *     to a hidden DOM canvas for Safari < 17.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CameraMode } from '../simulation/Esp32Bridge';
 import { getEsp32Bridge } from '../store/useSimulatorStore';
 
 export type WebcamStatus =
@@ -43,8 +44,7 @@ export interface UseWebcamFramesResult {
    *  fit in the emulator's per-frame byte budget. */
   lastQualityUsed: number;
   /** True if the last frame had to be downscaled (the quality ladder
-   *  bottomed out). Indicates an HD/4K webcam where even quality 0.1
-   *  exceeded MAX_FRAME_BYTES at full QVGA resolution. */
+   *  bottomed out): a scene that does not fit even at quality 0.1. */
   lastDownscaled: boolean;
   start: (boardId: string) => Promise<void>;
   stop: () => void;
@@ -56,32 +56,67 @@ const FRAME_WIDTH = 320;
 const FRAME_HEIGHT = 240;
 const FRAME_INTERVAL_MS = 100; // 10 fps
 
+/** The driver takes a frame in blocks of this. */
+const BLOCK_BYTES = 1024;
+/** The most that the engines hand the driver of one frame, with some room: 24 blocks. */
+const MAX_FRAME_BYTES = 23000;
+
+/**
+ * The picture to send for what the program has set its camera to (QVGA until
+ * it has). The driver, esp32-camera, keeps width * height / 5 bytes for a JPEG,
+ * fills them in blocks of 1 KiB and wants room for one more as the frame ends.
+ * Of a frame that does not fit it never sees the end, and it drops all of it.
+ * At 96x96 there is no block to spare: a frame of one still arrives whole.
+ */
+function pictureFor(mode: CameraMode | null): { width: number; height: number; maxBytes: number } {
+  const { format, width, height } = mode ?? {
+    format: 'jpeg',
+    width: FRAME_WIDTH,
+    height: FRAME_HEIGHT,
+  };
+  const scale = Math.min(1, FRAME_WIDTH / width, FRAME_HEIGHT / height);
+  const blocks = Math.floor((width * height) / 5 / 1024) - 1;
+  return {
+    width: Math.round(width * scale),
+    height: Math.round(height * scale),
+    // Any other format goes to the driver as pixels, however long this JPEG is.
+    maxBytes:
+      format === 'jpeg'
+        ? Math.min(Math.max(1, blocks) * BLOCK_BYTES, MAX_FRAME_BYTES)
+        : MAX_FRAME_BYTES,
+  };
+}
+
+/** A dark room makes a JPEG shorter than a block, and the driver has no frame until one is full. */
+function fillBlock(jpeg: ArrayBuffer): ArrayBuffer {
+  if (jpeg.byteLength >= BLOCK_BYTES) return jpeg;
+  const block = new Uint8Array(BLOCK_BYTES);
+  block.set(new Uint8Array(jpeg));
+  return block.buffer;
+}
+
+/** The middle of the webcam's picture in the shape asked for, as the sensor cuts its own. */
+function drawPicture(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  width: number,
+  height: number,
+): void {
+  const { videoWidth, videoHeight } = video;
+  const scale = Math.min(videoWidth / width, videoHeight / height);
+  const w = width * scale;
+  const h = height * scale;
+  ctx.drawImage(video, (videoWidth - w) / 2, (videoHeight - h) / 2, w, h, 0, 0, width, height);
+}
+
 // ── Bounded JPEG encoder ────────────────────────────────────────────────────
-// The QEMU walker delivers up to ~32 KiB per frame to the firmware
-// (24 EOFs × 1024 samples × MAX_LAPS_PER_BURST=4 wraps on the default
-// cam_hal 16-descriptor ring; see qemu-lcgamboa/hw/misc/esp32_i2s_cam.c
-// EOFS_PER_FRAME and MAX_LAPS_PER_BURST). The QEMU walker injects FF D9
-// at the end of the buffer for safety, but `jpg2rgb565` actually
-// parses the structure — so the JPEG must be a complete, valid stream.
-//
 // Different webcams produce wildly different JPEG sizes for the same
 // quality setting (4-7 KiB on cheap fixed cams, 7-10 KiB Logitech-class,
 // 10-15 KiB HD/1080p webcams). A single fixed quality cannot cover
-// every device.
-//
-// `encodeBoundedJpeg` GUARANTEES that every emitted frame fits in
-// MAX_FRAME_BYTES regardless of webcam hardware or scene complexity:
-//   1. Try quality 0.6, 0.5, 0.4, 0.3, 0.2, 0.1 in turn.
-//   2. If the worst-case scene still overshoots, downscale the
-//      canvas to 240×180 and re-encode at 0.4.
-//
-// MAX_FRAME_BYTES = 23000 — comfortable margin under the QEMU 32 KiB
-// cap, leaving room for the per-frame EOI injection and any framework
-// overhead. Bumped from 7800 once the multi-lap walker landed.
-const MAX_FRAME_BYTES = 23000;
-const QUALITY_LADDER  = [0.6, 0.5, 0.4, 0.3, 0.2, 0.1] as const;
-const FALLBACK_W      = 240;
-const FALLBACK_H      = 180;
+// every device, so the quality goes down until the frame fits.
+const QUALITY_LADDER = [0.6, 0.5, 0.4, 0.3, 0.2, 0.1] as const;
+/** The size of the last resort, of the picture asked for: 240×180 for QVGA. */
+const FALLBACK_SCALE = 0.75;
 
 interface EncodedFrame {
   buf: ArrayBuffer;
@@ -106,8 +141,8 @@ function canvasToJpeg(
 
 /** Last-resort fallback for HD/4K webcams: redraw the full-size
  *  canvas onto a smaller scratch canvas. The image content is
- *  preserved (just down-sampled), so JPEG quality 0.3 on a 240×180
- *  canvas almost always lands well below the byte cap. */
+ *  preserved (just down-sampled), so JPEG quality 0.3 on it almost
+ *  always lands well below the byte cap. */
 function downscaleCanvas(
   src: OffscreenCanvas | HTMLCanvasElement,
   w: number,
@@ -130,7 +165,7 @@ function downscaleCanvas(
 }
 
 /** Encode the canvas to JPEG with progressively lower quality until
- *  the result fits in `maxBytes`. Falls back to a 240×180 downscale
+ *  the result fits in `maxBytes`. Falls back to a smaller picture
  *  (with its own quality ladder) if full resolution cannot fit.
  *  Returns null when the canvas is invalid, the browser refuses to
  *  encode, or nothing fits the budget — a skipped frame is recoverable,
@@ -153,7 +188,11 @@ async function encodeBoundedJpeg(
   }
   // Worst case: HD/4K webcam, ultra-detailed scene — quality 0.1 at full
   // resolution still overshoots the budget. Downscale and re-run the ladder.
-  const small = downscaleCanvas(c, FALLBACK_W, FALLBACK_H);
+  const small = downscaleCanvas(
+    c,
+    Math.round(c.width * FALLBACK_SCALE),
+    Math.round(c.height * FALLBACK_SCALE),
+  );
   for (const q of [0.4, 0.3, 0.2, 0.1]) {
     const blob = await canvasToJpeg(small, q);
     if (!blob) return null;
@@ -169,23 +208,13 @@ async function encodeBoundedJpeg(
   return null;
 }
 
-export function useWebcamFrames(
-  /** Per-board frame byte budget. The default fits the QEMU ESP32-CAM's
-   *  32 KiB walker; boards whose camera driver allocates a smaller frame
-   *  buffer (the S3's esp32-camera build: width*height/5 for JPEG) must
-   *  pass a tighter bound or the JPEG tail — including the EOI marker the
-   *  driver scans for — is truncated on copy (cam_hal "NO-EOI"). */
-  maxFrameBytes: number = MAX_FRAME_BYTES,
-): UseWebcamFramesResult {
+export function useWebcamFrames(): UseWebcamFramesResult {
   const [status, setStatus] = useState<WebcamStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [framesSent, setFramesSent] = useState(0);
   const [lastFrameBytes, setLastFrameBytes] = useState(0);
   const [lastQualityUsed, setLastQualityUsed] = useState(0.5);
   const [lastDownscaled, setLastDownscaled] = useState(false);
-
-  const maxBytesRef = useRef(maxFrameBytes);
-  maxBytesRef.current = maxFrameBytes;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -291,24 +320,24 @@ export function useWebcamFrames(
       const c = canvasRef.current;
       if (!v || !c || v.readyState < 2) return;
 
+      const { width, height, maxBytes } = pictureFor(
+        getEsp32Bridge(boardId)?.cameraMode?.() ?? null,
+      );
+      if (c.width !== width) c.width = width;
+      if (c.height !== height) c.height = height;
       const ctx = (c as HTMLCanvasElement).getContext('2d');
       if (!ctx) return;
-      ctx.drawImage(v, 0, 0, FRAME_WIDTH, FRAME_HEIGHT);
+      drawPicture(ctx, v, width, height);
 
-      // Use the bounded encoder so the JPEG always fits in the
-      // emulator's per-frame budget regardless of webcam hardware.
-      const encoded = await encodeBoundedJpeg(c, maxBytesRef.current);
+      const encoded = await encodeBoundedJpeg(c, maxBytes);
       if (!encoded) return;
       const id = boardIdRef.current;
       if (!id) return;
       const b = getEsp32Bridge(id);
       if (!b) return;
-      // Pass through the source dimensions so the firmware sees the
-      // expected camera_fb_t->width/height. The encoder may have
-      // internally downscaled to 240×180, but we report 320×240
-      // because that's what `esp_camera_fb_get` advertises (and the
-      // sketches expect to match cfg.frame_size = FRAMESIZE_QVGA).
-      b.sendCameraFrame(encoded.buf, FRAME_WIDTH, FRAME_HEIGHT);
+      // The size as drawn, also when the encoder had to make it smaller:
+      // `esp_camera_fb_get` tells the program the size that it asked for.
+      b.sendCameraFrame(fillBlock(encoded.buf), width, height);
       setFramesSent((n) => n + 1);
       setLastFrameBytes(encoded.bytes);
       setLastQualityUsed(encoded.quality);

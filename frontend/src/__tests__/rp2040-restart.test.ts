@@ -225,7 +225,7 @@ describe('a Pico that its own program restarts', () => {
   it.each(WAYS)('starts over for a master on another board that runs it, when %s', (_, way) => {
     const { sim, read } = pico(...way, [WORD, 123]);
     const { guest } = sim.getBusBinding().i2cPeripheral![0];
-    for (let i = 0; i < 100 && read(WORD) !== 123; i++) guest.run(20e-6, true);
+    for (let i = 0; i < 100 && read(WORD) !== 123; i++) guest.run(20e-6);
     expect([read(BOOTS), read(WORD)]).toEqual([2, 123]);
     guest.run(1e-3);
     expect(sim.getCurrentNanos() / 1e9).toBeCloseTo(guest.seconds(), 6);
