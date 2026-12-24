@@ -1410,14 +1410,24 @@ const MAPPERS: Record<string, Mapper> = {
     };
   },
 
-  // Slide potentiometer (3-terminal voltage divider)
+  // Slide potentiometer: the same divider. Where the lever stands is the
+  // element's `value`, from its `min` to its `max` (0 to 100 unless the project
+  // says otherwise). It used to be taken for the ohms of the track, with the
+  // lever always in the middle: a sketch read half the supply wherever the
+  // lever stood, and at the lever's end the part was 2 ohms across the supply.
+  // `position` (in per cent) goes first where a circuit has it.
   'slide-potentiometer': (comp, netLookup) => {
     const top = netLookup('VCC');
     const wiper = netLookup('SIG');
     const bot = netLookup('GND');
     if (!top || !wiper || !bot) return null;
-    const total = parseValueWithUnits(comp.properties.value, 10_000);
-    const pos = Number(comp.properties.position ?? comp.properties.percent ?? 50) / 100;
+    const total = parseValueWithUnits(comp.properties.total ?? comp.properties.resistance, 10_000);
+    const min = Number(comp.properties.min ?? 0);
+    const max = Number(comp.properties.max ?? 100);
+    const raw = Number(comp.properties.value ?? min);
+    const percent = comp.properties.position ?? comp.properties.percent;
+    const asked = percent === undefined ? (raw - min) / (max - min || 1) : Number(percent) / 100;
+    const pos = Number.isFinite(asked) ? Math.max(0, Math.min(1, asked)) : 0;
     const Rtop = Math.max(1, (1 - pos) * total);
     const Rbot = Math.max(1, pos * total);
     return {
