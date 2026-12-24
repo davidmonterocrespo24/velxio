@@ -163,8 +163,8 @@ describe('the gallery examples with repaired wiring', () => {
     const knob = pico.parts['pot-a0']!;
     knob.value = '1023';
     knob.dispatchEvent(new Event('input'));
-    const printed = pico.until(/A1[^\n]*\n/);
-    expect(printed).toMatch(/A0[^\n]*40[89]\d/);
+    const printed = pico.until(/A1: [^\n]*\n/);
+    expect(printed).toMatch(/A0: 40[89]\d/);
   });
 
   it('pico-multi-protocol: the SPI byte comes back and the LED blinks', async () => {
