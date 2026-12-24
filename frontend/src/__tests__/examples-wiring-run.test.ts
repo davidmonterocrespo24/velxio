@@ -147,6 +147,9 @@ describe('the gallery examples with repaired wiring', () => {
     pico.sim.serialWrite('1');
     pico.until(/LED: ON/);
     expect(led.value).toBe(true);
+    // The program reads the pin that it drives.
+    pico.sim.serialWrite('?');
+    pico.until(/LED: ON/);
     pico.sim.serialWrite('0');
     pico.until(/LED: OFF/);
     expect(led.value).toBe(false);

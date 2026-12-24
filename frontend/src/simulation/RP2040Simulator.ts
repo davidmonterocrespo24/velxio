@@ -382,6 +382,11 @@ export function rpPadUse(pad: RpPad | undefined): PadUse | null {
 /** The level on the pad, whatever the core drives. */
 export const rpPadLevel = (pad: RpPad): boolean => (pad.status & INFROMPAD) !== 0;
 
+/** Put a level on the pad. rp2040js takes every call for an edge, the chip only one that moves the pad. */
+function setPadLevel(pad: RP2040['gpio'][number], level: boolean): void {
+  if (level !== rpPadLevel(pad)) pad.setInputValue(level);
+}
+
 const PADS_BANK0_GPIO0 = 0x4001c004;
 const PADS_QSPI_SCLK = 0x40020004;
 /** The chip select of the flash in the package's list of its pads, which has the order of IO_QSPI. */
@@ -641,8 +646,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private owed = 0;
   private rest: ReturnType<typeof setTimeout> | undefined;
   private readonly idleDetector = new IdleSpinDetector();
-  /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
+  /** The moves of the pads that are the program's own to move (SIO). */
   private padMoves = 0;
+  /** The pads that the chip drives, as bits: what is in `gpioValues` for them is its own doing. */
+  private driven = 0;
   /** The program asked for a restart of its chip (restartChip). The hold ends the run after that instruction. */
   private restartDue: { cause: RestartCause; release: () => void } | null = null;
   /** The level that something outside the chip gave each pad last. */
@@ -1698,6 +1705,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private setupGpioListeners(): void {
     this.gpioUnsubscribers.forEach((fn) => fn());
     this.gpioUnsubscribers = [];
+    this.driven = 0;
 
     if (!this.rp2040) return;
 
@@ -1706,7 +1714,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       const gpio = this.rp2040.gpio[gpioIdx];
       if (!gpio) continue;
 
-      const unsub = gpio.addListener((state: GPIOPinState) => {
+      const unsub = gpio.addListener((state: GPIOPinState, before: GPIOPinState) => {
         if (gpio.functionSelect === FUNCSEL_SIO) this.padMoves++;
         // rp2040js reports the pin's MODE here, not its external value: Low/High
         // mean the MCU is driving the pad (outputEnable), while Input/
@@ -1715,6 +1723,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         // on a mode/pull change (an external value change via setInputValue does
         // not alter `value` for an input pin), so we can split cleanly.
         if (state >= GPIOPinState.Input) {
+          this.driven &= ~(1 << pin);
           // Pins that belong to an attached PIO peripheral are NOT canvas pins.
           // WL_HOST_WAKE (GPIO24) is driven by attachPioPeripheral() with
           // setInputValue() from hostWakeLevel(); seeding a pull level here
@@ -1725,11 +1734,12 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           if (this.pioPeripheral && PIO_PERIPHERAL_PINS.has(pin)) return;
           // INPUT pin. Surface the internal pull so NetlistBuilder stamps the
           // weak resistor; the actual logic level is injected from the SPICE
-          // solve by connectDigitalInputsToMcu. We do NOT mark the pin as an MCU
-          // output (triggerPinChange 'mcu'), or the connector would skip it.
+          // solve by connectDigitalInputsToMcu. It is no output of the MCU, not
+          // any more if it was one, or the connector would skip it.
           const pull =
             state === GPIOPinState.InputPullUp ? 1 : state === GPIOPinState.InputPullDown ? 2 : 0;
           this.pinManager.setPinPull(pin, pull);
+          this.pinManager.setPinDirection(pin, 0);
           // Seed the idle level the pull alone would produce (rp2040js does not
           // auto-apply the pad pull to the readable input register), or the
           // circuit's where it holds the pad whatever the pull (seedPull). The
@@ -1750,6 +1760,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           // go for the ACK slot erased the ACK it was about to read.
           if (this.busHeldLow.has(pin)) this.seedInputLevel(pin, false);
           else if (pull !== 0) this.seedInputLevel(pin, seedPull(this, pin, pull === 1));
+          else if (before < GPIOPinState.Input) {
+            // Not what the program wrote last, except under a bus keeper.
+            const kept = state === GPIOPinState.InputBusKeeper && rpPadLevel(gpio);
+            this.seedInputLevel(pin, this.outside.get(pin) ?? kept);
+          }
           requestElectricalResolve();
           // The pad was RELEASED. This is the event the level channel above
           // cannot carry (no level moved, so `triggerPinChange` must stay
@@ -1760,9 +1775,12 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           this.pinManager.reportPad(pin, 'z', pull, this.getCurrentCycles());
           return;
         }
+        this.driven |= 1 << pin;
+        if (!(this.pioPeripheral && PIO_PERIPHERAL_PINS.has(pin))) this.readDriven(pin, gpio);
         const isHigh = state === GPIOPinState.High;
         this.pinManager.reportPad(pin, isHigh ? 'high' : 'low', 0, this.getCurrentCycles());
         this.pinManager.triggerPinChange(pin, isHigh, 'mcu');
+        this.pinManager.setPinDirection(pin, 1);
         // The core owns the pad now, so the external door's memory of this pin
         // is stale (see externalPinScope).
         this.externalScope.forget(pin);
@@ -1817,8 +1835,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
             (Math.max(0, Math.min(3.3, volts)) / 3.3) * 4095,
           );
         }
-        // A level that is there already would latch the edge it came with again.
-        if (level !== null && level !== rpPadLevel(gpio)) this.putPad(pin, level);
+        if (level === null || level === rpPadLevel(gpio)) return;
+        // Another output may be stronger than the program's own.
+        if (gpio.outputEnable) gpio.setInputValue(level);
+        else this.putPad(pin, level);
       },
       hold: () => this.holdGuest(),
       resume: () => {
@@ -1915,8 +1935,10 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     const { core } = this.rp2040;
     const clock = (this.rp2040 as unknown as { clock?: SimClock }).clock ?? null;
     const pioDiv = this.getPIOClockDiv();
-    // The levels of the 30 inputs, and above them a count of the outputs' moves.
-    const gpioSnapshot = () => this.rp2040!.gpioValues + (this.padMoves % 0x100000) * 2 ** 32;
+    // The levels of the inputs, and above them a count of the program's own moves.
+    // Not the levels of the outputs: a wave of the PWM or the PIO is no reason to wake.
+    const gpioSnapshot = () =>
+      (this.rp2040!.gpioValues & ~this.driven) + (this.padMoves % 0x100000) * 2 ** 32;
 
     const until = performance.now() + wallMs;
     let turns = 0;
@@ -2239,9 +2261,18 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private seedInputLevel(pin: number, level: boolean): void {
     const gpio = this.rp2040?.gpio[pin];
     if (!gpio || this.readBack?.serves(pin)) return;
-    gpio.setInputValue(level);
-    if (gpio.outputEnable) return;
+    setPadLevel(gpio, level);
     this.externalScope.emit(this.padScope, pin, level);
+  }
+
+  /**
+   * A pad that the program drives reads as it is driven (RP2040 datasheet
+   * 2.19): GPIO_IN, a pin interrupt, the PIO. Unless a device of an open-drain
+   * bus keeps the line low. rp2040js only knows the level it was given last
+   * (velxio/velxio-prod#634).
+   */
+  private readDriven(pin: number, gpio: RP2040['gpio'][number]): void {
+    setPadLevel(gpio, gpio.outputValue && !this.busHeldLow.has(pin));
   }
 
   /**
@@ -2258,23 +2289,22 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     if (!this.rp2040) return;
     const gpio = this.rp2040.gpio[arduinoPin];
     if (!gpio) return;
-    gpio.setInputValue(state);
-    // Report it to the scope here or nowhere: setInputValue notifies no
-    // listener, and for an input pin the listener's state is the pad's PULL
-    // rather than its level (see externalPinScope). A pin the core drives is
-    // left out because the pad ignores the injected value there — asked of the
-    // pad, not of `pinManager.getOutputPins()`, which is sticky by design and
-    // would drop a bidirectional line's answer (a DHT22 replying after the
-    // sketch released DATA) for the rest of the session.
-    if (gpio.outputEnable) return;
+    // A pad the core drives does not take the injected value.
+    if (gpio.outputEnable) {
+      this.readDriven(arduinoPin, gpio);
+      return;
+    }
+    setPadLevel(gpio, state);
     // The wire's level channel hears it too: the PinManager's level is what
     // a chip watching this pin reads (vx_pin_read, vx_pin_watch), and
     // setInputValue moves only the pad's input register. Without this line
     // a custom chip on a pin a tilt switch drives saw nothing on the Pico
     // while the sketch's digitalRead saw every edge (finding
     // chip-board-pin-read-blind-to-other-parts, closed on the AVR first).
-    // Left out while the core drives the pad, as the register is.
     this.pinManager.triggerPinChange(arduinoPin, state, 'external');
+    // Report it to the scope here or nowhere: setInputValue notifies no
+    // listener, and for an input pin the listener's state is the pad's PULL
+    // rather than its level (see externalPinScope).
     this.externalScope.emit(this.padScope, arduinoPin, state);
   }
 
@@ -2287,7 +2317,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   releasePinState(pin: number): void {
     const gpio = this.rp2040?.gpio[pin];
     if (!gpio || this.busHeldLow.has(pin)) return;
-    if (!gpio.outputEnable && gpio.pullupEnabled !== gpio.pulldownEnabled) {
+    if (gpio.outputEnable) this.readDriven(pin, gpio);
+    else if (gpio.pullupEnabled !== gpio.pulldownEnabled) {
       this.setPinState(pin, gpio.pullupEnabled);
     }
     this.outside.delete(pin);
