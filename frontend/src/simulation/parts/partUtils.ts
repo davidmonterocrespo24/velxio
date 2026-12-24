@@ -7,6 +7,7 @@
 
 import type { AnySimulator } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
+import { guestMsOf } from '../spice/guestClock';
 
 /** DOM event fired when a runtime part mutates a user-facing property. */
 export const PROPERTY_CHANGE_EVENT = 'velxio:property-change';
@@ -62,10 +63,7 @@ export function getADC(avrSimulator: AnySimulator): any | null {
  * beat / period measured from `millis()` comes out nowhere near what the part
  * was asked to produce.
  *
- * Sources, in order:
- *  - `getGuestMicros()` — engines that carry their own virtual clock but no
- *    CPU cycle counter the host can read (the in-browser ESP32 engines).
- *  - `getCurrentCycles()` + `getClockHz()` — AVR and RP2040.
+ * Which clock that is, by engine: see guestMsOf.
  *
  * NOTE the cycle path is deliberately NOT reached through a "does this board
  * have cycles?" test: several parts use `getCurrentCycles() >= 0` to tell an
@@ -75,23 +73,7 @@ export function getADC(avrSimulator: AnySimulator): any | null {
  * callers fall back to wall time.
  */
 export function guestMillis(simulator: AnySimulator): number | null {
-  const sim = simulator as unknown as {
-    getGuestMicros?: () => number;
-    getCurrentCycles?: () => number;
-    getClockHz?: () => number;
-  };
-  if (typeof sim.getGuestMicros === 'function') {
-    const us = sim.getGuestMicros();
-    if (Number.isFinite(us) && us >= 0) return us / 1000;
-  }
-  if (typeof sim.getCurrentCycles === 'function' && typeof sim.getClockHz === 'function') {
-    const cycles = sim.getCurrentCycles();
-    const hz = sim.getClockHz();
-    if (Number.isFinite(cycles) && cycles >= 0 && Number.isFinite(hz) && hz > 0) {
-      return (cycles / hz) * 1000;
-    }
-  }
-  return null;
+  return guestMsOf(simulator);
 }
 
 /** A part's one-shot timer: run `cb` once `ms` have passed; the result cancels it. */
