@@ -12,6 +12,7 @@ import {
   getBoardPinManager,
   getBoardSimulator,
   getEsp32Bridge,
+  getStm32Bridge,
   useSimulatorStore,
 } from '../store/useSimulatorStore';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
@@ -184,6 +185,22 @@ it('a classic ESP32 follows GPIO25 on the channels of its own pads', () => {
   solve({ [`${id}:25`]: 'n0', [`${id}:34`]: 'n0' });
   connect();
   expect(news()).toEqual(['6 follows 25', '18 follows 25']);
+});
+
+it('what the bridge of an engine says of an output is on the pin, on either family', () => {
+  const id = 'esp';
+  useSimulatorStore.getState().addBoard('esp32' as never, 0, 0, id);
+  stops.push(() => useSimulatorStore.getState().removeBoard(id));
+  for (const [board, bridge, gpio] of [
+    [id, getEsp32Bridge(id), 25],
+    [ID, getStm32Bridge(ID), PA4],
+  ] as const) {
+    const { onPinDac } = bridge as unknown as Pick<Esp32Bridge, 'onPinDac'>;
+    onPinDac!({ gpio, volts: 1.2, buffered: false });
+    expect(getBoardPinManager(board)!.getPinVolts(gpio)).toEqual({ volts: 1.2, buffered: false });
+    onPinDac!({ gpio, volts: null, buffered: false });
+    expect(getBoardPinManager(board)!.getPinVolts(gpio)).toBeNull();
+  }
 });
 
 describe('the nets that an output holds', () => {
