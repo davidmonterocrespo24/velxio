@@ -66,7 +66,14 @@ import { ExternalPinScopeFeed } from './externalPinScope';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
 import { AvrSpiSlave } from './AvrSpiSlave';
-import { chipAdcFlags, chipPinFlags, chipTimerFlags, chipUsiFlags } from './avrFlags';
+import {
+  chipAdcFlags,
+  chipEepromFlags,
+  chipPinFlags,
+  chipTimerFlags,
+  chipTwiFlags,
+  chipUsiFlags,
+} from './avrFlags';
 import { chipPhasePwm, type AvrTimerInternals, type CompareChannel } from './avrPhasePwm';
 import { hexToUint8Array } from '../utils/hexParser';
 import type { SerialLink } from '../store/serialWire';
@@ -1278,20 +1285,15 @@ class AvrUartPort implements UartControllerPort {
     // A byte avr8js itself reports (nothing in this tree writes UDR around
     // the hook below, but a caller may hand one over) starts its frame now.
     usart.onByteTransmit = (value: number) => this.emit(usart, value & 0xff, cpu.cycles);
-    const udre: AVRInterruptConfig = {
-      address: config.dataRegisterEmptyInterrupt,
-      flagRegister: config.UCSRA,
-      flagMask: UCSRA_UDRE,
-      enableRegister: config.UCSRB,
-      enableMask: UCSRB_UDRIE,
-    };
-    const txc: AVRInterruptConfig = {
-      address: config.txCompleteInterrupt,
-      flagRegister: config.UCSRA,
-      flagMask: UCSRA_TXC,
-      enableRegister: config.UCSRB,
-      enableMask: UCSRB_TXCIE,
-    };
+    const {
+      RXC: rxc,
+      UDRE: udre,
+      TXC: txc,
+    } = usart as unknown as Record<'RXC' | 'UDRE' | 'TXC', AVRInterruptConfig>;
+    // The UDRE interrupt asks "as long as UDREn is set" (section 20.6.3), and
+    // only a byte written to UDR clears it. avr8js clears it on entering the
+    // vector: a program that sends from there would wait for it for ever.
+    udre.constant = true;
     // One frame in CPU cycles, as avr8js times its receiver: (UBRR + 1) clock
     // periods of 16 (8 with U2X) per symbol, start + data + parity + stop.
     const frameCycles = (): number => {
@@ -1349,10 +1351,22 @@ class AvrUartPort implements UartControllerPort {
       this.drain();
     };
     // "This bit is valid until the receive buffer (UDRn) is read."
-    const readData = cpu.readHooks[config.UDR];
-    cpu.readHooks[config.UDR] = (addr) => {
+    const stockRead = cpu.readHooks[config.UDR];
+    const readData = (addr: number): number => {
       cpu.data[config.UCSRA] &= ~UCSRA_RX_ERRORS;
-      return readData(addr);
+      return stockRead(addr);
+    };
+    cpu.readHooks[config.UDR] = readData;
+    // UCSRB: a byte waits in UDR until it is read or RXEN goes off, which
+    // flushes the receive buffer (section 20.7.6). avr8js drops its RXC on
+    // every write that leaves RXEN on, such as the one that sets UDRIE.
+    const stockControl = cpu.writeHooks[config.UCSRB];
+    cpu.writeHooks[config.UCSRB] = (value, oldValue, addr, mask) => {
+      const unread = cpu.data[config.UCSRA] & UCSRA_RXC;
+      stockControl(value, oldValue, addr, mask);
+      if (!(value & UCSRB_RXEN)) readData(config.UDR);
+      else if (unread) cpu.setInterruptFlag(rxc);
+      return true;
     };
     usart.onConfigurationChange = () => {
       this.hooks.configured();
@@ -1435,6 +1449,7 @@ class AvrUartPort implements UartControllerPort {
 }
 
 // UCSRnA and UCSRnB bits (the same on every USART here).
+const UCSRA_RXC = 0x80;
 const UCSRA_TXC = 0x40;
 const UCSRA_UDRE = 0x20;
 const UCSRA_FE = 0x10;
@@ -1444,9 +1459,8 @@ const UCSRA_MPCM = 0x01;
 /** The flags that belong to the byte in the receive buffer. */
 const UCSRA_RX_ERRORS = UCSRA_FE | UCSRA_UPE;
 /** RXC, UDRE, FE, DOR, UPE: the flags of UCSRnA a write does not change (TXC is write-one-to-clear). */
-const UCSRA_READ_ONLY = 0x80 | UCSRA_TXC | UCSRA_UDRE | UCSRA_RX_ERRORS | 0x08;
-const UCSRB_TXCIE = 0x40;
-const UCSRB_UDRIE = 0x20;
+const UCSRA_READ_ONLY = UCSRA_RXC | UCSRA_TXC | UCSRA_UDRE | UCSRA_RX_ERRORS | 0x08;
+const UCSRB_RXEN = 0x10;
 
 // SPCR bits (the same on every ATmega here).
 const SPCR_SPE = 0x40;
@@ -1607,9 +1621,8 @@ class AvrTwiSlave implements I2cTarget {
     this.cpu = cpu;
     this.cfg = cfg;
     this.boardReset();
-    // avr8js clears TWINT when the TWI interrupt is taken, where the chip
-    // keeps it set until the ISR writes TWCR with TWINT. That write is the
-    // guest's answer, so it is what an event waits for.
+    // TWINT stays set until the ISR writes TWCR with a one there. That write is
+    // the guest's answer, so it is what an event waits for.
     const twcrHook = cpu.writeHooks[cfg.TWCR];
     cpu.writeHooks[cfg.TWCR] = (value, oldValue, addr, mask) => {
       if (value & TWCR_TWINT) {
@@ -2066,7 +2079,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         : this.boardVariant === 'mega'
           ? ATMEGA2560_PERIPHERALS.eeprom
           : ATMEGA328P_PERIPHERALS.eeprom;
-    this.peripherals.push(new AVREEPROM(cpu, backend, config));
+    this.peripherals.push(chipEepromFlags(new AVREEPROM(cpu, backend, config)));
   }
 
   /**
@@ -2167,7 +2180,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
       usarts.forEach((usart, unit) => this.uartPorts[unit].attach(usart, cpu, cfg.usarts[unit].config));
       this.usart = usarts[0];
 
-      this.twi = new AVRTWI(cpu, cfg.twi, AVR_CPU_HZ);
+      this.twi = chipTwiFlags(new AVRTWI(cpu, cfg.twi, AVR_CPU_HZ));
       // Attach the real AVRTWI to the bus created in the constructor;
       // any devices already registered + bridges already installed are
       // preserved across firmware (re)loads.

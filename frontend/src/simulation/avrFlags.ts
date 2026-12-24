@@ -1,4 +1,4 @@
-import type { AVRADC, AVRTimer, AVRUSI, CPU } from 'avr8js';
+import type { AVRADC, AVREEPROM, AVRTimer, AVRTWI, AVRUSI, CPU } from 'avr8js';
 import type { AVRInterruptConfig } from 'avr8js/dist/esm/cpu/cpu';
 import type { AvrTimerInternals } from './avrPhasePwm';
 
@@ -16,6 +16,10 @@ import type { AvrTimerInternals } from './avrPhasePwm';
  * instruction writes are `value & mask`. An IN, an ORI and an OUT write back
  * every one they read, and that clears them all on the chip too
  * (velxio/velxio-prod#551).
+ *
+ * The other interrupts have no event to remember: they ask for as long as
+ * their condition lasts, and entering the vector does not end it. Those are
+ * avr8js's `constant` interrupts (velxio/velxio-prod#535).
  *
  * The USART's flags are in AvrUartPort, with the rest of its registers.
  */
@@ -60,12 +64,73 @@ export function chipAdcFlags(adc: AVRADC): AVRADC {
   return adc;
 }
 
+const EERE = 0x01;
+const EEPE = 0x02;
+const EEMPE = 0x04;
+
+/**
+ * EECR. The ready interrupt is "a constant interrupt when EEPE is cleared"
+ * (section 8.6.3), and EEPE is cleared by the hardware alone, when the write is
+ * over. avr8js keeps that interrupt pending through a write, drops it for good
+ * on a read, and takes the EEPE and EEMPE that an SBI on another bit has read
+ * for a new order to write, whose refusal ends the write under way.
+ */
+export function chipEepromFlags(eeprom: AVREEPROM): AVREEPROM {
+  const { cpu, config, EER } = eeprom as unknown as {
+    cpu: CPU;
+    config: { EECR: number };
+    EER: AVRInterruptConfig;
+  };
+  const stock = cpu.writeHooks[config.EECR];
+  cpu.writeHooks[config.EECR] = (value, old, addr, mask) => {
+    stock(value & (mask | ~(EERE | EEPE | EEMPE)), old, addr, mask);
+    const eecr = (cpu.data[addr] |= old & EEPE);
+    if (eecr & EEPE) cpu.clearInterrupt(EER, false);
+    else cpu.updateInterruptEnable(EER, eecr);
+    return true;
+  };
+  return eeprom;
+}
+
+const TWINT = 0x80;
+
+/**
+ * TWCR. TWINT "is not automatically cleared by hardware when executing the
+ * interrupt routine" (section 22.9.2), only by a one, and it "is NOT set after
+ * a STOP condition has been sent" (section 22.6). avr8js clears it on entering
+ * the vector and with a zero, and sets it after a STOP and out of reset.
+ */
+export function chipTwiFlags(twi: AVRTWI): AVRTWI {
+  const { cpu, config, TWI } = twi as unknown as {
+    cpu: CPU;
+    config: { TWCR: number };
+    TWI: AVRInterruptConfig;
+  };
+  TWI.constant = true;
+  cpu.clearInterrupt(TWI);
+  const stockStop = twi.completeStop;
+  twi.completeStop = () => {
+    stockStop.call(twi);
+    cpu.clearInterrupt(TWI);
+  };
+  const stock = cpu.writeHooks[config.TWCR];
+  cpu.writeHooks[config.TWCR] = (value, old, addr, mask) => {
+    stock(value, old, addr, mask);
+    if (old & ~value & TWINT) cpu.setInterruptFlag(TWI);
+    return true;
+  };
+  return twi;
+}
+
 /** The ATtiny85's USISR (its datasheet 2586Q, section 15.5.3), and the counter in its low half. */
 const USISR = 0x2e;
 const USICNT = 0x0f;
 
-/** USISR. The counter goes in with every write, and a flag only by its own. */
+/** Both flags of the USI "will only be cleared by writing a logical one"; avr8js clears them on entering the vector. */
 export function chipUsiFlags(usi: AVRUSI, cpu: CPU): AVRUSI {
+  const { START, OVF } = usi as unknown as Record<'START' | 'OVF', AVRInterruptConfig>;
+  START.constant = true;
+  OVF.constant = true;
   const stock = cpu.writeHooks[USISR];
   cpu.writeHooks[USISR] = (value, old, addr, mask) =>
     stock(value & (mask | USICNT), old, addr, mask);
