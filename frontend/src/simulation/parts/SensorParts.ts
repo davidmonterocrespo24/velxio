@@ -691,8 +691,8 @@ export function createNeopixelDecoder(
   // '0' any driver emits (1/3) and below the shortest '1' (1/2).
   //
   // Seeded from the nominal 1.25 us bit period so the very first edge pair of a
-  // run has something to compare against; every completed bit replaces it with
-  // what this board actually produces.
+  // run has something to compare against; the first bit of every frame replaces
+  // it with what this board actually produces.
   const perSecond = () => unitHz;
   let periodRef = Math.max(2, Math.round(perSecond() * 1.25e-6));
   // The only threshold that stays absolute, because it separates FRAMES rather
@@ -742,12 +742,13 @@ export function createNeopixelDecoder(
     if (high) {
       const lowDur = now - lastFallingCycle;
       const isLatch = lowDur > latchGap();
-      // Learn this board's real bit period from the bit that just finished —
-      // its high plus the low that followed. A latch gap is not a bit, so it
-      // never pollutes the reference.
+      // Learn this board's real bit period from the bit that just finished:
+      // its high plus the low that followed. A latch gap is not a bit. Neither
+      // is the wait of a driver that runs dry between two pixels, so within a
+      // frame it is the shortest one that counts.
       if (!isLatch && lowDur > 0) {
         if (pendingHigh >= 0) periodRef = pendingHigh + lowDur;
-        else if (lastHighDur > 0) periodRef = lastHighDur + lowDur;
+        else if (lastHighDur > 0) periodRef = Math.min(periodRef, lastHighDur + lowDur);
       }
       if (pendingHigh >= 0) {
         pushBit(bitOf(pendingHigh));
@@ -855,8 +856,8 @@ function reportNoPixelData(pinDIN: number): void {
   const message =
     `NeoPixel on DIN ${pinDIN}: no pixel data reached this part in the first ` +
     `${NO_PIXEL_GRACE_MS / 1000} s of the run. The usual cause is that this ` +
-    `board's core drives WS2812 through a hardware peripheral (RMT on ESP32, ` +
-    `PIO on RP2040) that this engine does not decode, and then changing the ` +
+    `board's core drives WS2812 through a hardware peripheral (RMT on ESP32) ` +
+    `that this engine does not decode, and then changing the ` +
     `colour order, the supply pad or the data pin will not help. A board that ` +
     `is merely slow to boot looks the same at this point; if that is what ` +
     `happened, the line below corrects this one.`;
@@ -1001,10 +1002,9 @@ export function attachWs2812Part(
   // user two weeks, not the missing pixels.
   //
   // Deliberately a LIVENESS check and not a capability check. A capability
-  // probe answers "yes" for three of the boards that are actually dark: the
-  // ESP32 shim exposes subscribeWs2812 whatever engine is behind it, and the
-  // RP2040 answers getCurrentCycles() even though its PIO produces no
-  // decodable edges. Only observing that no frame arrived is honest.
+  // probe answers "yes" for boards that are actually dark: the ESP32 shim
+  // exposes subscribeWs2812 whatever engine is behind it. Only observing that
+  // no frame arrived is honest.
   //
   // Armed off the store's run epoch, never off attach: parts attach at MOUNT
   // and re-attach on any rewire, so a timer started here would fire long
