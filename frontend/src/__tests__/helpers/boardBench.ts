@@ -62,6 +62,8 @@ export interface BoardBench {
   /** Run it until `find` gives something. */
   until<T>(find: () => T | null | undefined | false, ms?: number): Promise<T>;
   set(part: string, properties: Record<string, unknown>): void;
+  /** The element of a part, with what the part has set on it to draw itself. */
+  element(part: string): HTMLElement;
   /** Milliseconds that the board stood still for answers between its frames, in all. */
   heldMs: number;
 }
@@ -151,9 +153,12 @@ export async function boardBench(
         typeof program === 'string' ? program : Buffer.from(program).toString('base64'),
       );
   // The parts, as DynamicComponent attaches them.
+  const elements = new Map<string, HTMLElement>();
   for (const { id, metadataId } of parts) {
+    const element = Object.assign(new EventTarget(), { id }) as unknown as HTMLElement;
+    elements.set(id, element);
     const off = PartSimulationRegistry.get(metadataId)?.attachEvents?.(
-      Object.assign(new EventTarget(), { id }) as unknown as HTMLElement,
+      element,
       withPartPinOwnership(getBoardSimulator(ID) ?? null, ID, id, metadataId) as never,
       (pin) => traceDetailed(store.getState(), id, pin, 0).arduinoPin,
       id,
@@ -220,6 +225,7 @@ export async function boardBench(
         await bench.run(FRAME_MS);
       }
     },
+    element: (part) => elements.get(part)!,
     set(part, properties) {
       store.setState((s) => ({
         components: s.components.map((c) =>

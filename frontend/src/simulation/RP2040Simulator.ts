@@ -355,16 +355,23 @@ const INFROMPAD = 1 << 17;
 
 /** A pad of an RP2040 or an RP2350, as far as the read-back looks at it. */
 interface RpPad {
+  readonly index: number;
   readonly functionSelect: number;
   readonly value: number;
   readonly status: number;
 }
 
-/** What the chip does with a pad; null while a peripheral or a PIO has it. */
+/** What the chip does with a pad; null while a peripheral or a PIO drives it. The PL022 only ever reads its RX. */
 export function rpPadUse(pad: RpPad | undefined): PadUse | null {
-  const fn = pad?.functionSelect;
-  return pad && (fn === FUNCSEL_SIO || fn === FUNCSEL_NULL) ? USE_OF_STATE[pad.value]! : null;
+  if (!pad) return null;
+  const fn = pad.functionSelect;
+  const reads = fn === FUNCSEL_SPI && SPI_PAD_SIGNAL[pad.index & 3] === 'miso';
+  return reads || fn === FUNCSEL_SIO || fn === FUNCSEL_NULL ? USE_OF_STATE[pad.value]! : null;
 }
+
+/** The pull of an input pad, as the pin manager has them. */
+const pullOf = (state: GPIOPinState): 0 | 1 | 2 =>
+  state === GPIOPinState.InputPullUp ? 1 : state === GPIOPinState.InputPullDown ? 2 : 0;
 
 /** The level on the pad, whatever the core drives. */
 export const rpPadLevel = (pad: RpPad): boolean => (pad.status & INFROMPAD) !== 0;
@@ -850,6 +857,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         write(offset, value);
         if (offset <= GPIO_CTRL_LAST && (offset & 4) !== 0 && this.rp2040 === mcu) {
           const gpio = offset >>> 3;
+          this.tellPull(mcu.gpio[gpio]);
           this.refreshSpiRouting((gpio >> 3) & 1 ? 1 : 0);
           this.refreshI2cRouting((gpio >> 1) & 1 ? 1 : 0);
           this.refreshUartRouting(((gpio + 4) >> 3) & 1 ? 1 : 0);
@@ -1681,6 +1689,19 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     return this.micropythonMode && this.pioPeripheral !== null && PIO_PERIPHERAL_PINS.has(pin);
   }
 
+  /**
+   * The program gives a pad to a block of the chip, with the pull that it has.
+   * A listener only hears of a pull that changes, and a reset leaves the
+   * pull-down of every pad on (RP2040 datasheet, 2.19.6.3).
+   */
+  private tellPull(gpio: RP2040['gpio'][number] | undefined): void {
+    if (!gpio || gpio.value < GPIOPinState.Input || this.isRadioPad(gpio.index)) return;
+    const pull = pullOf(gpio.value);
+    if (pull === this.pinManager.getPinPull(gpio.index)) return;
+    this.pinManager.setPinPull(gpio.index, pull);
+    requestElectricalResolve();
+  }
+
   private setupGpioListeners(): void {
     this.gpioUnsubscribers.forEach((fn) => fn());
     this.gpioUnsubscribers = [];
@@ -1715,8 +1736,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           // weak resistor; the actual logic level is injected from the SPICE
           // solve by connectDigitalInputsToMcu. It is no output of the MCU, not
           // any more if it was one, or the connector would skip it.
-          const pull =
-            state === GPIOPinState.InputPullUp ? 1 : state === GPIOPinState.InputPullDown ? 2 : 0;
+          const pull = pullOf(state);
           this.pinManager.setPinPull(pin, pull);
           this.pinManager.setPinDirection(pin, 0);
           // Seed the idle level the pull alone would produce (rp2040js does not
@@ -1827,10 +1847,18 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
             (Math.max(0, Math.min(3.3, volts)) / 3.3) * 4095,
           );
         }
-        if (level === null || level === rpPadLevel(gpio)) return;
-        // Another output may be stronger than the program's own.
-        if (gpio.outputEnable) gpio.setInputValue(level);
-        else this.putPad(pin, level);
+        if (level === null) return;
+        const isThere = level === rpPadLevel(gpio);
+        if (gpio.outputEnable) {
+          // Another output may be stronger than the program's own.
+          if (!isThere) gpio.setInputValue(level);
+        } else if (!isThere) {
+          this.putPad(pin, level);
+        } else {
+          // Put there again it would latch the edge it came with once more. The
+          // wire hears it all the same: the pad may have had it from its pull.
+          this.pinManager.triggerPinChange(pin, level, 'external');
+        }
       },
       hold: () => (this.lent ? null : this.holdGuest(() => this.readBack!.leave())),
       resume: () => {

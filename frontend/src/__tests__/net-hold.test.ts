@@ -1,7 +1,8 @@
 /**
  * How well a net is held (BuildNetlistResult.netHold), for the pads that read
  * it: 'firm' when no pad's own pull can move it, 'open' when there is nothing
- * on it but contacts that are open, and neither when only a solve can tell.
+ * on it but contacts that are open, 'pull' when only the pulls of the pads on
+ * it have it, and none of them when only a solve can tell.
  */
 import { describe, expect, it } from 'vitest';
 import { buildNetlist } from '../simulation/spice/NetlistBuilder';
@@ -49,10 +50,22 @@ describe('what holds the net of a pad', () => {
     expect(hold(parts, wires)).toBe('open');
   });
 
+  const up: BoardForSpice['pins'][string] = { type: 'input', pull: 1 };
+  it.each<[string, Part[], Array<[string, string]>]>([
+    ['an open button', [key(false)], onKey],
+    ['an open button behind a resistor', [key(false), ['r', 'resistor', { value: '1000' }]], [['4', 'r:1'], ['r:2', 'k:1.l'], ['k:2.l', 'GND']]],
+    ['the pull of another pad across an open button', [key(false)], [['4', 'k:1.l'], ['k:2.l', '5']]],
+  ])('its own pull does with %s on it', (_what, parts, wires) => {
+    expect(hold(parts, wires, { '4': up, '5': up })).toBe('pull');
+  });
+
   // The contact of a relay is open or closed as the solve decides.
   it.each<[string, Part[], Array<[string, string]>, BoardForSpice['pins']?]>([
     ['a resistor its pull can beat', ...through(47_000)],
-    ['its own pull', [key(false)], onKey, { '4': { type: 'input', pull: 1 } }],
+    ['a resistor its pull can beat, and its pull', ...through(47_000), { '4': up }],
+    ['the pull of another pad', ...through(1000, '5'), { '5': up }],
+    ['its own pull and that of another pad', ...through(1000, '5'), { '4': up, '5': up }],
+    ["its own pull and that of another pad over a relay's contact", [['k1', 'relay']], [['4', 'k1:NO'], ['k1:COM', '5'], ['k1:COIL+', '6'], ['k1:COIL-', 'GND']], { '4': up, '5': up, '6': { type: 'digital', v: 3.3 } }],
     ['the collector of a transistor', [['q', 'bjt-2n2222']], [['4', 'q:C'], ['q:E', 'GND'], ['q:B', '5']], { '5': { type: 'digital', v: 0 } }],
     ["a relay's contact", [['k1', 'relay']], [['4', 'k1:NO'], ['k1:COM', '3V3'], ['k1:COIL+', '5'], ['k1:COIL-', 'GND']], { '5': { type: 'digital', v: 3.3 } }],
     ['a diode', [['d', 'diode']], [['4', 'd:A'], ['d:C', 'GND']]],

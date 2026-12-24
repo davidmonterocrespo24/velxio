@@ -325,12 +325,14 @@ export interface SpiControllerPort {
   /** Routing changed (the sketch moved the pins): the fabric recomputes. */
   setRoutingChangeHandler?(handler: (() => void) | null): void;
   /**
-   * Optional: the fabric installs a query for the MISO the controller would
-   * read on every frame because nothing on its bus can drive the line (the
-   * line's idle level), or null when something can. An engine that cannot
-   * ask the bus inline (it runs on another thread) answers such reads itself.
+   * Optional: the fabric installs a query for MISO while no device of its bus
+   * drives it: the level that something else outside the pad has it at,
+   * undefined where nothing does and only the pad's own pull is left, null
+   * where the line has what the controller sends (MOSI is wired to it). An
+   * engine that cannot ask the bus inline (it runs on another thread) answers
+   * such reads itself.
    */
-  setIdleMisoQuery?(query: (() => number | null) | null): void;
+  setIdleMisoQuery?(query: (() => boolean | null | undefined) | null): void;
   /** Optional: the fabric installs a query for the bus the controller is routed to (null: none). */
   setBusQuery?(query: (() => SpiBus | null) | null): void;
 }

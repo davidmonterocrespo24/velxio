@@ -13,6 +13,7 @@ import { attachSpiDevice } from '../buses';
 import type { AnySimulator, PartSimulationLogic } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
 import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts, guestMillis } from './partUtils';
+import { isSyntheticChipPin } from '../customChips/syntheticPins';
 import { traceDetailed } from '../PinTrace';
 import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
@@ -567,18 +568,17 @@ const SERVO_SIGNAL_PINS = ['PWM', 'SIG', '1'];
  * and LOW transition fires in a separate count() call with a distinct cpu.cycles
  * value → the measurement is cycle-accurate.
  *
- * Fallback: the signal's wire goes to something this part cannot follow to a
- * pin of the board (pinSIG === null): poll the OCR1A/ICR1 registers via
- * requestAnimationFrame (less accurate but still functional). With no wire on
- * the signal there is nothing to hear and the horn stays where it is.
+ * It follows the net of its signal wire: a pin of a board, or an output of a
+ * chip. On a net with neither, or with no wire, nothing moves it.
  */
 PartSimulationRegistry.register('servo', {
-  attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
+  attachEvents: (element, avrSimulator, getArduinoPinHelper) => {
     const pinSIG = SERVO_SIGNAL_PINS.reduce<number | null>(
       (pin, name) => pin ?? getArduinoPinHelper(name),
       null,
     );
     const el = element as any;
+    const isChipOutput = pinSIG !== null && isSyntheticChipPin(pinSIG);
 
     // Arduino Servo.h actual pulse range (544µs = 0°, 2400µs = 180°)
     const MIN_PULSE_US = 544;
@@ -604,7 +604,7 @@ PartSimulationRegistry.register('servo', {
     // directly, which fires gpio.addListener → onPinChangeWithTime with the
     // accurate simulation time from SimulationClock.nanosCounter. Shared with
     // the scope and the other servos (tapPinChangeWithTime).
-    if (avrSimulator instanceof RP2040Simulator && pinSIG !== null) {
+    if (avrSimulator instanceof RP2040Simulator && pinSIG !== null && !isChipOutput) {
       let riseTimeMs = -1;
       return tapPinChangeWithTime(avrSimulator, (pin, state, timeMs) => {
         if (pin !== pinSIG) return;
@@ -613,14 +613,16 @@ PartSimulationRegistry.register('servo', {
       });
     }
 
-    // ── A board behind a bridge (ESP32, STM32): its PWM, or its edges ──
+    // ── A chip's output, and a board behind a bridge (ESP32, STM32): the PWM, or the edges ──
+    // A chip beside any board tells the PWM it makes as a duty (a PCA9685), and
+    // the level of an output it writes (a 74HC595) as edges.
     // Esp32BridgeShim has pinManager but getCurrentCycles() returns -1. The
     // PWM a peripheral makes is told as a duty and moves no edge (LEDC); a
     // pulse the sketch makes itself, from a timer's interrupt (the STM32's
     // Servo library) or a loop, is edges only, timed on the guest's clock
     // where the engine runs in the browser. A pad whose PWM is on is read
     // from it alone: an engine may play its edges as well.
-    if (pinSIG !== null && !(avrSimulator instanceof RP2040Simulator)) {
+    if (pinSIG !== null && (isChipOutput || !(avrSimulator instanceof RP2040Simulator))) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const pinManager = (avrSimulator as any).pinManager as
         | import('../PinManager').PinManager
@@ -631,7 +633,7 @@ PartSimulationRegistry.register('servo', {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (avrSimulator as any).getCurrentCycles() >= 0;
 
-      if (pinManager && !hasCpuCycles) {
+      if (pinManager && (isChipOutput || !hasCpuCycles)) {
         // A servo reads the PULSE WIDTH, not the duty cycle: the same 1.5 ms is
         // 7.5 % at 50 Hz and 49.5 % at 330 Hz. The engine reports the frequency
         // alongside the duty when it knows it (ESP32Servo runs servos at 50, 200
@@ -691,67 +693,7 @@ PartSimulationRegistry.register('servo', {
       }
     }
 
-    // ── No wire on the signal: no pulse, and the horn does not move ─────
-    // The registers below are Timer1's, whoever is wired to it: a servo with
-    // its signal loose followed the sketch all the same, so somebody who had
-    // forgotten that wire was never told.
-    const hasSignalWire = useSimulatorStore
-      .getState()
-      .wires.some((w) =>
-        [w.start, w.end].some((end) => end.componentId === componentId && SERVO_SIGNAL_PINS.includes(end.pinName)),
-      );
-    if (!hasSignalWire) return () => {};
-
-    // ── Fallback: poll OCR1A/ICR1 registers when the wire cannot be followed ──
-    // OCR1A low byte = 0x88, high byte = 0x89
-    // ICR1L = 0x86, ICR1H = 0x87
-    const OCR1AL = 0x88;
-    const OCR1AH = 0x89;
-    const ICR1L = 0x86;
-    const ICR1H = 0x87;
-    const SERVO_PERIOD_US = 20000;
-
-    let rafId: number | null = null;
-    let lastOcr1a = -1;
-
-    const poll = () => {
-      if (!avrSimulator.isRunning()) {
-        rafId = requestAnimationFrame(poll);
-        return;
-      }
-
-      const cpu = (avrSimulator as any).cpu;
-      if (!cpu) {
-        rafId = requestAnimationFrame(poll);
-        return;
-      }
-
-      const ocr1a = cpu.data[OCR1AL] | (cpu.data[OCR1AH] << 8);
-      if (ocr1a !== lastOcr1a) {
-        lastOcr1a = ocr1a;
-        const icr1 = cpu.data[ICR1L] | (cpu.data[ICR1H] << 8);
-
-        let pulseUs: number;
-        if (icr1 > 0) {
-          pulseUs = (ocr1a / icr1) * SERVO_PERIOD_US;
-        } else {
-          // prescaler 8, 16MHz → 0.5µs per tick
-          pulseUs = ocr1a * 0.5;
-        }
-
-        const clamped = Math.max(MIN_PULSE_US, Math.min(MAX_PULSE_US, pulseUs));
-        const angle = Math.round(((clamped - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
-        el.angle = angle;
-      }
-
-      rafId = requestAnimationFrame(poll);
-    };
-
-    rafId = requestAnimationFrame(poll);
-
-    return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
+    return () => {};
   },
 });
 
