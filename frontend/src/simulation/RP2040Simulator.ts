@@ -107,6 +107,12 @@ interface SimClock {
 //      side-effect-free spin and we advance the clock over it instead of
 //      executing it — exactly what the WFI path already does for sleep().
 const MAX_DELTA_MS = 50; // clamp the wall-clock delta (paused/backgrounded tab)
+// What a frame may take of the page's time. A program that never waits needs ten
+// times its own time here, so a frame of 50 ms of it was more than half a second
+// in which the page drew nothing and heard no click. The board runs no slower for
+// the bound: what a frame leaves undone is owed to the next one. Two frames of a
+// 60 Hz screen are 33 ms, and the rest of them is the browser's.
+const FRAME_WALL_MS = 25;
 // When an idle spin is elided with no timer alarm to anchor the jump, the
 // firmware is let re-check its deadline after a slice of the wait: what a wait
 // can overshoot by is one slice. The slice follows how long the guest has spun
@@ -598,6 +604,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   private micropythonMode = false;
   // Real-time scheduler state (see IdleSpinDetector + runFrameForTime).
   private lastTimestamp = 0;
+  /** The cycles that FRAME_WALL_MS left of the last frame. */
+  private owed = 0;
   private readonly idleDetector = new IdleSpinDetector();
   /** Pads that the program itself moved: rp2040js has no such move in `gpioValues`. */
   private padMoves = 0;
@@ -1776,7 +1784,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       hold: () => this.holdGuest(),
       resume: () => {
         if (this.running && this.holds === 0 && this.restOfFrame > 0)
-          this.runCycles(this.restOfFrame);
+          this.runCycles(this.restOfFrame, FRAME_WALL_MS);
       },
     });
     return this.readBack;
@@ -1790,6 +1798,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
 
     this.running = true;
     this.lastTimestamp = 0;
+    this.owed = 0;
     this.idleDetector.reset();
     console.log('[RP2040] Starting simulation at 125 MHz...');
 
@@ -1804,7 +1813,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       this.lastTimestamp = timestamp;
 
       try {
-        this.runFrameForTime(deltaMs);
+        this.runFrameForTime(deltaMs, FRAME_WALL_MS);
       } catch (error) {
         console.error('[RP2040] Simulation error:', error);
         this.stop();
@@ -1824,21 +1833,33 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    * of executing every idle cycle, so timing stays correct even when the host
    * cannot emulate 125 MHz in real time. Exposed (not private) so the
    * real-time scheduler can be driven deterministically in tests without rAF.
+   * The frame ends after `wallMs` of the page's time, done or not.
    */
-  runFrameForTime(deltaMs: number): { cyclesAdvanced: number; instructionsExecuted: number } {
+  runFrameForTime(
+    deltaMs: number,
+    wallMs = Infinity,
+  ): { cyclesAdvanced: number; instructionsExecuted: number } {
     // Guard against NaN/negative deltas and clamp the upper bound so a single
     // frame never simulates more than MAX_DELTA_MS of CPU time (a paused or
     // backgrounded tab must not trigger a multi-second catch-up burst).
     let dt = deltaMs > 0 ? deltaMs : 1000 / FPS;
     if (dt > MAX_DELTA_MS) dt = MAX_DELTA_MS;
-    return this.runCycles(Math.max(1, Math.floor(CYCLES_PER_MS * dt * this.speed)));
+    const due = Math.min(
+      CYCLES_PER_MS * dt * this.speed + this.owed,
+      CYCLES_PER_MS * MAX_DELTA_MS * this.speed,
+    );
+    return this.runCycles(Math.max(1, Math.floor(due)), wallMs);
   }
 
-  private runCycles(cyclesTarget: number): {
+  private runCycles(
+    cyclesTarget: number,
+    wallMs: number,
+  ): {
     cyclesAdvanced: number;
     instructionsExecuted: number;
   } {
     this.restOfFrame = 0;
+    this.owed = 0;
     if (!this.rp2040 || this.holds > 0) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
     // A byte that waited for the guest to open its UART goes now.
     this.pumpUart(0);
@@ -1849,9 +1870,15 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     // The levels of the 30 inputs, and above them a count of the outputs' moves.
     const gpioSnapshot = () => this.rp2040!.gpioValues + (this.padMoves % 0x100000) * 2 ** 32;
 
+    const until = performance.now() + wallMs;
+    let turns = 0;
     let cyclesDone = 0;
     let instructionsExecuted = 0;
     while (cyclesDone < cyclesTarget && this.holds === 0) {
+      if ((++turns & 1023) === 0 && performance.now() > until) {
+        this.owed = cyclesTarget - cyclesDone;
+        break;
+      }
       if (core.waiting) {
         // CPU asleep (WFI/WFE): jump to the next timer alarm or level due on a
         // pin, but never past this frame's wall-clock budget, so a long sleep

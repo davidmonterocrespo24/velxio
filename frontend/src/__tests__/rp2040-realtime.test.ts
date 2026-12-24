@@ -171,6 +171,25 @@ describe('RP2040Simulator — real-time scheduler', () => {
     expect(edges).toBeGreaterThan(cyclesAdvanced / 5);
   });
 
+  it('gives the page its time back when the program never waits, and owes the rest', () => {
+    withToggler();
+    // A page whose clock goes 1 ms further each time it is looked at.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now++);
+
+    const first = sim.runFrameForTime(10, 5);
+    expect(first.cyclesAdvanced).toBeGreaterThan(1_000);
+    expect(first.cyclesAdvanced).toBeLessThan(100_000); // of 1,250,000
+    // The next frame has its own time to do and what this one left.
+    const second = sim.runFrameForTime(10).cyclesAdvanced;
+    expect(second + first.cyclesAdvanced).toBeGreaterThanOrEqual(2 * 1_250_000);
+    expect(second + first.cyclesAdvanced).toBeLessThan(2 * 1_250_000 + 100);
+    // Nothing is owed any more, and a debt is never more than a frame's most.
+    expect(sim.runFrameForTime(10).cyclesAdvanced).toBeLessThan(1_250_000 + 100);
+    for (let i = 0; i < 20; i++) sim.runFrameForTime(50, 5);
+    expect(sim.runFrameForTime(50).cyclesAdvanced).toBeLessThan(50 * 125_000 + 100);
+  });
+
   it('still fires scheduled pin changes during an elided frame (not skipped past)', () => {
     withProgram([NOP, B_BACK_1]);
     const setPin = vi.spyOn(sim, 'setPinState');
