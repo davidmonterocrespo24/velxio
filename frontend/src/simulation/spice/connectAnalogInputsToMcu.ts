@@ -58,6 +58,10 @@
  * the passives say, which for an unmodelled sensor output is a phantom 0 V
  * that stomps the part on every solve.
  *
+ * The volts of a pad that the program reads just after it moved another pin
+ * of its board come from the read-back while it has them (readBack/): all four
+ * paths leave it alone, and a conversion of it waits for no solve.
+ *
  * A pad that was fed, here or by such a part, and nothing drives any more (its
  * wire was deleted, or moved to another pad) loses its voltage once, after a
  * solve that no longer has it (`clearAdcVoltage`; see releasedPads.ts).
@@ -72,15 +76,18 @@ import {
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { analogRailVolts, setAdcVoltage } from '../parts/partUtils';
 import { isPartOwnedPin } from '../partPinOwnership';
+import { isServedPad, onPadsGivenBack } from '../readBack/servedPads';
 import { heldPadVolts } from '../customChips/chipPadVolts';
 import { FedPads, hasVoltages, undrivenPads } from './releasedPads';
 import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
 import { EDGE_SOLVE_HOLD_MAX_MS, edgeSolvePending, whenEdgeSolvesSettle } from './edgeSolveHold';
 import { isStm32BoardKind, type BoardKind } from '../../types/board';
+import { pinNameToArduinoPin } from './collectPinStates';
 import { interpolateAt } from './waveformStats';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { getProBoard } from '../../lib/proBoardRegistry';
 import { guestMsOf } from './guestClock';
+import type { PinManager } from '../PinManager';
 import type { TimeWaveforms } from './types';
 
 /** How often a one-shot capture is fed to an ADC this module does not hook. */
@@ -322,6 +329,11 @@ function gpioForBoardPin(kind: BoardKind, pinName: string, channel: number): num
   return legacy ? legacy(pinName, channel) : -1;
 }
 
+/** Do the volts of a pad come from the read-back? It knows it by its pin, the ATtiny85's too. */
+function isReadBack(board: { id: string; boardKind: BoardKind }, pinName: string): boolean {
+  return isServedPad(board.id, pinNameToArduinoPin(pinName, board.boardKind));
+}
+
 /** The voltage a chip of this tab holds on the pad (chipPadVolts). */
 function chipVolts(sim: object, pin: number): number | undefined {
   const { pinManager } = sim as { pinManager?: object };
@@ -410,6 +422,11 @@ export function connectAnalogInputsToMcu(): () => void {
         if (!netName) continue;
         const gpioPin = gpioForBoardPin(board.boardKind, pinName, channel);
         if (gpioPin < 0) continue;
+        if (isReadBack(board, pinName)) {
+          live.add(gpioPin);
+          fed.add(gpioPin);
+          continue;
+        }
         // A chip holds the pad: its voltage, over a solve from before it did.
         const chip = chipVolts(sim, gpioPin);
         if (chip !== undefined) {
@@ -546,7 +563,8 @@ export function connectAnalogInputsToMcu(): () => void {
           const v = ended ? settledVolts(net) : interpolateAt(times, samples, t);
           if (v === undefined || !Number.isFinite(v)) continue;
           const gpioPin = gpioForBoardPin(board.boardKind, pinName, channel);
-          if (gpioPin < 0 || isPartsPad(board.id, sim, gpioPin)) continue;
+          if (gpioPin < 0 || isPartsPad(board.id, sim, gpioPin) || isReadBack(board, pinName))
+            continue;
           const volts = Math.max(0, Math.min(vMax, v));
           const key = `${board.id}:${gpioPin}`;
           const last = oneShotFed.get(key);
@@ -617,7 +635,7 @@ export function connectAnalogInputsToMcu(): () => void {
             }
             const gpioPin = gpioFn(pinName, channel);
             if (gpioPin < 0) continue;
-            if (isPartsPad(boardId, sim, gpioPin)) continue;
+            if (isPartsPad(boardId, sim, gpioPin) || isReadBack(board, pinName)) continue;
             shim.setAdcWaveform(gpioPin, u12, periodNs);
             qemuWaveformChannels.add(`${boardId}:${channel}`);
             seen.add(channel);
@@ -658,6 +676,8 @@ export function connectAnalogInputsToMcu(): () => void {
        * one either, since setAdcVoltage refuses those pins.
        */
       const channelToPin = new Map<number, number>();
+      /** The pin each of them is for the program, on the ATtiny85 too. */
+      const channelToPad = new Map<number, number>();
       let mapped: Map<string, string> | null = null;
       /** The nets of the solve the store holds: a wire may have moved since the last conversion. */
       const refreshChannelMap = () => {
@@ -666,23 +686,35 @@ export function connectAnalogInputsToMcu(): () => void {
         mapped = pinNetMap;
         channelToNet.clear();
         channelToPin.clear();
+        channelToPad.clear();
         for (const { pinName, channel } of adcPins) {
           const net = pinNetMap.get(`${boardId}:${pinName}`);
           if (!net) continue;
           channelToNet.set(channel, net);
           channelToPin.set(channel, gpioForBoardPin(board.boardKind, pinName, channel));
+          channelToPad.set(channel, pinNameToArduinoPin(pinName, board.boardKind));
         }
+      };
+      /**
+       * Does `channel` hold the volts of this very moment, from the read-back?
+       * Those of a pad that the program drives are the circuit's to give.
+       */
+      const isCurrent = (channel: number): boolean => {
+        const pad = channelToPad.get(channel);
+        if (pad === undefined || !isServedPad(boardId, pad)) return false;
+        const { pinManager } = sim as unknown as { pinManager: PinManager };
+        return pinManager.getPad(pad).drive === 'z';
       };
       /**
        * The circuit's volts on `channel` at this conversion, or undefined
        * where the conversion reads the channel as it stands: a store with no
        * capture, a pad with no net, and a pad that is a part's to set (see
        * the header), on a net nothing drives, owned by the part or held by a
-       * chip.
+       * chip, or the read-back's.
        */
       const circuitVolts = (channel: number): number | undefined => {
         const net = channelToNet.get(channel);
-        if (!net || !isSourced(net)) return undefined;
+        if (!net || !isSourced(net) || isCurrent(channel)) return undefined;
         if (isPartsPad(boardId, sim, channelToPin.get(channel) ?? -1)) return undefined;
         return sampleWaveformAtNow(net, boardId, sim);
       };
@@ -696,6 +728,11 @@ export function connectAnalogInputsToMcu(): () => void {
         };
         const originalOnADCRead = self.onADCRead.bind(self);
         self.onADCRead = function (channel: number) {
+          refreshChannelMap();
+          if (isCurrent(channel)) {
+            originalOnADCRead(channel);
+            return;
+          }
           convertWhenSolved(boardId, sim, () => {
             refreshChannelMap();
             const v = circuitVolts(channel);
@@ -729,7 +766,12 @@ export function connectAnalogInputsToMcu(): () => void {
         }) => void;
       };
       self.onADCRead = function (input) {
-        convertWhenSolved(boardId, sim, () => convertAvr(input));
+        refreshChannelMap();
+        const channels = [input.channel, input.positiveChannel, input.negativeChannel].filter(
+          (channel) => channel !== undefined,
+        );
+        if (channels.length > 0 && channels.every(isCurrent)) convertAvr(input);
+        else convertWhenSolved(boardId, sim, () => convertAvr(input));
       };
       const convertAvr = (input: Parameters<typeof self.onADCRead>[0]): void => {
         refreshChannelMap();
@@ -801,6 +843,13 @@ export function connectAnalogInputsToMcu(): () => void {
     }
   });
 
+  // A pad the read-back had gets its volts from the last solve again.
+  const unsubGivenBack = onPadsGivenBack(() => {
+    oneShotFed.clear();
+    injectVoltagesIntoADC();
+    feedOneShot();
+  });
+
   // Initial pass — examples that pre-populate the store before mount.
   injectVoltagesIntoADC();
   installAdcReadHooks();
@@ -808,6 +857,7 @@ export function connectAnalogInputsToMcu(): () => void {
   return () => {
     unsubResult();
     unsubBoards();
+    unsubGivenBack();
     forgetSolveFedPads();
     if (oneShotTimer !== null) clearInterval(oneShotTimer);
     oneShotTimer = null;

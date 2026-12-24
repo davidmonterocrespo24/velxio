@@ -26,9 +26,10 @@ type Listener = (event: { data: unknown }) => void;
 export type PostedCounts = Map<string, number>;
 
 /**
- * Put a `Worker` in the global scope that runs the solver's file. `posted`
- * counts what the workers send back, `workers` how many there have been;
- * `restore` takes it out again.
+ * Put a `Worker` in the global scope that runs the solver's file, and leaves
+ * any other file to the one that was there. `posted` counts what the solver's
+ * workers send back, `workers` how many there have been; `restore` takes it
+ * out again.
  */
 export function installSolverWorker(): {
   posted: PostedCounts;
@@ -94,9 +95,13 @@ export function installSolverWorker(): {
     }
   }
 
-  const scope = globalThis as { Worker?: unknown };
+  type AnyWorker = new (url: string | URL, options?: WorkerOptions) => object;
+  const scope = globalThis as { Worker?: AnyWorker };
   const before = scope.Worker;
-  scope.Worker = SolverWorkerInNode;
+  scope.Worker = function (url: string | URL, options?: WorkerOptions) {
+    const solver = String(url).includes('ngspice-interactive-worker') || !before;
+    return solver ? new SolverWorkerInNode(url) : new before(url, options);
+  } as unknown as AnyWorker;
   const installed = {
     posted,
     workers: 0,

@@ -110,6 +110,8 @@ export class NgSpiceInteractive {
   private subscribers: SubscriberCallbacks = {};
   private readonly assetBaseUrl: string;
   private readonly workerUrl: string;
+  /** Why it was disposed. */
+  private end: Error | null = null;
 
   constructor(config: InitConfig = {}) {
     this.assetBaseUrl = config.assetBaseUrl ?? DEFAULT_ASSET_BASE;
@@ -138,6 +140,7 @@ export class NgSpiceInteractive {
   init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
 
+    this.end = null;
     this.worker = new Worker(this.workerUrl);
     this.worker.addEventListener('message', this.handleMessage);
     this.worker.addEventListener('error', this.handleError);
@@ -297,8 +300,9 @@ export class NgSpiceInteractive {
     await this.request('reset', {}, 'reset-done');
   }
 
-  /** Terminate the worker. What it was still asked fails with `reason`. */
+  /** Terminate the worker. What it was still asked, or was about to be, fails with `reason`. */
   dispose(reason = new Error('NgSpiceInteractive disposed')): void {
+    this.end = reason;
     if (this.worker) {
       try { this.worker.terminate(); } catch { /* ignore */ }
       this.worker = null;
@@ -317,7 +321,7 @@ export class NgSpiceInteractive {
     body: Record<string, unknown>,
     expectedType: string,
   ): Promise<T> {
-    if (!this.worker) throw new Error('Worker not initialised. Call init() first.');
+    if (!this.worker) throw this.end ?? new Error('Worker not initialised. Call init() first.');
     const id = ++this.requestId;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {

@@ -194,6 +194,8 @@ async function handleLoadNetlist(requestId, netlist) {
 	if (!netlist.trim()) {
 		throw new Error('Netlist is empty.');
 	}
+	// The circuit that was there goes first, so that nothing of it is left in the next one.
+	if (ngspiceInitialized) runCommand('remcirc');
 	resetNgspice();
 	await ensureSession(moduleConfig || {});
 	const lines = buildCircuitLines(netlist);

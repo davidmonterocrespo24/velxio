@@ -761,6 +761,18 @@ export class BoardBusFabric {
   }
 
   /**
+   * Does a device answer on `pin` bit by bit, as the program clocks its bus?
+   * One on I2C does so through the digital net of the pad (busNets).
+   */
+  answersOn(pin: number): boolean {
+    if (this.uartEmitters.has(pin)) return true;
+    for (const bus of this.spiBuses.values()) {
+      for (const member of bus.members.values()) if (member.misoPin === pin) return true;
+    }
+    return false;
+  }
+
+  /**
    * The hardware I2C or SPI line routed to `pin` now, for the oscilloscope: an
    * engine that moves no pin for a transfer, and does not draw one, shows a
    * flat line there however busy the bus is (velxio/velxio-prod#160). An SPI

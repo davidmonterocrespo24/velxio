@@ -31,6 +31,7 @@ import {
   EEPROMMemoryBackend,
   eepromConfig,
   AVRUSI,
+  PinState,
 } from 'avr8js';
 import type {
   AVREEPROMConfig,
@@ -72,6 +73,13 @@ import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
 import { ATMEGA328P_TABLE, ATMEGA2560_TABLE } from './buses/boardPinTables/avr';
 import { seedPull } from './pullSeeds';
+import type { PadUse } from './readBack/PadReadBack';
+import {
+  PageReadBack,
+  type ReadBackBoard,
+  type ReadBackDesk,
+  type ReadBackSeat,
+} from './readBack/seat';
 
 /**
  * AVRSimulator - Emulates Arduino Uno (ATmega328p) using avr8js
@@ -808,6 +816,8 @@ const UNO_DDRD = 0x2a;
 const UNO_DDRB = 0x24;
 const UNO_DDRC = 0x27;
 const TINY85_DDRB = 0x37;
+/** The pins of ADC0 to ADC3. */
+const TINY85_ADC_PINS = [5, 2, 4, 3];
 
 /** Every AVR variant here runs at 16 MHz. */
 const AVR_CPU_HZ = 16_000_000;
@@ -1460,6 +1470,7 @@ const UCSRB_UDRIE = 0x20;
 // SPCR bits (the same on every ATmega here).
 const SPCR_SPE = 0x40;
 const SPCR_CPOL = 0x08;
+const UCSRB_TXEN = 0x08;
 const SPCR_CPHA = 0x04;
 
 /**
@@ -1745,7 +1756,7 @@ class AvrTwiSlave implements I2cTarget {
   }
 }
 
-export class AVRSimulator implements LineCapable, BusCapableSimulator {
+export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackBoard {
   // Digital input pins are driven from the SPICE solve
   // (connectDigitalInputsToMcu) for nets backed by a real source/element, so
   // `digitalRead()` reflects the real wiring (a pin wired to 5V reads HIGH, a
@@ -1861,6 +1872,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   private twiScope: I2cScopeSynth | null = null;
   private spiScope: SpiScopeSynth | null = null;
 
+  /** The pads that each serial unit has while a bit of its control register is set. */
+  private readonly serialPads: ReadonlyArray<{ reg: number; on: number; pins: readonly number[] }>;
+
   /** What getBusBinding() hands the fabric, built once. */
   private busBinding: EngineBinding | null = null;
   /** Told about every MCU reset, after the board's pins went back to undriven. */
@@ -1877,6 +1891,19 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       boardVariant === 'tiny85'
         ? null
         : new AvrSpiPort(new AvrSpiSlave(spiPins, this.guest, () => this.mcuDrives(spiPins.miso)));
+    const { spi, twi } = boardVariant === 'mega' ? ATMEGA2560_PERIPHERALS : ATMEGA328P_PERIPHERALS;
+    this.serialPads =
+      boardVariant === 'tiny85'
+        ? []
+        : [
+            ...this.usartDefs().map(({ config, txPin }) => ({
+              reg: config.UCSRB,
+              on: UCSRB_TXEN,
+              pins: [txPin],
+            })),
+            { reg: spi.SPCR, on: SPCR_SPE, pins: [spiPins.sck, spiPins.mosi, spiPins.miso] },
+            { reg: twi.TWCR, on: TWCR_TWEN, pins: boardVariant === 'mega' ? [20, 21] : [18, 19] },
+          ];
     this.twiSlave =
       boardVariant === 'tiny85'
         ? null
@@ -1934,6 +1961,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     // solved level on the other sourced nets right after.
     pinManager.onPullChange = (pin, pull) => {
       if (pull === 0) return false;
+      if (this.readBack?.serves(pin)) return true;
       if (pinManager.getOutputPins().has(pin)) return false;
       // The connector's next solve decides a level inside the hysteresis
       // band from where the pin was, not from this seed (#259).
@@ -2230,6 +2258,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
    */
   private announceMcuReset(): void {
     this.pinManager.hardResetPinStates();
+    this.readBack?.restart();
     // The new CPU's clock starts at 0, and the bus with it.
     this.twiScope?.reset();
     this.spiScope?.reset();
@@ -2606,6 +2635,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   private lent = 0;
   /** An instruction is under way: the board that asks is one this one waits for, as the master of another bus. */
   private executing = false;
+  /** The frame loop runs the CPU, and nobody who waits for this board. */
+  private inFrame = false;
+  /** Goes on with the frame that a hold cut short. */
+  private finishFrame: (() => void) | null = null;
   /** The simulation of this CPU failed: nobody runs it any more. */
   private failed = false;
   /** Who goes on with this board as it runs (GuestClock.onSlice). */
@@ -2624,22 +2657,25 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
   private lend(cycles: number, more?: () => boolean): void {
     const cpu = this.cpu;
     if (!cpu || this.executing || this.failed) return;
-    const { lent } = this;
+    const { lent, inFrame } = this;
     const start = cpu.cycles;
     const end = start + cycles;
     this.executing = true;
+    this.inFrame = false;
     try {
       for (let i = 0; cpu.cycles < end && this.cpu === cpu && (!more || more()); i++) {
         if (this.holds > 0 && !this.runsHeld(cpu, more && cpu.cycles - start)) break;
         avrInstruction(cpu);
         cpu.tick();
         if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+        if (this.readBack?.due) this.readBack.settle();
         if ((i & 0xff) === 0) this.slice();
       }
     } catch (error) {
       this.fail(error);
     }
     this.executing = false;
+    this.inFrame = inFrame;
     if (this.cpu === cpu) this.lent = lent + cpu.cycles - start;
   }
 
@@ -2698,50 +2734,20 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     // second of frames is a second of guest time, exactly.
     let cycleCarry = 0;
 
-    const execute = (timestamp: number) => {
-      if (!this.running || !this.cpu) return;
-
-      // Clamp delta so we never overshoot after a paused/backgrounded tab.
-      // MAX_DELTA_MS already handles large initial deltas (e.g. first frame),
-      // so no separate first-frame guard is needed.
-      const rawDelta = timestamp - lastTimestamp;
-      const deltaMs = Math.min(rawDelta, MAX_DELTA_MS);
-      lastTimestamp = timestamp;
-
-      // Held (holdGuest): the guest's clock stands still, and the wall time
-      // that passes meanwhile is not made up afterwards.
-      if (this.holds > 0) {
-        cycleCarry = this.lent = 0;
-        this.animationFrame = requestAnimationFrame(execute);
-        return;
-      }
-
-      // The frame emulates the wall time that passed: that many CPU CYCLES.
-      // An AVR instruction takes one to four of them (ATmega328P datasheet,
-      // Instruction Set Summary) and avr8js charges each its cost on
-      // cpu.cycles, so the loop runs to a cycle target. It used to run this
-      // budget as a count of INSTRUCTIONS, which put about 1.3 times the wall
-      // time on the guest clock every frame (1.297 cycles per instruction on
-      // a Blink, 2 on a tight loop): delay(1000) lasted 0.77 s of wall time
-      // (velxio/velxio-prod#139).
-      // The slave of a master on another board goes as far as that has come.
-      const cpu = this.cpu;
-      const left = this.keepTo?.() ?? null;
-      const budget =
-        left === null ? CYCLES_PER_MS * deltaMs * this.speed + cycleCarry - this.lent : left * CPU_HZ;
-      this.lent = 0;
-      const startCycles = cpu.cycles;
+    /** The guest from here to the end of a frame, or to where something holds it. */
+    const run = (cpu: CPU, startCycles: number, budget: number): void => {
       const targetCycles = startCycles + Math.floor(budget);
-
+      this.finishFrame = null;
       try {
         let i = 0;
-        this.executing = true;
+        this.executing = this.inFrame = true;
         // A CPU rebuilt under the loop (a firmware load) starts its own count:
         // the frame ends there rather than run the new one to the old target.
         while (cpu.cycles < targetCycles && this.cpu === cpu && this.holds === 0) {
           avrInstruction(cpu); // Execute the AVR instruction
           cpu.tick(); // Update peripheral timers and cycles
           if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+          if (this.readBack?.due) this.readBack.settle();
           // Poll PWM sub-frame (every 256 instructions, about 20 µs) so short
           // OCR pulses (e.g. a metronome click that starts and ends within one
           // 16ms frame) aren't merged or lost at the frame boundary. That is
@@ -2750,10 +2756,12 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
           if ((i & 0xff) === 0) this.slice();
           i++;
         }
-        this.executing = false;
+        this.executing = this.inFrame = false;
         this.lent = 0; // run in the middle of the frame, for a slave of this board: the frame has them
+        const held = this.cpu === cpu && this.holds > 0;
+        if (held) this.finishFrame = () => run(cpu, startCycles, budget);
         cycleCarry =
-          this.cpu === cpu && this.holds === 0
+          this.cpu === cpu && !held
             ? Math.max(-MAX_LENT_CYCLES, Math.min(1, budget - (cpu.cycles - startCycles)))
             : 0;
 
@@ -2774,15 +2782,53 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
         // The Wire and SPI edges the clock reached this frame go to the
         // scope in one go.
         this.releaseScopeEdges();
-
-        frameCount++;
-        if (frameCount % 60 === 0) {
-          console.log(`[CPU] Frame ${frameCount}, PC: ${this.cpu.pc}, Cycles: ${this.cpu.cycles}`);
-        }
       } catch (error) {
-        this.executing = false;
+        this.executing = this.inFrame = false;
         this.fail(error);
+      }
+    };
+
+    const execute = (timestamp: number) => {
+      if (!this.running || !this.cpu) return;
+
+      // Clamp delta so we never overshoot after a paused/backgrounded tab.
+      // MAX_DELTA_MS already handles large initial deltas (e.g. first frame),
+      // so no separate first-frame guard is needed.
+      const rawDelta = timestamp - lastTimestamp;
+      const deltaMs = Math.min(rawDelta, MAX_DELTA_MS);
+      lastTimestamp = timestamp;
+
+      // Held (holdGuest): the guest's clock stands still, and the wall time
+      // that passes meanwhile is not made up afterwards.
+      if (this.holds > 0) {
+        cycleCarry = this.lent = 0;
+        this.finishFrame = null;
+        this.animationFrame = requestAnimationFrame(execute);
         return;
+      }
+
+      // The frame emulates the wall time that passed: that many CPU CYCLES.
+      // An AVR instruction takes one to four of them (ATmega328P datasheet,
+      // Instruction Set Summary) and avr8js charges each its cost on
+      // cpu.cycles, so the loop runs to a cycle target. It used to run this
+      // budget as a count of INSTRUCTIONS, which put about 1.3 times the wall
+      // time on the guest clock every frame (1.297 cycles per instruction on
+      // a Blink, 2 on a tight loop): delay(1000) lasted 0.77 s of wall time
+      // (velxio/velxio-prod#139).
+      // The slave of a master on another board goes as far as that has come.
+      const cpu = this.cpu;
+      const left = this.keepTo?.() ?? null;
+      const budget =
+        left === null
+          ? CYCLES_PER_MS * deltaMs * this.speed + cycleCarry - this.lent
+          : left * CPU_HZ;
+      this.lent = 0;
+      run(cpu, cpu.cycles, budget);
+      if (!this.running) return;
+
+      frameCount++;
+      if (frameCount % 60 === 0) {
+        console.log(`[CPU] Frame ${frameCount}, PC: ${this.cpu.pc}, Cycles: ${this.cpu.cycles}`);
       }
 
       this.animationFrame = requestAnimationFrame(execute);
@@ -2802,6 +2848,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       cancelAnimationFrame(this.animationFrame);
       this.animationFrame = null;
     }
+    this.finishFrame = null;
     this.scheduledPinChanges = [];
     this.lines?.reset();
     this.externalScope.reset();
@@ -2860,6 +2907,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
       avrInstruction(this.cpu);
       this.cpu.tick();
       if (this.scheduledPinChanges.length > 0) this.flushScheduledPinChanges();
+      if (this.readBack?.due) this.readBack.settle();
     } finally {
       this.executing = false;
     }
@@ -2888,27 +2936,87 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator {
     return this.cpu ? this.cpu.cycles / 16_000 : 0;
   }
 
+  // ── What the program reads through the circuit (readBack/) ─────────────────
+
+  /** None while no pin of this board reaches another one through the circuit. */
+  private readBack: PageReadBack | null = null;
+
+  seatReadBack(desk: ReadBackDesk): ReadBackSeat {
+    this.readBack = new PageReadBack(this.pinManager, desk, {
+      use: (pin) => this.padUse(pin),
+      put: (pin, level, volts) => {
+        const channel =
+          this.boardVariant === 'tiny85'
+            ? TINY85_ADC_PINS.indexOf(pin)
+            : pin - (this.boardVariant === 'mega' ? 54 : 14);
+        const values = this.adc?.channelValues;
+        if (volts !== null && values && channel >= 0 && channel < values.length)
+          values[channel] = volts;
+        if (level !== null) this.putPad(pin, level);
+      },
+      hold: () => (this.inFrame ? this.holdGuest(() => this.readBack!.leave()) : null),
+      resume: () => {
+        if (this.running && this.holds === 0) this.finishFrame?.();
+      },
+    });
+    return this.readBack;
+  }
+
+  /** What the chip does with a pin; null while a timer or a serial unit has it. */
+  private padUse(pin: number): PadUse | null {
+    const data = this.cpu?.data;
+    if (!data || this.timerDrives(pin)) return null;
+    if (this.serialPads.some(({ reg, on, pins }) => (data[reg] & on) !== 0 && pins.includes(pin)))
+      return null;
+    const pad = this.padAt(pin);
+    if (!pad) return 'z'; // an input of the ADC and nothing else: A6 and A7 of a Nano
+    switch (pad.port.pinState(pad.bit)) {
+      case PinState.Low:
+        return 'l';
+      case PinState.High:
+        return 'h';
+      case PinState.InputPullUp:
+        return 'u';
+      default:
+        return 'z';
+    }
+  }
+
+  /** The port bit behind an Arduino pin, where this variant has one. */
+  private padAt(pin: number): { port: AVRIOPort; bit: number } | null {
+    let port: AVRIOPort | null | undefined;
+    let bit = pin;
+    if (this.boardVariant === 'mega') {
+      const entry = MEGA_PIN_TO_PORT[pin];
+      port = entry && this.megaPorts.get(entry.portName);
+      bit = entry?.bit ?? 0;
+    } else if (this.boardVariant === 'tiny85') {
+      // ATtiny85: PB0-PB5 = pins 0-5
+      if (pin >= 0 && pin <= 5) port = this.portB;
+    } else if (pin >= 0 && pin <= 7) {
+      port = this.portD;
+    } else if (pin >= 8 && pin <= 13) {
+      port = this.portB;
+      bit = pin - 8;
+    } else if (pin >= 14 && pin <= 19) {
+      port = this.portC;
+      bit = pin - 14;
+    }
+    return port ? { port, bit } : null;
+  }
+
   /**
    * Set the state of an Arduino pin externally (e.g. from a UI button)
    */
   setPinState(arduinoPin: number, state: boolean): void {
-    if (this.boardVariant === 'mega') {
-      const entry = MEGA_PIN_TO_PORT[arduinoPin];
-      if (!entry) return;
-      this.megaPorts.get(entry.portName)?.setPin(entry.bit, state);
-    } else if (this.boardVariant === 'tiny85') {
-      // ATtiny85: PB0-PB5 = pins 0-5
-      if (!(arduinoPin >= 0 && arduinoPin <= 5 && this.portB)) return;
-      this.portB.setPin(arduinoPin, state);
-    } else if (arduinoPin >= 0 && arduinoPin <= 7 && this.portD) {
-      this.portD.setPin(arduinoPin, state);
-    } else if (arduinoPin >= 8 && arduinoPin <= 13 && this.portB) {
-      this.portB.setPin(arduinoPin - 8, state);
-    } else if (arduinoPin >= 14 && arduinoPin <= 19 && this.portC) {
-      this.portC.setPin(arduinoPin - 14, state);
-    } else {
-      return; // not a pad this variant has
-    }
+    if (this.readBack?.serves(arduinoPin)) return;
+    this.putPad(arduinoPin, state);
+  }
+
+  private putPad(arduinoPin: number, state: boolean): void {
+    const pad = this.padAt(arduinoPin);
+    if (!pad) return; // not a pad this variant has
+    pad.port.setPin(pad.bit, state);
     // The oscilloscope hears about an injected level HERE or not at all:
     // avr8js's port listeners, which firePinChangeWithTime rides on, fire on
     // PORT/DDR writes only. A pin the sketch drives as an OUTPUT is left out

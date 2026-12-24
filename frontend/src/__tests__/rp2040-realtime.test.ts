@@ -151,6 +151,80 @@ describe('RP2040Simulator — real-time scheduler', () => {
     expect(clamped).toBeLessThan(50 /*MAX_DELTA_MS*/ * 125_000 + 200_000);
   });
 
+  /** A program that toggles GP0 with every turn of its loop, and never waits. */
+  function withToggler(): void {
+    const MOVS_R2_1 = 0x2201;
+    const STR_R2_R1 = 0x600a; // str r2, [r1]
+    withProgram([MOVS_R2_1, STR_R2_R1, B_BACK_1]);
+    (sim as unknown as { setupGpioListeners(): void }).setupGpioListeners();
+    rp.writeUint32(0x40014004, 5); // GP0 is the SIO's
+    rp.writeUint32(0xd0000024, 1); // and an output
+    rp.core.registers[1] = 0xd000001c; // GPIO_OUT_XOR
+  }
+
+  it('takes no loop that toggles a pin for a wait', () => {
+    withToggler();
+    let edges = 0;
+    rp.gpio[0].addListener(() => edges++);
+    const { cyclesAdvanced } = sim.runFrameForTime(1);
+    // A store and a branch, 3 or 4 cycles: one edge each.
+    expect(edges).toBeGreaterThan(cyclesAdvanced / 5);
+  });
+
+  it('gives the page its time back when the program never waits, and owes the rest', () => {
+    withToggler();
+    // A page whose clock goes 1 ms further each time it is looked at.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now++);
+
+    const first = sim.runFrameForTime(10, 5);
+    expect(first.cyclesAdvanced).toBeGreaterThan(1_000);
+    expect(first.cyclesAdvanced).toBeLessThan(100_000); // of 1,250,000
+    // The next frame has its own time to do and what this one left.
+    const second = sim.runFrameForTime(10).cyclesAdvanced;
+    expect(second + first.cyclesAdvanced).toBeGreaterThanOrEqual(2 * 1_250_000);
+    expect(second + first.cyclesAdvanced).toBeLessThan(2 * 1_250_000 + 100);
+    // Nothing is owed any more, and a debt is never more than a frame's most.
+    expect(sim.runFrameForTime(10).cyclesAdvanced).toBeLessThan(1_250_000 + 100);
+    for (let i = 0; i < 20; i++) sim.runFrameForTime(50, 5);
+    expect(sim.runFrameForTime(50).cyclesAdvanced).toBeLessThan(50 * 125_000 + 100);
+  });
+
+  it('goes on with the rest of a frame once the page has had its turn', () => {
+    withToggler();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now++);
+    let frame = (_at: number) => {};
+    vi.stubGlobal('requestAnimationFrame', (next: typeof frame) => {
+      frame = next;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      sim.start();
+      const began = sim.getCurrentCycles();
+      const done = () => sim.getCurrentCycles() - began;
+      frame(0);
+      const turn = done();
+      expect(turn).toBeLessThan(200_000); // of 2,083,333
+      vi.advanceTimersToNextTimer();
+      expect(done()).toBeGreaterThan(1.9 * turn);
+      expect(done()).toBeLessThan(2.1 * turn);
+      vi.runAllTimers();
+      expect(done() / 125_000).toBeCloseTo(1000 / 60, 2);
+      // One that is stopped does not.
+      frame(17);
+      sim.stop();
+      const stopped = done();
+      vi.runAllTimers();
+      expect(done()).toBe(stopped);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('still fires scheduled pin changes during an elided frame (not skipped past)', () => {
     withProgram([NOP, B_BACK_1]);
     const setPin = vi.spyOn(sim, 'setPinState');

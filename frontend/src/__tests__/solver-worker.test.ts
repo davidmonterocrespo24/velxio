@@ -112,6 +112,47 @@ describe("the browser's solver", () => {
     expect(worker.workers).toBe(workers + 1);
   });
 
+  it('hands the one that takes over the resistances it had, too', async () => {
+    await solver.loadCircuit('* divider\nV1 top 0 DC 5\nR1 top mid 1000\nR2 mid 0 1000\n.end');
+    const middle = async (ohms?: number) => {
+      const op = await solver.solveAltered(
+        ohms === undefined ? [] : [{ resistor: 'R2', ohms }],
+        { kind: 'op' },
+        { vectorsOfInterest: ['v(mid)'] },
+      );
+      return op.vectors.get('v(mid)')!.real[0];
+    };
+    expect(await middle()).toBeCloseTo(2.5, 6);
+    expect(await middle(3000)).toBeCloseTo(3.75, 6);
+    vi.spyOn(NgSpiceInteractive.prototype, 'solveState').mockRejectedValueOnce(
+      new EngineDeadError('trap'),
+    );
+    const { workers } = worker;
+    expect(await middle()).toBeCloseTo(3.75, 6);
+    expect(worker.workers).toBe(workers + 1);
+  });
+
+  it('answers what is asked right behind a circuit about that one, on another engine too', async () => {
+    const halves = (volts: number) =>
+      `* halves\nV1 top 0 DC ${volts}\nR1 top mid 1000\nR2 mid 0 1000\n.end`;
+    /** Reads a circuit in and asks about it, in one go. */
+    const ask = async (volts: number) => {
+      const loading = solver.loadCircuit(halves(volts));
+      const [op] = await Promise.all([
+        solver.solveAltered([], { kind: 'op' }, { vectorsOfInterest: ['v(mid)'] }),
+        loading,
+      ]);
+      return op.vectors.get('v(mid)')!.real[0];
+    };
+    expect(await Promise.all([ask(2), ask(4), ask(6)])).toEqual([1, 2, 3]);
+    vi.spyOn(NgSpiceInteractive.prototype, 'loadNetlist').mockRejectedValueOnce(
+      new EngineDeadError('trap'),
+    );
+    const { workers } = worker;
+    expect(await ask(8)).toBeCloseTo(4, 6);
+    expect(worker.workers).toBe(workers + 1);
+  });
+
   it('gives up on a circuit that kills two engines, and solves the next one', async () => {
     await solver.loadCircuit(RC);
     const { workers } = worker;
