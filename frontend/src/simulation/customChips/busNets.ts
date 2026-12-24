@@ -77,6 +77,10 @@ export interface BoardPinHost extends PinManagerLike {
   /** The level the channel carries now: what an output pad of such an
    *  engine last put on it, read when a net forms over that pad. */
   getPinState?(pin: number): boolean;
+  /** The same, undefined for a pin that nothing has put a level on. */
+  peekPinState?(pin: number): boolean | undefined;
+  /** The last level from outside the board, whatever its program drove since (PinManager.peekOutsideLevel). */
+  peekOutsideLevel?(pin: number): boolean | undefined;
   /** The net answers every level proposed for the pin (PinManager.claimLevel). */
   claimLevel?(
     pin: number,
@@ -189,6 +193,8 @@ interface BoardNet {
 // One table per PinManager: board pin numbers repeat on every board, so D2
 // of two Unos in one project are two nets, never one.
 const boardNets = new Map<BoardPinHost, Map<number, BoardNet>>();
+/** Goes up with every change of the drivers in them, and of the circuit's levels (setCircuitLevels). */
+let changes = 0;
 
 // ── Module pulls, for a board whose guest runs elsewhere ────────────────────
 
@@ -256,12 +262,30 @@ export function boardPinPulls(host: BoardPinHost): BoardPinPullEntry[] {
 
 // ── The solved circuit, on the same pins ────────────────────────────────────
 
-const circuitLevels = new WeakMap<BoardPinHost, ReadonlyMap<number, boolean>>();
+const circuitLevels = new WeakMap<BoardPinHost, ReadonlyMap<number, boolean | null>>();
 
-/** The level the solved circuit gives each board pin it has one for, the
- *  chips left out. Replaces what the last solve said. */
-export function setCircuitLevels(host: BoardPinHost, levels: ReadonlyMap<number, boolean>): void {
+/**
+ * The level the solved circuit gives each board pin it has one for, the chips
+ * left out: null where nothing holds it but the pull that the pad may have.
+ * Replaces what the last solve said.
+ */
+export function setCircuitLevels(
+  host: BoardPinHost,
+  levels: ReadonlyMap<number, boolean | null>,
+): void {
   circuitLevels.set(host, levels);
+  changes++;
+}
+
+/** What setCircuitLevels was told last of one pin. */
+export function circuitLevel(host: BoardPinHost, pin: number): boolean | null | undefined {
+  return circuitLevels.get(host)?.get(pin);
+}
+
+/** The level a pad goes to with the circuit alone on it: its pull's, or LOW as a contact opens. */
+function circuitRest(host: BoardPinHost, pin: number): boolean | undefined {
+  const level = circuitLevels.get(host)?.get(pin);
+  return level === null ? host.getPinPull?.(pin) === 1 : level;
 }
 
 /** Is a chip, a bus or a module's resistor right on this pad? Then its level is resolved here. */
@@ -295,7 +319,33 @@ export function boardPinRest(host: BoardPinHost, pin: number): boolean | undefin
   if (padDrive(host, pin).strength === Strength.STRONG || isReportedOutput(host, pin)) return undefined;
   const held = boardPinHeld(host, pin);
   if (held?.driven) return held.level;
-  return circuitLevels.get(host)?.get(pin) ?? held?.level;
+  return circuitRest(host, pin) ?? held?.level;
+}
+
+/** What boardPinLevel found last: a bus asks for the same pin at every frame that nobody answers. */
+let look:
+  | {
+      at: number;
+      host: BoardPinHost;
+      pin: number;
+      held: ReturnType<typeof boardPinHeld>;
+      circuit: boolean | undefined;
+    }
+  | undefined;
+
+/**
+ * The level that something outside an input pad has it at by now: a chip, the
+ * circuit or the resistor of a module. Undefined where none of them does.
+ */
+export function boardPinLevel(host: BoardPinHost, pin: number): boolean | undefined {
+  if (look?.at !== changes || look.host !== host || look.pin !== pin) {
+    const held = boardPinHeld(host, pin);
+    look = { at: changes, host, pin, held, circuit: circuitLevel(host, pin) ?? undefined };
+  }
+  const { held, circuit } = look;
+  if (held?.driven) return held.level;
+  // An edge from another board is there before a solve has it.
+  return circuit === undefined ? held?.level : (host.peekOutsideLevel?.(pin) ?? circuit);
 }
 
 /** The MCU's pad as a driver of its own pin: strong while it drives, a pull
@@ -478,7 +528,7 @@ function recomputeBoardPin(host: BoardPinHost, pin: number, net: BoardNet): void
   // that LOW already, never said it again. A drawn pull-up on a pad without
   // one of its own was never heard at all.
   const circuit =
-    net.drivers.size === 0 && !isReportedOutput(host, pin) ? circuitLevels.get(host)?.get(pin) : undefined;
+    net.drivers.size === 0 && !isReportedOutput(host, pin) ? circuitRest(host, pin) : undefined;
   // A pull (a module's resistor) loses to an output of an engine without the
   // pad channel exactly as to any strong drive: that output is simply not in
   // the resolution, so it is handled with the Z case below.
@@ -533,6 +583,7 @@ export function setBoardPinDrive(
   if (drive.strength <= Strength.HIGHZ) {
     if (!net || !net.drivers.has(driverId)) return;
     net.drivers.delete(driverId);
+    changes++;
     // The pull, or another chip, has the line now: say so before leaving,
     // and through the leaving chip's own door into the guest as well. Its
     // sink goes after the resolution, or a chip that was alone on the pin
@@ -586,6 +637,7 @@ export function setBoardPinDrive(
     byPin.set(pin, net);
   }
   net.drivers.set(driverId, drive);
+  changes++;
   net.sinks.set(driverId, sink);
   recomputeBoardPin(host, pin, net);
 }
@@ -640,6 +692,7 @@ export function clearBusDriversForChip(pm: PinManagerLike, componentId: string):
       queuePullsChanged(pm as BoardPinHost);
     }
     for (const id of gone) net.drivers.delete(id);
+    changes++;
     // Same order as a release: the level the others leave goes into the
     // guest through the departing chip's door too, then the door closes.
     recomputeBoardPin(pm as BoardPinHost, pin, net);
@@ -654,6 +707,7 @@ export function resetBusNets(): void {
   inContention.clear();
   for (const byPin of boardNets.values()) for (const net of byPin.values()) net.unwatch();
   boardNets.clear();
+  changes++;
   pendingPulls.clear();
   resetBusKernel();
 }

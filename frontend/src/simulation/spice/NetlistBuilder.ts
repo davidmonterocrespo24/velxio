@@ -147,6 +147,9 @@ export function sanitizeSpiceId(id: string): string {
   return id.replace(/-/g, '_');
 }
 
+/** What has a net: see BuildNetlistResult.netHold. */
+export type NetHold = 'firm' | 'open' | 'pull';
+
 export interface BuildNetlistResult {
   netlist: string;
   /** "boardId:pinName" → SPICE net name, from the same UF used to build the netlist. */
@@ -184,11 +187,12 @@ export interface BuildNetlistResult {
    * pull cannot beat (FIRM_OHMS), so it reads the same with that pull on.
    * 'open': nothing has it. There are only open contacts, capacitors and
    * gates on it, and the 0 V it solves at are the pull-down of step 7, not a
-   * level of the circuit. Of any other net only a solve can tell, and it is
-   * left out: one behind a junction, a relay's contact or a larger resistor,
-   * a pad's pull among them.
+   * level of the circuit. 'pull': nothing has it but the pulls of the pads that
+   * are on it. Of any other net only a solve can tell, and it is left out: one
+   * behind a junction, a relay's contact or a larger resistor, the pull of a
+   * pad on another net among them.
    */
-  netHold: Map<string, 'firm' | 'open'>;
+  netHold: Map<string, NetHold>;
   /**
    * The pull-downs of step 7, by card, each with the nets it is the reference
    * of: the ones that nothing ties to ground with the pins as they are.
@@ -562,6 +566,8 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   );
   // The nodes between a pin's source and its output impedance.
   const padNodes = new Set<string>();
+  // The pulls that the sketches turned on: each card, and the net it is on.
+  const padPulls = new Map<string, string>();
   for (const board of boards) {
     // The lines that have their driver, and their pull: a line on two pads has one of each.
     const drivenLines = new Set<string>();
@@ -578,9 +584,9 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
           pulledLines.add(line);
           const rail = state.pull === 1 ? pullUpRail(board) : '0';
           if (state.pull === 1) railsNeeded.add(rail);
-          cards.push(
-            `R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} 45000`,
-          );
+          const card = `R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} 45000`;
+          cards.push(card);
+          padPulls.set(card, net);
           if (!netsOfParts.has(net)) sourcedNets.add(net);
         }
         continue;
@@ -832,7 +838,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // one, so the wire labels read from there, as on a bench
   // (velxio/velxio-prod#258).
   const floating = detectFloatingNets(netNames, cards, padNodes);
-  const netHold = new Map<string, 'firm' | 'open'>();
+  const netHold = new Map<string, NetHold>();
   if (boards.length > 0) {
     const firm = reachedFromRails(cards, firmPathNodes);
     const maybe = reachedFromRails(cards, possiblePathNodes);
@@ -840,6 +846,13 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       if (isRailNet(net)) continue;
       if (firm.has(net)) netHold.set(net, 'firm');
       else if (!maybe.has(net)) netHold.set(net, 'open');
+    }
+    if (padPulls.size > 0) {
+      const circuit = cards.filter((card) => !padPulls.has(card));
+      const held = reachedFromRails(circuit, possiblePathNodes);
+      const pulled = new Set([...padPulls.values()].filter((net) => !held.has(net)));
+      for (const nets of floatingGroups(pulled, circuit))
+        if (nets.length === 1) netHold.set(nets[0]!, 'pull');
     }
   }
   const negatives = new Set<string>();

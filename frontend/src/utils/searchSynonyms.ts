@@ -27,7 +27,8 @@
  * "module" and "breakout" (and their plural and localized forms) are here too:
  * people add them to almost any part ("oled module", "relay module",
  * "bme280 breakout"), but most catalogue entries never say it, so requiring
- * the word failed the query. "board" and "shield" are NOT: they name real
+ * the word failed the query. The same for a project: "smart parking SYSTEM",
+ * "riego AUTOMATICO". "board" and "shield" are NOT: they name real
  * kinds of thing ("grove shield", a dev board), and relaxing them turns a
  * narrow query into hundreds of hits.
  */
@@ -51,6 +52,10 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'modules',
   'breakout',
   'breakouts',
+  'system',
+  'automatic',
+  'electronic',
+  'project',
   // es
   'de',
   'del',
@@ -72,6 +77,12 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'mi',
   'modulo', // also pt, it
   'modulos', // also pt
+  'sistema', // also pt, it
+  'automatico', // also pt, it
+  'automatica', // also pt, it
+  'electronico',
+  'electronica',
+  'proyecto',
   // pt
   'da',
   'do',
@@ -86,7 +97,12 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'nos',
   'nas',
   'ao',
+  'eletronico',
+  'eletronica',
+  'projeto',
   // fr
+  'd', // "capteur d'eau", also it, pt ("caixa d'agua")
+  'l', // "l'eau", also it
   'le',
   'les',
   'des',
@@ -98,6 +114,10 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'au',
   'aux',
   'sur',
+  'systeme',
+  'automatique',
+  'electronique',
+  'projet',
   // de
   'der',
   'die',
@@ -113,6 +133,9 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'zur',
   'im',
   'modul',
+  'automatisch',
+  'elektronisch',
+  'projekt',
   // it
   'il',
   'lo',
@@ -126,6 +149,9 @@ export const STOPWORDS: ReadonlySet<string> = new Set([
   'dei',
   'nel',
   'nella',
+  'elettronico',
+  'elettronica',
+  'progetto',
 ]);
 
 interface Concept {
@@ -695,13 +721,205 @@ const CONCEPTS: Concept[] = [
       'lampeggiare',
     ],
   },
-  { en: ['traffic light'], words: ['semaforo', 'ampel', 'feu'] },
-  { en: ['alarm'], words: ['alarma', 'alarme', 'allarme'] },
-  { en: ['fan'], words: ['ventilador', 'ventilateur', 'lufter', 'ventola'] },
+  { en: ['traffic light'], words: ['semaforo', 'ampel', 'feu', 'tricolore'] },
+  { en: ['alarm'], words: ['alarma', 'alarme', 'allarme', 'alarmanlage'] },
+  { en: ['fan'], words: ['ventilador', 'ventilateur', 'lufter', 'ventola', 'ventilatore'] },
   {
     en: ['door', 'lock'],
-    words: ['cerradura', 'fechadura', 'serrure', 'schloss', 'tur', 'serratura'],
+    words: ['cerradura', 'fechadura', 'serrure', 'schloss', 'turschloss', 'tur', 'serratura'],
   },
+  // Places and everyday things: what people call the project they want to
+  // build ("estacionamiento inteligente", "riego automatico"). The examples
+  // are named in English, and no part has any of these words.
+  {
+    en: ['smart'],
+    words: ['inteligente', 'inteligentes', 'intelligent', 'intelligente', 'connecte', 'connectee'],
+  },
+  {
+    en: ['door'],
+    words: ['puerta', 'puertas', 'porta', 'portas', 'porte', 'portes', 'porton', 'portao'],
+  },
+  {
+    en: ['parking'],
+    words: [
+      'carpark',
+      'estacionamiento',
+      'estacionamientos',
+      'parqueo',
+      'parqueadero',
+      'aparcamiento',
+      'estacionamento',
+      'stationnement',
+      'parkhaus',
+      'parkplatz',
+      'einparkhilfe',
+      'parcheggio',
+    ],
+  },
+  {
+    en: ['garage', 'parking'],
+    words: ['garaje', 'cochera', 'garagem', 'autorimessa'],
+  },
+  {
+    // The parking sensor: "sensor de reversa", "sensor de re", "radar de recul".
+    en: ['reverse', 'parking'],
+    words: ['reversa', 'retroceso', 're', 'recul', 'retromarcia'],
+  },
+  {
+    en: ['barrier'],
+    words: ['barrera', 'talanquera', 'cancela', 'barriere', 'schranke', 'sbarra'],
+  },
+  { en: ['toll'], words: ['peaje', 'pedagio', 'peage', 'maut', 'pedaggio'] },
+  {
+    en: ['pedestrian', 'crossing'],
+    words: [
+      'crosswalk',
+      'peaton',
+      'peatonal',
+      'cruce',
+      'pedestre',
+      'faixa',
+      'pieton',
+      'fussganger',
+      'zebrastreifen',
+      'pedone',
+      'pedoni',
+      'pedonale',
+    ],
+  },
+  {
+    en: ['bin', 'trash'],
+    words: [
+      'garbage',
+      'dustbin',
+      'rubbish',
+      'basura',
+      'basurero',
+      'tacho',
+      'papelera',
+      'caneca',
+      'lixo',
+      'lixeira',
+      'poubelle',
+      'mull',
+      'mulleimer',
+      'cestino',
+      'spazzatura',
+      'pattumiera',
+    ],
+  },
+  {
+    en: ['farm', 'greenhouse', 'plant'],
+    words: ['granja', 'finca', 'fazenda', 'ferme', 'bauernhof', 'fattoria'],
+  },
+  {
+    en: ['greenhouse', 'plant'],
+    words: [
+      'garden',
+      'invernadero',
+      'huerto',
+      'huerta',
+      'jardin',
+      'estufa',
+      'horta',
+      'jardim',
+      'serre',
+      'gewachshaus',
+      'garten',
+      'serra',
+      'giardino',
+      'orto',
+    ],
+  },
+  {
+    en: ['watering', 'irrigation'],
+    words: ['riego', 'regar', 'irrigacao', 'rega', 'arrosage', 'bewasserung', 'irrigazione', 'innaffiatura'],
+  },
+  // Not 'water': a robot is a tank too ("robot tanque").
+  {
+    en: ['tank'],
+    words: ['tanque', 'cisterna', 'caixa', 'reservatorio', 'reservoir', 'wassertank', 'serbatoio'],
+  },
+  {
+    en: ['fill', 'level'],
+    words: [
+      'llenar',
+      'llenado',
+      'encher',
+      'enchimento',
+      'remplir',
+      'remplissage',
+      'befullen',
+      'riempire',
+      'riempimento',
+    ],
+  },
+  { en: ['pump'], words: ['bomba', 'pompe', 'pumpe', 'pompa'] },
+  {
+    en: ['smart home', 'home', 'house'],
+    words: [
+      'casa',
+      'hogar',
+      'vivienda',
+      'domotica',
+      'residencial',
+      'maison',
+      'domotique',
+      'haus',
+      'hausautomation',
+    ],
+  },
+  {
+    en: ['room'],
+    words: ['habitacion', 'cuarto', 'sala', 'salon', 'quarto', 'chambre', 'zimmer', 'stanza'],
+  },
+  { en: ['classroom'], words: ['aula', 'salon', 'klassenzimmer'] },
+  { en: ['kitchen'], words: ['cocina', 'cozinha', 'cuisine', 'kuche', 'cucina'] },
+  { en: ['leak'], words: ['fuga', 'vazamento', 'fuite', 'leck', 'perdita'] },
+  { en: ['gas'], words: ['gaz', 'gasmelder'] },
+  { en: ['fire', 'flame'], words: ['incendio', 'incendie', 'brand', 'brandmelder', 'rauchmelder'] },
+  { en: ['detector', 'sensor'], words: ['detecteur', 'melder', 'rivelatore', 'rilevatore'] },
+  {
+    en: ['burglar', 'security'],
+    words: [
+      'thief',
+      'intruder',
+      'antirrobo',
+      'ladron',
+      'intruso',
+      'ladrao',
+      'voleur',
+      'cambrioleur',
+      'einbrecher',
+      'antifurto',
+      'ladro',
+    ],
+  },
+  { en: ['security'], words: ['seguridad', 'seguranca', 'securite', 'sicherheit', 'sicurezza'] },
+  {
+    en: ['password', 'code'],
+    words: ['clave', 'contrasena', 'codigo', 'senha', 'passwort', 'kennwort', 'codice'],
+  },
+  {
+    en: ['street light', 'street lamp'],
+    words: [
+      'streetlight',
+      'farola',
+      'alumbrado',
+      'poste',
+      'iluminacion',
+      'iluminacao',
+      'lampadaire',
+      'eclairage',
+      'laterne',
+      'strassenlaterne',
+      'strassenbeleuchtung',
+      'lampione',
+      'lampioni',
+      'illuminazione',
+    ],
+  },
+  { en: ['street'], words: ['calle', 'rua', 'publico', 'publica', 'rue', 'publique', 'strasse', 'strada'] },
   { en: ['matrix'], words: ['matriz', 'matrice'] },
   { en: ['dice'], words: ['dado', 'dados', 'wurfel'] },
   {

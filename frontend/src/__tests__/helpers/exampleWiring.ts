@@ -60,8 +60,12 @@ interface ExampleCanvas {
 
 type End = { componentId: string; pinName: string };
 
+/** The page and the scripts that come with some projects (a 3D scene's) run in the tab: they are no part of the program. */
 const sources = (files: ReadonlyArray<{ name: string; content: string }>): string =>
-  files.map((f) => f.content).join('\n');
+  files
+    .filter((f) => !/\.(html|m?js)$/i.test(f.name))
+    .map((f) => f.content)
+    .join('\n');
 
 /** The canvas the loader makes of an example, with what each board runs. */
 export function exampleCanvas(example: ExampleProject): ExampleCanvas {

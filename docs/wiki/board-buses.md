@@ -157,7 +157,7 @@ chip-select edges, never per byte, and every frame is resolved from that set:
 
 | Selected members that drive MISO | MISO the master reads | Diagnostic |
 |---|---|---|
-| 0 | the idle line, `0xFF` | none |
+| 0 | the level of its pad, below | none |
 | 1 | that device's answer | none |
 | 2 or more | the bit-wise AND of their answers | `spi-contention` |
 
@@ -191,10 +191,15 @@ Where the chip select comes from (`registry.ts`, `csSource`):
 | a pin of another board | `spi-cross-board`, treated as unconnected |
 | nothing | `csWhenFloating`: `'selected'` means the chip pulls it active itself; anything else is deselected plus `spi-cs-floating` |
 
-The idle level of MISO is `0xFF` for a controller of every host (D-012). D-012
-also foresaw `0x00` when the canvas has a pull-down on that net; that half is
-in the code only for a [software bus](#software-buses), which has the pad
-itself to read.
+A frame that no device answers reads the level the MISO pad has at that moment
+(D-012, `quietMiso` in `fabric.ts`): what something outside has it at, which is
+a chip, the solved circuit, a part or the resistor of a module (`boardPinLevel`
+in `customChips/busNets.ts`), and with nothing there what its own pull gives.
+What the program drove on it before SPI.begin() is no part of that
+(`PinManager.peekOutsideLevel`). A pad in the air with no pull reads `0xFF`. One
+of an RP2040 or RP2350 keeps the pull-down of its reset, and reads `0x00`. MOSI
+wired to MISO gives back what is sent. A [software bus](#software-buses) reads
+the pad itself, and the backend's QEMU workers answer `0xFF`.
 
 **I2C** (`i2cBus.ts`). The address phase is an ACK vote: every clocked target
 that has the address sees the START, and the controller reads an ACK if any
@@ -637,7 +642,7 @@ the pins of other boards, and puts the slave on the bus of any master it finds
 there (`BusRegistry.relinkSlaves`), as one more device beside the sensors and
 the chips. An engine that wants its boards to be slaves supplies the port;
 there is no code for any pair of boards. Today these do: the ATmega
-(`AvrSpiSlave.ts`, `AvrTwiSlave` in `AVRSimulator.ts`), the RP2040
+(`AvrSpiSlave.ts`, `AvrTwiSlave` in `AVRSimulator.ts`), the RP2040 and the RP2350
 (`rpSlaves.ts`) and the in-browser STM32 (pro); the other engines model only the
 master.
 
@@ -653,7 +658,7 @@ writes the one that is its own:
   the wire, their time, and how long the slave may hold SCL.
 - `I2cSlaveUnit` and `SpiSlaveUnit`, in the same files, are what is left: what
   the block does with a byte, by its manual. `dwI2c.ts` and `pl022Slave.ts` are
-  the RP2040's; the RP2350 has the same blocks.
+  the RP2040's and the RP2350's.
 
 Every board runs a frame's worth of its own time in one go, so a whole
 transaction of the master's goes by while its slave stands still, and a slave
@@ -688,13 +693,13 @@ Three things go with it:
   and again an SCL period later. And a board that is a master too hears the START
   of another (`I2cTarget.busy`), and keeps off the bus until the STOP.
 
-A Pico as an SPI slave does what its block does, which a master written for an
-ATmega may not expect. In modes 0 and 2 it takes one byte for each time SS goes
-low, and the rest are lost: send a byte per select, or use mode 1 or 3. It hears
-of what came at the fourth byte, or 32 bit times after the last one, so a master
-that wants an answer to a byte waits that long before the next. And it drives its
-MISO even while it is not selected, so it cannot share that line with another
-slave.
+A Pico, or a board with an RP2350, as an SPI slave does what its block does,
+which a master written for an ATmega may not expect. In modes 0 and 2 it takes
+one byte for each time SS goes low, and the rest are lost: send a byte per
+select, or use mode 1 or 3. It hears of what came at the fourth byte, or 32 bit
+times after the last one, so a master that wants an answer to a byte waits that
+long before the next. And an RP2040 drives its MISO even while it is not
+selected, so it cannot share that line with another slave.
 
 An SPI slave whose SS goes to no pin of its master is never selected, and its
 monitor says so (`spi-cs-floating`); SS to GND selects it for good.
@@ -1171,7 +1176,7 @@ reopened.
 | D-009 | migration on one branch, no permanent double paths |
 | D-010 | the demo I2C devices at 0x48, 0x50 and 0x68 are gone; a bus with nothing on it answers nothing |
 | D-011 | wrong SPI mode is a diagnostic, not bit emulation |
-| D-012 | idle MISO is the net's level, `0xFF` |
+| D-012 | idle MISO is the net's level, else what the pad's own pull gives, else `0xFF` |
 | D-013 | `on_exchange`: a chip may answer the byte it receives |
 | D-014 | the microSD's cost in the QEMU worker is accepted |
 
@@ -1191,7 +1196,7 @@ reopened.
 | `buses/lentGuest.ts` | the guest of a slave port, and what holds it (for an engine on the page) |
 | `buses/i2cSlaveHost.ts`, `buses/spiSlaveHost.ts` | the wire side of a slave port, over an engine's unit |
 | `AvrSpiSlave.ts` | the ATmega's SPI unit as a slave |
-| `rpSlaves.ts`, `dwI2c.ts`, `pl022Slave.ts` | the slave ports of the RP2040, and their two blocks |
+| `rpSlaves.ts`, `dwI2c.ts`, `pl022Slave.ts` | the slave ports of the RP2040 and the RP2350, and their two blocks |
 | `buses/softSpi.ts`, `softI2c.ts`, `softUart.ts`, `uartFrame.ts` | the software buses and the UART frame maths |
 | `buses/pinFunctions.ts`, `boardPinTables/` | the static routing tables |
 | `buses/storeResolver.ts`, `boardPins.ts` | the store's net resolver and the PinManager adapter |

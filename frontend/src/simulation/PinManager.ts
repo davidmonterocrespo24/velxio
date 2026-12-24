@@ -75,6 +75,8 @@ export class PinManager {
   private pwmListeners: Map<number, Set<PwmCallback>> = new Map();
   private analogListeners: Map<number, Set<AnalogCallback>> = new Map();
   private pinStates: Map<number, boolean> = new Map();
+  // See peekOutsideLevel.
+  private outsideLevels: Map<number, boolean> = new Map();
   private pwmValues: Map<number, number> = new Map();
   private pinVolts: Map<number, PinVolts> = new Map();
   private pinVoltsListeners: Map<number, Set<PinVoltsCallback>> = new Map();
@@ -230,6 +232,8 @@ export class PinManager {
         const portBit = (newValue & mask) !== 0;
         if (!isInput && !this.outputPins.has(arduinoPin)) {
           this.outputPins.add(arduinoPin);
+          // An INPUT that was declared before is news the next time.
+          this.pinDirections.delete(arduinoPin);
           newlyDriven = true;
         }
         if (!isInput && this.pads.peek(arduinoPin)?.drive !== (portBit ? 'high' : 'low')) {
@@ -304,6 +308,15 @@ export class PinManager {
   }
 
   /**
+   * The level that something outside the board put on the pin last, whatever
+   * the program has driven there since. peekPinState still has the program's
+   * own level when it lets go of the pin, until somebody puts another there.
+   */
+  peekOutsideLevel(arduinoPin: number): boolean | undefined {
+    return this.outsideLevels.get(arduinoPin);
+  }
+
+  /**
    * Set a single pin state and notify listeners.
    * Alias for triggerPinChange — used by ESP32-C3, RISC-V, and RP2040 simulators.
    *
@@ -329,11 +342,10 @@ export class PinManager {
     // thread until the sim WebSocket timed out.
     const newlyClassified = source === 'mcu' && !this.outputPins.has(pin);
     const resolver = this.levelResolvers.get(pin);
-    if (resolver) {
-      const resolved = resolver(state, source);
-      if (resolved === undefined) return;
-      state = resolved;
-    }
+    const resolved = resolver ? resolver(state, source) : state;
+    if (source === 'external') this.outsideLevels.set(pin, resolved ?? state);
+    if (resolved === undefined) return;
+    state = resolved;
     const current = this.pinStates.get(pin);
     if (current === state) {
       if (source === 'mcu') this.outputPins.add(pin);
@@ -493,6 +505,7 @@ export class PinManager {
       this.pinStates.delete(pin);
       if (state && level === undefined) wereHigh.push(pin);
     }
+    this.outsideLevels = new Map(held);
     // Cutting power also stops the PWM peripherals. Their duty is a
     // SEPARATE channel from pinStates and used to survive the reset: on a
     // board whose PWM lives in hardware (ESP32 LEDC reports `ledc_duty`
