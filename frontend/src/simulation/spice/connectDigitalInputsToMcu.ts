@@ -61,7 +61,7 @@
 import { useSimulatorStore, getBoardSimulator, getBoardPinManager } from '../../store/useSimulatorStore';
 import { busRegistry } from '../buses/registry';
 import { edgesDue, joinedPads, levelsHanded, LINK_MAX_AHEAD_S } from '../Interconnect';
-import { isPartOwnedPin } from '../partPinOwnership';
+import { isPadTaken, isPartOwnedPin } from '../partPinOwnership';
 import { isServedPad, onPadsGivenBack } from '../readBack/servedPads';
 import { fromSolve } from '../solvedLevels';
 import { boardPinHeld, setCircuitLevels } from '../customChips/busNets';
@@ -158,8 +158,7 @@ export function connectDigitalInputsToMcu(): () => void {
       const isStm32 = isStm32BoardKind(board.boardKind);
       const gpioOf = (pinName: string): number =>
         isStm32 ? stm32PinNameToLinear(pinName) : gpioFromPinName(pinName, board.boardKind);
-      const isOwned = (gpio: number): boolean =>
-        isPartOwnedPin(board.id, gpio) || (sim.ownsPin?.(gpio) ?? false);
+      const isOwned = (gpio: number): boolean => isPadTaken(board.id, sim, gpio);
       const heldOn = (gpio: number) => (pm ? boardPinHeld(pm, gpio) : undefined);
       /** A chip or a module of this tab has the line: the guest reads that. */
       const hold = (gpio: number, level: boolean): void => {
