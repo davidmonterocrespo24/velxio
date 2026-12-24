@@ -29,6 +29,8 @@ import {
   type RpUartLike,
 } from './rpUartLine';
 import type { SerialLink } from '../store/serialWire';
+import { GuestHolds, LentGuest } from './buses/lentGuest';
+import { RpI2cSlavePort, RpSpiSlavePort } from './rpSlaves';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
 import type {
@@ -133,6 +135,8 @@ const TURN_WALL_MS = 12;
 // when it should. At a fixed 1 ms, the 5 us wait that ends every sleep_us and
 // delayMicroseconds of the pico-sdk took 1004 us.
 const IDLE_SLICE_MAX_CYCLES = CYCLES_PER_MS; // 1 ms
+/** With a slave on another board, which goes on with this one after each. */
+const SLAVE_SLICE_NANOS = 20_000;
 const IDLE_SLICE_MIN_CYCLES = CYCLES_PER_MS / 1000; // 1 us, one count of the guest's TIMER
 /** How many turns in a row a register must move on to be a loop's own count. */
 const COUNT_TURNS = 4;
@@ -427,38 +431,6 @@ const SPI_PAD_SIGNAL = ['miso', 'cs', 'sck', 'mosi'] as const;
 function frameBits(spi: RpSpi): number {
   const bits = spi.dataBits;
   return bits >= 4 ? bits : 8;
-}
-
-/** DW_apb_i2c IC_RAW_INTR_STAT and its TX_EMPTY bit. */
-const IC_RAW_INTR_STAT = 0x34;
-const IC_INTR_TX_EMPTY = 1 << 4;
-/** Controllers whose TX_EMPTY already reads as a level (patched, or a fixed engine). */
-const levelledTxEmpty = new WeakSet<object>();
-
-/**
- * Make IC_RAW_INTR_STAT.TX_EMPTY read as the level the datasheet describes:
- * high whenever the TX FIFO is at or below IC_TX_TL. rp2040js (1.3.2) only
- * sets it as an event after it processes a command, and an address NACK
- * flushes the FIFO without processing the queued byte, so the bit never rose:
- * pico-sdk's i2c_write_blocking polls it before looking at TX_ABRT, and every
- * Wire write to an absent address sat out the whole Wire timeout and reported
- * 5 (timeout) instead of 2 (address NACK). The engine completes every command
- * synchronously, so a FIFO at the threshold is also a shift register at rest.
- * Only the raw status read by polling code is widened; the interrupt line is
- * the engine's own. The same fix RP2350Simulator applies to rp2350js <= 1.1.0,
- * and feature-detected the same way: an idle controller must read it high.
- */
-function levelTxEmpty(i2c: RPI2C): void {
-  if (levelledTxEmpty.has(i2c)) return;
-  levelledTxEmpty.add(i2c);
-  if (i2c.readUint32(IC_RAW_INTR_STAT) & IC_INTR_TX_EMPTY) return;
-  const peek = i2c as unknown as { txFIFO: { itemCount: number }; txThreshold: number };
-  const read = i2c.readUint32.bind(i2c);
-  i2c.readUint32 = (offset: number): number => {
-    const v = read(offset);
-    if (offset === IC_RAW_INTR_STAT && peek.txFIFO.itemCount <= peek.txThreshold) return v | IC_INTR_TX_EMPTY;
-    return v;
-  };
 }
 
 /**
@@ -822,6 +794,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.spiRouting[unit] = r;
     this.spiRoutingKey[unit] = key;
     this.spiPorts[unit].routingChanged?.();
+    this.spiSlaves[unit].changed();
   }
 
   /**
@@ -847,6 +820,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.i2cRouting[unit] = r;
     this.i2cRoutingKey[unit] = key;
     this.i2cBuses[unit].routingChanged();
+    this.i2cSlaves[unit].changed();
   }
 
   /**
@@ -859,6 +833,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     for (const unit of [0, 1] as const) {
       const spi = mcu.spi[unit];
       const port = this.spiPorts[unit];
+      this.spiSlaves[unit].attach(spi);
       spi.onTransmit = (v: number) => this.clockSpiFrame(mcu, spi, port, unit, v);
       // The old SoC's CSn goes with it.
       this.spiCsAlarms[unit]?.cancel();
@@ -919,6 +894,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
    * `wireRpI2cToBus`.
    */
   private i2cBuses: [I2CBusManager, I2CBusManager];
+  /** The same controllers, and the SPI ones, as slaves of a master on another board. */
+  private readonly i2cSlaves: [RpI2cSlavePort, RpI2cSlavePort];
+  private readonly spiSlaves: [RpSpiSlavePort, RpSpiSlavePort];
 
   /**
    * Wire/Wire1, SPI/SPI1 and Serial1/Serial2 on the scope
@@ -939,6 +917,14 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     this.i2cBuses = [
       new I2CBusManager(nullI2CMaster(), { unit: 0, name: 'I2C0', routing: () => this.i2cRouting[0] }),
       new I2CBusManager(nullI2CMaster(), { unit: 1, name: 'I2C1', routing: () => this.i2cRouting[1] }),
+    ];
+    this.i2cSlaves = [
+      new RpI2cSlavePort(this.guest, () => this.i2cRouting[0]),
+      new RpI2cSlavePort(this.guest, () => this.i2cRouting[1]),
+    ];
+    this.spiSlaves = [
+      new RpSpiSlavePort(this.guest, () => this.spiRouting[0], false),
+      new RpSpiSlavePort(this.guest, () => this.spiRouting[1], false),
     ];
     this.spiPorts = [
       new RpSpiPort(0, () => this.rp2040?.spi[0] ?? null, () => this.spiRouting[0]),
@@ -1002,6 +988,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       },
       spi: this.spiPorts,
       i2c: this.i2cBuses,
+      spiPeripheral: this.spiSlaves,
+      i2cPeripheral: this.i2cSlaves,
       uart: this.uartPorts,
       clock: this.guestClock(),
       setResetHandler: (handler) => {
@@ -1032,6 +1020,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           this.partTimers.delete(timer);
         };
       },
+      onSlice: (cb) => this.guest.onSlice(cb),
     };
   }
 
@@ -1498,9 +1487,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     requestElectricalResolve();
 
     release();
-    if (this.holds > 0) return;
+    if (this.holds.on) return;
     // The page has its turn first: a program may restart for ever.
-    this.owed = this.restOfFrame;
+    this.owed += this.restOfFrame;
     this.restOfFrame = 0;
   }
 
@@ -1674,7 +1663,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     const busManager = this.i2cBuses[bus];
     busManager.attachMaster(i2c);
     wireRpI2cToBus(i2c, busManager);
-    levelTxEmpty(i2c);
+    this.i2cSlaves[bus].attach(i2c);
   }
 
   /**
@@ -1782,29 +1771,42 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
 
   // ── Public API ───────────────────────────────────────────────────────────
 
-  /** Holds on the guest (holdGuest): while any is on, no cycle runs. */
-  private holds = 0;
+  /** This board as its own frames run it, and a master on another board that it is the slave of. */
+  private readonly guest = new LentGuest(
+    () => this.clockMs() / 1000,
+    (seconds, asked) => {
+      if (!this.rp2040) return;
+      const { lent } = this;
+      this.lent = asked ? 'asked' : 'time';
+      this.guest.during(() => this.advance(seconds * 1e9, Infinity));
+      this.lent = lent;
+      if (this.restartDue && !this.guest.inside) this.restartChip();
+    },
+  );
+  /** A master runs the guest: until its program has done something, or for the time to go by. */
+  private lent: 'asked' | 'time' | null = null;
+
+  /** Holds on the guest (holdGuest): while any is on, no cycle of its own frames runs. */
+  private readonly holds = new GuestHolds(() => {
+    const { core } = this.rp2040!;
+    return { at: () => `${core.PC},${core.SP}`, interrupt: () => void core.checkForInterrupts() };
+  });
 
   /**
    * Stop the guest where it is until the returned release is called: a frame
    * runs no cycle, so the guest's clock stands still, and a frame that is
    * under way ends after the instruction that asked. An ADC hook holds its
    * guest at a conversion whose input is still being solved
-   * (edgeSolveHold.ts, velxio/velxio-prod#299).
+   * (edgeSolveHold.ts, velxio/velxio-prod#299). `now` is for a master on
+   * another board that cannot wait for that (GuestHolds).
    */
-  holdGuest(): () => void {
-    this.holds++;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.holds--;
-    };
+  holdGuest(now?: () => void): () => void {
+    return this.holds.add(now);
   }
 
   /** True while a hold is on (holdGuest). */
   get guestHeld(): boolean {
-    return this.holds > 0;
+    return this.holds.on;
   }
 
   // ── What the program reads through the circuit (readBack/) ─────────────────
@@ -1830,9 +1832,9 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         if (gpio.outputEnable) gpio.setInputValue(level);
         else this.putPad(pin, level);
       },
-      hold: () => this.holdGuest(),
+      hold: () => (this.lent ? null : this.holdGuest(() => this.readBack!.leave())),
       resume: () => {
-        if (this.running && this.holds === 0 && this.restOfFrame > 0)
+        if (this.running && !this.holds.on && this.restOfFrame > 0)
           this.turn(() => this.runCycles(this.restOfFrame, TURN_WALL_MS));
       },
     });
@@ -1879,8 +1881,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     }
     if (!this.running || this.owed === 0) return;
     this.rest = setTimeout(() => {
-      if (this.running && this.holds === 0)
-        this.turn(() => this.runCycles(this.owed, TURN_WALL_MS));
+      if (this.running && !this.holds.on) this.turn(() => this.runCycles(this.owed, TURN_WALL_MS));
     }, 0);
   }
 
@@ -1902,11 +1903,16 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
     // backgrounded tab must not trigger a multi-second catch-up burst).
     let dt = deltaMs > 0 ? deltaMs : 1000 / FPS;
     if (dt > MAX_DELTA_MS) dt = MAX_DELTA_MS;
-    const due = Math.min(
-      CYCLES_PER_MS * dt * this.speed + this.owed,
-      CYCLES_PER_MS * MAX_DELTA_MS * this.speed,
-    );
-    return this.runCycles(Math.max(1, Math.floor(due)), wallMs);
+    // The slave of a master on another board goes as far as that has come.
+    const left = this.guest.toMaster();
+    if (left !== null) {
+      const ran = this.runCycles(Math.floor(left * F_CPU), wallMs);
+      this.owed = 0; // the next frame asks again how far that is
+      return ran;
+    }
+    const most = CYCLES_PER_MS * MAX_DELTA_MS * this.speed;
+    const due = Math.min(CYCLES_PER_MS * dt * this.speed + this.owed, most);
+    return this.runCycles(Math.floor(this.guest.less(due / F_CPU, most / F_CPU) * F_CPU), wallMs);
   }
 
   private runCycles(
@@ -1918,23 +1924,53 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
   } {
     this.restOfFrame = 0;
     this.owed = 0;
-    if (!this.rp2040 || this.holds > 0) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
+    if (!this.rp2040 || this.holds.on) return { cyclesAdvanced: 0, instructionsExecuted: 0 };
     // A byte that waited for the guest to open its UART goes now.
     this.pumpUart(0);
     this.pumpUart(1);
-    const { core } = this.rp2040;
-    const clock = this.rp2040.clock as unknown as SimClock;
+    const ran = this.guest.during(() => this.advance(cyclesTarget * CYCLE_NANOS, wallMs));
+    this.guest.framed();
+    if (this.holds.on) this.restOfFrame = cyclesTarget - ran.cyclesAdvanced;
+    // The Wire and SPI edges the clock reached this frame go to the scope
+    // in one go; the ones drawn ahead of it wait (busScope.ts).
+    this.releaseScopeEdges();
+    if (this.restartDue) this.restartChip();
+    return ran;
+  }
+
+  /** The guest goes on for so many nanoseconds, or as far as `wallMs` of the page's time go: the rest is `owed` then. */
+  private advance(
+    nanos: number,
+    wallMs: number,
+  ): {
+    cyclesAdvanced: number;
+    instructionsExecuted: number;
+  } {
+    const { core } = this.rp2040!;
+    const { guest, holds, lent } = this;
+    const clock = this.rp2040!.clock as unknown as SimClock;
     // The levels of the inputs, and above them a count of the program's own moves.
     // Not the levels of the outputs: a wave of the PWM or the PIO is no reason to wake.
     const gpioSnapshot = () =>
       (this.rp2040!.gpioValues & ~this.driven) + (this.padMoves % 0x100000) * 2 ** 32;
 
     const began = clock.nanos;
-    const end = began + cyclesTarget * CYCLE_NANOS;
-    const until = performance.now() + wallMs;
+    const end = began + nanos;
+    let until = performance.now() + wallMs;
     let turns = 0;
     let instructionsExecuted = 0;
-    while (clock.nanos < end && this.holds === 0) {
+    /** With slaves on other boards: where they go on next, and how far one skip may go meanwhile. */
+    let slaves = guest.leads ? began : Infinity;
+    const most = guest.leads ? SLAVE_SLICE_NANOS : Infinity;
+    while (
+      clock.nanos < end &&
+      (!holds.on || (lent !== null && !this.restartDue && holds.passes(lent === 'asked')))
+    ) {
+      if (clock.nanos >= slaves) {
+        slaves = clock.nanos + SLAVE_SLICE_NANOS;
+        until += guest.takeSlaves();
+        continue; // one of them may have run this guest in turn
+      }
       if ((++turns & 1023) === 0 && performance.now() > until) {
         this.owed = (end - clock.nanos) / CYCLE_NANOS;
         break;
@@ -1946,7 +1982,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
         // neither, the frame's time passes all the same: a guest that waits
         // for a pin alone used to stop its own clock, so the level another
         // board had placed on that clock never came and it slept for good.
-        if (!this.advanceClock(end, clock) && core.waiting) break;
+        if (!this.advanceClock(Math.min(end, clock.nanos + most), clock) && core.waiting) break;
       } else if (this.idleDetector.observe(core.PC, gpioSnapshot, core.registers)) {
         // Detected a side-effect-free busy-wait spin (e.g. delay()): advance
         // the clock over it instead of grinding every cycle. Capped at the
@@ -1971,7 +2007,8 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
           Math.max(IDLE_SLICE_MIN_CYCLES, Math.floor((now - this.waitFrom) / IDLE_SLICE_PART)),
         );
         const budget = this.lines ? this.lines.skipBudget(slice, now) : slice;
-        if (this.advanceClock(Math.min(end, clock.nanos + budget * CYCLE_NANOS), clock)) {
+        const skip = Math.min(budget * CYCLE_NANOS, most);
+        if (this.advanceClock(Math.min(end, clock.nanos + skip), clock)) {
           // One more turn of the loop is all a wait needs to see its deadline.
           this.idleDetector.noteElided(1);
         } else {
@@ -1985,11 +2022,6 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       if (this.readBack?.due) this.readBack.settle();
     }
     const cyclesDone = (clock.nanos - began) / CYCLE_NANOS;
-    if (this.holds > 0) this.restOfFrame = cyclesTarget - cyclesDone;
-    // The Wire and SPI edges the clock reached this frame go to the scope
-    // in one go; the ones drawn ahead of it wait (busScope.ts).
-    this.releaseScopeEdges();
-    if (this.restartDue) this.restartChip();
     return { cyclesAdvanced: cyclesDone, instructionsExecuted };
   }
 
