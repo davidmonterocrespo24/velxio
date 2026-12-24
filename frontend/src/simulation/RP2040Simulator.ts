@@ -18,6 +18,7 @@ import {
 } from './readBack/seat';
 import { requestElectricalResolve } from './spice/electricalResolveHook';
 import { carryOver, onRestart, type RestartCause } from './rp2040Restart';
+import { wireTransmitInterrupt } from './rp2040Uart';
 import {
   USB_CDC_LINK,
   rpUartLink,
@@ -1582,6 +1583,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
       this.uartInbox[unit].length = 0;
       this.uartWire[unit] = null;
       const uart = mcu.uart[unit];
+      wireTransmitInterrupt(mcu, uart);
       uart.onByte = (value: number) => this.uartTransmitted(mcu, unit, value);
       const read = uart.readUint32.bind(uart);
       uart.readUint32 = (offset: number): number => {
