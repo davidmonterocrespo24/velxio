@@ -463,11 +463,19 @@ export class PinManager {
    * MCU is restarting from 0 — there's no "resume" race to worry
    * about; the firmware will re-drive every pin from setup() once it
    * boots.
+   *
+   * `held` is for a chip that starts over while the board stays on: the level
+   * that something outside it gives each pin. A pin that is at that level
+   * already keeps it, and the caller puts the others at it: nobody hears an
+   * edge that is not on the wire, nor one twice.
    */
-  hardResetPinStates(): void {
+  hardResetPinStates(held?: ReadonlyMap<number, boolean>): void {
     const wereHigh: number[] = [];
     for (const [pin, state] of this.pinStates) {
-      if (state) wereHigh.push(pin);
+      const level = held?.get(pin);
+      if (level === state) continue;
+      this.pinStates.delete(pin);
+      if (state && level === undefined) wereHigh.push(pin);
     }
     // Cutting power also stops the PWM peripherals. Their duty is a
     // SEPARATE channel from pinStates and used to survive the reset: on a
@@ -482,7 +490,6 @@ export class PinManager {
     for (const [pin, duty] of this.pwmValues) {
       if (duty > 0) wereDriven.push(pin);
     }
-    this.pinStates.clear();
     this.outputPins.clear();
     this.pinDirections.clear();
     this.pinPulls.clear();
