@@ -134,7 +134,7 @@ Arduino Sketch (.ino)
 | ADC | 5 channels (GPIO26–29 + internal temp sensor, ch4) |
 | PWM | Available on any GPIO |
 | Timers | Used internally for `delay()`, `millis()` |
-| Watchdog | Present (reads return 0) |
+| Watchdog | Counts down, or is triggered, and [restarts the chip](#restarts) |
 | PLL / Clock | `clk_sys` follows PLL_SYS and the CLOCKS registers, also in the middle of a run (`set_sys_clock_khz()`, `machine.freq()`) |
 | PIO | Both blocks: every state machine on the ticks of its own clock divider, with delays, side-set, stalls, FIFOs and IRQs |
 | DMA | 12 channels, paced by the requests of the peripherals (of the PIO for sound over I2S, for instance) |
@@ -252,6 +252,18 @@ loadBinary(base64: string): void {
 
 The bootrom B1 (`rp2040-bootrom.ts`) contains the RP2040's factory-programmed ROM code, required for correct flash XIP (eXecute In Place) initialization.
 
+### Restarts
+
+A program can restart its own board: with the watchdog, which runs out or is triggered (`rp2040.reboot()`, `machine.reset()`, `machine.WDT`, `watchdog_reboot()`), and with `SYSRESETREQ` (`NVIC_SystemReset()`). `rp2040js` carries out neither. `simulation/rp2040Restart.ts` hears of both, and `RP2040Simulator` puts a new chip in the place of the old one, between two instructions of the same run.
+
+| What | After a restart |
+| ---- | --------------- |
+| SRAM, flash, the watchdog's scratch registers and REASON | As they were. The start-up code of the program clears `.bss` itself |
+| Core, peripherals, pads, `millis()` | As after power on |
+| The board's time (`getCurrentCycles()`, `getCurrentNanos()`), the parts, the levels they give the pads | Go on |
+
+Stop, Reset and a new program are a power cycle: nothing of the chip stays but the program in its flash. `rp2040.rebootToBootloader()` ends in the boot ROM, where the program stops.
+
 ---
 
 ## 7. GPIO
@@ -284,6 +296,10 @@ simulator.setPinState(gpioPin: number, state: boolean): void
 ```
 
 This is equivalent to the signal propagated by a physical wire from a button to the GPIO pin.
+
+### Pads the Program Drives
+
+The input register reads the pad, so a program reads the level that it drives: `digitalRead()` of an output, an interrupt on its own edge, the PIO. A device that holds the line of an open-drain bus low is stronger, and so is another output that wins in the circuit. With the driver off, the pad has the level of the circuit, or of its pull. `rp2040js` only knows the level from outside, so `RP2040Simulator` puts the driven one on the pad as well.
 
 ### LED_BUILTIN
 
@@ -621,6 +637,8 @@ npm test -- RP2040
 | `frontend/src/simulation/rp2040Clock.ts` | `clk_sys`: how long a cycle takes, and which one it is now |
 | `frontend/src/simulation/rp2040Pio.ts` | The state machines of the PIO on the ticks of their clock dividers |
 | `frontend/src/simulation/rp2040-bootrom.ts` | RP2040 B1 bootrom binary (required for flash XIP) |
+| `frontend/src/simulation/rp2040Restart.ts` | Restarts that the program asks for, and what the chip keeps over them |
+| `frontend/src/simulation/rp2040Uart.ts` | The transmit interrupt of the UARTs, as the PL011 raises it |
 | `frontend/src/simulation/PinManager.ts` | Routes GPIO events to visual components on canvas |
 | `frontend/src/store/useSimulatorStore.ts` | Zustand store — `compileBoardProgram()`, `startBoard()`, serial wiring |
 | `frontend/src/components/simulator/SimulatorCanvas.tsx` | Canvas rendering, pin subscriptions, ADC/button event forwarding |

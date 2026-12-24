@@ -289,11 +289,11 @@ const moved = (pin: number, t: number, ...lines: Line[]): void => {
   for (const line of lines) if (line.pin() === pin) line.movedMs = t;
 };
 
-/** The MCU was reset, and with it the clock: nothing is known of the levels of `lines`. */
-const forget = (...lines: Line[]): void => {
+/** The MCU was reset at `t`: nothing is known of the levels of `lines`, and nothing more is drawn before it. */
+const forget = (t: number, ...lines: Line[]): void => {
   for (const line of lines) {
     line.level = null;
-    line.movedMs = -Infinity;
+    line.movedMs = t;
   }
 };
 
@@ -396,13 +396,18 @@ export class I2cScopeSynth implements I2cScopeTap {
     (onSda ? this.sdaLine : this.sclLine).level = null;
   }
 
-  /** The MCU was reset: the bus is idle and the cursor starts over. */
-  reset(): void {
+  /**
+   * The MCU was reset at `t` on the board's clock, which is 0 where that starts
+   * over too: the bus is idle, and what was drawn ahead of the clock is taken
+   * back.
+   */
+  reset(t = 0): void {
+    this.drawing.dropAfter(t);
     this.drawing.flush();
-    this.cursorMs = 0;
+    this.cursorMs = t;
     this.open = false;
     this.skipping = false;
-    forget(this.sdaLine, this.sclLine);
+    forget(t, this.sdaLine, this.sclLine);
   }
 
   start(): void {
@@ -580,11 +585,12 @@ export class SpiScopeSynth {
     line.level = null;
   }
 
-  /** The MCU was reset: the cursor starts over. */
-  reset(): void {
+  /** The MCU was reset at `t`: as I2cScopeSynth.reset. */
+  reset(t = 0): void {
+    this.drawing.dropAfter(t);
     this.drawing.flush();
-    this.cursorMs = 0;
-    forget(this.sckLine, this.mosiLine, this.misoLine);
+    this.cursorMs = t;
+    forget(t, this.sckLine, this.mosiLine, this.misoLine);
   }
 
   /**
@@ -728,11 +734,12 @@ export class UartScopeSynth {
     this.line.level = null;
   }
 
-  /** The MCU was reset: the cursor starts over. */
-  reset(): void {
+  /** The MCU was reset at `t`: as I2cScopeSynth.reset. */
+  reset(t = 0): void {
+    this.drawing.dropAfter(t);
     this.drawing.flush();
-    this.cursorMs = 0;
-    forget(this.line);
+    this.cursorMs = t;
+    forget(t, this.line);
   }
 
   /** A character the UART sends. */

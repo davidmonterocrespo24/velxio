@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import { dispatchSensorUpdate } from '../simulation/SensorUpdateRegistry';
 import { SENSOR_CONTROLS } from '../simulation/sensorControlConfig';
+import { PinManager } from '../simulation/PinManager';
 
 // Side-effect imports — register all parts (including SensorParts)
 import '../simulation/parts/BasicParts';
@@ -906,6 +907,44 @@ describe('WS2812 edge decode — scales to the board clock', () => {
     logic.attachEvents!(el, sim as any, pinMap({ DIN: 6 }));
 
     expect(sim.pinManager.onPinChange).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The first thing a program does with the line is to drive it LOW, which is
+   * told after every reset although nothing moves. The strip has seen the line
+   * rest since the last frame, so the next bit is the first of a new one.
+   */
+  it.each([
+    ['restarted by its own program', 5_000_000],
+    ['switched off and on, its clock with it', 1_000],
+  ])('begins with the first pixel when the board was %s', (_, start) => {
+    const pinManager = new PinManager();
+    let ns = 0;
+    const seen: number[][] = [];
+    createNeopixelDecoder({ pinManager, getCurrentNanos: () => ns }, 6, (...pixel) =>
+      seen.push(pixel),
+    );
+    const program = (byte: number) => {
+      const level = (high: boolean) => pinManager.triggerPinChange(6, high, 'mcu');
+      level(false);
+      ns += 300;
+      for (let bit = 23; bit >= 0; bit--) {
+        const width = (byte >> (bit % 8)) & 1 ? 800 : 400;
+        level(true);
+        ns += width;
+        level(false);
+        ns += 1250 - width;
+      }
+    };
+    ns = 1_000;
+    program(0x55);
+    pinManager.hardResetPinStates();
+    ns = start;
+    program(0xaa);
+    expect(seen).toEqual([
+      [0, 0x55, 0x55, 0x55],
+      [0, 0xaa, 0xaa, 0xaa],
+    ]);
   });
 });
 
