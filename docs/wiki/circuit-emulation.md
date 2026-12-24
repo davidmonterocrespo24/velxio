@@ -26,6 +26,7 @@ The full documentation is split into focused pages:
 10. [**Velxio Integration Plan**](circuit-emulation-velxio-integration.md) — concrete files/changes to ship this in the main app. **Superseded by** [`test/test_circuit/plan/phase_8_velxio_implementation.md`](../../test/test_circuit/plan/phase_8_velxio_implementation.md) — more detailed, with new analog components and measurement instruments.
 11. [**API Reference**](circuit-emulation-api.md) — every exported function and class.
 12. [**Appendix**](circuit-emulation-appendix.md) — reference netlists, AVR opcode tables, model parameters, glossary.
+13. [**Read-back**](read-back.md): what a program reads through the circuit right after it moved one of its own pins (a scanned button matrix, a multiplexer), and what an engine does to take part in it.
 
 ## Quickstart
 
