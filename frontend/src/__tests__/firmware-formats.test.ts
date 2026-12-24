@@ -63,6 +63,7 @@ describe('a hex file', () => {
     ['with a line cut short', ':10000000112233', 'a damaged line'],
     ['with a line that is no record', 'Not found', 'a damaged line'],
     ['with no end', hexLine(0, 0, [1]), 'its end record is missing'],
+    ['with a return alone after a line', `${hexLine(0, 1, [1])}\r${END}`, 'a damaged line'],
     ['with a second one behind it', `${END}\n${hexLine(0, 0, [1])}\n${END}`, 'data after its end'],
   ])('%s is refused', (_what, text, why) => {
     expect(() => readIntelHex(`${hexLine(0, 0, [7])}\n${text}\n`)).toThrow(why);

@@ -51,6 +51,10 @@ export const CHIP_OF_TARGET: Readonly<Record<number, string>> = {
   0x5ee21072: 'STM32F1',
   0x5d1a0a2e: 'STM32F2',
   0x57755a57: 'STM32F4',
+  0x6d0922fa: 'STM32F4', // the F407
+  0x8fb060fe: 'STM32F4', // the F407VG
+  0x2dc309c5: 'STM32F4', // the F411xE
+  0x06d1097b: 'STM32F4', // the F411xC
   0x1c5f21b0: 'ESP32',
   0xbfdd4eee: 'ESP32-S2',
   0xc47e5767: 'ESP32-S3',
@@ -181,7 +185,11 @@ function esp32(kind: Esp32Chip): BoardFirmware {
 
 // ── STM32 ────────────────────────────────────────────────────────────────────
 
-/** Their bridge reads the file, and refuses what its board's chip cannot start. */
+/**
+ * Their bridge reads the file, and refuses what its board's chip cannot start.
+ * It has no reader for a UF2, which goes to it as a hex if it has a program
+ * where the chip starts.
+ */
 function stm32(kind: BoardKind): BoardFirmware {
   const chip = `STM32F${/F(\d)\d\d/.exec(BOARD_KIND_FQBN[kind] ?? '')?.[1]}`;
   return {
@@ -190,7 +198,7 @@ function stm32(kind: BoardKind): BoardFirmware {
     form: 'file',
     flash: { base: 0x08000000, size: 1 * MB },
     startsAt: [0x08000000],
-    chipOf: () => chip,
+    chipOf: (program) => ((program[3] ?? 0xff) === 0xff ? undefined : chip),
   };
 }
 

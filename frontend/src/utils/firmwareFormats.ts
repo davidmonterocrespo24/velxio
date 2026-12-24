@@ -70,7 +70,7 @@ export function readIntelHex(text: string): Segment[] {
   let from = 0;
   let target: number | undefined;
   let ended = false;
-  for (const raw of text.split(/[\r\n]+/)) {
+  for (const raw of text.split('\n')) {
     const line = raw.trim();
     if (line === '') continue;
     const record = hexRecordBytes(line);

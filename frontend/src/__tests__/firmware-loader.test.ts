@@ -21,6 +21,8 @@ import { hexToUint8Array } from '../utils/hexParser';
 import { AVRSimulator } from '../simulation/AVRSimulator';
 import { PinManager } from '../simulation/PinManager';
 import type { BoardKind } from '../types/board';
+import { SAMPLES } from './helpers/boardUploads';
+import { fileOf, uf2File, type Piece } from './helpers/firmwareFiles';
 
 // ── Mock requestAnimationFrame (not available in Node) ───────────────────────
 beforeEach(() => {
@@ -306,6 +308,36 @@ describe('firmwareLoader — STM32', () => {
     expect((await readFirmwareFile(mockFile('a.hex', hex), 'stm32-bluepill')).program).toBe(hex);
     const bin = await readFirmwareFile(mockFile('a.bin', Uint8Array.of(1, 2, 3)), 'stm32-bluepill');
     expect(bin.program).toBe(btoa('\x01\x02\x03'));
+  });
+});
+
+describe('firmwareLoader — UF2 for an STM32', () => {
+  const { address, data } = SAMPLES.STM32F4;
+
+  it.each([
+    ['any F4', 0x57755a57],
+    ['the F407', 0x6d0922fa],
+    ['the F407VG of the Discovery', 0x8fb060fe],
+    ['the F411xE of the Black Pill', 0x2dc309c5],
+    ['the F411xC', 0x06d1097b],
+  ])('is taken by an F4 board, and by no F1, when it is for %s', async (_chip, family) => {
+    const upload = (kind: BoardKind) =>
+      readFirmwareFile(fileOf('app.uf2', uf2File({ address, data }, family)), kind);
+    const { program } = await upload('stm32-f4-discovery');
+    expect(hexToUint8Array(program, data.length, address)).toEqual(data);
+    await expect(upload('stm32-bluepill')).rejects.toMatchObject({
+      code: 'otherChip',
+      params: { theirs: 'STM32F4', chip: 'STM32F1' },
+    });
+  });
+
+  it('is refused when the chip starts nothing from it', async () => {
+    const refused = (piece: Piece) =>
+      expect(
+        readFirmwareFile(fileOf('app.uf2', uf2File(piece)), 'stm32-blackpill'),
+      ).rejects.toMatchObject({ code: 'nothingToStart', params: { address: '0x8000000' } });
+    await refused({ address: address + 0x10000, data }); // behind a bootloader it does not have
+    await refused({ address: 0x2000, data }); // for a chip with its flash elsewhere
   });
 });
 
@@ -677,11 +709,20 @@ describe('firmwareLoader — cross-format compatibility', () => {
     await expect(readFirmwareFile(file, 'arduino-uno')).rejects.toMatchObject({ code: 'tooLarge' });
   });
 
-  it('rejects files over 16MB', async () => {
-    // Create a fake File that reports large size
+  it('takes a program from a file larger than any flash: an ELF has its debug information', async () => {
+    const withDebug = new Uint8Array(20 * 1024 * 1024);
+    withDebug.set(avrElfData!);
+    const programOf = async (bytes: Uint8Array) =>
+      (await readFirmwareFile(mockFile('blink.elf', bytes), 'arduino-uno')).program;
+    expect(await programOf(withDebug)).toBe(await programOf(avrElfData!));
+  });
+
+  it('refuses a file of 1 GB without reading it', async () => {
     const largeFile = new File([new Uint8Array(1)], 'huge.bin');
-    Object.defineProperty(largeFile, 'size', { value: 17 * 1024 * 1024 });
+    Object.defineProperty(largeFile, 'size', { value: 1024 * 1024 * 1024 });
+    const read = vi.spyOn(largeFile, 'arrayBuffer');
 
     await expect(readFirmwareFile(largeFile, 'arduino-uno')).rejects.toThrow('too large');
+    expect(read).not.toHaveBeenCalled();
   });
 });

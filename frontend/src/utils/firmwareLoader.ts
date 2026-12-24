@@ -237,7 +237,11 @@ export interface FirmwareLoadResult {
   message: string;
 }
 
-const MAX_FILE_SIZE = 16 * 1024 * 1024; // the largest flash of any board
+/**
+ * What a page reads at once. It says nothing of the program: an ELF can have
+ * tens of MB of debug information, and a UF2 is twice its program.
+ */
+const MAX_FILE_SIZE = 64 * 1024 * 1024;
 
 const FORMAT_NAMES = { hex: 'Intel HEX', bin: 'binary', elf: 'ELF', uf2: 'UF2' };
 
