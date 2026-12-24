@@ -1170,10 +1170,26 @@ export class CircuitSimulationService {
     guestMs: number | null = null,
     solved = false,
   ): Promise<void> {
+    if (solved && !this.padIndex.has(`${boardId}|${pinName}`)) return;
+    return this.padMoved(boardId, pinName, state ? vcc : 0, guestMs, false);
+  }
+
+  /**
+   * An analog output of the MCU (a channel of its DAC) moved to `volts`: as an
+   * edge in all, but that it may go on for ever, a wave at any rate, which the
+   * timeline makes a few states of (PadTimeline).
+   */
+  async handlePadVolts(
+    boardId: string, pinName: string, volts: number, guestMs: number | null = null,
+  ): Promise<void> {
+    return this.padMoved(boardId, pinName, volts, guestMs, true);
+  }
+
+  private async padMoved(
+    boardId: string, pinName: string, volts: number, guestMs: number | null, analog: boolean,
+  ): Promise<void> {
     if (this.stopped) return;
     const key = `${boardId}|${pinName}`;
-    if (solved && !this.padIndex.has(key)) return;
-    const volts = state ? vcc : 0;
     const at = nowMs();
     this.recentLevels.set(key, { volts, at });
     this.lastEdge = { wallMs: at, board: boardId, guestMs };
@@ -1201,7 +1217,7 @@ export class CircuitSimulationService {
     // toggle (see `settled`).
     if (opens && this.settled) this.timeline.restartAt(at);
     this.settled = false;
-    this.timeline.record({ index, volts, wallMs: at, guestMs, board: boardId });
+    this.timeline.record({ index, volts, wallMs: at, guestMs, board: boardId, analog });
     if (opens) {
       this.windowTimer = setTimeout(() => this.closeWindow(), CircuitSimulationService.PUBLISH_WINDOW_MS);
       if (!this.streaming) {
@@ -1948,7 +1964,7 @@ export class CircuitSimulationService {
         }
         index.set(`${board.id}|${pinName}`, sources.length);
         sources.push(name);
-        levels.push(state.type === 'digital' ? (state.v ?? 0) : (state.duty ?? 0) * board.vcc);
+        levels.push(state.type === 'pwm' ? (state.duty ?? 0) * board.vcc : (state.v ?? 0));
       }
     }
     const samePads = sameShape && sources.length === this.padSources.length && sources.every((s, i) => s === this.padSources[i]);

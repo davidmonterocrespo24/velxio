@@ -4,6 +4,7 @@
  * These are deliberately **narrow** re-shapes of the Velxio store types so
  * that the SPICE subsystem does not couple to the full simulator state shape.
  */
+import type { DacDrive } from './boardPinGroups';
 
 export interface ComponentForSpice {
   id: string;
@@ -77,6 +78,8 @@ export interface BoardForSpice {
    * the pin's source sits behind it. Absent, the pin is an ideal source.
    */
   pinOutputOhms?: number;
+  /** What the chip's analog outputs can carry (PinDrive.dac). */
+  dac?: DacDrive;
   /**
    * The wired pads that are one line of the board, in lists of two or more
    * (samePads()): one net, with one driver and one internal pull.
@@ -95,6 +98,8 @@ export interface BoardForSpice {
 export type PinSourceState =
   | { type: 'digital'; v: 0 | 5 | 3.3 | number }
   | { type: 'pwm'; duty: number }
+  // An analog output of the chip, a channel of its DAC, at `v` volts.
+  | { type: 'analog'; v: number; buffered: boolean }
   // An input pin. `pull` carries the MCU's internal pull config (from
   // INPUT_PULLUP / INPUT_PULLDOWN): 0/undefined = none, 1 = pull-up,
   // 2 = pull-down. The NetlistBuilder stamps a weak resistor to the rail so

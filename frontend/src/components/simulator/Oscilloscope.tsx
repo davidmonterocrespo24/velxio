@@ -203,6 +203,7 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
   // What an analog row draws besides its samples: the mean AC coupling takes
   // away, and its scale, written in the row ("500mV/div AC").
   const shiftV = displayShiftV(channel);
+  const highV = channel.kind === 'digital' ? channel.amplitudeV : 0;
   const scaleText = isAnalog
     ? `${formatVoltsPerDiv(voltsPerDiv)}/div${channel.coupling === 'ac' ? ' AC' : ''}`
     : null;
@@ -244,7 +245,7 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
         voltsPerDiv, yOffsetV, NUM_V_DIVS, triggerXFrac, shiftV, scaleText, noDataLabel,
       );
     } else {
-      drawWaveform(ctx, size, samples, color, windowEndMs, windowMs, triggerXFrac, noDataLabel);
+      drawWaveform(ctx, size, samples, color, windowEndMs, windowMs, triggerXFrac, noDataLabel, highV);
     }
     // `theme` is not read inside the effect — scopeChrome() picks the new
     // values up on its own — but it belongs in the deps so a stopped scope
@@ -255,7 +256,7 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
     // draw the edges that arrive in it.
   }, [
     samples, samples.length, color, isAnalog, windowEndMs, windowMs, triggerXFrac,
-    voltsPerDiv, yOffsetV, shiftV, scaleText, noDataLabel, theme, box,
+    voltsPerDiv, yOffsetV, shiftV, scaleText, noDataLabel, highV, theme, box,
   ]);
 
   return (

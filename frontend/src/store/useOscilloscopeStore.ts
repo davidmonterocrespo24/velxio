@@ -246,9 +246,11 @@ export interface OscSample {
   timeMs: number;
   /** Digital level. Always present so every existing reader keeps working. */
   state: boolean;
-  /** Volts, on analog samples only. `state` carries the same value thresholded
-   *  at half the channel's amplitude, so a digital-only reader (the trigger's
-   *  edge detector, the old draw path) still sees something sane. */
+  /** Volts, on the samples of an analog channel and on those of a pin while an
+   *  analog output of its chip (a DAC) drives it, which holds them until the
+   *  next sample. `state` carries the same value thresholded at half the
+   *  channel's amplitude, so a digital-only reader (the trigger's edge
+   *  detector, the old draw path) still sees something sane. */
   volts?: number;
   /**
    * On the first sample of a digital channel only: the scope does not know

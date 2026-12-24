@@ -173,6 +173,13 @@ export interface PinPwm {
    *  200 or 330 Hz, and a fixed 20 ms period misreads every one but the first. */
   freq_hz?: number;
 }
+/** What an analog output of the chip (a channel of its DAC) has on a pin, null as it lets go of it. */
+export interface PinDac {
+  gpio: number;
+  volts: number | null;
+  /** The chip's output buffer is on (PinVolts.buffered). */
+  buffered: boolean;
+}
 /** GPIO Matrix routing event — `gpio_out_sel[gpio]` was set to
  *  `signal_id`.  Maintained by the backend SignalRouter; emitted on
  *  every observed change so the frontend mirror stays in lock-step. */
@@ -289,6 +296,9 @@ export class Esp32Bridge {
   /** PWM on a pin, resolved by the engine (see PinPwm). Wired by the store to
    *  `makePinPwmHandler`. */
   onPinPwm: ((pwm: PinPwm) => void) | null = null;
+  /** An analog output of the chip moved, on an engine that has a DAC. Wired by
+   *  the store to `makePinDacHandler`. */
+  onPinDac: ((dac: PinDac) => void) | null = null;
   /**
    * A decoded WS2812 frame from the engine's RMT peripheral.
    *

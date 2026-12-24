@@ -20,6 +20,8 @@ import { BridgeScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
 import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
+import { boardInputSwitch } from '../simulation/LogicFamilies';
+import { boardPinRest } from '../simulation/customChips/busNets';
 import { seedPull } from '../simulation/pullSeeds';
 import { fromSolve } from '../simulation/solvedLevels';
 import type { BridgeDesk, ReadBackDesk, ReadBackSeat } from '../simulation/readBack/seat';
@@ -46,7 +48,7 @@ import { useOscilloscopeStore, type OscRun, type OscSample } from './useOscillos
 import { RaspberryPi3Bridge } from '../simulation/RaspberryPi3Bridge';
 import { PiBridgeShim } from '../simulation/PiBridgeShim';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
-import type { Ws2812Pixel } from '../simulation/Esp32Bridge';
+import type { PinDac, Ws2812Pixel } from '../simulation/Esp32Bridge';
 import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
 import { Stm32Bridge } from '../simulation/Stm32Bridge';
 import { createStm32Engine } from '../simulation/Stm32EngineFactory';
@@ -822,6 +824,19 @@ export class Esp32BridgeShim {
   }
 
   /**
+   * The ADC pad `pin` is on one wire with `output`, a pin that an analog output
+   * of the chip holds: a conversion reads what the output is at by then, where
+   * a solve has what it was at some time ago. False on an engine with no way
+   * to do it: the pad then takes the solve's voltage, as any other.
+   */
+  followAnalogOutput(pin: number, output: number): boolean {
+    const channel = this.adcChannelForPin(pin);
+    if (channel < 0) return false;
+    const b = this.bridge as unknown as { followAdc?: (channel: number, gpio: number) => boolean };
+    return b.followAdc?.(channel, output) ?? false;
+  }
+
+  /**
    * Nothing feeds this ADC pad any more: its voltage goes, and a signal that
    * repeats with it. An overlay's bridge may have a way to say so (`clearAdc`);
    * for the QEMU worker it is the 0 V of a channel never fed.
@@ -1105,6 +1120,25 @@ function makePinPwmHandler(boardId: string) {
     if (!boardPm) return;
     applyPinPwm(boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
     scopePinPwm(boardId, boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
+  };
+}
+
+/**
+ * An analog output of the chip on a pin (Esp32Bridge.onPinDac): the circuit has
+ * its volts, and the digital inputs on its wire (a driver's enable, a chip of
+ * this tab) the level such an input reads there.
+ */
+function makePinDacHandler(boardId: string) {
+  return ({ gpio, volts, buffered }: PinDac) => {
+    const boardPm = pinManagerMap.get(boardId);
+    if (!boardPm) return;
+    boardPm.setPinVolts(gpio, volts === null ? null : { volts, buffered });
+    if (volts !== null && !boardPm.getPinVolts(gpio)) return;
+    const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
+    const { rise, fall } = boardInputSwitch(board?.boardKind ?? '');
+    const was = boardPm.getPinState(gpio);
+    const level = volts === null ? (boardPinRest(boardPm, gpio) ?? false) : volts >= rise || (was && volts > fall);
+    if (level !== was) boardPm.triggerPinChange(gpio, level, 'external');
   };
 }
 
@@ -2926,6 +2960,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     signalRouterMap.set(id, new SignalRouter());
     bridge.onLedcDuty = makeLedcDutyHandler(id);
     bridge.onPinPwm = makePinPwmHandler(id);
+    bridge.onPinDac = makePinDacHandler(id);
     bridge.onGpioRouting = makeGpioRoutingHandler(id);
     bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(id);
     bridge.onPinPull = makePinPullHandler(id);
@@ -5212,6 +5247,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
+        bridge.onPinDac = makePinDacHandler(boardId);
         bridge.onGpioRouting = makeGpioRoutingHandler(boardId);
         bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(boardId);
         bridge.onPinPull = makePinPullHandler(boardId);
@@ -5357,6 +5393,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
+        bridge.onPinDac = makePinDacHandler(boardId);
         bridge.onGpioRouting = makeGpioRoutingHandler(boardId);
         bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(boardId);
         bridge.onPinPull = makePinPullHandler(boardId);

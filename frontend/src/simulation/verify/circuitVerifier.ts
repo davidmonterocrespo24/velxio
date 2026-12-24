@@ -1036,7 +1036,8 @@ export async function verifyCircuit(
           const net = netOf(b.id, pinName);
           if (!net || returnNets.has(net) || !nets.has(net)) continue;
           const state = b.pins[pinName];
-          consider(boardSupplyOn.get(net)?.supply.volts ?? (state?.type === 'digital' ? state.v : b.vcc));
+          const driven = state?.type === 'digital' || state?.type === 'analog' ? state.v : b.vcc;
+          consider(boardSupplyOn.get(net)?.supply.volts ?? driven);
         }
       }
       return best;

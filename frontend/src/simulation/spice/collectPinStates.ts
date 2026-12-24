@@ -8,6 +8,7 @@
  * doesn't own) the per-board pin-number mapping.
  */
 import { getBoardPinManager } from '../../store/useSimulatorStore';
+import type { PinManager } from '../PinManager';
 import type { BoardForSpice, PinSourceState } from './types';
 import type { BoardKind } from '../../types/board';
 import { isStm32BoardKind } from '../../types/board';
@@ -102,6 +103,12 @@ export function wiredPadLoads(boardKind: BoardKind, pinNames: readonly string[])
   });
 }
 
+/** What an analog output of the chip (a channel of its DAC) has on a pin, if one has it. */
+function analogOutput(pm: PinManager, pin: number): PinSourceState | null {
+  const out = pm.getPinVolts(pin);
+  return out && { type: 'analog', v: out.volts, buffered: out.buffered };
+}
+
 /**
  * Build the `pinStates` field for a board going into the
  * NetlistBuilder.  Iterates pins that any wire references for this
@@ -152,6 +159,11 @@ export function collectPinStates(
         result[pinName] = { type: 'pwm', duty };
         continue;
       }
+      const analog = analogOutput(pm, linear);
+      if (analog) {
+        result[pinName] = analog;
+        continue;
+      }
       if (outputPins.has(linear)) {
         result[pinName] = {
           type: 'digital',
@@ -171,6 +183,11 @@ export function collectPinStates(
     const pwmDuty = pm.getPwmValue(arduinoPin);
     if (pwmDuty > 0) {
       result[pinName] = { type: 'pwm', duty: pwmDuty };
+      continue;
+    }
+    const analog = analogOutput(pm, arduinoPin);
+    if (analog) {
+      result[pinName] = analog;
       continue;
     }
     if (outputPins.has(arduinoPin)) {
