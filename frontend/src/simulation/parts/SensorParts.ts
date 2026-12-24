@@ -739,7 +739,11 @@ export function createNeopixelDecoder(
   };
 
   const unsub = pinManager.onPinChange(pinDIN, (_: number, high: boolean) => {
+    // A chip that starts over drives a line LOW that is LOW already: no edge.
+    if (high === lastHigh) return;
     const now = readCycles();
+    // The clock of a board that is switched on again starts over. The line was at rest.
+    if (now < lastFallingCycle) lastFallingCycle = -Infinity;
 
     if (high) {
       const lowDur = now - lastFallingCycle;
