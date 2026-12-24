@@ -193,6 +193,8 @@ interface BoardNet {
 // One table per PinManager: board pin numbers repeat on every board, so D2
 // of two Unos in one project are two nets, never one.
 const boardNets = new Map<BoardPinHost, Map<number, BoardNet>>();
+/** Goes up with every change of the drivers in them, and of the circuit's levels (setCircuitLevels). */
+let changes = 0;
 
 // ── Module pulls, for a board whose guest runs elsewhere ────────────────────
 
@@ -272,6 +274,7 @@ export function setCircuitLevels(
   levels: ReadonlyMap<number, boolean | null>,
 ): void {
   circuitLevels.set(host, levels);
+  changes++;
 }
 
 /** What setCircuitLevels was told last of one pin. */
@@ -319,14 +322,28 @@ export function boardPinRest(host: BoardPinHost, pin: number): boolean | undefin
   return circuitRest(host, pin) ?? held?.level;
 }
 
+/** What boardPinLevel found last: a bus asks for the same pin at every frame that nobody answers. */
+let look:
+  | {
+      at: number;
+      host: BoardPinHost;
+      pin: number;
+      held: ReturnType<typeof boardPinHeld>;
+      circuit: boolean | undefined;
+    }
+  | undefined;
+
 /**
  * The level that something outside an input pad has it at by now: a chip, the
  * circuit or the resistor of a module. Undefined where none of them does.
  */
 export function boardPinLevel(host: BoardPinHost, pin: number): boolean | undefined {
-  const held = boardPinHeld(host, pin);
+  if (look?.at !== changes || look.host !== host || look.pin !== pin) {
+    const held = boardPinHeld(host, pin);
+    look = { at: changes, host, pin, held, circuit: circuitLevel(host, pin) ?? undefined };
+  }
+  const { held, circuit } = look;
   if (held?.driven) return held.level;
-  const circuit = circuitLevel(host, pin) ?? undefined;
   // An edge from another board is there before a solve has it.
   return circuit === undefined ? held?.level : (host.peekOutsideLevel?.(pin) ?? circuit);
 }
@@ -566,6 +583,7 @@ export function setBoardPinDrive(
   if (drive.strength <= Strength.HIGHZ) {
     if (!net || !net.drivers.has(driverId)) return;
     net.drivers.delete(driverId);
+    changes++;
     // The pull, or another chip, has the line now: say so before leaving,
     // and through the leaving chip's own door into the guest as well. Its
     // sink goes after the resolution, or a chip that was alone on the pin
@@ -619,6 +637,7 @@ export function setBoardPinDrive(
     byPin.set(pin, net);
   }
   net.drivers.set(driverId, drive);
+  changes++;
   net.sinks.set(driverId, sink);
   recomputeBoardPin(host, pin, net);
 }
@@ -673,6 +692,7 @@ export function clearBusDriversForChip(pm: PinManagerLike, componentId: string):
       queuePullsChanged(pm as BoardPinHost);
     }
     for (const id of gone) net.drivers.delete(id);
+    changes++;
     // Same order as a release: the level the others leave goes into the
     // guest through the departing chip's door too, then the door closes.
     recomputeBoardPin(pm as BoardPinHost, pin, net);
@@ -687,6 +707,7 @@ export function resetBusNets(): void {
   inContention.clear();
   for (const byPin of boardNets.values()) for (const net of byPin.values()) net.unwatch();
   boardNets.clear();
+  changes++;
   pendingPulls.clear();
   resetBusKernel();
 }

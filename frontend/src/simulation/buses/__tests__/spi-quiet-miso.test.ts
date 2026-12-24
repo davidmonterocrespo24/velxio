@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  clearBusDriversForChip,
   resetBusNets,
   setBoardPinDrive,
   setBoardPinPull,
@@ -118,6 +119,10 @@ describe('a frame in which nobody drives MISO', () => {
     expect(r.send(0x53)).toBe(0xff);
     setBoardPinDrive(r.pm, MISO, 'chip::Q', HIGHZ_DRIVE, () => {});
     r.circuit(false);
+    expect(r.send(0x53)).toBe(0);
+    setBoardPinDrive(r.pm, MISO, 'chip::Q', drive(1), () => {});
+    expect(r.send(0x53)).toBe(0xff);
+    clearBusDriversForChip(r.pm, 'chip');
     expect(r.send(0x53)).toBe(0);
   });
 
