@@ -20,8 +20,7 @@ import { BridgeScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
 import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
-import { boardInputSwitch } from '../simulation/LogicFamilies';
-import { boardPinRest } from '../simulation/customChips/busNets';
+import { applyPinDac } from '../simulation/pinDac';
 import { seedPull } from '../simulation/pullSeeds';
 import { fromSolve } from '../simulation/solvedLevels';
 import type { BridgeDesk, ReadBackDesk, ReadBackSeat } from '../simulation/readBack/seat';
@@ -44,7 +43,12 @@ import { getSerialTxInterceptor } from '../lib/proHardwareSerial';
 import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../utils/boardGeometry';
 import { refusalText, savedProgramFor } from '../utils/firmwareLoader';
 import { calculatePinPosition } from '../utils/pinPositionCalculator';
-import { useOscilloscopeStore, type OscRun, type OscSample } from './useOscilloscopeStore';
+import {
+  useOscilloscopeStore,
+  type OscRun,
+  type OscSample,
+  type OscSeed,
+} from './useOscilloscopeStore';
 import { RaspberryPi3Bridge } from '../simulation/RaspberryPi3Bridge';
 import { PiBridgeShim } from '../simulation/PiBridgeShim';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
@@ -823,6 +827,11 @@ export class Esp32BridgeShim {
     return true;
   }
 
+  /** The pins the chip has an analog output (a DAC) on, on an engine that has it too. */
+  get analogOutputs(): readonly number[] {
+    return (this.bridge as unknown as { analogOutputs?: readonly number[] }).analogOutputs ?? [];
+  }
+
   /**
    * The ADC pad `pin` is on one wire with `output`, a pin that an analog output
    * of the chip holds: a conversion reads what the output is at by then, where
@@ -1123,22 +1132,13 @@ function makePinPwmHandler(boardId: string) {
   };
 }
 
-/**
- * An analog output of the chip on a pin (Esp32Bridge.onPinDac): the circuit has
- * its volts, and the digital inputs on its wire (a driver's enable, a chip of
- * this tab) the level such an input reads there.
- */
+/** An analog output of the chip on a pin (Esp32Bridge.onPinDac). */
 function makePinDacHandler(boardId: string) {
-  return ({ gpio, volts, buffered }: PinDac) => {
+  return (dac: PinDac) => {
     const boardPm = pinManagerMap.get(boardId);
     if (!boardPm) return;
-    boardPm.setPinVolts(gpio, volts === null ? null : { volts, buffered });
-    if (volts !== null && !boardPm.getPinVolts(gpio)) return;
     const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
-    const { rise, fall } = boardInputSwitch(board?.boardKind ?? '');
-    const was = boardPm.getPinState(gpio);
-    const level = volts === null ? (boardPinRest(boardPm, gpio) ?? false) : volts >= rise || (was && volts > fall);
-    if (level !== was) boardPm.triggerPinChange(gpio, level, 'external');
+    applyPinDac(boardPm, board?.boardKind ?? '', dac);
   };
 }
 
@@ -1660,13 +1660,14 @@ export function scopeUndrawnBusSignal(boardId: string, pin: number): HardwareBus
  * first edge (velxio/velxio-prod#196). null for a board that is not running
  * (every pad starts the run LOW) or keeps no clock.
  */
-export function scopeSeedFor(boardId: string, pin: number): { timeMs: number; state: boolean } | null {
+export function scopeSeedFor(boardId: string, pin: number): OscSeed | null {
   const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
   if (!board?.running) return null;
   const timeMs = boardScopeClockMs(boardId);
   const pm = pinManagerMap.get(boardId);
   if (timeMs === null || !pm) return null;
-  return { timeMs, state: pm.getPinState(pin) };
+  const volts = pm.getPinVolts(pin)?.volts;
+  return { timeMs, state: pm.getPinState(pin), ...(volts === undefined ? {} : { volts }) };
 }
 
 /** The files of a board's sketch; the open ones for a board whose group has none. */
@@ -5057,7 +5058,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       let runsOn = false;
 
       if (isEsp32Kind(board.boardKind)) {
-        // Reset ESP32: disconnect then reconnect the QEMU bridge
+        // Reset ESP32: disconnect then reconnect the QEMU bridge. Its pads
+        // float from the reset on, whatever its program had on them, and as in
+        // Stop the circuit has to know that first.
+        getBoardPinManager(boardId)?.hardResetPinStates();
         const esp32Bridge = getEsp32Bridge(boardId);
         if (esp32Bridge?.connected) {
           esp32Bridge.disconnect();

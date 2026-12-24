@@ -201,7 +201,11 @@ export function resolveProbe(wire: Wire, ctx: ProbeContext): ProbeTarget | null 
     // So does an analog output, and past a resistor it is another one: only
     // the solve has it there.
     const reads = isAdcPinNumber(board, traced.arduinoPin);
-    if (reads || (drivesVolts(board, traced.arduinoPin) && !onNetOf(ctx, e, board, traced.arduinoPin))) continue;
+    if (
+      reads ||
+      (drivesVolts(board, traced.arduinoPin) && !onNetOf(ctx, e, board, traced.arduinoPin))
+    )
+      continue;
     return {
       kind: 'digital',
       boardId: traced.boardId,

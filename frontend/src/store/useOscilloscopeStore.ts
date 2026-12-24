@@ -276,11 +276,13 @@ export interface OscSample {
 export interface OscSeed {
   timeMs: number;
   state: boolean;
+  /** Of a pin that an analog output of its chip drives. */
+  volts?: number;
 }
 
 /** A channel's first sample when it starts from a seed. */
 function seedSamples(seed: OscSeed | null | undefined): OscSample[] {
-  return seed ? [{ timeMs: seed.timeMs, state: seed.state, unknownBefore: true }] : [];
+  return seed ? [{ ...seed, unknownBefore: true }] : [];
 }
 
 export type TriggerMode = 'auto' | 'normal' | 'single';

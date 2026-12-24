@@ -529,6 +529,8 @@ export class PinManager {
       }
     }
     for (const pin of wereAnalog) this.tellVolts(pin, null);
+    // The deck still has those outputs at the voltage they had (setPinVolts).
+    if (wereAnalog.length > 0) requestElectricalResolve();
     // Every pad is released with no pull now, and a net holding a pin (a
     // module's pull-up, busNets) puts its level back on the wire: a reset
     // button does not cut the module's supply, so its pulled lines stay HIGH.

@@ -245,7 +245,17 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
         voltsPerDiv, yOffsetV, NUM_V_DIVS, triggerXFrac, shiftV, scaleText, noDataLabel,
       );
     } else {
-      drawWaveform(ctx, size, samples, color, windowEndMs, windowMs, triggerXFrac, noDataLabel, highV);
+      drawWaveform(
+        ctx,
+        size,
+        samples,
+        color,
+        windowEndMs,
+        windowMs,
+        triggerXFrac,
+        noDataLabel,
+        highV,
+      );
     }
     // `theme` is not read inside the effect — scopeChrome() picks the new
     // values up on its own — but it belongs in the deps so a stopped scope
@@ -255,8 +265,21 @@ const ChannelCanvas: React.FC<ChannelCanvasProps> = ({
     // a new array. A Normal trigger holds the window still and must still
     // draw the edges that arrive in it.
   }, [
-    samples, samples.length, color, isAnalog, windowEndMs, windowMs, triggerXFrac,
-    voltsPerDiv, yOffsetV, shiftV, scaleText, noDataLabel, highV, theme, box,
+    samples,
+    samples.length,
+    color,
+    isAnalog,
+    windowEndMs,
+    windowMs,
+    triggerXFrac,
+    voltsPerDiv,
+    yOffsetV,
+    shiftV,
+    scaleText,
+    noDataLabel,
+    highV,
+    theme,
+    box,
   ]);
 
   return (
