@@ -359,15 +359,18 @@ const INFROMPAD = 1 << 17;
 
 /** A pad of an RP2040 or an RP2350, as far as the read-back looks at it. */
 interface RpPad {
+  readonly index: number;
   readonly functionSelect: number;
   readonly value: number;
   readonly status: number;
 }
 
-/** What the chip does with a pad; null while a peripheral or a PIO has it. */
+/** What the chip does with a pad; null while a peripheral or a PIO drives it. The PL022 only ever reads its RX. */
 export function rpPadUse(pad: RpPad | undefined): PadUse | null {
-  const fn = pad?.functionSelect;
-  return pad && (fn === FUNCSEL_SIO || fn === FUNCSEL_NULL) ? USE_OF_STATE[pad.value]! : null;
+  if (!pad) return null;
+  const fn = pad.functionSelect;
+  const reads = fn === FUNCSEL_SPI && SPI_PAD_SIGNAL[pad.index & 3] === 'miso';
+  return reads || fn === FUNCSEL_SIO || fn === FUNCSEL_NULL ? USE_OF_STATE[pad.value]! : null;
 }
 
 /** The level on the pad, whatever the core drives. */
@@ -1778,8 +1781,11 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
             (Math.max(0, Math.min(3.3, volts)) / 3.3) * 4095,
           );
         }
+        if (level === null) return;
         // A level that is there already would latch the edge it came with again.
-        if (level !== null && level !== rpPadLevel(gpio)) this.putPad(pin, level);
+        // The wire hears it all the same: the pad may have had it from its pull.
+        if (level !== rpPadLevel(gpio)) this.putPad(pin, level);
+        else if (!gpio.outputEnable) this.pinManager.triggerPinChange(pin, level, 'external');
       },
       hold: () => this.holdGuest(),
       resume: () => {

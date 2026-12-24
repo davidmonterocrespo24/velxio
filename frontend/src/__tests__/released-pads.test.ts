@@ -36,6 +36,7 @@ import { claimPartPin, clearPartPinOwnership, releasePartPins } from '../simulat
 import { setAdcVoltage } from '../simulation/parts/partUtils';
 import { connectAnalogInputsToMcu } from '../simulation/spice/connectAnalogInputsToMcu';
 import { connectDigitalInputsToMcu } from '../simulation/spice/connectDigitalInputsToMcu';
+import type { NetHold } from '../simulation/spice/NetlistBuilder';
 import { solveFeedsAdcPad } from '../simulation/spice/solveFedAdcPads';
 import type { TimeWaveforms } from '../simulation/spice/types';
 import { useElectricalStore } from '../store/useElectricalStore';
@@ -88,7 +89,7 @@ function solve(
     nodeVoltages?: Record<string, number>;
     timeWaveforms?: TimeWaveforms;
     stepWaveforms?: TimeWaveforms;
-    netHold?: ReadonlyMap<string, 'firm' | 'open'>;
+    netHold?: ReadonlyMap<string, NetHold>;
   } = {},
 ): void {
   useElectricalStore.getState().setSolveResult({
@@ -288,6 +289,18 @@ describe('a digital input', () => {
     expect(pill.told()).toEqual([`${PB0} low`]);
   });
 
+  it('of a Raspberry Pi is told to its wire alone, and not over an edge of another board', () => {
+    const pi = place('raspberry-pi-4');
+    cleanups.push(connectDigitalInputsToMcu());
+    const wire = getBoardPinManager(pi.id)!;
+    put({ r1: 'resistor' });
+    draw([pi.pad('GPIO9'), 'r1:1'], [pi.pad('GPIO25'), 'uno:7']);
+    for (const pin of [9, 25]) wire.setPinState(pin, false);
+    solve({ [pi.pad('GPIO9')]: 'n1', 'r1:1': 'n1', [pi.pad('GPIO25')]: 'n2', 'uno:7': 'n2' }, { n1: 3.3, n2: 3.3 });
+    expect([wire.peekPinState(9), wire.peekPinState(25)]).toEqual([true, false]);
+    expect(pi.told()).toEqual([]);
+  });
+
   it('is nothing to a simulator that has no way to let go', () => {
     const pill = wired();
     pill.sim.releasePinState = undefined;
@@ -403,15 +416,16 @@ describe('a digital input a chip is on', () => {
   });
 
   it.each([
-    ['LOW', 0],
-    ['at its own pull-up', 1],
-  ] as const)('is %s when the chip lets go of it beside an open contact', (_what, pull) => {
+    ['LOW', 0, 'open', 0],
+    // in a solve of before it came on, and in one with it
+    ['at its own pull-up', 1, 'open', 0],
+    ['at its own pull-up', 1, 'pull', 3.3],
+  ] as const)('is %s (%i) when the chip lets go of it beside an open contact: %s', (_what, pull, hold, volts) => {
     const { pill, nets, chip } = beside();
     chip.pins.setPinPull(PB0, pull);
     for (const off of [chip.letsGo, chip.gone]) {
       (pull ? chip.low : chip.high)();
-      // the solve of before the pull came on, if there is one
-      solve(nets, { n1: 0 }, { netHold: new Map([['n1', 'open']]) });
+      solve(nets, { n1: volts }, { netHold: new Map([['n1', hold]]) });
       pill.told();
       off();
       expect(pill.told()).toEqual([`${PB0} ${pull ? 'high' : 'low'}`]);

@@ -401,8 +401,9 @@ describe('RP2040 SPI ports under the fabric: each device hears the controller it
     expect(con.bytes('t 1 13 33 44')).toEqual([0x33 ^ 0xf0, 0x44 ^ 0xf0]);
     expect(a.heard).toEqual([0x11, 0x22]);
     expect(b.heard).toEqual([0x33, 0x44]);
-    // The other chip select, driven on the other controller, selects nobody here.
-    expect(con.bytes('t 1 17 55')).toEqual([0xff]);
+    // The other chip select, driven on the other controller, selects nobody here:
+    // MISO is at the pull-down that the pad has after a reset.
+    expect(con.bytes('t 1 17 55')).toEqual([0x00]);
     expect(a.heard).toEqual([0x11, 0x22]);
     registry.clear();
     con.sim.stop();
@@ -416,7 +417,7 @@ describe('RP2040 SPI ports under the fabric: each device hears the controller it
     registry.attachSpi({ owner: 'm', pins: SPI_PINS }, moved);
 
     // SPI1 still on GP14: its frames go to the idle line on that net.
-    expect(con.bytes('t 1 22 01')).toEqual([0xff]);
+    expect(con.bytes('t 1 22 01')).toEqual([0x00]);
     expect(moved.heard).toEqual([]);
     movePins(con, 1, ALT_PINS[1]);
     expect(con.bytes('T 1 22 01 02 03')).toEqual([0x01 ^ 0x5a, 0x02 ^ 0x5a, 0x03 ^ 0x5a]);
@@ -492,7 +493,7 @@ describe('RP2040 SPI ports: hardware chip select (SPI.begin(true))', () => {
     registry.netlistChanged();
     registry.attachSpi({ owner: 'hw', pins: SPI_PINS }, hw);
     // SPI.begin() without hardware CS: GP17 stays a GPIO, and the sketch never drives it.
-    expect(con.bytes('n 0 42')).toEqual([0xff]);
+    expect(con.bytes('n 0 42')).toEqual([0x00]);
     expect(hw.selects).toBe(0);
     registry.clear();
     con.sim.stop();
@@ -682,9 +683,9 @@ describe('RP2040 microSD with SD.h (bus matrix d2: the card mounts on a Pico)', 
     // The capture has to have found the CMD0 frame: with an empty reply
     // "no R1" would be true of a rig that clocked nothing at all.
     expect(run.reply, 'the eight frames after CMD0').toHaveLength(8);
-    // Nobody drives the line, so every one of them reads its idle level.
-    expect(run.reply).toEqual(new Array(8).fill(0xff));
-    expect(r1(run.reply).value).toBeUndefined();
+    // Nobody drives the line: every one of them reads the pad's pull-down, and
+    // no R1, which would have the idle bit.
+    expect(run.reply).toEqual(new Array(8).fill(0x00));
   }, 60_000);
 
   // Closed by the N_CR fill byte the card now leaves in front of every

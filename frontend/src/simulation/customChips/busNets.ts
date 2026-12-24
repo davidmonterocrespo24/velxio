@@ -77,6 +77,8 @@ export interface BoardPinHost extends PinManagerLike {
   /** The level the channel carries now: what an output pad of such an
    *  engine last put on it, read when a net forms over that pad. */
   getPinState?(pin: number): boolean;
+  /** The same, undefined for a pin that nothing has put a level on. */
+  peekPinState?(pin: number): boolean | undefined;
   /** The net answers every level proposed for the pin (PinManager.claimLevel). */
   claimLevel?(
     pin: number,
@@ -256,12 +258,24 @@ export function boardPinPulls(host: BoardPinHost): BoardPinPullEntry[] {
 
 // ── The solved circuit, on the same pins ────────────────────────────────────
 
-const circuitLevels = new WeakMap<BoardPinHost, ReadonlyMap<number, boolean>>();
+const circuitLevels = new WeakMap<BoardPinHost, ReadonlyMap<number, boolean | null>>();
 
-/** The level the solved circuit gives each board pin it has one for, the
- *  chips left out. Replaces what the last solve said. */
-export function setCircuitLevels(host: BoardPinHost, levels: ReadonlyMap<number, boolean>): void {
+/**
+ * The level the solved circuit gives each board pin it has one for, the chips
+ * left out: null where nothing holds it but the pull that the pad may have.
+ * Replaces what the last solve said.
+ */
+export function setCircuitLevels(
+  host: BoardPinHost,
+  levels: ReadonlyMap<number, boolean | null>,
+): void {
   circuitLevels.set(host, levels);
+}
+
+/** The level a pad goes to with the circuit alone on it: its pull's, or LOW as a contact opens. */
+function circuitRest(host: BoardPinHost, pin: number): boolean | undefined {
+  const level = circuitLevels.get(host)?.get(pin);
+  return level === null ? host.getPinPull?.(pin) === 1 : level;
 }
 
 /** Is a chip, a bus or a module's resistor right on this pad? Then its level is resolved here. */
@@ -295,7 +309,19 @@ export function boardPinRest(host: BoardPinHost, pin: number): boolean | undefin
   if (padDrive(host, pin).strength === Strength.STRONG || isReportedOutput(host, pin)) return undefined;
   const held = boardPinHeld(host, pin);
   if (held?.driven) return held.level;
-  return circuitLevels.get(host)?.get(pin) ?? held?.level;
+  return circuitRest(host, pin) ?? held?.level;
+}
+
+/**
+ * The level that something outside an input pad has it at by now: a chip, the
+ * circuit or the resistor of a module. Undefined where none of them does.
+ */
+export function boardPinLevel(host: BoardPinHost, pin: number): boolean | undefined {
+  const held = boardPinHeld(host, pin);
+  if (held?.driven) return held.level;
+  const circuit = circuitLevels.get(host)?.get(pin) ?? undefined;
+  // An edge from another board is on the channel before a solve has it.
+  return circuit === undefined ? held?.level : (host.peekPinState?.(pin) ?? circuit);
 }
 
 /** The MCU's pad as a driver of its own pin: strong while it drives, a pull
@@ -478,7 +504,7 @@ function recomputeBoardPin(host: BoardPinHost, pin: number, net: BoardNet): void
   // that LOW already, never said it again. A drawn pull-up on a pad without
   // one of its own was never heard at all.
   const circuit =
-    net.drivers.size === 0 && !isReportedOutput(host, pin) ? circuitLevels.get(host)?.get(pin) : undefined;
+    net.drivers.size === 0 && !isReportedOutput(host, pin) ? circuitRest(host, pin) : undefined;
   // A pull (a module's resistor) loses to an output of an engine without the
   // pad channel exactly as to any strong drive: that output is simply not in
   // the resolution, so it is handled with the Z case below.

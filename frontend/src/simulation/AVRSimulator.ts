@@ -72,6 +72,7 @@ import { I2CBusManager, nullI2CMaster } from './I2CBusManager';
 import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
 import { ATMEGA328P_TABLE, ATMEGA2560_TABLE } from './buses/boardPinTables/avr';
+import { boardPinLevel } from './customChips/busNets';
 import { seedPull } from './pullSeeds';
 import type { PadUse } from './readBack/PadReadBack';
 import {
@@ -1497,6 +1498,8 @@ class AvrSpiPort implements SpiControllerPort {
   private handler: ((mosi: number, bits: number) => number) | null = null;
   /** Hears every frame with its answer, to draw it on the scope (busScope.ts). */
   scopeFrame: ((mosi: number, miso: number) => void) | null = null;
+  /** Told when the unit is switched on or off. */
+  onSwitch: (() => void) | null = null;
 
   /** The same unit for a master on another board. */
   readonly slave: AvrSpiSlave;
@@ -1512,6 +1515,16 @@ class AvrSpiPort implements SpiControllerPort {
     this.spcr = config.SPCR;
     engine.onByte = (mosi) => this.frame(engine, cpu, mosi);
     this.slave.attach(engine, cpu, config);
+    const written = cpu.writeHooks[config.SPCR];
+    cpu.writeHooks[config.SPCR] = (value, old, addr, mask) => {
+      const done = written(value, old, addr, mask);
+      if ((value ^ old) & SPCR_SPE) this.onSwitch?.();
+      return done;
+    };
+  }
+
+  get on(): boolean {
+    return this.cpu !== null && (this.cpu.data[this.spcr] & SPCR_SPE) !== 0;
   }
 
   private frame(engine: AVRSPI, cpu: CPU, mosi: number): void {
@@ -1781,6 +1794,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
   private adc: AVRADC | null = null;
   /** The SPI controller port (null on the ATtiny85, which has no SPI peripheral). */
   private readonly spiPort: AvrSpiPort | null;
+  /** MISO in port B. */
+  private readonly misoBit: number;
   /**
    * The UART controller ports, USART0 first (none on the ATtiny85). Made once
    * with the simulator and re-pointed at every rebuilt AVRUSART.
@@ -1887,10 +1902,13 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     // (see getBusBinding), so that variant keeps no port.
     const spiPins =
       boardVariant === 'mega' ? { sck: 52, mosi: 51, miso: 50, ss: 53 } : { sck: 13, mosi: 11, miso: 12, ss: 10 };
+    this.misoBit = boardVariant === 'mega' ? 1 << 3 : 1 << 4;
     this.spiPort =
       boardVariant === 'tiny85'
         ? null
-        : new AvrSpiPort(new AvrSpiSlave(spiPins, this.guest, () => this.mcuDrives(spiPins.miso)));
+        : new AvrSpiPort(
+            new AvrSpiSlave(spiPins, this.guest, () => ((this.cpu?.data[UNO_DDRB] ?? 0) & this.misoBit) !== 0),
+          );
     const { spi, twi } = boardVariant === 'mega' ? ATMEGA2560_PERIPHERALS : ATMEGA328P_PERIPHERALS;
     this.serialPads =
       boardVariant === 'tiny85'
@@ -1960,9 +1978,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     // held at boot reads pressed; the SPICE connector overrides with the
     // solved level on the other sourced nets right after.
     pinManager.onPullChange = (pin, pull) => {
-      if (pull === 0) return false;
       if (this.readBack?.serves(pin)) return true;
       if (pinManager.getOutputPins().has(pin)) return false;
+      // A pad that something else holds stays where it is as its pull goes off.
+      if (pull === 0) return boardPinLevel(pinManager, pin) !== undefined;
       // The connector's next solve decides a level inside the hysteresis
       // band from where the pin was, not from this seed (#259).
       this.setPinState(pin, seedPull(this, pin, pull === 1));
@@ -2451,7 +2470,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     //   ATtiny85:            DDRB=0x37
     //   ATmega2560: per-port table below
     const cpu = this.cpu;
-    const readDdr = (addr: number) => cpu.data[addr] ?? 0;
+    const readDdr = (addr: number) => this.outputsOf(addr);
 
     if (this.boardVariant === 'tiny85') {
       // ATtiny85: PORTB only, PB0-PB5 → pins 0-5
@@ -2480,7 +2499,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         const pinMap = MEGA_PORT_BIT_MAP[portName];
         const ddrAddr = MEGA_DDR_ADDRS[portName];
         this.megaPortValues.set(portName, 0);
-        port.addListener((value) => {
+        const written = (value: number) => {
           const old = this.megaPortValues.get(portName) ?? 0;
           const ddr = ddrAddr ? readDdr(ddrAddr) : undefined;
           if (value !== old || ddr !== this.lastDdr.get(portName)) {
@@ -2489,11 +2508,13 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
             this.megaPortValues.set(portName, value);
             if (ddr !== undefined) this.lastDdr.set(portName, ddr);
           }
-        });
+        };
+        port.addListener(written);
+        if (portName === 'PORTB') this.followMiso(() => written(this.megaPortValues.get(portName) ?? 0));
       }
     } else {
       // Uno / Nano: simple 3-port setup
-      this.portB!.addListener((value) => {
+      const written = (value: number) => {
         const ddr = readDdr(0x24);
         if (value !== this.lastPortBValue || ddr !== this.lastDdr.get('PORTB')) {
           this.pinManager.updatePort(
@@ -2508,7 +2529,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
           this.lastPortBValue = value;
           this.lastDdr.set('PORTB', ddr);
         }
-      });
+      };
+      this.portB!.addListener(written);
+      this.followMiso(() => written(this.lastPortBValue));
       this.portC!.addListener((value) => {
         const ddr = readDdr(0x27);
         if (value !== this.lastPortCValue || ddr !== this.lastDdr.get('PORTC')) {
@@ -2544,6 +2567,28 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     }
 
     console.log('Pin hooks configured successfully');
+  }
+
+  /**
+   * The pads that a DDR register makes outputs. MISO is none while the SPI unit
+   * is on: a master has it for an input whatever DDR says, and a slave puts its
+   * own bits there, and only while SS is low (ATmega328P, 14.3.1 and 19.1).
+   * avr8js's port knows nothing of the unit.
+   */
+  private outputsOf(ddr: number): number {
+    const bits = this.cpu?.data[ddr] ?? 0;
+    return ddr === UNO_DDRB && this.spiPort?.on ? bits & ~this.misoBit : bits;
+  }
+
+  /** The SPI unit takes MISO from port B and gives it back, with no write to the port. */
+  private followMiso(report: () => void): void {
+    const port = this.spiPort!;
+    const { miso } = port.slave.pins;
+    port.onSwitch = () => {
+      // First: an output once is one until this, and a pull that comes on moves none.
+      this.pinManager.setPinDirection(miso, this.mcuDrives(miso) ? 1 : 0);
+      report();
+    };
   }
 
   /**
@@ -2966,20 +3011,16 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
   private padUse(pin: number): PadUse | null {
     const data = this.cpu?.data;
     if (!data || this.timerDrives(pin)) return null;
-    if (this.serialPads.some(({ reg, on, pins }) => (data[reg] & on) !== 0 && pins.includes(pin)))
-      return null;
+    const { slave } = this.spiPort ?? {};
+    const isTaken = this.serialPads.some(({ reg, on, pins }) => (data[reg] & on) !== 0 && pins.includes(pin));
+    // But for the MISO of a master, which is an input of the port.
+    if (isTaken && (pin !== slave?.pins.miso || slave.on)) return null;
     const pad = this.padAt(pin);
     if (!pad) return 'z'; // an input of the ADC and nothing else: A6 and A7 of a Nano
-    switch (pad.port.pinState(pad.bit)) {
-      case PinState.Low:
-        return 'l';
-      case PinState.High:
-        return 'h';
-      case PinState.InputPullUp:
-        return 'u';
-      default:
-        return 'z';
-    }
+    const state = pad.port.pinState(pad.bit);
+    const latch = state === PinState.High || state === PinState.InputPullUp;
+    if (this.mcuDrives(pin)) return latch ? 'h' : 'l';
+    return latch ? 'u' : 'z';
   }
 
   /** The port bit behind an Arduino pin, where this variant has one. */
@@ -3066,7 +3107,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
   private mcuDrives(pin: number): boolean {
     const cpu = this.cpu;
     if (!cpu) return false;
-    const ddrAt = (addr: number, bit: number) => ((cpu.data[addr] ?? 0) & (1 << bit)) !== 0;
+    const ddrAt = (addr: number, bit: number) => (this.outputsOf(addr) & (1 << bit)) !== 0;
     if (this.boardVariant === 'mega') {
       const entry = MEGA_PIN_TO_PORT[pin];
       const addr = entry ? MEGA_DDR_ADDRS[entry.portName] : undefined;
