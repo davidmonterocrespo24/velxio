@@ -56,7 +56,9 @@ const FRAME_WIDTH = 320;
 const FRAME_HEIGHT = 240;
 const FRAME_INTERVAL_MS = 100; // 10 fps
 
-/** The most that the engines hand the driver of one frame, with some room: 24 blocks of 1 KiB. */
+/** The driver takes a frame in blocks of this. */
+const BLOCK_BYTES = 1024;
+/** The most that the engines hand the driver of one frame, with some room: 24 blocks. */
 const MAX_FRAME_BYTES = 23000;
 
 /**
@@ -64,6 +66,7 @@ const MAX_FRAME_BYTES = 23000;
  * it has). The driver, esp32-camera, keeps width * height / 5 bytes for a JPEG,
  * fills them in blocks of 1 KiB and wants room for one more as the frame ends.
  * Of a frame that does not fit it never sees the end, and it drops all of it.
+ * At 96x96 there is no block to spare: a frame of one still arrives whole.
  */
 function pictureFor(mode: CameraMode | null): { width: number; height: number; maxBytes: number } {
   const { format, width, height } = mode ?? {
@@ -77,8 +80,19 @@ function pictureFor(mode: CameraMode | null): { width: number; height: number; m
     width: Math.round(width * scale),
     height: Math.round(height * scale),
     // Any other format goes to the driver as pixels, however long this JPEG is.
-    maxBytes: format === 'jpeg' ? Math.min(blocks * 1024, MAX_FRAME_BYTES) : MAX_FRAME_BYTES,
+    maxBytes:
+      format === 'jpeg'
+        ? Math.min(Math.max(1, blocks) * BLOCK_BYTES, MAX_FRAME_BYTES)
+        : MAX_FRAME_BYTES,
   };
+}
+
+/** A dark room makes a JPEG shorter than a block, and the driver has no frame until one is full. */
+function fillBlock(jpeg: ArrayBuffer): ArrayBuffer {
+  if (jpeg.byteLength >= BLOCK_BYTES) return jpeg;
+  const block = new Uint8Array(BLOCK_BYTES);
+  block.set(new Uint8Array(jpeg));
+  return block.buffer;
 }
 
 /** The middle of the webcam's picture in the shape asked for, as the sensor cuts its own. */
@@ -323,7 +337,7 @@ export function useWebcamFrames(): UseWebcamFramesResult {
       if (!b) return;
       // The size as drawn, also when the encoder had to make it smaller:
       // `esp_camera_fb_get` tells the program the size that it asked for.
-      b.sendCameraFrame(encoded.buf, width, height);
+      b.sendCameraFrame(fillBlock(encoded.buf), width, height);
       setFramesSent((n) => n + 1);
       setLastFrameBytes(encoded.bytes);
       setLastQualityUsed(encoded.quality);
