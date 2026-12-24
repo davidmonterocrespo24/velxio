@@ -38,7 +38,8 @@
  * its forward voltage, gets that of the bands above it. Such a window also
  * goes by the board's own clock where it has one. Between two bursts, and
  * from the last one to the close, the guest has not run, and the sample it
- * happened to stop at would take that time from all the others.
+ * happened to stop at would take that time from all the others. For the same
+ * reason all of a burst counts there that arrives just after the window began.
  */
 
 export interface PadEdge {
@@ -152,8 +153,8 @@ export class PadTimeline {
    */
   close(endMs: number): WindowResult {
     const startMs = this.startMs;
-    const placed = placeEdges(this.edges, startMs, endMs);
     const waves = analogWaves(this.edges, this.startLevels);
+    const placed = placeEdges(this.edges, waves.size > 0 ? -Infinity : startMs, endMs);
     const held = heldFor(placed, startMs, endMs, waves.size > 0, this.before);
     const bands = waves.size > 0 ? analogBands(placed, held, this.startLevels, waves) : null;
     const shown = (index: number, volts: number): number => bands?.get(index)?.(volts) ?? volts;
@@ -225,14 +226,24 @@ function analogWaves(edges: readonly PadEdge[], startLevels: readonly number[]):
  * nobody's, and the rest makes up the window.
  */
 function heldFor(
-  placed: readonly PlacedEdge[], startMs: number, endMs: number, wave: boolean, before: PadEdge | null,
+  placed: readonly PlacedEdge[],
+  startMs: number,
+  endMs: number,
+  wave: boolean,
+  before: PadEdge | null,
 ): number[] {
   const held: number[] = [];
-  let cursor = startMs;
+  let cursor = Math.min(startMs, placed[0]?.t ?? startMs);
   let last = before;
   for (const { edge, t } of placed) {
     let ms = t - cursor;
-    if (wave && last && last.board === edge.board && last.guestMs !== null && edge.guestMs !== null) {
+    if (
+      wave &&
+      last &&
+      last.board === edge.board &&
+      last.guestMs !== null &&
+      edge.guestMs !== null
+    ) {
       ms = Math.min(ms, Math.max(0, edge.guestMs - last.guestMs));
     }
     held.push(ms);
@@ -250,7 +261,10 @@ function heldFor(
 
 /** What each of the `waves` shows for one of its levels: the mean of the band that level is in. */
 function analogBands(
-  placed: readonly PlacedEdge[], held: readonly number[], startLevels: readonly number[], waves: ReadonlySet<number>,
+  placed: readonly PlacedEdge[],
+  held: readonly number[],
+  startLevels: readonly number[],
+  waves: ReadonlySet<number>,
 ): Map<number, (volts: number) => number> {
   const shown = new Map<number, (volts: number) => number>();
   for (const index of waves) {
@@ -276,7 +290,10 @@ function analogBands(
       hi = Math.max(hi, level);
     }
     const bandOf = (level: number): number =>
-      Math.max(0, Math.min(ANALOG_LEVELS - 1, Math.floor(((level - lo) / (hi - lo)) * ANALOG_LEVELS)));
+      Math.max(
+        0,
+        Math.min(ANALOG_LEVELS - 1, Math.floor(((level - lo) / (hi - lo)) * ANALOG_LEVELS)),
+      );
     const bandMs = new Array<number>(ANALOG_LEVELS).fill(0);
     const bandVoltMs = new Array<number>(ANALOG_LEVELS).fill(0);
     for (const [level, levelMs] of spent) {
@@ -287,7 +304,8 @@ function analogBands(
     // are ones already solved.
     const grid = 2 ** Math.ceil(Math.log2((hi - lo) / BAND_STEPS));
     const means = bandMs.map((total, band) => {
-      const mean = total > 0 ? bandVoltMs[band]! / total : lo + ((band + 0.5) / ANALOG_LEVELS) * (hi - lo);
+      const mean =
+        total > 0 ? bandVoltMs[band]! / total : lo + ((band + 0.5) / ANALOG_LEVELS) * (hi - lo);
       return Math.round(mean / grid) * grid;
     });
     shown.set(index, (level) => means[bandOf(level)]!);
@@ -300,9 +318,9 @@ function analogBands(
  * arrived within BURST_GAP_MS of each other and all carry a guest clock are
  * one burst: they are placed by their guest distance from the burst's last
  * edge, which is taken to have happened when it arrived. Everything else
- * is placed when it arrived. Times are clamped into the window.
+ * is placed when it arrived. No time is before `fromMs` or after `toMs`.
  */
-function placeEdges(edges: readonly PadEdge[], startMs: number, endMs: number): PlacedEdge[] {
+function placeEdges(edges: readonly PadEdge[], fromMs: number, toMs: number): PlacedEdge[] {
   const out: PlacedEdge[] = [];
   let i = 0;
   while (i < edges.length) {
@@ -327,7 +345,7 @@ function placeEdges(edges: readonly PadEdge[], startMs: number, endMs: number): 
     }
     i = j;
   }
-  for (const p of out) p.t = Math.min(endMs, Math.max(startMs, p.t));
+  for (const p of out) p.t = Math.min(toMs, Math.max(fromMs, p.t));
   // Stable by time: a burst's back-dated edges keep their order.
   return out.map((p, n) => ({ ...p, n })).sort((a, b) => a.t - b.t || a.n - b.n);
 }

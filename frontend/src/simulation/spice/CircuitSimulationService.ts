@@ -1180,13 +1180,20 @@ export class CircuitSimulationService {
    * timeline makes a few states of (PadTimeline).
    */
   async handlePadVolts(
-    boardId: string, pinName: string, volts: number, guestMs: number | null = null,
+    boardId: string,
+    pinName: string,
+    volts: number,
+    guestMs: number | null = null,
   ): Promise<void> {
     return this.padMoved(boardId, pinName, volts, guestMs, true);
   }
 
   private async padMoved(
-    boardId: string, pinName: string, volts: number, guestMs: number | null, analog: boolean,
+    boardId: string,
+    pinName: string,
+    volts: number,
+    guestMs: number | null,
+    analog: boolean,
   ): Promise<void> {
     if (this.stopped) return;
     const key = `${boardId}|${pinName}`;
