@@ -18,6 +18,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import { useElectricalStore } from '../store/useElectricalStore';
+import { useSimulatorStore } from '../store/useSimulatorStore';
 
 // Side-effect imports — register all parts
 import '../simulation/parts/BasicParts';
@@ -1187,13 +1188,57 @@ describe('Analog-joystick — attachEvents', () => {
 // ─── Servo ───────────────────────────────────────────────────────────────────
 
 describe('Servo — attachEvents', () => {
+  const wireTo = (pinName: string) => ({
+    id: `w-${pinName}`,
+    start: { componentId: 'servo-1', pinName, x: 0, y: 0 },
+    end: { componentId: 'q-1', pinName: 'C', x: 0, y: 0 },
+    waypoints: [],
+    color: '#f97316',
+  });
+  const wires = (...list: Array<ReturnType<typeof wireTo>>) =>
+    useSimulatorStore.setState({ wires: list as never });
+
+  // Its signal goes to a part whose way to a board pin the servo cannot follow.
+  beforeEach(() => wires(wireTo('PWM'), wireTo('V+'), wireTo('GND')));
+  afterEach(() => wires());
+
+  /** A sketch that holds 90 degrees on Timer1, whoever is wired to it. */
+  const at90 = (sim: ReturnType<typeof makeSimulator>) => {
+    sim.cpu.data[0x88] = 2944 & 0xff;
+    sim.cpu.data[0x89] = (2944 >> 8) & 0xff;
+    sim.cpu.data[0x86] = 40000 & 0xff;
+    sim.cpu.data[0x87] = (40000 >> 8) & 0xff;
+  };
+
+  it.each([
+    ['its two supply wires only', ['V+', 'GND']],
+    ['no wire at all', []],
+  ])('with %s it hears no pulse and stays where it is', (_, names) => {
+    wires(...names.map(wireTo));
+    const el = makeElement({ angle: 12 });
+    const sim = makeSimulator();
+    at90(sim);
+    const cleanup = PartSimulationRegistry.get('servo')!.attachEvents!(el, sim as any, noPins, 'servo-1');
+    expect((el as any).angle).toBe(12);
+    expect(() => cleanup()).not.toThrow();
+  });
+
+  it("another servo's signal wire is not its own", () => {
+    wires({ ...wireTo('PWM'), start: { componentId: 'servo-2', pinName: 'PWM', x: 0, y: 0 } });
+    const el = makeElement({ angle: 12 });
+    const sim = makeSimulator();
+    at90(sim);
+    PartSimulationRegistry.get('servo')!.attachEvents!(el, sim as any, noPins, 'servo-1');
+    expect((el as any).angle).toBe(12);
+  });
+
   it('starts polling via requestAnimationFrame immediately', () => {
     const logic = PartSimulationRegistry.get('servo')!;
     const el = makeElement({ angle: 0 });
     const sim = makeSimulator();
     const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame');
 
-    logic.attachEvents!(el, sim as any, noPins);
+    logic.attachEvents!(el, sim as any, noPins, 'servo-1');
     expect(rafSpy).toHaveBeenCalled();
   });
 
@@ -1212,7 +1257,7 @@ describe('Servo — attachEvents', () => {
     sim.cpu.data[0x86] = 40000 & 0xff; // ICR1L
     sim.cpu.data[0x87] = (40000 >> 8) & 0xff; // ICR1H
 
-    logic.attachEvents!(el, sim as any, noPins);
+    logic.attachEvents!(el, sim as any, noPins, 'servo-1');
     expect((el as any).angle).toBe(90);
   });
 
@@ -1226,7 +1271,7 @@ describe('Servo — attachEvents', () => {
     sim.cpu.data[0x87] = (40000 >> 8) & 0xff;
     // OCR1A = 0 (default)
 
-    logic.attachEvents!(el, sim as any, noPins);
+    logic.attachEvents!(el, sim as any, noPins, 'servo-1');
     expect((el as any).angle).toBe(0);
   });
 
@@ -1242,7 +1287,7 @@ describe('Servo — attachEvents', () => {
     sim.cpu.data[0x86] = 40000 & 0xff;
     sim.cpu.data[0x87] = (40000 >> 8) & 0xff;
 
-    logic.attachEvents!(el, sim as any, noPins);
+    logic.attachEvents!(el, sim as any, noPins, 'servo-1');
     expect((el as any).angle).toBe(180);
   });
 
@@ -1252,7 +1297,7 @@ describe('Servo — attachEvents', () => {
     const sim = makeSimulator();
     const cancelSpy = vi.spyOn(globalThis, 'cancelAnimationFrame');
 
-    const cleanup = logic.attachEvents!(el, sim as any, noPins);
+    const cleanup = logic.attachEvents!(el, sim as any, noPins, 'servo-1');
     cleanup();
     expect(cancelSpy).toHaveBeenCalled();
   });

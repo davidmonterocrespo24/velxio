@@ -549,6 +549,9 @@ function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () =
   };
 }
 
+/** The names a servo's signal pin has had in saved projects. */
+const SERVO_SIGNAL_PINS = ['PWM', 'SIG', '1'];
+
 /**
  * Servo motor — measures actual PWM pulse width from pin state changes.
  *
@@ -563,13 +566,17 @@ function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () =
  * and LOW transition fires in a separate count() call with a distinct cpu.cycles
  * value → the measurement is cycle-accurate.
  *
- * Fallback: if no wire is connected (pinSIG === null), poll OCR1A/ICR1 registers
- * via requestAnimationFrame (less accurate but still functional).
+ * Fallback: the signal's wire goes to something this part cannot follow to a
+ * pin of the board (pinSIG === null): poll the OCR1A/ICR1 registers via
+ * requestAnimationFrame (less accurate but still functional). With no wire on
+ * the signal there is nothing to hear and the horn stays where it is.
  */
 PartSimulationRegistry.register('servo', {
-  attachEvents: (element, avrSimulator, getArduinoPinHelper) => {
-    const pinSIG =
-      getArduinoPinHelper('PWM') ?? getArduinoPinHelper('SIG') ?? getArduinoPinHelper('1');
+  attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId) => {
+    const pinSIG = SERVO_SIGNAL_PINS.reduce<number | null>(
+      (pin, name) => pin ?? getArduinoPinHelper(name),
+      null,
+    );
     const el = element as any;
 
     // Arduino Servo.h actual pulse range (544µs = 0°, 2400µs = 180°)
@@ -716,7 +723,18 @@ PartSimulationRegistry.register('servo', {
       }
     }
 
-    // ── Fallback: poll OCR1A/ICR1 registers when no wire is connected ──
+    // ── No wire on the signal: no pulse, and the horn does not move ─────
+    // The registers below are Timer1's, whoever is wired to it: a servo with
+    // its signal loose followed the sketch all the same, so somebody who had
+    // forgotten that wire was never told.
+    const hasSignalWire = useSimulatorStore
+      .getState()
+      .wires.some((w) =>
+        [w.start, w.end].some((end) => end.componentId === componentId && SERVO_SIGNAL_PINS.includes(end.pinName)),
+      );
+    if (!hasSignalWire) return () => {};
+
+    // ── Fallback: poll OCR1A/ICR1 registers when the wire cannot be followed ──
     // OCR1A low byte = 0x88, high byte = 0x89
     // ICR1L = 0x86, ICR1H = 0x87
     const OCR1AL = 0x88;
