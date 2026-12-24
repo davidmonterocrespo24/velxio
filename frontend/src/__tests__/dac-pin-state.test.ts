@@ -191,12 +191,13 @@ describe('the read-back of the pads', () => {
       const desk: ReadBackDesk = {
         groups: () => [],
         chips: () => '',
-        taken: (pin) => pm.getPinVolts(pin) !== null,
+        taken: () => false,
         served: (pins, on) => void served.push(`${pins.join()} ${on}`),
         ask: () => {},
       };
       const seat = new PageReadBack(pm, desk, {
-        use: (pin) => uses.get(pin)!,
+        // The engine knows from its registers that its DAC has the pad.
+        use: (pin) => (pm.getPinVolts(pin) ? null : uses.get(pin)!),
         put: () => {},
         hold: () => () => {},
         resume: () => {},

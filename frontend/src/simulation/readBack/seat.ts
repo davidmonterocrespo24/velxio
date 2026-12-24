@@ -11,7 +11,7 @@ export interface ReadBackDesk extends Pick<PadHost, 'ask' | 'served'> {
   /** The board's groups as they are now, for an engine that starts over. */
   groups(): readonly PadGroup[];
   chips(group: string): string;
-  /** A part, a chip that is right on the pad or an analog output of the board has it: it is not the circuit's. */
+  /** A part, or a chip that is right on the pad, has it: it is not the circuit's. */
   taken(pin: number): boolean;
 }
 
