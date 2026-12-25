@@ -25,7 +25,7 @@ function rig(wires: Array<[End, End]>, components: Array<{ id: string; metadataI
   } as unknown as TraceState;
   let frame: ((mosi: number, bits: number) => number) | null = null;
   let block: ((mosi: Uint8Array, miso: Uint8Array | null) => void) | null = null;
-  let idle: (() => number | null) | null = null;
+  let idle: (() => boolean | null | undefined) | null = null;
   const levels = new Map<number, boolean>();
   const listeners = new Map<number, Set<(pin: number, level: boolean) => void>>();
   const port: SpiControllerPort = {
@@ -90,7 +90,7 @@ describe('a jumper from MOSI to MISO', () => {
       const r = rig(wires);
       expect(r.send(0x55, 0x00)).toEqual([0xff, 0xff]);
       expect(r.sendBlock(1, 2)).toEqual([0xff, 0xff]);
-      expect(r.idle()).toBe(0xff);
+      expect(r.idle()).toBeUndefined();
     }
   });
 

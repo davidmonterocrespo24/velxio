@@ -66,12 +66,22 @@ import { ExternalPinScopeFeed } from './externalPinScope';
 import type { LineCapable, LineHostPort, LineSupport } from './line/LineHost';
 import { LineSensorHub } from './line/LineSensorHub';
 import { AvrSpiSlave } from './AvrSpiSlave';
+import {
+  chipAdcFlags,
+  chipEepromFlags,
+  chipPinFlags,
+  chipTimerFlags,
+  chipTwiFlags,
+  chipUsiFlags,
+} from './avrFlags';
+import { chipPhasePwm, type AvrTimerInternals, type CompareChannel } from './avrPhasePwm';
 import { hexToUint8Array } from '../utils/hexParser';
 import type { SerialLink } from '../store/serialWire';
 import { I2CBusManager, nullI2CMaster } from './I2CBusManager';
 import { boardPinsFromPinManager, inputDoors } from './buses/boardPins';
 import { I2cScopeSynth, SpiScopeSynth, type ScopeSink } from './busScope';
 import { ATMEGA328P_TABLE, ATMEGA2560_TABLE } from './buses/boardPinTables/avr';
+import { boardPinLevel } from './customChips/busNets';
 import { seedPull } from './pullSeeds';
 import type { PadUse } from './readBack/PadReadBack';
 import {
@@ -880,39 +890,11 @@ class AvrCpu extends CPU {
 /** avr8js's TimerMode.FastPWM; the enum is not exported. */
 const AVR8JS_FAST_PWM = 3;
 
-type CompareChannel = 'A' | 'B' | 'C';
-
 /** The ATtiny85's Timer1. OCR1C comes out of reset at 0xFF (datasheet 12.3.6), and avr8js has it at 0. */
 function tinyTimer1(cpu: CPU): ATtinyTimer1 {
   const timer = new ATtinyTimer1(cpu, attinyTimer1Config);
   cpu.writeData(TINY85_OCR1C, 0xff);
   return timer;
-}
-
-/**
- * The parts of an avr8js 0.21.1 AVRTimer that chipFastPwm reaches. Its
- * typings declare them private, so the timer is seen through this shape.
- */
-interface AvrTimerInternals {
-  cpu: CPU;
-  config: AVRTimerConfig;
-  timerMode: number;
-  readonly TOP: number;
-  hasOCRC: boolean;
-  ocrA: number;
-  ocrB: number;
-  ocrC: number;
-  nextOcrA: number;
-  nextOcrB: number;
-  nextOcrC: number;
-  compA: number;
-  compB: number;
-  compC: number;
-  OCFA: AVRInterruptConfig;
-  OCFB: AVRInterruptConfig;
-  OCFC: AVRInterruptConfig;
-  timerUpdated(value: number, prevValue: number): void;
-  updateCompPin(compValue: number, pinName: CompareChannel, bottom?: boolean): void;
 }
 
 /**
@@ -937,9 +919,9 @@ interface AvrTimerInternals {
  * then BOTTOM, then the matches after it against the OCR that BOTTOM loads
  * (OCR is double-buffered in this mode). A match at TOP is the wrap itself:
  * BOTTOM wins, and a toggle still toggles. A CPU write to TCNT blocks the
- * match of the next timer clock (section 15.5.2). Every other mode is left to
- * avr8js, so millis() (the overflow), tone() (CTC), Servo (normal mode) and
- * the phase-correct pins, whose duty avr8js gets right, run as before.
+ * match of the next timer clock (section 15.5.2). The phase correct modes are
+ * chipPhasePwm's. Normal mode and CTC are left to avr8js, so millis() (the
+ * overflow), tone() (CTC) and Servo (normal mode) run as before.
  */
 function chipFastPwm(timer: AVRTimer): AVRTimer {
   const t = timer as unknown as AvrTimerInternals;
@@ -1009,6 +991,9 @@ function chipFastPwm(timer: AVRTimer): AVRTimer {
 
   t.timerUpdated = (value, prevValue) => {
     if (inTcntWrite) return;
+    // Out of the phase correct modes the counter only goes up, and one of them
+    // set from here on finds it on its way up.
+    t.countingUp = true;
     let blockedAt = -1;
     if (tcntWritten) {
       blockedAt = prevValue;
@@ -1040,6 +1025,10 @@ function chipFastPwm(timer: AVRTimer): AVRTimer {
   };
   return timer;
 }
+
+/** A timer that counts, drives its pins and keeps its flags as the chip's. */
+const chipTimer = (cpu: CPU, config: AVRTimerConfig): AVRTimer =>
+  chipTimerFlags(chipPhasePwm(chipFastPwm(new AVRTimer(cpu, config))));
 
 /**
  * Peripheral configs of each ATmega variant. The ATmega2560 keeps the
@@ -1297,20 +1286,15 @@ class AvrUartPort implements UartControllerPort {
     // A byte avr8js itself reports (nothing in this tree writes UDR around
     // the hook below, but a caller may hand one over) starts its frame now.
     usart.onByteTransmit = (value: number) => this.emit(usart, value & 0xff, cpu.cycles);
-    const udre: AVRInterruptConfig = {
-      address: config.dataRegisterEmptyInterrupt,
-      flagRegister: config.UCSRA,
-      flagMask: UCSRA_UDRE,
-      enableRegister: config.UCSRB,
-      enableMask: UCSRB_UDRIE,
-    };
-    const txc: AVRInterruptConfig = {
-      address: config.txCompleteInterrupt,
-      flagRegister: config.UCSRA,
-      flagMask: UCSRA_TXC,
-      enableRegister: config.UCSRB,
-      enableMask: UCSRB_TXCIE,
-    };
+    const {
+      RXC: rxc,
+      UDRE: udre,
+      TXC: txc,
+    } = usart as unknown as Record<'RXC' | 'UDRE' | 'TXC', AVRInterruptConfig>;
+    // The UDRE interrupt asks "as long as UDREn is set" (section 20.6.3), and
+    // only a byte written to UDR clears it. avr8js clears it on entering the
+    // vector: a program that sends from there would wait for it for ever.
+    udre.constant = true;
     // One frame in CPU cycles, as avr8js times its receiver: (UBRR + 1) clock
     // periods of 16 (8 with U2X) per symbol, start + data + parity + stop.
     const frameCycles = (): number => {
@@ -1368,10 +1352,22 @@ class AvrUartPort implements UartControllerPort {
       this.drain();
     };
     // "This bit is valid until the receive buffer (UDRn) is read."
-    const readData = cpu.readHooks[config.UDR];
-    cpu.readHooks[config.UDR] = (addr) => {
+    const stockRead = cpu.readHooks[config.UDR];
+    const readData = (addr: number): number => {
       cpu.data[config.UCSRA] &= ~UCSRA_RX_ERRORS;
-      return readData(addr);
+      return stockRead(addr);
+    };
+    cpu.readHooks[config.UDR] = readData;
+    // UCSRB: a byte waits in UDR until it is read or RXEN goes off, which
+    // flushes the receive buffer (section 20.7.6). avr8js drops its RXC on
+    // every write that leaves RXEN on, such as the one that sets UDRIE.
+    const stockControl = cpu.writeHooks[config.UCSRB];
+    cpu.writeHooks[config.UCSRB] = (value, oldValue, addr, mask) => {
+      const unread = cpu.data[config.UCSRA] & UCSRA_RXC;
+      stockControl(value, oldValue, addr, mask);
+      if (!(value & UCSRB_RXEN)) readData(config.UDR);
+      else if (unread) cpu.setInterruptFlag(rxc);
+      return true;
     };
     usart.onConfigurationChange = () => {
       this.hooks.configured();
@@ -1454,6 +1450,7 @@ class AvrUartPort implements UartControllerPort {
 }
 
 // UCSRnA and UCSRnB bits (the same on every USART here).
+const UCSRA_RXC = 0x80;
 const UCSRA_TXC = 0x40;
 const UCSRA_UDRE = 0x20;
 const UCSRA_FE = 0x10;
@@ -1463,9 +1460,8 @@ const UCSRA_MPCM = 0x01;
 /** The flags that belong to the byte in the receive buffer. */
 const UCSRA_RX_ERRORS = UCSRA_FE | UCSRA_UPE;
 /** RXC, UDRE, FE, DOR, UPE: the flags of UCSRnA a write does not change (TXC is write-one-to-clear). */
-const UCSRA_READ_ONLY = 0x80 | UCSRA_TXC | UCSRA_UDRE | UCSRA_RX_ERRORS | 0x08;
-const UCSRB_TXCIE = 0x40;
-const UCSRB_UDRIE = 0x20;
+const UCSRA_READ_ONLY = UCSRA_RXC | UCSRA_TXC | UCSRA_UDRE | UCSRA_RX_ERRORS | 0x08;
+const UCSRB_RXEN = 0x10;
 
 // SPCR bits (the same on every ATmega here).
 const SPCR_SPE = 0x40;
@@ -1497,6 +1493,8 @@ class AvrSpiPort implements SpiControllerPort {
   private handler: ((mosi: number, bits: number) => number) | null = null;
   /** Hears every frame with its answer, to draw it on the scope (busScope.ts). */
   scopeFrame: ((mosi: number, miso: number) => void) | null = null;
+  /** Told when the unit is switched on or off. */
+  onSwitch: (() => void) | null = null;
 
   /** The same unit for a master on another board. */
   readonly slave: AvrSpiSlave;
@@ -1512,6 +1510,16 @@ class AvrSpiPort implements SpiControllerPort {
     this.spcr = config.SPCR;
     engine.onByte = (mosi) => this.frame(engine, cpu, mosi);
     this.slave.attach(engine, cpu, config);
+    const written = cpu.writeHooks[config.SPCR];
+    cpu.writeHooks[config.SPCR] = (value, old, addr, mask) => {
+      const done = written(value, old, addr, mask);
+      if ((value ^ old) & SPCR_SPE) this.onSwitch?.();
+      return done;
+    };
+  }
+
+  get on(): boolean {
+    return this.cpu !== null && (this.cpu.data[this.spcr] & SPCR_SPE) !== 0;
   }
 
   private frame(engine: AVRSPI, cpu: CPU, mosi: number): void {
@@ -1626,9 +1634,8 @@ class AvrTwiSlave implements I2cTarget {
     this.cpu = cpu;
     this.cfg = cfg;
     this.boardReset();
-    // avr8js clears TWINT when the TWI interrupt is taken, where the chip
-    // keeps it set until the ISR writes TWCR with TWINT. That write is the
-    // guest's answer, so it is what an event waits for.
+    // TWINT stays set until the ISR writes TWCR with a one there. That write is
+    // the guest's answer, so it is what an event waits for.
     const twcrHook = cpu.writeHooks[cfg.TWCR];
     cpu.writeHooks[cfg.TWCR] = (value, oldValue, addr, mask) => {
       if (value & TWCR_TWINT) {
@@ -1781,6 +1788,8 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
   private adc: AVRADC | null = null;
   /** The SPI controller port (null on the ATtiny85, which has no SPI peripheral). */
   private readonly spiPort: AvrSpiPort | null;
+  /** MISO in port B. */
+  private readonly misoBit: number;
   /**
    * The UART controller ports, USART0 first (none on the ATtiny85). Made once
    * with the simulator and re-pointed at every rebuilt AVRUSART.
@@ -1887,10 +1896,13 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     // (see getBusBinding), so that variant keeps no port.
     const spiPins =
       boardVariant === 'mega' ? { sck: 52, mosi: 51, miso: 50, ss: 53 } : { sck: 13, mosi: 11, miso: 12, ss: 10 };
+    this.misoBit = boardVariant === 'mega' ? 1 << 3 : 1 << 4;
     this.spiPort =
       boardVariant === 'tiny85'
         ? null
-        : new AvrSpiPort(new AvrSpiSlave(spiPins, this.guest, () => this.mcuDrives(spiPins.miso)));
+        : new AvrSpiPort(
+            new AvrSpiSlave(spiPins, this.guest, () => ((this.cpu?.data[UNO_DDRB] ?? 0) & this.misoBit) !== 0),
+          );
     const { spi, twi } = boardVariant === 'mega' ? ATMEGA2560_PERIPHERALS : ATMEGA328P_PERIPHERALS;
     this.serialPads =
       boardVariant === 'tiny85'
@@ -1960,9 +1972,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     // held at boot reads pressed; the SPICE connector overrides with the
     // solved level on the other sourced nets right after.
     pinManager.onPullChange = (pin, pull) => {
-      if (pull === 0) return false;
       if (this.readBack?.serves(pin)) return true;
       if (pinManager.getOutputPins().has(pin)) return false;
+      // A pad that something else holds stays where it is as its pull goes off.
+      if (pull === 0) return boardPinLevel(pinManager, pin) !== undefined;
       // The connector's next solve decides a level inside the hysteresis
       // band from where the pin was, not from this seed (#259).
       this.setPinState(pin, seedPull(this, pin, pull === 1));
@@ -2085,7 +2098,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         : this.boardVariant === 'mega'
           ? ATMEGA2560_PERIPHERALS.eeprom
           : ATMEGA328P_PERIPHERALS.eeprom;
-    this.peripherals.push(new AVREEPROM(cpu, backend, config));
+    this.peripherals.push(chipEepromFlags(new AVREEPROM(cpu, backend, config)));
   }
 
   /**
@@ -2157,10 +2170,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
       // Workaround attempts (manual TIFR clear after ISR entry) did not
       // change the visible behavior. Needs a deeper avr8js dive.
       this.portB = new AVRIOPort(cpu, attiny85PortBConfig as typeof portBConfig);
-      this.adc = new AVRADC(cpu, attiny85AdcConfig);
+      this.adc = chipAdcFlags(new AVRADC(cpu, attiny85AdcConfig));
       this.usart = null;
       this.peripherals = [
-        chipFastPwm(new AVRTimer(cpu, attiny85Timer0Config)),
+        chipTimer(cpu, attiny85Timer0Config),
         tinyTimer1(cpu),
         // The ATtiny85 also has no hardware TWI: TinyWireM / Tiny4kOLED drive
         // I2C through the USI peripheral in two-wire mode, PB0 (SDA) / PB2
@@ -2169,7 +2182,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         // decoder reads it there and answers with SDA held low (the level the
         // USI samples): see getBusBinding. Rebuilt with every CPU, like the
         // rest of the peripherals.
-        new AVRUSI(cpu, this.portB, 0x36 /* PINB */, 0 /* PB0 = SDA */, 2 /* PB2 = SCL */),
+        chipUsiFlags(
+          new AVRUSI(cpu, this.portB, 0x36 /* PINB */, 0 /* PB0 = SDA */, 2 /* PB2 = SCL */),
+          cpu,
+        ),
       ];
     } else {
       const cfg = this.boardVariant === 'mega' ? ATMEGA2560_PERIPHERALS : ATMEGA328P_PERIPHERALS;
@@ -2183,7 +2199,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
       usarts.forEach((usart, unit) => this.uartPorts[unit].attach(usart, cpu, cfg.usarts[unit].config));
       this.usart = usarts[0];
 
-      this.twi = new AVRTWI(cpu, cfg.twi, AVR_CPU_HZ);
+      this.twi = chipTwiFlags(new AVRTWI(cpu, cfg.twi, AVR_CPU_HZ));
       // Attach the real AVRTWI to the bus created in the constructor;
       // any devices already registered + bridges already installed are
       // preserved across firmware (re)loads.
@@ -2191,9 +2207,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
       this.twiSlave?.attach(this.twi, cpu, cfg.twi);
 
       this.peripherals = [
-        chipFastPwm(new AVRTimer(cpu, cfg.timer0)),
-        chipFastPwm(new AVRTimer(cpu, cfg.timer1)),
-        chipFastPwm(new AVRTimer(cpu, cfg.timer2)),
+        chipTimer(cpu, cfg.timer0),
+        chipTimer(cpu, cfg.timer1),
+        chipTimer(cpu, cfg.timer2),
         ...usarts,
         spi,
         this.twi,
@@ -2204,13 +2220,13 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         // usual choice for user-defined CTC / ISR timing, so they have to
         // tick like the others (#356).
         this.peripherals.push(
-          chipFastPwm(new AVRTimer(cpu, megaTimer3Config)),
-          chipFastPwm(new AVRTimer(cpu, megaTimer4Config)),
-          chipFastPwm(new AVRTimer(cpu, megaTimer5Config)),
+          chipTimer(cpu, megaTimer3Config),
+          chipTimer(cpu, megaTimer4Config),
+          chipTimer(cpu, megaTimer5Config),
         );
       }
 
-      this.adc = new AVRADC(cpu, cfg.adc);
+      this.adc = chipAdcFlags(new AVRADC(cpu, cfg.adc));
 
       // ── GPIO ports ──────────────────────────────────────────────────────
       if (this.boardVariant === 'mega') {
@@ -2233,6 +2249,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         this.portC = new AVRIOPort(cpu, portCConfig);
         this.portD = new AVRIOPort(cpu, portDConfig);
       }
+      chipPinFlags(cpu, { EIFR: 0x3c, PCIFR: 0x3b });
     }
 
     this.attachEeprom();
@@ -2451,7 +2468,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     //   ATtiny85:            DDRB=0x37
     //   ATmega2560: per-port table below
     const cpu = this.cpu;
-    const readDdr = (addr: number) => cpu.data[addr] ?? 0;
+    const readDdr = (addr: number) => this.outputsOf(addr);
 
     if (this.boardVariant === 'tiny85') {
       // ATtiny85: PORTB only, PB0-PB5 → pins 0-5
@@ -2480,7 +2497,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
         const pinMap = MEGA_PORT_BIT_MAP[portName];
         const ddrAddr = MEGA_DDR_ADDRS[portName];
         this.megaPortValues.set(portName, 0);
-        port.addListener((value) => {
+        const written = (value: number) => {
           const old = this.megaPortValues.get(portName) ?? 0;
           const ddr = ddrAddr ? readDdr(ddrAddr) : undefined;
           if (value !== old || ddr !== this.lastDdr.get(portName)) {
@@ -2489,11 +2506,13 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
             this.megaPortValues.set(portName, value);
             if (ddr !== undefined) this.lastDdr.set(portName, ddr);
           }
-        });
+        };
+        port.addListener(written);
+        if (portName === 'PORTB') this.followMiso(() => written(this.megaPortValues.get(portName) ?? 0));
       }
     } else {
       // Uno / Nano: simple 3-port setup
-      this.portB!.addListener((value) => {
+      const written = (value: number) => {
         const ddr = readDdr(0x24);
         if (value !== this.lastPortBValue || ddr !== this.lastDdr.get('PORTB')) {
           this.pinManager.updatePort(
@@ -2508,7 +2527,9 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
           this.lastPortBValue = value;
           this.lastDdr.set('PORTB', ddr);
         }
-      });
+      };
+      this.portB!.addListener(written);
+      this.followMiso(() => written(this.lastPortBValue));
       this.portC!.addListener((value) => {
         const ddr = readDdr(0x27);
         if (value !== this.lastPortCValue || ddr !== this.lastDdr.get('PORTC')) {
@@ -2544,6 +2565,28 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     }
 
     console.log('Pin hooks configured successfully');
+  }
+
+  /**
+   * The pads that a DDR register makes outputs. MISO is none while the SPI unit
+   * is on: a master has it for an input whatever DDR says, and a slave puts its
+   * own bits there, and only while SS is low (ATmega328P, 14.3.1 and 19.1).
+   * avr8js's port knows nothing of the unit.
+   */
+  private outputsOf(ddr: number): number {
+    const bits = this.cpu?.data[ddr] ?? 0;
+    return ddr === UNO_DDRB && this.spiPort?.on ? bits & ~this.misoBit : bits;
+  }
+
+  /** The SPI unit takes MISO from port B and gives it back, with no write to the port. */
+  private followMiso(report: () => void): void {
+    const port = this.spiPort!;
+    const { miso } = port.slave.pins;
+    port.onSwitch = () => {
+      // First: an output once is one until this, and a pull that comes on moves none.
+      this.pinManager.setPinDirection(miso, this.mcuDrives(miso) ? 1 : 0);
+      report();
+    };
   }
 
   /**
@@ -2966,20 +3009,16 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
   private padUse(pin: number): PadUse | null {
     const data = this.cpu?.data;
     if (!data || this.timerDrives(pin)) return null;
-    if (this.serialPads.some(({ reg, on, pins }) => (data[reg] & on) !== 0 && pins.includes(pin)))
-      return null;
+    const { slave } = this.spiPort ?? {};
+    const isTaken = this.serialPads.some(({ reg, on, pins }) => (data[reg] & on) !== 0 && pins.includes(pin));
+    // But for the MISO of a master, which is an input of the port.
+    if (isTaken && (pin !== slave?.pins.miso || slave.on)) return null;
     const pad = this.padAt(pin);
     if (!pad) return 'z'; // an input of the ADC and nothing else: A6 and A7 of a Nano
-    switch (pad.port.pinState(pad.bit)) {
-      case PinState.Low:
-        return 'l';
-      case PinState.High:
-        return 'h';
-      case PinState.InputPullUp:
-        return 'u';
-      default:
-        return 'z';
-    }
+    const state = pad.port.pinState(pad.bit);
+    const latch = state === PinState.High || state === PinState.InputPullUp;
+    if (this.mcuDrives(pin)) return latch ? 'h' : 'l';
+    return latch ? 'u' : 'z';
   }
 
   /** The port bit behind an Arduino pin, where this variant has one. */
@@ -3066,7 +3105,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
   private mcuDrives(pin: number): boolean {
     const cpu = this.cpu;
     if (!cpu) return false;
-    const ddrAt = (addr: number, bit: number) => ((cpu.data[addr] ?? 0) & (1 << bit)) !== 0;
+    const ddrAt = (addr: number, bit: number) => (this.outputsOf(addr) & (1 << bit)) !== 0;
     if (this.boardVariant === 'mega') {
       const entry = MEGA_PIN_TO_PORT[pin];
       const addr = entry ? MEGA_DDR_ADDRS[entry.portName] : undefined;

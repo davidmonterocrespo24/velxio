@@ -412,7 +412,8 @@ describe('RP2040 SPI0: the selected device answers MISO, whatever else shares th
       untilDone(board);
       probe.dispose();
       const sent = Array.from({ length: 64 }, (_, i) => ((i * 7) ^ 0x5a) & 0xff);
-      expect(board.out()).toContain('BURST:IDLE:64');
+      // Nobody drives MISO: its pad is at the pull-down that a reset turns on.
+      expect(board.out()).toContain('BURST:IDLE:0');
       expect(heard).toEqual(sent);
     },
   );

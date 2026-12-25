@@ -169,9 +169,19 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
         // making `analogWrite(pin, 128)` look like a binary blink instead
         // of a steady 2.5 V (Fade-LED example regression).
         if (pm.getPwmValue(pin) > 0) return;
+        // An analog output is at its volts, whatever level its pad reads.
+        if (pm.getPinVolts(pin)) return;
         void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim), isFromSolve());
       });
       subs.push(unsub);
+      // A DAC moves its pad as an edge does, to any voltage. One that lets go
+      // of it asks for another deck (PinManager.setPinVolts).
+      subs.push(
+        pm.onPinVoltsChange(pin, () => {
+          const output = pm.getPinVolts(pin);
+          if (output) void service.handlePadVolts(boardId, pinName, output.volts, guestMsOf(sim));
+        }),
+      );
 
       if (dutyHeard.has(pin)) continue;
       dutyHeard.add(pin);

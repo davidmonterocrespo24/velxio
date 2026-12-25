@@ -29,7 +29,7 @@
       },
       "import": "プロジェクトをインポート (.vlx Velxio または .zip Wokwi)",
       "export": "現在のプロジェクトを.zipファイルとしてエクスポート",
-      "uploadFirmware": "ファームウェアをアップロード (.hex, .bin, .elf, .ihex) してコンパイルをバイパス",
+      "uploadFirmware": "ファームウェアをアップロード (.hex, .bin, .elf, .uf2, .ihex) してコンパイルをバイパス",
       "toggleConsole": "出力コンソールの表示切替",
       "libHint": {
         "message": "ライブラリがありませんか？",
@@ -56,6 +56,14 @@
         "active": "アクティブ"
       },
       "dismissError": "エラーを閉じる"
+    },
+    "firmware": {
+      "unreadable": "このファームウェアファイルは破損しているか、途中で切れています。もう一度ビルドするか、ダウンロードし直してください。",
+      "otherChip": "このファームウェアは別のチップ ({{theirs}}) 用です。このボードのチップは {{chip}} です。",
+      "nothingToStart": "このファームウェアには、このボードで動くプログラムがありません。{{chip}} は {{address}} から起動しますが、そこにプログラムがありません。",
+      "needsMerged": "このファームウェアには {{chip}} のブートローダーが入っていないため、チップは起動できません。結合済みの .bin をアップロードしてください。Arduino が出力する *.merged.bin か、esptool merge-bin で作成したファイルです。",
+      "tooLarge": "このファームウェアは大きすぎます ({{size}})。このボードに入るのは最大 {{max}} です。",
+      "takesNone": "このボードはファームウェアファイルに対応していません。"
     },
     "fileExplorer": {
       "workspace": "ワークスペース",
@@ -173,6 +181,7 @@
       "addComponentTitle": "コンポーネントを追加",
       "add": "追加",
       "dismiss": "閉じる",
+      "engineFailed": "{{board}} のシミュレーションが停止しました: {{reason}}",
       "removeBoard": "ボードを削除",
       "wireCount_one": "{{count}} 本の配線",
       "wireCount_other": "{{count}} 本の配線",
@@ -342,7 +351,9 @@
       "auto": "自動",
       "clear": "出力をクリア",
       "close": "閉じる",
-      "empty": "まだコンパイル出力がありません。「コンパイル」をクリックして開始してください。"
+      "empty": "まだコンパイル出力がありません。「コンパイル」をクリックして開始してください。",
+      "bluetooth": "Velxio はこのボードの Bluetooth をシミュレートしません。プログラムは Bluetooth を有効にする箇所で停止します。WiFi は使えます。",
+      "bluetoothNoRadio": "ESP32-P4 自体には無線機能がなく、Velxio は併載チップの Bluetooth をシミュレートしません。Bluetooth の有効化は失敗します。WiFi は使えます。"
     },
     "compileProgress": {
       "compiling": "{{board}} をコンパイル中…",

@@ -41,9 +41,10 @@ import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET } from '../.
 import type { CompilationLog, CompileTarget } from '../../utils/compilationLogger';
 import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
+import { bluetoothNote } from '../../utils/bluetoothNote';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
 import { showMessageDialog } from '../../store/useMessageDialogStore';
-import { elfFitsBoard, readFirmwareFile } from '../../utils/firmwareLoader';
+import { readFirmwareFile, refusalText } from '../../utils/firmwareLoader';
 import {
   trackCompileCode,
   trackRunSimulation,
@@ -376,6 +377,15 @@ export const EditorToolbar = ({
     [setCompileLogs],
   );
 
+  /** Beside the end of a build: its program uses Bluetooth, which the simulator does not have. */
+  const noteBluetooth = useCallback(
+    (kind: BoardKind | undefined, program: Array<{ name: string; content: string }>, target?: CompileTarget) => {
+      const message = kind && bluetoothNote(kind, program);
+      if (message) addLog({ timestamp: new Date(), type: 'warning', message, target });
+    },
+    [addLog],
+  );
+
   /**
    * Make every custom-chip on the canvas runnable: compile its C source to
    * WASM (when it has none yet) and, for programmable CPU chips, assemble or
@@ -553,6 +563,7 @@ export const EditorToolbar = ({
         const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
         await loadMicroPythonProgram(activeBoardId, pyFiles);
         blog('success', 'MicroPython firmware loaded successfully');
+        noteBluetooth(kind, pyFiles, boardTarget);
         setMessage({ type: 'success', text: 'MicroPython ready' });
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : 'Failed to load MicroPython';
@@ -673,6 +684,7 @@ export const EditorToolbar = ({
         files: sourceFiles,
       });
       setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
+      noteBluetooth(kind, sourceFiles, boardTarget);
 
       // Intellisense seam: hand the raw compiler text to the overlay so it
       // can paint file:line markers in the editor. Empty string clears the
@@ -1199,6 +1211,7 @@ export const EditorToolbar = ({
           const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
           await loadMicroPythonProgram(board.id, pyFiles);
           blog('success', 'MicroPython firmware loaded successfully');
+          noteBluetooth(board.boardKind, pyFiles, boardTarget);
           ok++;
         } catch (err) {
           blog('error', err instanceof Error ? err.message : 'Failed to load MicroPython');
@@ -1272,6 +1285,7 @@ export const EditorToolbar = ({
           files: sourceFiles,
         });
         setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
+        noteBluetooth(board.boardKind, sourceFiles, boardTarget);
 
         if (result.success) {
           const program = result.hex_content ?? result.binary_content ?? null;
@@ -1608,17 +1622,6 @@ export const EditorToolbar = ({
 
       const result = await readFirmwareFile(file, boardKind);
 
-      // Architecture mismatch warning for ELF files
-      if (result.elfInfo && !elfFitsBoard(result.elfInfo, boardKind)) {
-        const detected = result.elfInfo.architectureName;
-        const current = activeBoard ? boardDisplayName(activeBoard) : boardKind;
-        addLog({
-          timestamp: new Date(),
-          type: 'info',
-          message: `Note: Detected ${detected} architecture, but current board is ${current}. Loading anyway.`,
-        });
-      }
-
       // A binary built elsewhere never passed through our compiler, so its
       // WiFi SSID was never rewritten for the emulator — and the emulated
       // radio only ever broadcasts EMULATED_WIFI_SSIDS. The firmware boots
@@ -1636,9 +1639,10 @@ export const EditorToolbar = ({
         setMessage({ type: 'success', text: `Firmware loaded: ${file.name}` });
       }
     } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Failed to load firmware';
-      addLog({ timestamp: new Date(), type: 'error', message: errMsg });
-      setMessage({ type: 'error', text: errMsg });
+      console.warn('[firmware]', err);
+      const why = refusalText(err);
+      addLog({ timestamp: new Date(), type: 'error', message: why });
+      setMessage({ type: 'error', text: why });
     }
   };
 
@@ -2170,7 +2174,7 @@ export const EditorToolbar = ({
             <input
               ref={firmwareInputRef}
               type="file"
-              accept=".hex,.bin,.elf,.ihex"
+              accept=".hex,.bin,.elf,.uf2,.ihex"
               style={{ display: 'none' }}
               onChange={handleFirmwareUpload}
             />

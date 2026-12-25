@@ -25,13 +25,14 @@
  * out on it as timed edges.
  */
 
+import { inputLevel } from './boardPins';
 import { I2cBus } from './i2cBus';
 import { nameOf } from './nameOf';
 import { controllerOf, getBoardPinFunctions } from './pinFunctions';
 import { SoftI2cDecoder } from './softI2c';
 import { SoftSpiDecoder } from './softSpi';
 import { SoftUartDecoder, SoftUartEmitter } from './softUart';
-import { drives, SpiBus, type DiagnosticSink } from './spiBus';
+import { SpiBus, type DiagnosticSink } from './spiBus';
 import type {
   BoardPins,
   EngineBinding,
@@ -110,10 +111,12 @@ export class BoardBusFabric {
   private readonly uartEmitters = new Map<number, SoftUartEmitter>();
   private uartSlots: UartSlot[] = [];
   private binding: EngineBinding | null = null;
+  /** The kind of board that the lines were last routed for. */
+  private routedKind: string | undefined;
   /** Pin level forced by a controller's hardware chip select (true = high). */
   private readonly hwLevel = new Map<number, boolean>();
   private readonly hwWatchers = new Map<number, Set<() => void>>();
-  private readonly resetListeners = new Set<() => void>();
+  private readonly resetListeners = new Set<(runsOn: boolean) => void>();
   private readonly bindListeners = new Set<() => void>();
 
   readonly boardId: string;
@@ -194,25 +197,26 @@ export class BoardBusFabric {
     this.releaseBinding();
     this.binding = binding;
     if (binding) {
-      binding.setResetHandler?.(() => this.onMcuReset());
+      binding.setResetHandler?.((runsOn) => this.onMcuReset(runsOn));
       this.slots = binding.spi.map((port) => ({ port, bus: null, cs: [] }));
       for (const slot of this.slots) {
         const { port } = slot;
-        port.setFrameHandler((mosi, bits) => {
-          const miso = slot.bus ? slot.bus.frame(mosi, bits) : 0xff;
-          return this.loopedBack(slot) ? mosi : miso;
-        });
+        port.setFrameHandler(
+          (mosi, bits) => slot.bus?.frame(mosi, bits) ?? this.quietMiso(slot, bits) ?? mosi,
+        );
         port.setBlockHandler?.((mosi, miso) => {
-          if (slot.bus) slot.bus.block(mosi, miso);
-          else if (miso) miso.fill(0xff);
-          if (miso && this.loopedBack(slot)) miso.set(mosi);
+          if (!miso) {
+            slot.bus?.block(mosi);
+            return;
+          }
+          // Nothing moves the pad while the block is clocked: asked once, it holds for all of it.
+          const quiet = this.quietMiso(slot, 8);
+          for (let i = 0; i < mosi.length; i++)
+            miso[i] = slot.bus?.frame(mosi[i], 8) ?? quiet ?? mosi[i];
         });
         port.setHardwareCsHandler?.((index, active) => this.onHardwareCs(slot, index, active));
         port.setRoutingChangeHandler?.(() => this.route());
-        port.setIdleMisoQuery?.(() => {
-          if (this.loopedBack(slot)) return null;
-          return slot.bus ? slot.bus.idleMisoIfUndriven() : 0xff;
-        });
+        port.setIdleMisoQuery?.(() => (this.loopedBack(slot) ? null : this.misoLevel(slot)));
         port.setBusQuery?.(() => slot.bus);
       }
       for (const bus of this.spiBuses.values()) this.ensureDecoder(bus);
@@ -263,15 +267,38 @@ export class BoardBusFabric {
     for (const cb of this.bindListeners) cb();
   }
 
-  /** MOSI is wired to MISO, and no chip answers on it now: the board reads back what it sends. */
-  private loopedBack(slot: PortSlot): boolean {
-    const { mosi, miso } = slot;
-    slot.jumper ??= mosi !== undefined && miso !== undefined && this.joined(mosi, miso);
-    return slot.jumper && !slot.bus?.selected().some(drives);
+  /**
+   * What the controller shifts in for a frame in which no device drives MISO:
+   * the level of the pad, which reads high in the air, or null for what it
+   * sends itself, where MOSI is wired to it.
+   */
+  private quietMiso(slot: PortSlot, bits: number): number | null {
+    if (this.loopedBack(slot)) return null;
+    const isHigh = this.misoLevel(slot) ?? this.pins?.pinHost?.getPinPull?.(slot.miso ?? -1) !== 2;
+    return isHigh ? 0xffffffff >>> (32 - bits) : 0;
   }
 
-  /** The circuit changed: what was asked about its wires is asked again. */
+  /** MOSI is wired to MISO. Not the one line of a half-duplex controller, which lets go of it to listen. */
+  private loopedBack(slot: PortSlot): boolean {
+    const { mosi, miso } = slot;
+    slot.jumper ??=
+      mosi !== undefined && miso !== undefined && mosi !== miso && this.joined(mosi, miso);
+    return slot.jumper;
+  }
+
+  /** The level that something outside the MISO pad has it at, undefined where nothing does. */
+  private misoLevel({ miso }: PortSlot): boolean | undefined {
+    const host = this.pins?.pinHost;
+    return host && miso !== undefined ? inputLevel(this.boardId, host, miso) : undefined;
+  }
+
+  /**
+   * The circuit changed: what was asked about its wires is asked again. So are
+   * the pins of the controllers, once the kind of the board is known: its
+   * simulator is bound before the board is in the store.
+   */
   circuitChanged(): void {
+    if (this.kind() !== this.routedKind) this.route();
     for (const slot of this.slots) slot.jumper = undefined;
   }
 
@@ -843,6 +870,7 @@ export class BoardBusFabric {
 
   /** Point every controller at the bus on the SCK net it is routed to. */
   route(): void {
+    this.routedKind = this.kind();
     for (const bus of this.spiBuses.values()) bus.controller = null;
     for (const slot of this.slots) this.routingOf(slot);
     // A pin that no controller routes a chip select to any more is a plain
@@ -1060,18 +1088,19 @@ export class BoardBusFabric {
     for (const cb of this.hwWatchers.get(pin) ?? []) cb();
   }
 
-  onReset(cb: () => void): () => void {
+  onReset(cb: (runsOn: boolean) => void): () => void {
     this.resetListeners.add(cb);
     return () => this.resetListeners.delete(cb);
   }
 
-  private onMcuReset(): void {
+  private onMcuReset(runsOn = false): void {
     this.hwLevel.clear();
     for (const bus of this.spiBuses.values()) bus.boardReset();
     for (const d of this.i2cDecoders.values()) d.restart();
     for (const bus of this.i2cBuses.values()) bus.boardReset();
     for (const decoders of this.uartDecoders.values()) for (const d of decoders.values()) d.restart();
-    for (const e of this.uartEmitters.values()) e.reset();
+    // The frames on their way to a board that runs on still come.
+    if (!runsOn) for (const e of this.uartEmitters.values()) e.reset();
     // Once per endpoint, not per leg: a modem with both legs here is one chip.
     const told = new Set<UartEndpoint>();
     for (const net of this.uartNets.values()) {
@@ -1083,6 +1112,6 @@ export class BoardBusFabric {
         }
       }
     }
-    for (const cb of this.resetListeners) cb();
+    for (const cb of this.resetListeners) cb(runsOn);
   }
 }

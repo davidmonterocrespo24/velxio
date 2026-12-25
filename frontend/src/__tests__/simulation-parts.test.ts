@@ -10,7 +10,6 @@
  * - LED-bar-graph, 7segment
  * - RGB LED (digital + PWM, before a solve)
  * - Potentiometer, Slide-potentiometer, Photoresistor-sensor, Analog-joystick
- * - Servo (OCR register polling via RAF)
  * - Buzzer (Web Audio API mock)
  * - LCD1602 (4-bit mode pin registration)
  */
@@ -27,7 +26,7 @@ import '../simulation/parts/SensorParts';
 
 // ─── RAF depth-limited mock ───────────────────────────────────────────────────
 // Calls the callback once synchronously but prevents re-entrancy so that
-// animation loops (servo poll → rAF → poll → rAF → …) don't recurse infinitely.
+// animation loops (poll → rAF → poll → rAF → …) don't recurse infinitely.
 beforeEach(() => {
   let counter = 0;
   let depth = 0;
@@ -1181,80 +1180,6 @@ describe('Analog-joystick — attachEvents', () => {
 
     expect(adc.channelValues[0]).toBeCloseTo(0.0, 1); // X = -1 → 0V (full left)
     expect(adc.channelValues[1]).toBeCloseTo(5.0, 1); // Y = +1 → 5V (full down)
-  });
-});
-
-// ─── Servo ───────────────────────────────────────────────────────────────────
-
-describe('Servo — attachEvents', () => {
-  it('starts polling via requestAnimationFrame immediately', () => {
-    const logic = PartSimulationRegistry.get('servo')!;
-    const el = makeElement({ angle: 0 });
-    const sim = makeSimulator();
-    const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame');
-
-    logic.attachEvents!(el, sim as any, noPins);
-    expect(rafSpy).toHaveBeenCalled();
-  });
-
-  it('calculates 90° when OCR1A = ICR1/2 (servo midpoint)', () => {
-    // Real Arduino Servo.h: prescaler=8, 16 MHz → 0.5 µs/tick
-    // ICR1 = 40000 ticks = 20 ms period (50 Hz)
-    // 90° midpoint: 1472 µs → OCR1A = 1472 / 0.5 = 2944
-    // pulseUs = (2944/40000)*20000 = 1472 µs → angle = (1472-544)/1856*180 = 90°
-    const logic = PartSimulationRegistry.get('servo')!;
-    const el = makeElement({ angle: -1 });
-    const sim = makeSimulator();
-
-    // ICR1L=0x86, ICR1H=0x87; OCR1AL=0x88, OCR1AH=0x89
-    sim.cpu.data[0x88] = 2944 & 0xff; // OCR1AL
-    sim.cpu.data[0x89] = (2944 >> 8) & 0xff; // OCR1AH
-    sim.cpu.data[0x86] = 40000 & 0xff; // ICR1L
-    sim.cpu.data[0x87] = (40000 >> 8) & 0xff; // ICR1H
-
-    logic.attachEvents!(el, sim as any, noPins);
-    expect((el as any).angle).toBe(90);
-  });
-
-  it('calculates 0° when OCR1A = 0 (minimum pulse)', () => {
-    // OCR1A=0 → pulseUs=0 → clamped to MIN_PULSE_US=544 µs → 0°
-    const logic = PartSimulationRegistry.get('servo')!;
-    const el = makeElement({ angle: -1 });
-    const sim = makeSimulator();
-
-    sim.cpu.data[0x86] = 40000 & 0xff;
-    sim.cpu.data[0x87] = (40000 >> 8) & 0xff;
-    // OCR1A = 0 (default)
-
-    logic.attachEvents!(el, sim as any, noPins);
-    expect((el as any).angle).toBe(0);
-  });
-
-  it('calculates 180° when OCR1A = ICR1 (maximum pulse)', () => {
-    // 180° maximum: 2400 µs → OCR1A = 2400 / 0.5 = 4800 (ICR1=40000, 50 Hz)
-    // pulseUs = (4800/40000)*20000 = 2400 µs → angle = (2400-544)/1856*180 = 180°
-    const logic = PartSimulationRegistry.get('servo')!;
-    const el = makeElement({ angle: -1 });
-    const sim = makeSimulator();
-
-    sim.cpu.data[0x88] = 4800 & 0xff;
-    sim.cpu.data[0x89] = (4800 >> 8) & 0xff;
-    sim.cpu.data[0x86] = 40000 & 0xff;
-    sim.cpu.data[0x87] = (40000 >> 8) & 0xff;
-
-    logic.attachEvents!(el, sim as any, noPins);
-    expect((el as any).angle).toBe(180);
-  });
-
-  it('cleanup cancels the RAF loop', () => {
-    const logic = PartSimulationRegistry.get('servo')!;
-    const el = makeElement({ angle: 0 });
-    const sim = makeSimulator();
-    const cancelSpy = vi.spyOn(globalThis, 'cancelAnimationFrame');
-
-    const cleanup = logic.attachEvents!(el, sim as any, noPins);
-    cleanup();
-    expect(cancelSpy).toHaveBeenCalled();
   });
 });
 

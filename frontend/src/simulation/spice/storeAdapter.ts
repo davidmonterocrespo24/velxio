@@ -17,7 +17,7 @@ import type {
 import type { Wire } from '../../types/wire';
 import { analogScopeWantsTransient } from './analogScopeFeed';
 import type { BoardKind } from '../../types/board';
-import { boardPinGroupFor } from './boardPinGroups';
+import { boardPinGroupFor, dacDriveOf } from './boardPinGroups';
 import { pinNameToArduinoPin, samePads, wiredPadLoads } from './collectPinStates';
 import { parseValueWithUnits } from './valueParser';
 import { PASSIVE_PRESETS, isHandSwitch, partSettleS, periodicSourceHz } from './componentToSpice';
@@ -119,11 +119,11 @@ function periodicSteps(
   return { step: Math.min(plain, Math.max(fine, MIN_TRAN_STOP_S / RESONANT_MAX_STEPS)), plain };
 }
 
-/** True if any board has at least one actively-driven pin (digital or PWM). */
+/** True if any board has at least one actively-driven pin (a level, a duty or a DAC's voltage). */
 function hasDrivenPin(boards: StoreSnapshot['boards']): boolean {
   for (const b of boards) {
     for (const state of Object.values(b.pinStates)) {
-      if (state.type === 'digital' || state.type === 'pwm') return true;
+      if (state.type !== 'input') return true;
     }
   }
   return false;
@@ -323,6 +323,7 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
       powerInputs: group.powerInputs,
       pinLoads: group.pinLoads,
       pinOutputOhms: group.pinDrive?.ohms,
+      dac: dacDriveOf(group),
       ...(twice.length ? { samePads: twice } : {}),
       reset: group.reset,
       padLoads: wiredPadLoads(b.boardKind, wired),

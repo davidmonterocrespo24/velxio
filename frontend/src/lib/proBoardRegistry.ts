@@ -18,7 +18,13 @@
  */
 import type React from 'react';
 import type { ESP32BoardOptions } from '../types/boardOptions';
-import type { PinDrive, PowerInputRange, ResetPin } from '../simulation/spice/boardPinGroups';
+import type { BoardFirmware } from './boardFirmware';
+import type {
+  DacDrive,
+  PinDrive,
+  PowerInputRange,
+  ResetPin,
+} from '../simulation/spice/boardPinGroups';
 import type { ComponentRating } from '../simulation/verify/componentRatings';
 import {
   BOARD_KIND_LABELS,
@@ -201,6 +207,8 @@ export interface ProBoardDef {
     powerInputs?: Record<string, PowerInputRange>;
     /** The output pins' driver and its limits (BoardPinGroup.pinDrive). Absent, a pin is an ideal source. */
     pinDrive?: PinDrive;
+    /** What the chip's analog outputs carry (BoardPinGroup.dac), on a board with no `pinDrive`. */
+    dac?: DacDrive;
     /** What a GPIO pad takes at most, its chip and its rule (BoardPinGroup.gpioMax). */
     gpioMax?: { volts: number; chip: string; rule: string };
     /** The chip's reset pin (BoardPinGroup.reset), of a board whose bridge takes `setResetPin`. */
@@ -216,6 +224,11 @@ export interface ProBoardDef {
   /** In-browser simulator factory (e.g. the RP2350/Hazard3 emulator). The pm
    *  argument is the store's PinManager instance. */
   createSimulator?: (pm: unknown) => ProBoardSimulator;
+  /** What the board takes as a program (its chip, the form `loadFirmware`
+   *  reads, its flash), which "Upload firmware" turns a file into. An ESP32
+   *  board has it from its esp32Family; without either the board takes no
+   *  firmware file. */
+  firmware?: BoardFirmware;
   /** Load compiled firmware into a createSimulator() instance at run time —
    *  the overlay owns the whole sequence (PIO attach, binary load, the
    *  board's own I2C chips, ...). `program` is the compiled artifact exactly as the store
@@ -235,9 +248,8 @@ export interface ProBoardDef {
    *  Mic toggle that streams the computer's microphone into it. */
   builtInMicrophone?: boolean;
   /** The board carries a camera fed from the host webcam (CameraToggle in the
-   *  canvas header; the bridge implements pushCameraFrame). An object form
-   *  caps the injected JPEG size for drivers with tight frame buffers. */
-  builtInCamera?: boolean | { maxFrameBytes?: number };
+   *  board's dock; the bridge implements sendCameraFrame). */
+  builtInCamera?: boolean;
   /** Display-controller identity for panel autodetect probes. Vendor
    *  libraries (M5GFX and friends) identify a board by reading the panel's
    *  RDDID over SPI with the display's own chip-select — and reject the

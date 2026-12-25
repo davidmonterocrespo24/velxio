@@ -65,6 +65,8 @@ import type { SpiControllerConfig } from './buses/types';
 export interface ScopeSample {
   timeMs: number;
   state: boolean;
+  /** The volts of a pin an analog output of the chip drives (OscSample.volts). */
+  volts?: number;
 }
 
 /** The samples drawn for one pin, in time order. */
@@ -289,11 +291,11 @@ const moved = (pin: number, t: number, ...lines: Line[]): void => {
   for (const line of lines) if (line.pin() === pin) line.movedMs = t;
 };
 
-/** The MCU was reset, and with it the clock: nothing is known of the levels of `lines`. */
-const forget = (...lines: Line[]): void => {
+/** The MCU was reset at `t`: nothing is known of the levels of `lines`, and nothing more is drawn before it. */
+const forget = (t: number, ...lines: Line[]): void => {
   for (const line of lines) {
     line.level = null;
-    line.movedMs = -Infinity;
+    line.movedMs = t;
   }
 };
 
@@ -373,8 +375,9 @@ export class I2cScopeSynth implements I2cScopeTap {
    * next. If this synthesizer draws on that pad, the drawing gives way, so the
    * scope keeps both lines in time order: what was drawn up to `t` is handed
    * over, what was drawn after `t` is taken back (the clock had not reached
-   * it, so the scope never had it), and the other line goes back to the idle
-   * HIGH its pull-up holds a pad at that nothing drives. arduino-pico
+   * it, so the scope never had it), and both lines go back to the idle HIGH
+   * their pull-ups hold a pad at that nothing drives: a pad that goes LOW from
+   * there makes an edge, wherever the drawing had left its line. arduino-pico
    * bit-bangs its address probes on these pads while the drawing of the
    * transfer before is still ahead of the clock; that transfer is then drawn
    * cut short where the probe starts.
@@ -388,19 +391,25 @@ export class I2cScopeSynth implements I2cScopeTap {
       if (this.cursorMs > t) this.cursorMs = t;
       // Nor is the rest of a transaction cut short drawn.
       if (this.open) this.skipping = true;
-      d.restore(onSda ? this.sclLine : this.sdaLine, t, true);
+      d.restore(this.sdaLine, t, true);
+      d.restore(this.sclLine, t, true);
     }
     d.flush(t);
     (onSda ? this.sdaLine : this.sclLine).level = null;
   }
 
-  /** The MCU was reset: the bus is idle and the cursor starts over. */
-  reset(): void {
+  /**
+   * The MCU was reset at `t` on the board's clock, which is 0 where that starts
+   * over too: the bus is idle, and what was drawn ahead of the clock is taken
+   * back.
+   */
+  reset(t = 0): void {
+    this.drawing.dropAfter(t);
     this.drawing.flush();
-    this.cursorMs = 0;
+    this.cursorMs = t;
     this.open = false;
     this.skipping = false;
-    forget(this.sdaLine, this.sclLine);
+    forget(t, this.sdaLine, this.sclLine);
   }
 
   start(): void {
@@ -578,11 +587,12 @@ export class SpiScopeSynth {
     line.level = null;
   }
 
-  /** The MCU was reset: the cursor starts over. */
-  reset(): void {
+  /** The MCU was reset at `t`: as I2cScopeSynth.reset. */
+  reset(t = 0): void {
+    this.drawing.dropAfter(t);
     this.drawing.flush();
-    this.cursorMs = 0;
-    forget(this.sckLine, this.mosiLine, this.misoLine);
+    this.cursorMs = t;
+    forget(t, this.sckLine, this.mosiLine, this.misoLine);
   }
 
   /**
@@ -726,11 +736,12 @@ export class UartScopeSynth {
     this.line.level = null;
   }
 
-  /** The MCU was reset: the cursor starts over. */
-  reset(): void {
+  /** The MCU was reset at `t`: as I2cScopeSynth.reset. */
+  reset(t = 0): void {
+    this.drawing.dropAfter(t);
     this.drawing.flush();
-    this.cursorMs = 0;
-    forget(this.line);
+    this.cursorMs = t;
+    forget(t, this.line);
   }
 
   /** A character the UART sends. */

@@ -627,7 +627,7 @@ export class BusRegistry {
         }),
         f.onReset(() => this.rewatch(fab)),
         f.onBind(() => this.lines.restarted(boardId)),
-        f.onReset(() => this.lines.restarted(boardId)),
+        f.onReset((runsOn) => this.lines.restarted(boardId, runsOn)),
       ];
       this.fabricHooks.set(boardId, hooks);
       this.fabrics.set(boardId, f);

@@ -289,9 +289,8 @@ export class PadReadBack {
   /** The chip starts over: its pads are released, and what the circuit does to them is known already. */
   restart(): void {
     for (const group of this.groups.values()) {
-      this.endDrive(group);
       group.state = null;
-      group.moved = group.armed = group.resting = false;
+      group.moved = group.driving = group.armed = group.resting = false;
       group.fresh = 0;
       group.levels.fill(null);
       this.letGo(group);

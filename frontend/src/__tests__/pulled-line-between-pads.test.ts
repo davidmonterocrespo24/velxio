@@ -22,6 +22,7 @@ import {
   getMixedModeScheduler,
 } from '../simulation/spice/MixedModeScheduler';
 import { NgSpiceNodeAdapter } from '../simulation/spice/adapters/NgSpiceNodeAdapter';
+import { boardPinLevel } from '../simulation/customChips/busNets';
 import { collectPinStates } from '../simulation/spice/collectPinStates';
 import { connectDigitalInputsToMcu } from '../simulation/spice/connectDigitalInputsToMcu';
 import { createElectricalStorePort } from '../simulation/spice/start';
@@ -95,6 +96,7 @@ function bench(kinds: string[], wires: Array<[string, string]>, parts: Part[] = 
       await service.tick();
       return [...told].sort();
     },
+    pins: (board: number) => getBoardPinManager(ids[board]!)!,
     pull: (board: number, pin: number, way: keyof typeof PULL) =>
       getBoardPinManager(ids[board]!)!.setPinPull(pin, PULL[way]),
     drive: (board: number, pin: number, level: boolean) =>
@@ -124,6 +126,8 @@ describe("a line that only a chip's own pull holds", () => {
     const b = bench(['raspberry-pi-pico', 'arduino-uno'], [['#0:GP4', '#1:4']]);
     b.pull(0, PAD, 'down');
     expect(await b.solve()).toContain(`#1 ${PAD} low`);
+    // The pad that reads it has no pull of its own to have it from.
+    expect(boardPinLevel(b.pins(1), PAD)).toBe(false);
   });
 
   it('is the same at another pad of its own, and across a breadboard', TIMEOUT, async () => {

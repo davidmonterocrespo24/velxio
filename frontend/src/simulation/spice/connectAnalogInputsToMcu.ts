@@ -16,8 +16,9 @@
  *   • AC (.tran), AVR/RP2040: patch `onADCRead` so every analogRead
  *     samples the per-net waveform at the *exact wall-clock time*
  *     of the read.  Eliminates aliasing.
- *   • AC (.tran), ESP32 and STM32: push the entire waveform to the
- *     engine via `setAdcWaveform`, which interpolates on its own clock.
+ *   • AC (.tran), ESP32 and STM32: push what repeats of the waveform,
+ *     at even steps, to the engine via `setAdcWaveform`, which
+ *     interpolates on its own clock.
  *   • A step, ESP32 and STM32: a scalar that follows the curve until it
  *     ends (the one-shot feed). AVR/RP2040 read a step through their hooks.
  *
@@ -66,6 +67,11 @@
  * wire was deleted, or moved to another pad) loses its voltage once, after a
  * solve that no longer has it (`clearAdcVoltage`; see releasedPads.ts).
  *
+ * A pad on a net that an analog output of its own board holds (a DAC that a
+ * sketch reads back, or the output's own pad; ownOutputs.ts) is not fed at
+ * all: a voltage from here is the one it had some solves ago, and the engine
+ * has the one it has at the conversion (`followAnalogOutput`).
+ *
  * Extracted from the legacy `subscribeToStore.ts::wireElectricalSolver`
  * during Phase 1c step C of the mixed-mode migration.
  */
@@ -75,6 +81,7 @@ import {
 } from '../../store/useSimulatorStore';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { analogRailVolts, setAdcVoltage } from '../parts/partUtils';
+import type { PinManager } from '../PinManager';
 import { isPartOwnedPin } from '../partPinOwnership';
 import { isServedPad, onPadsGivenBack } from '../readBack/servedPads';
 import { heldPadVolts } from '../customChips/chipPadVolts';
@@ -83,15 +90,21 @@ import { forgetSolveFedPads, recordSolveFedPads } from './solveFedAdcPads';
 import { EDGE_SOLVE_HOLD_MAX_MS, edgeSolvePending, whenEdgeSolvesSettle } from './edgeSolveHold';
 import { isStm32BoardKind, type BoardKind } from '../../types/board';
 import { pinNameToArduinoPin } from './collectPinStates';
-import { interpolateAt } from './waveformStats';
+import { interpolateAt, readSpan, sampleEvenly } from './waveformStats';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
 import { getProBoard } from '../../lib/proBoardRegistry';
 import { guestMsOf } from './guestClock';
-import type { PinManager } from '../PinManager';
+import { ownOutputs, type AnalogOutputs } from './ownOutputs';
 import type { TimeWaveforms } from './types';
 
 /** How often a one-shot capture is fed to an ADC this module does not hook. */
 const ONE_SHOT_FEED_MS = 10;
+
+/** The steps a waveform is pushed in, at least. An edge of a square wave takes one: 10 us at 50 Hz, as a conversion does. */
+const WAVEFORM_STEPS = 4096;
+
+/** The codes of a net's samples, kept with them: the boards change with every line that a program prints, and every change pushes the waveforms again. */
+const waveformCodes = new WeakMap<readonly number[], Uint16Array>();
 
 /**
  * Seconds since a one-shot capture began, for `boardId`: on the board's own
@@ -384,6 +397,8 @@ export function connectAnalogInputsToMcu(): () => void {
   let replayEpochLatched = false;
   /** The pads whose ADC holds a voltage from here, or a part's. */
   const holding = new FedPads();
+  /** The pads that read an analog output of their own board (followAnalogOutput). */
+  const following = new WeakMap<object, ReadonlySet<number>>();
 
   /**
    * Does a real SPICE element drive `net`? A part with no SPICE model
@@ -401,7 +416,7 @@ export function connectAnalogInputsToMcu(): () => void {
   }
 
   function injectVoltagesIntoADC() {
-    const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
+    const { nodeVoltages, pinNetMap, branchCurrents } = useElectricalStore.getState();
     const canvas = useSimulatorStore.getState();
     const solved = hasVoltages(nodeVoltages);
     for (const board of canvas.boards) {
@@ -417,6 +432,10 @@ export function connectAnalogInputsToMcu(): () => void {
       const live = new Set<number>();
       // The others that are on a net, where a part may be writing them.
       const wired = new Set<number>();
+      const own = sim as AnalogOutputs;
+      const outputs = ownOutputs(board, own, { pinNetMap, branchCurrents }, canvas.components);
+      const follows = new Set<number>();
+      following.set(sim, follows);
       for (const { pinName, channel } of adcPins) {
         const netName = pinNetMap.get(`${board.id}:${pinName}`);
         if (!netName) continue;
@@ -431,6 +450,14 @@ export function connectAnalogInputsToMcu(): () => void {
         const chip = chipVolts(sim, gpioPin);
         if (chip !== undefined) {
           if (setAdcVoltage(sim, gpioPin, Math.max(0, Math.min(chip, analogRailVolts(sim))))) fed.add(gpioPin);
+          continue;
+        }
+        // Each time: another feed may have had the pad since the last solve.
+        const output = isPartOwnedPin(board.id, gpioPin) ? undefined : outputs.get(netName);
+        if (output !== undefined && own.followAnalogOutput?.(gpioPin, output)) {
+          follows.add(gpioPin);
+          live.add(gpioPin);
+          fed.add(gpioPin);
           continue;
         }
         if (!isSourced(netName)) {
@@ -565,6 +592,7 @@ export function connectAnalogInputsToMcu(): () => void {
           const gpioPin = gpioForBoardPin(board.boardKind, pinName, channel);
           if (gpioPin < 0 || isPartsPad(board.id, sim, gpioPin) || isReadBack(board, pinName))
             continue;
+          if (following.get(sim)?.has(gpioPin)) continue;
           const volts = Math.max(0, Math.min(vMax, v));
           const key = `${board.id}:${gpioPin}`;
           const last = oneShotFed.get(key);
@@ -586,6 +614,7 @@ export function connectAnalogInputsToMcu(): () => void {
   function pushEsp32Waveforms() {
     const { boards } = useSimulatorStore.getState();
     const { pinNetMap, timeWaveforms } = useElectricalStore.getState();
+    const stepNets = stepCapture()?.nodes;
     for (const board of boards) {
       const adcPins = adcPinsFor(board.boardKind);
       if (!adcPins) continue;
@@ -600,42 +629,57 @@ export function connectAnalogInputsToMcu(): () => void {
       const seen = new Set<number>();
 
       // A one-shot capture is fed as a scalar (feedOneShot): pushed, the
-      // engine would loop it.
-      if (timeWaveforms && timeWaveforms.time.length > 1 && !timeWaveforms.oneShot) {
-        const period = timeWaveforms.time[timeWaveforms.time.length - 1];
-        if (period > 0) {
-          const periodNs = Math.round(period * 1e9);
+      // engine would loop it. What repeats of the other is the stretch that
+      // the meters read, past the circuit's start-up and whole periods long.
+      const span =
+        timeWaveforms && !timeWaveforms.oneShot
+          ? readSpan(timeWaveforms.time, timeWaveforms.period)
+          : null;
+      if (timeWaveforms && span) {
+        const { time, nodes } = timeWaveforms;
+        const periodNs = Math.round((span.to - span.from) * 1e9);
+        if (periodNs > 0) {
           for (const { pinName, channel } of adcPins) {
             const net = pinNetMap.get(`${boardId}:${pinName}`);
-            const samples = net && isSourced(net) ? timeWaveforms.nodes.get(net) : undefined;
-            if (!samples || samples.length === 0) continue;
-            const u12 = new Uint16Array(samples.length);
-            // Phase 1d #10 — count clip events to surface ESP32 ADC
-            // range violations once per pin.  If more than 10% of
-            // samples land outside [0, 3.3] V, warn the user; a
-            // rectifier without a clamp is the canonical case.
-            let clipped = 0;
-            let observedMin = Infinity;
-            let observedMax = -Infinity;
-            for (let i = 0; i < samples.length; i++) {
-              const s = samples[i];
-              if (s < observedMin) observedMin = s;
-              if (s > observedMax) observedMax = s;
-              if (s < 0 || s > 3.3) clipped++;
-              const v = Math.max(0, Math.min(3.3, s));
-              u12[i] = Math.round((v / 3.3) * 4095);
-            }
-            const clipKey = `${boardId}:${pinName}`;
-            if (clipped > samples.length / 10 && !clipWarned.has(clipKey)) {
-              clipWarned.add(clipKey);
-              // eslint-disable-next-line no-console
-              console.warn(
-                `[adc-clip] ${clipKey}: ${clipped}/${samples.length} samples outside [0, 3.3] V (range ${observedMin.toFixed(2)}…${observedMax.toFixed(2)} V). The board's ADC reads will saturate at the rails. Add a divider or clamp if you need the full swing.`,
-              );
+            // The engine samples a waveform over the scalar of its pad, so a
+            // net on a step gets none.
+            const solved =
+              net && isSourced(net) && !stepNets?.has(net) ? nodes.get(net) : undefined;
+            if (!solved || solved.length === 0) continue;
+            let u12 = waveformCodes.get(solved);
+            if (!u12) {
+              const steps = Math.max(WAVEFORM_STEPS, time.length);
+              const samples = sampleEvenly(time, solved, span, steps);
+              u12 = new Uint16Array(samples.length);
+              // Phase 1d #10: count clip events to surface ESP32 ADC
+              // range violations once per pin.  If more than 10% of
+              // samples land outside [0, 3.3] V, warn the user; a
+              // rectifier without a clamp is the canonical case.
+              let clipped = 0;
+              let observedMin = Infinity;
+              let observedMax = -Infinity;
+              for (let i = 0; i < samples.length; i++) {
+                const s = samples[i];
+                if (s < observedMin) observedMin = s;
+                if (s > observedMax) observedMax = s;
+                if (s < 0 || s > 3.3) clipped++;
+                const v = Math.max(0, Math.min(3.3, s));
+                u12[i] = Math.round((v / 3.3) * 4095);
+              }
+              const clipKey = `${boardId}:${pinName}`;
+              if (clipped > samples.length / 10 && !clipWarned.has(clipKey)) {
+                clipWarned.add(clipKey);
+                // eslint-disable-next-line no-console
+                console.warn(
+                  `[adc-clip] ${clipKey}: ${clipped}/${samples.length} samples outside [0, 3.3] V (range ${observedMin.toFixed(2)}…${observedMax.toFixed(2)} V). The board's ADC reads will saturate at the rails. Add a divider or clamp if you need the full swing.`,
+                );
+              }
+              waveformCodes.set(solved, u12);
             }
             const gpioPin = gpioFn(pinName, channel);
             if (gpioPin < 0) continue;
             if (isPartsPad(boardId, sim, gpioPin) || isReadBack(board, pinName)) continue;
+            if (following.get(sim)?.has(gpioPin)) continue;
             shim.setAdcWaveform(gpioPin, u12, periodNs);
             qemuWaveformChannels.add(`${boardId}:${channel}`);
             seen.add(channel);
@@ -649,7 +693,8 @@ export function connectAnalogInputsToMcu(): () => void {
         if (qemuWaveformChannels.has(key) && !seen.has(channel)) {
           const gpioPin = gpioFn(pinName, channel);
           if (gpioPin < 0) continue;
-          shim.setAdcWaveform(gpioPin, new Uint16Array(0), 0);
+          if (!following.get(sim)?.has(gpioPin))
+            shim.setAdcWaveform(gpioPin, new Uint16Array(0), 0);
           qemuWaveformChannels.delete(key);
         }
       }
@@ -847,6 +892,7 @@ export function connectAnalogInputsToMcu(): () => void {
   const unsubGivenBack = onPadsGivenBack(() => {
     oneShotFed.clear();
     injectVoltagesIntoADC();
+    pushEsp32Waveforms();
     feedOneShot();
   });
 

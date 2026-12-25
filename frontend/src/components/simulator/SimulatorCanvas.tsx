@@ -54,6 +54,7 @@ import { isBoardComponent, boardPinToNumber } from '../../utils/boardPinMapping'
 import { isBreadboard } from '../../utils/breadboardNets';
 import { pickDropSlot } from '../../utils/dropSlot';
 import { registerEditorCommand, setEditingPane } from '../../lib/editorCommands';
+import { registerCanvasPan } from '../../lib/canvasView';
 import { canvasMayTakeFocus } from '../../utils/canvasFocus';
 import {
   autoWireColor,
@@ -100,7 +101,8 @@ import {
   requestFlashDialog,
   type OpenFlashDetail,
 } from '../../lib/flashRequest';
-import { isEsp32Family } from '../../types/boardOptions';
+import { isEsp32Family, type ESP32BoardOptions } from '../../types/boardOptions';
+import { boardOptionsDialogOf } from '../../lib/boardOptionsDialog';
 import { BoardOptionsModal } from './BoardOptionsModal';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { resolveProbe } from '../../simulation/probeResolve';
@@ -416,7 +418,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
   // ESP32 crash notification
   const esp32CrashBoardId = useSimulatorStore((s) => s.esp32CrashBoardId);
+  const esp32CrashReason = useSimulatorStore((s) => s.esp32CrashReason);
   const dismissEsp32Crash = useSimulatorStore((s) => s.dismissEsp32Crash);
+  const crashedBoard = boards.find((b) => b.id === esp32CrashBoardId);
 
   // Component picker modal
   const [showComponentPicker, setShowComponentPicker] = useState(false);
@@ -2694,6 +2698,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       registerEditorCommand('view.reset', handleResetView),
       registerEditorCommand('view.zoomIn', () => viewCommandsRef.current.zoom(-100)),
       registerEditorCommand('view.zoomOut', () => viewCommandsRef.current.zoom(100)),
+      registerCanvasPan((dx, dy) => {
+        panRef.current = { x: panRef.current.x + dx, y: panRef.current.y + dy };
+        setPan(panRef.current);
+      }),
     ];
     return () => offs.forEach((off) => off());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3204,10 +3212,19 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
           }}
         >
-          <span>
-            ESP32 crash detected on board <strong>{esp32CrashBoardId}</strong> — cache error (IDF
-            incompatibility)
-          </span>
+          {esp32CrashReason ? (
+            <span>
+              {t('editor.canvas.engineFailed', {
+                board: crashedBoard ? boardDisplayName(crashedBoard) : esp32CrashBoardId,
+                reason: esp32CrashReason,
+              })}
+            </span>
+          ) : (
+            <span>
+              ESP32 crash detected on board <strong>{esp32CrashBoardId}</strong> — cache error (IDF
+              incompatibility)
+            </span>
+          )}
           <button
             onClick={dismissEsp32Crash}
             style={{
@@ -4149,7 +4166,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           const element = document.getElementById(boardContextMenu.boardId);
           const boardPins = element ? (element as any).pinInfo : [];
           const actions: InspectorAction[] = [];
-          if (isEsp32Family(board.boardKind)) {
+          if (isEsp32Family(board.boardKind) || boardOptionsDialogOf(board.boardKind)) {
             actions.push({
               id: 'board-options',
               label: t('editor.canvas.boardOptions'),
@@ -4562,18 +4579,28 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           );
         })()}
 
-      {/* Board Options modal (ESP32 only) */}
+      {/* Board Options modal: the ESP32 family's, or the one an extension has for the kind */}
       {boardOptionsModalFor &&
         (() => {
           const b = boards.find((x) => x.id === boardOptionsModalFor);
           if (!b) return null;
+          const Dialog = boardOptionsDialogOf(b.boardKind);
+          if (Dialog) {
+            return (
+              <Dialog
+                board={b}
+                onApply={(opts) => updateBoard(b.id, { boardOptions: opts })}
+                onClose={() => setBoardOptionsModalFor(null)}
+              />
+            );
+          }
           return (
             <BoardOptionsModal
               isOpen={true}
               boardId={b.id}
               boardName={b.name}
               boardKind={b.boardKind}
-              currentOptions={b.boardOptions}
+              currentOptions={b.boardOptions as ESP32BoardOptions | undefined}
               spiffsFiles={b.spiffsFiles ?? []}
               onClose={() => setBoardOptionsModalFor(null)}
               onApply={(opts) => updateBoard(b.id, { boardOptions: opts })}

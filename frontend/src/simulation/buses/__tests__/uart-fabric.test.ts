@@ -129,6 +129,12 @@ class FakeClock implements GuestClock {
   get liveTimers(): number {
     return this.timers.filter((t) => t.live).length;
   }
+  /** ESP.restart(): a new count, and nothing left of what was scheduled. No reset handler hears of it. */
+  restart(): void {
+    this.cycles = 0;
+    this.pending = [];
+    this.timers = [];
+  }
   advance(to: number): void {
     for (;;) {
       let e: (typeof this.pending)[number] | null = null;
@@ -263,7 +269,7 @@ function rig(opts: RigOptions = {}) {
   const ports = opts.ports ?? [new FakeUartPort(0, 'USART0')];
   const clock = opts.clock === undefined ? new FakeClock(opts.hz) : opts.clock;
   if (clock) clock.apply = (pin, level) => pins.driveInput(pin, level);
-  let resetHandler: (() => void) | null = null;
+  let resetHandler: ((runsOn?: boolean) => void) | null = null;
   const binding: EngineBinding = {
     pins,
     spi: [],
@@ -301,9 +307,9 @@ function rig(opts: RigOptions = {}) {
     boardId,
     endpoint,
     codes: () => diags.map((d) => d.code),
-    mcuReset: () => {
+    mcuReset: (runsOn?: boolean) => {
       pins.reset();
-      resetHandler?.();
+      resetHandler?.(runsOn);
     },
   };
 }
@@ -1052,6 +1058,20 @@ describe('UART fabric: a bit-banged TX on a plain GPIO is decoded on the guest c
     expect(m.resets).toBe(1);
   });
 
+  it('a chip that restarts by itself in the middle of a frame is heard from its next one on', () => {
+    const r = rig();
+    const m = new Modem();
+    r.endpoint('modem', m, gpio(3), null, { baud: 9600 });
+    r.pins.write(3, true);
+    r.clock.advance(16e6);
+    r.pins.write(3, false); // a start bit...
+    r.clock.restart();
+    r.pins.write(3, true);
+    r.clock.advance(1e6);
+    bang(r, 3, 0x5a, 9600);
+    expect(m.heard).toEqual([0x5a]);
+  });
+
   it('a decoder built at the ROM clock follows the clock the app raises: the bit time is the guest clock NOW', () => {
     // The ESP32 engines bind at boot, at the ROM rate; the app raises the CPU
     // clock before the sketch bit-bangs anything. A receiver that kept the
@@ -1208,6 +1228,29 @@ describe('UART fabric: a module transmitting on a plain GPIO puts edges on it at
     expect(r.pins.driven.get(2)).toBe(true);
     h.transmit(0x00);
     expect(r.clock.edges[2].at).toBe(100);
+  });
+
+  it('a frame on its way to a board whose program restarts it still comes, and the next byte after it', () => {
+    const r = rig();
+    const h = r.endpoint('gps', new Modem(), null, gpio(2), { baud: 9600 });
+    const bit = 16e6 / 9600;
+    h.transmit(0x00);
+    r.clock.advance(Math.round(4 * bit));
+    r.mcuReset(true);
+    expect(r.pins.driven.get(2)).toBe(false);
+    h.transmit(0x00);
+    expect(r.clock.edges.map((e) => Math.round(e.at / bit))).toEqual([0, 9, 10, 19]);
+  });
+
+  it('after a restart of the chip by itself the next byte starts now, not where the last count was', () => {
+    const r = rig();
+    const h = r.endpoint('gps', new Modem(), null, gpio(2), { baud: 9600 });
+    r.clock.advance(16e6);
+    h.transmit(0x00);
+    r.clock.restart();
+    r.clock.advance(100);
+    h.transmit(0x00);
+    expect(r.clock.edges.filter((e) => !e.level).map((e) => e.at)).toEqual([16e6, 100]);
   });
 
   it('when a controller RX is routed onto the pin, bytes go to the port and no edges are scheduled', () => {

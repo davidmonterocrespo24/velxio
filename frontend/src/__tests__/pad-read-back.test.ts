@@ -117,6 +117,19 @@ describe('the pads a program reads back', () => {
     expect(b.take('asked')).toEqual([]);
   });
 
+  it('puts nothing of what the program before drove on the pads of a chip that starts over', () => {
+    const b = board();
+    b.plan(1);
+    b.does(2, 'l');
+    b.answer(1, 'lz', [false, true]);
+    b.does(3, 'h');
+    b.take('put');
+    b.take('served');
+    b.readBack.restart();
+    expect(b.take('put')).toEqual([]);
+    expect(b.take('served')).toEqual(['2+3 off']);
+  });
+
   it('asks for the whole scan at once when the circuit changes, but not for what it was at long ago', () => {
     const b = board();
     b.plan(1);

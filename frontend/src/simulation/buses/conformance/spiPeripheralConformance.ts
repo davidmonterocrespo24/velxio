@@ -16,7 +16,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EngineBinding, SpiPeripheralPort } from '../types';
+import type { EngineBinding, SpiMode, SpiPeripheralPort } from '../types';
 
 /** What an engine test supplies. Every method drives the REAL engine. */
 export interface SpiPeripheralRig {
@@ -24,6 +24,10 @@ export interface SpiPeripheralRig {
   binding(): EngineBinding;
   /** The board pins of the unit its SPI is on, and of the SS its program chose. */
   pins: SpiPeripheralPort['pins'];
+  /** The mode its program set it up in, unless that is 0. */
+  mode?: SpiMode;
+  /** The unit takes one frame each time it is selected, and no more (a PL022 with CPHA = 0). */
+  oneFramePerSelect?: boolean;
   /** The product's Run. */
   start(): Promise<void>;
   /** Let the guest go on for about `ms` of its own time. */
@@ -64,8 +68,16 @@ export function defineSpiPeripheralConformance(
       rig.drive(rig.pins.ss, false);
       return open[0];
     }
+    /** SS goes high and low again, for a unit that needs it before its next frame. */
+    const reselect = (port: SpiPeripheralPort): void => {
+      if (!rig.oneFramePerSelect) return;
+      rig.drive(rig.pins.ss, true);
+      port.deselect();
+      rig.drive(rig.pins.ss, false);
+    };
     /** A byte of the master's at 1 MHz, and the pause it leaves the slave to take it. */
     const send = (port: SpiPeripheralPort, byte: number): number | null => {
+      reselect(port);
       const miso = port.exchange(byte, 8, 8 * US);
       port.guest.run(50 * US);
       return miso;
@@ -81,7 +93,7 @@ export function defineSpiPeripheralConformance(
 
     it('is a slave as its program set it up, on the pins of its SPI', async () => {
       const port = await up();
-      expect(port.config()).toMatchObject({ enabled: true, mode: 0, bitOrder: 'msb' });
+      expect(port.config()).toMatchObject({ enabled: true, mode: rig.mode ?? 0, bitOrder: 'msb' });
       expect(port.pins).toEqual(rig.pins);
     });
 
@@ -106,9 +118,11 @@ export function defineSpiPeripheralConformance(
     it('shows a master that clocks bit by bit the byte to come, and keeps it', async () => {
       const port = await up();
       send(port, 5);
+      reselect(port);
       expect([port.peek(), port.peek()]).toEqual([105, 105]);
       expect(port.exchange(6, 8, 0)).toBe(105);
       port.guest.run(50 * US);
+      reselect(port);
       expect(port.peek()).toBe(106);
     });
 
@@ -128,8 +142,9 @@ export function defineSpiPeripheralConformance(
       const port = await up();
       port.exchange(0x1122, 16, 800 * US);
       port.guest.run(50 * US);
-      expect(await lastPrinted()).toBe(`got=${0x22} n=2`);
-      expect(send(port, 0)).toBe(0x22 + 100);
+      const [got, n] = rig.oneFramePerSelect ? [0x11, 1] : [0x22, 2];
+      expect(await lastPrinted()).toBe(`got=${got} n=${n}`);
+      expect(send(port, 0)).toBe(got + 100);
     });
 
     it('is on no bus while it is stopped, and is the same port in the next run', async () => {

@@ -8,6 +8,7 @@
  * doesn't own) the per-board pin-number mapping.
  */
 import { getBoardPinManager } from '../../store/useSimulatorStore';
+import type { PinManager } from '../PinManager';
 import type { BoardForSpice, PinSourceState } from './types';
 import type { BoardKind } from '../../types/board';
 import { isStm32BoardKind } from '../../types/board';
@@ -103,6 +104,16 @@ export function wiredPadLoads(boardKind: BoardKind, pinNames: readonly string[])
 }
 
 /**
+ * What an analog output of the chip (a channel of its DAC) has on a pin, if one
+ * has it. A duty that is still on the pin's books is not on the pin then: on an
+ * ESP32 a DAC takes the pad off the GPIO matrix, and the PWM behind it goes on.
+ */
+function analogOutput(pm: PinManager, pin: number): PinSourceState | null {
+  const out = pm.getPinVolts(pin);
+  return out && { type: 'analog', v: out.volts, buffered: out.buffered };
+}
+
+/**
  * Build the `pinStates` field for a board going into the
  * NetlistBuilder.  Iterates pins that any wire references for this
  * board, asks PinManager for the current digital / PWM value, and
@@ -146,6 +157,11 @@ export function collectPinStates(
     for (const pinName of pinNames) {
       const linear = stm32PinNameToLinear(pinName);
       if (linear < 0) continue;
+      const analog = analogOutput(pm, linear);
+      if (analog) {
+        result[pinName] = analog;
+        continue;
+      }
       // Reported by an engine in the tab; the QEMU worker sends no PWM.
       const duty = pm.getPwmValue(linear);
       if (duty > 0) {
@@ -168,6 +184,11 @@ export function collectPinStates(
   for (const pinName of pinNames) {
     const arduinoPin = pinNameToArduinoPin(pinName, boardKind);
     if (arduinoPin < 0) continue;
+    const analog = analogOutput(pm, arduinoPin);
+    if (analog) {
+      result[pinName] = analog;
+      continue;
+    }
     const pwmDuty = pm.getPwmValue(arduinoPin);
     if (pwmDuty > 0) {
       result[pinName] = { type: 'pwm', duty: pwmDuty };

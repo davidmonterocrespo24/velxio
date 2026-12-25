@@ -476,11 +476,11 @@ export class DigitalLines {
 
   /**
    * The engine of a board was bound, or its program starts over: what was on
-   * its way there has no moment any more, and its new inputs are told what the
-   * other ends do to them.
+   * its way there has no moment any more, unless the program did it and the
+   * clock runs on; and its new inputs are told what the other ends do to them.
    */
-  restarted(boardId: string): void {
-    this.inboxes.get(boardId)?.flush();
+  restarted(boardId: string, runsOn = false): void {
+    if (!runsOn) this.inboxes.get(boardId)?.flush();
     settleTogether(() => {
       for (const end of this.ends.values()) {
         if (end.boardId !== boardId) continue;

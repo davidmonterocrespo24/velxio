@@ -51,6 +51,22 @@ describe('IdleSpinDetector', () => {
     expect(detected).toBe(false);
   });
 
+  // A PIO of the RP2350 board runs with its core: a skip while the program waits
+  // for room in the FIFO takes the bits of a strip together.
+  it('never elides a loop beside which something else moves a pin now and then', () => {
+    const d = new IdleSpinDetector(32);
+    const L = 0x100;
+    let turn = 0;
+    const wave = () => Math.floor(turn / 20);
+    let detected = false;
+    d.observe(L, wave);
+    for (; turn < 400; turn++) {
+      d.observe(L + 2, wave);
+      detected = d.observe(L, wave) || detected;
+    }
+    expect(detected).toBe(false);
+  });
+
   it('never elides straight-line code (no backward branch)', () => {
     const d = new IdleSpinDetector(8);
     let detected = false;

@@ -245,7 +245,7 @@ const metadata = registry.getById('led');
 | `slide-potentiometer` | Input | Same logic via SIG/OUT |
 | `photoresistor-sensor` | Input/Output | Analog voltage + digital LED |
 | `analog-joystick` | Input | VRX/VRY (ADC) + SW (digital) |
-| `servo` | Output | OCR1A/ICR1 registers → angle 0-180° |
+| `servo` | Output | Pulse width on the net of its signal → angle 0-180° |
 | `buzzer` | Output | Web Audio API + Timer2 |
 | `lcd1602` | Output | Full HD44780 4-bit protocol (16×2) |
 | `lcd2004` | Output | Full HD44780 4-bit protocol (20×4) |

@@ -13,6 +13,7 @@ import { attachSpiDevice } from '../buses';
 import type { AnySimulator, PartSimulationLogic } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
 import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts, guestMillis } from './partUtils';
+import { isSyntheticChipPin } from '../customChips/syntheticPins';
 import { traceDetailed } from '../PinTrace';
 import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
@@ -258,7 +259,8 @@ PartSimulationRegistry.register('slide-potentiometer', {
       const max = Number(el.max ?? 1023);
       const value = Number(el.value ?? 0);
       const normalized = (value - min) / (max - min || 1);
-      if (arduinoPin !== null) {
+      // One writer at a time, as with the rotary one above.
+      if (arduinoPin !== null && !solveFeedsAdcPad(avrSimulator, arduinoPin)) {
         const volts = normalized * refVoltage;
         setAdcVoltage(avrSimulator, arduinoPin, volts);
       }
@@ -549,6 +551,9 @@ function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () =
   };
 }
 
+/** The names a servo's signal pin has had in saved projects. */
+const SERVO_SIGNAL_PINS = ['PWM', 'SIG', '1'];
+
 /**
  * Servo motor — measures actual PWM pulse width from pin state changes.
  *
@@ -563,73 +568,61 @@ function tapPinChangeWithTime(sim: RP2040Simulator, listener: PinTimeSink): () =
  * and LOW transition fires in a separate count() call with a distinct cpu.cycles
  * value → the measurement is cycle-accurate.
  *
- * Fallback: if no wire is connected (pinSIG === null), poll OCR1A/ICR1 registers
- * via requestAnimationFrame (less accurate but still functional).
+ * It follows the net of its signal wire: a pin of a board, or an output of a
+ * chip. On a net with neither, or with no wire, nothing moves it.
  */
 PartSimulationRegistry.register('servo', {
   attachEvents: (element, avrSimulator, getArduinoPinHelper) => {
-    const pinSIG =
-      getArduinoPinHelper('PWM') ?? getArduinoPinHelper('SIG') ?? getArduinoPinHelper('1');
+    const pinSIG = SERVO_SIGNAL_PINS.reduce<number | null>(
+      (pin, name) => pin ?? getArduinoPinHelper(name),
+      null,
+    );
     const el = element as any;
+    const isChipOutput = pinSIG !== null && isSyntheticChipPin(pinSIG);
 
     // Arduino Servo.h actual pulse range (544µs = 0°, 2400µs = 180°)
     const MIN_PULSE_US = 544;
     const MAX_PULSE_US = 2400;
     const CPU_HZ = 16_000_000;
 
+    // Any pulse a servo takes moves the horn, and past either end it
+    // sits on the stop (velxio/velxio-prod#168). Only 544-2400 us used
+    // to count: the Servo library's own 0 degree pulse jitters around
+    // 544 us (543.4-544.6 us from its Timer1 ISR), so most of them were
+    // dropped, and with attach(pin, 500, 2500) write(0) and write(180)
+    // never moved it. A real servo has a dead band of about 10 us and
+    // hard stops at both ends.
+    const turn = (pulseUs: number) => {
+      // Outside what any RC servo accepts: a disabled output or plain PWM.
+      if (!(pulseUs >= 200 && pulseUs <= 4000)) return;
+      const angle = Math.round(((pulseUs - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
+      el.angle = Math.max(0, Math.min(180, angle));
+    };
+
     // ── RP2040 path: measure GPIO pulse timing via onPinChangeWithTime ───────
     // Arduino-Pico Servo library uses PIO (not hardware PWM) — PIO toggles GPIO
     // directly, which fires gpio.addListener → onPinChangeWithTime with the
     // accurate simulation time from SimulationClock.nanosCounter. Shared with
     // the scope and the other servos (tapPinChangeWithTime).
-    if (avrSimulator instanceof RP2040Simulator && pinSIG !== null) {
+    if (avrSimulator instanceof RP2040Simulator && pinSIG !== null && !isChipOutput) {
       let riseTimeMs = -1;
-
-      // Self-calibrating pulse range: the PIO clock divider may not match
-      // exactly, producing pulses offset from the standard 544-2400µs range.
-      // Track the minimum observed pulse (= 0° reference) and map using the
-      // known standard spread (MAX_PULSE_US - MIN_PULSE_US = 1856µs).
-      let observedMin = Infinity;
-      const EXPECTED_SPREAD = MAX_PULSE_US - MIN_PULSE_US; // 1856
-
       return tapPinChangeWithTime(avrSimulator, (pin, state, timeMs) => {
         if (pin !== pinSIG) return;
-        if (state) {
-          riseTimeMs = timeMs;
-        } else if (riseTimeMs >= 0) {
-          const pulseUs = (timeMs - riseTimeMs) * 1000;
-          riseTimeMs = -1;
-
-          // Reject noise: only consider pulses in a reasonable servo range
-          if (pulseUs < 100 || pulseUs > 25000) return;
-
-          // Update calibration baseline
-          if (pulseUs < observedMin) observedMin = pulseUs;
-
-          // Try standard range first
-          if (pulseUs >= MIN_PULSE_US && pulseUs <= MAX_PULSE_US) {
-            const angle = Math.round(((pulseUs - MIN_PULSE_US) / EXPECTED_SPREAD) * 180);
-            el.angle = Math.max(0, Math.min(180, angle));
-          } else if (observedMin < Infinity) {
-            // Self-calibrated range: use observedMin as 0° reference
-            const rangeMax = observedMin + EXPECTED_SPREAD;
-            if (pulseUs >= observedMin - 50 && pulseUs <= rangeMax + 200) {
-              const angle = Math.round(((pulseUs - observedMin) / EXPECTED_SPREAD) * 180);
-              el.angle = Math.max(0, Math.min(180, angle));
-            }
-          }
-        }
+        if (!state && riseTimeMs >= 0) turn((timeMs - riseTimeMs) * 1000);
+        riseTimeMs = state ? timeMs : -1;
       });
     }
 
-    // ── A board behind a bridge (ESP32, STM32): its PWM, or its edges ──
+    // ── A chip's output, and a board behind a bridge (ESP32, STM32): the PWM, or the edges ──
+    // A chip beside any board tells the PWM it makes as a duty (a PCA9685), and
+    // the level of an output it writes (a 74HC595) as edges.
     // Esp32BridgeShim has pinManager but getCurrentCycles() returns -1. The
     // PWM a peripheral makes is told as a duty and moves no edge (LEDC); a
     // pulse the sketch makes itself, from a timer's interrupt (the STM32's
     // Servo library) or a loop, is edges only, timed on the guest's clock
     // where the engine runs in the browser. A pad whose PWM is on is read
     // from it alone: an engine may play its edges as well.
-    if (pinSIG !== null && !(avrSimulator instanceof RP2040Simulator)) {
+    if (pinSIG !== null && (isChipOutput || !(avrSimulator instanceof RP2040Simulator))) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const pinManager = (avrSimulator as any).pinManager as
         | import('../PinManager').PinManager
@@ -640,18 +633,12 @@ PartSimulationRegistry.register('servo', {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (avrSimulator as any).getCurrentCycles() >= 0;
 
-      if (pinManager && !hasCpuCycles) {
+      if (pinManager && (isChipOutput || !hasCpuCycles)) {
         // A servo reads the PULSE WIDTH, not the duty cycle: the same 1.5 ms is
         // 7.5 % at 50 Hz and 49.5 % at 330 Hz. The engine reports the frequency
         // alongside the duty when it knows it (ESP32Servo runs servos at 50, 200
         // and 330 Hz); without one, assume the 50 Hz every Servo library defaults to.
         const DEFAULT_SERVO_HZ = 50;
-        const turn = (pulseUs: number) => {
-          // Outside what any RC servo accepts: a disabled output or plain PWM.
-          if (!(pulseUs >= 200 && pulseUs <= 4000)) return;
-          const angle = Math.round(((pulseUs - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
-          el.angle = Math.max(0, Math.min(180, angle));
-        };
         const offPwm = pinManager.onPwmChange(pinSIG, (pin, dutyCycle) => {
           turn((dutyCycle * 1e6) / (pinManager.getPwmFreq(pin) || DEFAULT_SERVO_HZ));
         });
@@ -695,18 +682,8 @@ PartSimulationRegistry.register('servo', {
             riseTime = getCycles();
           } else if (riseTime >= 0) {
             const pulseCycles = getCycles() - riseTime;
-            const pulseUs = (pulseCycles / clockHz) * 1_000_000;
             riseTime = -1;
-            // Any pulse a servo takes moves the horn, and past either end it
-            // sits on the stop (velxio/velxio-prod#168). Only 544-2400 us used
-            // to count: the Servo library's own 0 degree pulse jitters around
-            // 544 us (543.4-544.6 us from its Timer1 ISR), so most of them were
-            // dropped, and with attach(pin, 500, 2500) write(0) and write(180)
-            // never moved it. A real servo has a dead band of about 10 us and
-            // hard stops at both ends. Same window and clamp as the ESP32 path.
-            if (pulseUs < 200 || pulseUs > 4000) return;
-            const angle = Math.round(((pulseUs - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
-            el.angle = Math.max(0, Math.min(180, angle));
+            turn((pulseCycles / clockHz) * 1_000_000);
           }
         });
 
@@ -716,56 +693,7 @@ PartSimulationRegistry.register('servo', {
       }
     }
 
-    // ── Fallback: poll OCR1A/ICR1 registers when no wire is connected ──
-    // OCR1A low byte = 0x88, high byte = 0x89
-    // ICR1L = 0x86, ICR1H = 0x87
-    const OCR1AL = 0x88;
-    const OCR1AH = 0x89;
-    const ICR1L = 0x86;
-    const ICR1H = 0x87;
-    const SERVO_PERIOD_US = 20000;
-
-    let rafId: number | null = null;
-    let lastOcr1a = -1;
-
-    const poll = () => {
-      if (!avrSimulator.isRunning()) {
-        rafId = requestAnimationFrame(poll);
-        return;
-      }
-
-      const cpu = (avrSimulator as any).cpu;
-      if (!cpu) {
-        rafId = requestAnimationFrame(poll);
-        return;
-      }
-
-      const ocr1a = cpu.data[OCR1AL] | (cpu.data[OCR1AH] << 8);
-      if (ocr1a !== lastOcr1a) {
-        lastOcr1a = ocr1a;
-        const icr1 = cpu.data[ICR1L] | (cpu.data[ICR1H] << 8);
-
-        let pulseUs: number;
-        if (icr1 > 0) {
-          pulseUs = (ocr1a / icr1) * SERVO_PERIOD_US;
-        } else {
-          // prescaler 8, 16MHz → 0.5µs per tick
-          pulseUs = ocr1a * 0.5;
-        }
-
-        const clamped = Math.max(MIN_PULSE_US, Math.min(MAX_PULSE_US, pulseUs));
-        const angle = Math.round(((clamped - MIN_PULSE_US) / (MAX_PULSE_US - MIN_PULSE_US)) * 180);
-        el.angle = angle;
-      }
-
-      rafId = requestAnimationFrame(poll);
-    };
-
-    rafId = requestAnimationFrame(poll);
-
-    return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-    };
+    return () => {};
   },
 });
 

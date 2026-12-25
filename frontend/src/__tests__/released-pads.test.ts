@@ -36,6 +36,7 @@ import { claimPartPin, clearPartPinOwnership, releasePartPins } from '../simulat
 import { setAdcVoltage } from '../simulation/parts/partUtils';
 import { connectAnalogInputsToMcu } from '../simulation/spice/connectAnalogInputsToMcu';
 import { connectDigitalInputsToMcu } from '../simulation/spice/connectDigitalInputsToMcu';
+import type { NetHold } from '../simulation/spice/NetlistBuilder';
 import { solveFeedsAdcPad } from '../simulation/spice/solveFedAdcPads';
 import type { TimeWaveforms } from '../simulation/spice/types';
 import { useElectricalStore } from '../store/useElectricalStore';
@@ -88,7 +89,7 @@ function solve(
     nodeVoltages?: Record<string, number>;
     timeWaveforms?: TimeWaveforms;
     stepWaveforms?: TimeWaveforms;
-    netHold?: ReadonlyMap<string, 'firm' | 'open'>;
+    netHold?: ReadonlyMap<string, NetHold>;
   } = {},
 ): void {
   useElectricalStore.getState().setSolveResult({
@@ -115,7 +116,7 @@ function place(kind = 'stm32-bluepill') {
     releasePinState: (pin: number) => void said.push(`${pin} let go`),
     setAdcVoltage: (pin: number, volts: number) => (said.push(`${pin} at ${volts} V`), true),
     clearAdcVoltage: (pin: number) => void said.push(`${pin} at no voltage`),
-    setAdcWaveform: (pin: number, samples: Uint16Array) => (said.push(`${pin} wave of ${samples.length}`), true),
+    setAdcWaveform: (pin: number, samples: Uint16Array) => (said.push(`${pin} ${samples.length > 0 ? 'on' : 'off'} a wave`), true),
   });
   return {
     id,
@@ -288,6 +289,18 @@ describe('a digital input', () => {
     expect(pill.told()).toEqual([`${PB0} low`]);
   });
 
+  it('of a Raspberry Pi is told to its wire alone, and not over an edge of another board', () => {
+    const pi = place('raspberry-pi-4');
+    cleanups.push(connectDigitalInputsToMcu());
+    const wire = getBoardPinManager(pi.id)!;
+    put({ r1: 'resistor' });
+    draw([pi.pad('GPIO9'), 'r1:1'], [pi.pad('GPIO25'), 'uno:7']);
+    for (const pin of [9, 25]) wire.setPinState(pin, false);
+    solve({ [pi.pad('GPIO9')]: 'n1', 'r1:1': 'n1', [pi.pad('GPIO25')]: 'n2', 'uno:7': 'n2' }, { n1: 3.3, n2: 3.3 });
+    expect([wire.peekPinState(9), wire.peekPinState(25)]).toEqual([true, false]);
+    expect(pi.told()).toEqual([]);
+  });
+
   it('is nothing to a simulator that has no way to let go', () => {
     const pill = wired();
     pill.sim.releasePinState = undefined;
@@ -403,15 +416,16 @@ describe('a digital input a chip is on', () => {
   });
 
   it.each([
-    ['LOW', 0],
-    ['at its own pull-up', 1],
-  ] as const)('is %s when the chip lets go of it beside an open contact', (_what, pull) => {
+    ['LOW', 0, 'open', 0],
+    // in a solve of before it came on, and in one with it
+    ['at its own pull-up', 1, 'open', 0],
+    ['at its own pull-up', 1, 'pull', 3.3],
+  ] as const)('is %s (%i) when the chip lets go of it beside an open contact: %s', (_what, pull, hold, volts) => {
     const { pill, nets, chip } = beside();
     chip.pins.setPinPull(PB0, pull);
     for (const off of [chip.letsGo, chip.gone]) {
       (pull ? chip.low : chip.high)();
-      // the solve of before the pull came on, if there is one
-      solve(nets, { n1: 0 }, { netHold: new Map([['n1', 'open']]) });
+      solve(nets, { n1: volts }, { netHold: new Map([['n1', hold]]) });
       pill.told();
       off();
       expect(pill.told()).toEqual([`${PB0} ${pull ? 'high' : 'low'}`]);
@@ -468,10 +482,10 @@ describe('an ADC input', () => {
     const pill = wired();
     const nets = { [pill.pad('PA0')]: 'n1', 'pot:SIG': 'n1' };
     solve(nets, { n1: 1 }, { timeWaveforms: repeating('n1', [1, 2, 1]) });
-    expect(pill.told()).toEqual(['0 at 1 V', '0 wave of 3']);
+    expect(pill.told()).toEqual(['0 at 1 V', '0 on a wave']);
     draw();
     solve({ 'pot:SIG': 'n1' }, { n1: 1 }, { timeWaveforms: repeating('n1', [1, 2, 1]) });
-    expect(pill.told().sort()).toEqual(['0 at no voltage', '0 wave of 0']);
+    expect(pill.told().sort()).toEqual(['0 at no voltage', '0 off a wave']);
   });
 
   it('keeps what a part without a model wrote, and goes with the wire', () => {
