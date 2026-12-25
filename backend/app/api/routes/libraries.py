@@ -1,4 +1,4 @@
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from app.api.routes.compile import arduino_cli
@@ -13,6 +13,8 @@ class InstallLibraryRequest(BaseModel):
 class SearchResponse(BaseModel):
     success: bool
     libraries: list = []
+    # How many match; `libraries` has the first 500 of them.
+    total: int | None = None
     error: str | None = None
 
 class InstallResponse(BaseModel):
@@ -31,7 +33,8 @@ async def search_libraries(q: str = Query(..., description="Search query for lib
         result = await arduino_cli.search_libraries(q)
         if not result["success"]:
             raise HTTPException(status_code=500, detail=result.get("error", "Failed to search libraries"))
-        return SearchResponse(success=True, libraries=result.get("libraries", []))
+        # Sent as it is: checking and writing it again here would hold up the event loop.
+        return Response(content=result["body"], media_type="application/json")
     except HTTPException:
         raise
     except Exception as e:
