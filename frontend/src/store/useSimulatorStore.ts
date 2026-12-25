@@ -5094,7 +5094,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             | undefined;
           if (engine?.resetBoard) {
             engine.resetBoard();
-            runsOn = engine.connected === true;
+            // One that still waits for leave to start (its overlay asks a
+            // server) is not connected yet, and will be.
+            runsOn = board.running || engine.connected === true;
           }
           // NOTE: do NOT reassign sim.onSerialData here. sim.reset()
           // recreates the USART but the new usart.onByteTransmit
@@ -5220,6 +5222,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       simulatorMap.delete(boardId);
       getEsp32Bridge(boardId)?.disconnect();
       esp32BridgeMap.delete(boardId);
+      getStm32Bridge(boardId)?.disconnect();
+      stm32BridgeMap.delete(boardId);
 
       // The monitor is UART0. A bridge that names another UART (the C3/C5/C6
       // engines and the QEMU worker pass 1 for Serial1) is talking to a
@@ -5296,21 +5300,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ),
         }));
       } else {
-        const sim = createSimulator(
-          type as BoardKind,
-          pm,
-          serialCallback,
-          (baud, link) =>
-            set((s) => {
-              const boards = s.boards.map((b) =>
-                b.id === boardId
-                  ? { ...b, serialBaudRate: nominalBaud(baud), serialLink: link }
-                  : b,
-              );
-              return { boards, serialBaudRate: baud };
-            }),
-          getOscilloscopeCallback(boardId),
-        );
+        // An STM32 runs behind a bridge, which addBoard's own code builds.
+        const stm32 = isStm32BoardKind(type as BoardKind);
+        if (stm32) attachBoardRuntime(boardId, type as BoardKind, pm);
+        const sim = stm32
+          ? (getBoardSimulator(boardId) ?? null)
+          : createSimulator(
+              type as BoardKind,
+              pm,
+              serialCallback,
+              (baud, link) =>
+                set((s) => {
+                  const boards = s.boards.map((b) =>
+                    b.id === boardId
+                      ? { ...b, serialBaudRate: nominalBaud(baud), serialLink: link }
+                      : b,
+                  );
+                  return { boards, serialBaudRate: baud };
+                }),
+              getOscilloscopeCallback(boardId),
+            );
         if (sim) simulatorMap.set(boardId, sim);
         // The Interconnect's serial fan-out wraps the INSTANCE's
         // onSerialData; a fresh simulator (compile, reset, engine
@@ -5320,7 +5329,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
         set((s) => ({
           boardType: type,
-          simulator: sim,
+          simulator: sim as never,
           compiledHex: null,
           serialOutput: '',
           serialBaudRate: 0,
