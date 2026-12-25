@@ -685,7 +685,16 @@ Timers are anchored to that clock, not to wall-clock seconds: a timer fires
 at the guest instant its deadline falls on (between two instructions, never
 early), a repeating one adds its period to the deadline, and a 1-ms timer
 fires after exactly 1 ms of simulated time whether the host runs the board
-faster or slower than real time. `vx_timer_stop` cancels it. A timer armed
+faster or slower than real time. `vx_timer_stop` cancels it. A start or a
+stop from inside a timer callback stands, including on the timer whose
+callback it is: re-arming a one-shot from its own callback is the way to
+chain events at varying delays (a pulse train, a protocol's bit timing). On
+the browser engines the new deadline counts from the callback's, so the chain
+keeps its cadence exactly. On the QEMU boards the timer thread may get to a
+callback late, and a timer started there counts from when it got there: the
+chain is as late as the thread, rather than firing the steps it missed in a
+burst. Timers that fall due together fire earliest deadline first, and one
+that an earlier callback stopped does not fire. A timer armed
 before the guest has a clock (an engine before its SoC boots) starts once it
 runs. On the QEMU boards the worker's timer thread wakes against the guest
 clock in naps of up to 20 ms, so a deadline there carries that much host

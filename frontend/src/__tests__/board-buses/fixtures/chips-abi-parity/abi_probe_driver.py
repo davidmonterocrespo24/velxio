@@ -63,7 +63,7 @@ def decode_record(kind: int, a: int, b: int, c: int) -> str:
     if k == "pin":
         return f"pin {PIN_NAMES[a] if a < len(PIN_NAMES) else a}={b}"
     if k == "timer":
-        return f"timer now={(b << 32) | a}"
+        return f"{'timer2' if c == 1 else 'timer'} now={(b << 32) | a}"
     return f"{k} {a} {b} {c}"
 
 

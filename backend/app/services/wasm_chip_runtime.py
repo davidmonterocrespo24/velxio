@@ -1722,6 +1722,9 @@ class WasmChipRuntime:
                 "repeat": False,
                 "next_fire_ns": 0,
                 "active": False,
+                # Bumped by every start and stop, so fire_due_timers can tell
+                # a callback that re-armed or stopped its own timer.
+                "gen": 0,
             })
             return handle
 
@@ -1732,8 +1735,18 @@ class WasmChipRuntime:
                 t = self._timers[handle]
                 t["period_ns"] = int(period_ns)
                 t["repeat"] = bool(repeat)
+                # From the guest's clock as the timer thread finds it, not from
+                # the deadline a callback reads as its now: the thread gets to
+                # a timer up to a nap late, and a chain counted from its
+                # deadlines would then fire every step it missed in a burst,
+                # each under the iothread lock, to catch up. A chip that
+                # batches (a fast clock run in windows of a few microseconds)
+                # covers the gap in its next fire instead. A chain here is as
+                # late as the thread; in the tab, whose guest event queue is
+                # never late, it keeps its deadlines.
                 t["next_fire_ns"] = self.sim_now_nanos() + t["period_ns"]
                 t["active"] = True
+                t["gen"] = t.get("gen", 0) + 1
             if self._timer_scheduler is not None:
                 try:
                     self._timer_scheduler(self)
@@ -1743,7 +1756,9 @@ class WasmChipRuntime:
         def vx_timer_stop(handle: int) -> None:
             if 0 <= handle < len(self._timers):
                 with self._timer_lock:
-                    self._timers[handle]["active"] = False
+                    t = self._timers[handle]
+                    t["active"] = False
+                    t["gen"] = t.get("gen", 0) + 1
 
         # ── String attributes ──
         def vx_attr_register_string(name_ptr: int, default_ptr: int) -> int:
@@ -2637,15 +2652,29 @@ class WasmChipRuntime:
 
     @_under_entry_lock
     def fire_due_timers(self) -> None:
-        """Fire every timer whose deadline has passed. Called by the scheduler
-        thread after acquiring the QEMU iothread lock."""
+        """Fire the timers whose deadlines have passed, earliest deadline
+        first (creation order breaks a tie), as the guest's event queue does
+        in the tab. Called by the scheduler thread after acquiring the QEMU
+        iothread lock.
+
+        What is due is looked at again before each fire: a callback can stop
+        another timer, move it, or re-arm its own, and the next one to fire is
+        the earliest of what is due after that. One call fires at most as many
+        callbacks as there are timers, as before, so a zero-period timer
+        cannot hold the iothread lock; the scheduler calls again while a
+        deadline it passed is still due."""
         now = self.sim_now_nanos()
-        with self._timer_lock:
-            due = [
-                (i, t) for i, t in enumerate(self._timers)
-                if t["active"] and now >= t["next_fire_ns"]
-            ]
-        for _i, t in due:
+        for _ in range(len(self._timers)):
+            with self._timer_lock:
+                t = None
+                for cand in self._timers:
+                    if cand["active"] and now >= cand["next_fire_ns"] and (
+                            t is None or cand["next_fire_ns"] < t["next_fire_ns"]):
+                        t = cand
+                if t is None:
+                    break
+                deadline = int(t["next_fire_ns"])
+                gen = t.get("gen", 0)
             # The callback runs "at" its deadline: vx_sim_now_nanos answers the
             # scheduled instant, not the moment the scheduler thread woke up.
             # A periodic timer's deadlines are exact multiples of its period,
@@ -2654,14 +2683,19 @@ class WasmChipRuntime:
             # edge published from here is stamped with that instant (see
             # ChipNetBus.drive) rather than with the lag.
             prev_override = self._now_override_ns
-            self._now_override_ns = int(t["next_fire_ns"])
+            self._now_override_ns = deadline
             try:
                 self._call_indirect(t["cb_idx"], t["user_data"], where="timer")
             finally:
                 self._now_override_ns = prev_override
             with self._timer_lock:
-                if t["repeat"]:
-                    t["next_fire_ns"] += t["period_ns"]
-                else:
-                    t["active"] = False
+                # A callback that started or stopped its own timer has said
+                # what comes next (a one-shot re-armed from its callback is
+                # the usual way to chain events); otherwise a repeating timer
+                # moves on one period and a one-shot is done.
+                if t.get("gen", 0) == gen:
+                    if t["repeat"]:
+                        t["next_fire_ns"] += t["period_ns"]
+                    else:
+                        t["active"] = False
         self._flush_stdout()

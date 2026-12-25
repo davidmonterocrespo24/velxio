@@ -266,6 +266,13 @@ extern vx_timer vx_timer_create(void (*cb)(void* user_data), void* user_data);
  * the callback ran). The chip's clock above, never the host's; a timer armed
  * before the guest has a clock starts once it runs. The Linux-board host runs
  * no chip timers.
+ *
+ * A start (or stop) from inside a timer callback stands, its own timer's
+ * included: a one-shot re-armed from its callback is the way to chain events
+ * at varying delays. In the browser the new deadline counts from the
+ * callback's; the QEMU boards' timer thread can get to a callback late, and a
+ * timer started there counts from when it got there. Timers due together fire
+ * earliest deadline first, and one an earlier callback stopped does not fire.
  */
 extern void     vx_timer_start(vx_timer t, uint64_t period_nanos, bool repeat);
 extern void     vx_timer_stop(vx_timer t);
