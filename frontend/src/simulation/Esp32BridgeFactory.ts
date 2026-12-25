@@ -46,5 +46,5 @@ export function createEsp32Bridge(boardId: string, boardKind: BoardKind): Esp32B
       console.warn('[esp32-bridge-factory] factory threw, falling back to QEMU:', e);
     }
   }
-  return new Esp32Bridge(boardId, boardKind);
+  return new Esp32Bridge(boardId, boardKind, 'qemu');
 }
