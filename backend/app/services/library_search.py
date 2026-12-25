@@ -9,8 +9,10 @@ that typed "lcd" together kept the whole server waiting for minutes.
 
 So a search here
 
-* runs in a pool of its own, AT_ONCE at a time: not on the event loop, and not
+* runs in threads of its own, AT_ONCE at a time: not on the event loop, and not
   in the threads the rest of the server shares;
+* goes before the ones asked earlier: of "l", "lc" and "lcd", which the page
+  sends as somebody types, the last is the one that person still waits for;
 * leaves out what nobody reads: the details of the old releases, and what is
   past LIMIT, with the libraries that have the words in their name first;
 * is made once for everybody who asks for the same words, and kept for KEEP_S;
@@ -21,19 +23,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import queue
 import re
 import subprocess
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 
 AT_ONCE = 3
 LIMIT = 500
 KEEP = 64
 KEEP_S = 600
-TIMEOUT_S = 60
+TIMEOUT_S = 120  # arduino-cli first fetches an index that is an hour old, some 5 MB
 
 _OPTION = "--omit-releases-details"
 
@@ -65,13 +68,14 @@ def _shown(libraries: list[dict], query: str) -> list[dict]:
     """All of them in arduino-cli's order (an exact name, then by name); past LIMIT, those named like the words first."""
     if len(libraries) <= LIMIT:
         return libraries
-    words = query.lower().split()
+    # Its words, as arduino-cli takes them apart, and without the end of an #include ("SPI.h").
+    words = re.findall(r"[^\W_]+", re.sub(r"\.h(pp)?\b", " ", query.lower()))
 
-    def elsewhere(library: dict) -> bool:
+    def not_in_its_name(library: dict) -> int:
         name = (library.get("name") or "").lower()
-        return not all(word in name for word in words)
+        return sum(word not in name for word in words)
 
-    return sorted(libraries, key=elsewhere)[:LIMIT]
+    return sorted(libraries, key=not_in_its_name)[:LIMIT]
 
 
 class LibrarySearch:
@@ -80,14 +84,17 @@ class LibrarySearch:
     def __init__(self, cli_path: str, explain: Callable[[str], str]) -> None:
         self._cli_path = cli_path
         self._explain = explain
-        self._pool = ThreadPoolExecutor(AT_ONCE, thread_name_prefix="library-search")
+        self._waiting: queue.LifoQueue[tuple[Future, str, str]] = queue.LifoQueue()
+        self._threads: list[threading.Thread] = []
         self._lock = threading.Lock()
         self._running: dict[str, Future] = {}
         self._kept: OrderedDict[str, tuple[float, dict]] = OrderedDict()
 
     async def find(self, query: str) -> dict:
         """{"success": True, "body": the answer as JSON bytes} or {"success": False, "error", "raw_error"}."""
-        key = " ".join(query.lower().split())
+        # The spaces around the words go too: arduino-cli puts an exact name first, and "servo " is none.
+        query = " ".join(query.split())
+        key = query.lower()
         with self._lock:
             kept = self._kept.get(key)
             if kept and time.monotonic() - kept[0] < KEEP_S:
@@ -95,11 +102,32 @@ class LibrarySearch:
                 return kept[1]
             running = self._running.get(key)
             if running is None:
-                running = self._running[key] = self._pool.submit(self._search, key, query)
+                running = self._running[key] = self._start(key, query)
+            elif not running.running():  # somebody asks for it now: it goes before the others again
+                self._waiting.put((running, key, query))
         # Shielded: somebody who leaves does not end the search the others wait for.
         return await asyncio.shield(asyncio.wrap_future(running))
 
-    # ── in a thread of the pool ──────────────────────────────────────────
+    def _start(self, key: str, query: str) -> Future:
+        if len(self._threads) < AT_ONCE:
+            # daemon: a server that is told to stop does not finish the searches first.
+            thread = threading.Thread(target=self._work, name="library-search", daemon=True)
+            thread.start()  # a machine out of threads: this one search fails, and nobody waits for a thread that is not there
+            self._threads.append(thread)
+        future: Future = Future()
+        self._waiting.put((future, key, query))
+        return future
+
+    # ── in a thread of the searches ──────────────────────────────────────
+
+    def _work(self) -> None:
+        while True:
+            future, key, query = self._waiting.get()
+            with self._lock:
+                if future.running() or future.done():
+                    continue  # the older place of a search that was asked for again
+                future.set_running_or_notify_cancel()
+            future.set_result(self._search(key, query))
 
     def _search(self, key: str, query: str) -> dict:
         found = 0
@@ -109,6 +137,8 @@ class LibrarySearch:
             answer = {"success": False, "error": "The library search took too long. Try again in a moment.", "raw_error": ""}
         except Exception as e:  # noqa: BLE001 - whoever waits gets an answer, whatever went wrong
             answer = {"success": False, "error": str(e), "raw_error": str(e)}
+        if not answer["success"]:
+            print(f"[library-search] {answer['raw_error'] or answer['error']}")
         with self._lock:
             self._running.pop(key, None)
             if found:  # not a failure, nor "nothing" from an index that is still being downloaded
@@ -132,7 +162,9 @@ class LibrarySearch:
         try:
             if done.returncode != 0:
                 raise ValueError("arduino-cli failed")
-            libraries = json.loads(done.stdout).get("libraries") or []
+            # The hook changes nothing: it lets the other threads in between two objects. Without it the
+            # reader keeps the interpreter for itself until the end, and every request waits for it.
+            libraries = json.loads(done.stdout, object_hook=lambda found: found).get("libraries") or []
         except ValueError:
             # It failed, or printed a warning line instead of the answer or ahead of it.
             said = done.stderr or done.stdout

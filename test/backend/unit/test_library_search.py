@@ -111,6 +111,14 @@ def test_the_same_words_are_searched_once_for_everybody(service_with):
     assert len(cli.calls) == 1  # kept
 
 
+def test_the_spaces_around_the_words_are_not_searched(service_with):
+    """The page sends "servo " when somebody pauses before "motor"; its answer is kept for "servo" too."""
+    cli = Cli(library("Servo"))
+    service = service_with(cli)
+    asyncio.run(service.search_libraries("  Adafruit   Motor "))
+    assert cli.calls[0][-1] == "Adafruit Motor"
+
+
 def test_an_answer_is_kept_for_a_while_only(service_with, monkeypatch):
     cli = Cli(library("Servo"))
     service = service_with(cli)
@@ -141,6 +149,72 @@ def test_a_few_run_at_once_and_the_others_wait(service_with):
     assert cli.most <= library_search.AT_ONCE
 
 
+def test_the_words_somebody_still_waits_for_go_first(service_with):
+    """The page sends "s", "se", "ser" as somebody types; those are for nobody by the time "servo" is asked."""
+    cli = Cli(library("Servo"))
+    service = service_with(cli)
+    cli.go.clear()
+
+    async def a_class():
+        asked = [asyncio.create_task(service.search_libraries(f"begun{n}")) for n in range(library_search.AT_ONCE)]
+        await asyncio.sleep(0.1)
+        for words in ("s", "se", "ser", "servo"):
+            asked.append(asyncio.create_task(service.search_libraries(words)))
+            await asyncio.sleep(0)
+        cli.go.set()
+        return await asyncio.gather(*asked)
+
+    assert all(a["success"] for a in asyncio.run(a_class()))
+    assert cli.calls[library_search.AT_ONCE][-1] == "servo"
+    assert {argv[-1] for argv in cli.calls} >= {"s", "se", "ser"}  # and nobody is left without an answer
+
+
+def test_a_search_that_is_asked_for_again_goes_first_again(service_with):
+    cli = Cli(library("Servo"))
+    service = service_with(cli)
+    cli.go.clear()
+
+    async def a_class():
+        asked = [asyncio.create_task(service.search_libraries(f"begun{n}")) for n in range(library_search.AT_ONCE)]
+        await asyncio.sleep(0.1)
+        for words in ("servo", "w", "wi", "servo"):
+            asked.append(asyncio.create_task(service.search_libraries(words)))
+            await asyncio.sleep(0)
+        cli.go.set()
+        return await asyncio.gather(*asked)
+
+    assert all(a["success"] for a in asyncio.run(a_class()))
+    words = [argv[-1] for argv in cli.calls]
+    assert words[library_search.AT_ONCE] == "servo" and words.count("servo") == 1
+
+
+def test_a_thread_that_does_not_start_leaves_nobody_waiting(service_with, monkeypatch):
+    service = service_with(Cli(library("Servo")))
+    start = threading.Thread.start
+
+    def no_thread(self):
+        if self.name == "library-search":
+            raise RuntimeError("can't start new thread")
+        start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", no_thread)
+    with pytest.raises(RuntimeError):
+        asyncio.run(service.search_libraries("servo"))
+    monkeypatch.setattr(threading.Thread, "start", start)
+
+    async def again():
+        return await asyncio.wait_for(service.search_libraries("servo"), 10)
+
+    assert asyncio.run(again())["success"]
+
+
+def test_a_server_that_stops_does_not_wait_for_the_searches(service_with):
+    service = service_with(Cli(library("Servo")))
+    asyncio.run(service.search_libraries("servo"))
+    mine = [t for t in threading.enumerate() if t.name.startswith("library-search")]
+    assert mine and all(t.daemon for t in mine)
+
+
 def test_the_searches_leave_the_threads_of_the_server_alone(service_with):
     cli = Cli(library("Servo"))
     service = service_with(cli)
@@ -158,22 +232,27 @@ def test_the_searches_leave_the_threads_of_the_server_alone(service_with):
     assert asyncio.run(a_compile_beside_forty_searches()) == "compiled"
 
 
-def test_somebody_who_leaves_does_not_end_the_search_of_the_others(service_with):
+@pytest.mark.parametrize("busy", [False, True], ids=["it runs already", "it waits for its turn"])
+def test_somebody_who_leaves_does_not_end_the_search_of_the_others(service_with, busy):
     cli = Cli(library("Servo"))
     service = service_with(cli)
     cli.go.clear()
 
     async def two():
+        others = [asyncio.create_task(service.search_libraries(f"word{n}")) for n in range(library_search.AT_ONCE if busy else 0)]
+        await asyncio.sleep(0.1)
         first = asyncio.create_task(service.search_libraries("servo"))
         second = asyncio.create_task(service.search_libraries("servo"))
         await asyncio.sleep(0.1)
         first.cancel()
         await asyncio.sleep(0)
         cli.go.set()
+        await asyncio.gather(*others)
         return await second
 
     assert asyncio.run(two())["success"]
-    assert len(cli.calls) == 1
+    assert [argv[-1] for argv in cli.calls].count("servo") == 1
+    assert asyncio.run(service.search_libraries("servo"))["success"]
 
 
 # ── not on the event loop ────────────────────────────────────────────────
@@ -195,6 +274,21 @@ def test_an_answer_is_not_read_on_the_event_loop(service_with, monkeypatch):
     monkeypatch.setattr(json, "dumps", watched(json.dumps))
     assert asyncio.run(service.search_libraries("servo"))["success"]
     assert on_the_loop == []
+
+
+def test_the_loop_gets_its_turn_while_an_answer_is_read(service_with, monkeypatch):
+    """json.loads keeps the interpreter for itself until its end, in whatever thread it runs: every request waited
+    0.4 s for three one-letter answers. With a Python function to call for each object the others get their turn."""
+    service = service_with(Cli(library("Servo", "1.0.0", "1.1.0")))
+    hooks, real = [], json.loads
+
+    def loads(text, **kwargs):
+        hooks.append(kwargs.get("object_hook"))
+        return real(text, **kwargs)
+
+    monkeypatch.setattr(json, "loads", loads)
+    assert asyncio.run(service.search_libraries("servo"))["success"]
+    assert len(hooks) == 1 and hooks[0]({"name": "Servo"}) == {"name": "Servo"}
 
 
 def test_the_route_sends_the_answer_as_it_was_made(client, monkeypatch):
@@ -242,6 +336,14 @@ def test_a_word_in_nearly_every_library_brings_those_named_like_it(client, servi
     assert len(names) == limit
 
 
+@pytest.mark.parametrize("words", ["SPI.h", "spi-", "SPI"])
+def test_the_name_of_an_include_brings_those_named_like_it_too(client, service_with, words):
+    others = [library(f"A{n:04} with a header") for n in range(3000)]
+    service_with(Cli(*others, library("TFT_eSPI"), library("ZSPI")))
+    names = [found["name"] for found in search(client, words)["libraries"]]
+    assert names[:2] == ["TFT_eSPI", "ZSPI"] and len(names) == library_search.LIMIT
+
+
 def test_all_of_a_shorter_answer_comes_in_its_order(client, service_with):
     found = [library("Zeta"), library("Alpha"), library("Servo")]
     service_with(Cli(*found))
@@ -267,12 +369,13 @@ def test_an_arduino_cli_from_before_the_option_is_asked_without_it(client, servi
 # ── when it does not go well ─────────────────────────────────────────────
 
 
-def test_a_failure_is_told_and_the_next_search_asks_again(client, service_with):
+def test_a_failure_is_told_and_the_next_search_asks_again(client, service_with, capsys):
     cli = Cli(library("Servo"))
     cli.returncode, cli.stderr = 1, "Error: Error initializing instance: Loading index file: no such file\n"
     service_with(cli)
     answer = client.get("/api/libraries/search", params={"q": "servo"})
     assert answer.status_code == 500 and answer.json()["detail"]
+    assert "Loading index file: no such file" in capsys.readouterr().out  # and the log says why
     cli.returncode = 0
     assert search(client, "servo")["total"] == 1
 
