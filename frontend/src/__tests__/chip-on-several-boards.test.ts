@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import { getBoardPinManager, useSimulatorStore } from '../store/useSimulatorStore';
-import { boardsBench, type Circuit } from './helpers/boardsBench';
+import { boardsBench, type Circuit, type Edge } from './helpers/boardsBench';
 
 const INVERTER = { wasm: 'fixtures/chipbus/inverter.wasm', pins: ['IN', 'OUT'] };
 const OTHER = 'board-buses/fixtures/chips-other-chips/';
@@ -74,6 +74,61 @@ describe('a chip with pins on two boards', () => {
       expect([await board('A').cmd('r 8'), await board('B').cmd('r 4'), await board('C').cmd('r 6')]).toEqual([read, read, read]);
     }
   });
+});
+
+describe('the time of a line between two boards', () => {
+  it('keeps the edges of two lines as far apart as they were made', async () => {
+    const buffer = { wasm: `${OTHER}buffer.wasm`, pins: ['IN', 'OUT'] };
+    const { board } = await build({
+      boards: [UNO, PICO],
+      chips: [
+        { id: 'data', ...buffer },
+        { id: 'clock', ...buffer },
+      ],
+      wires: [
+        ['A.7', 'data.IN'],
+        ['data.OUT', 'B.GP4'],
+        ['A.8', 'clock.IN'],
+        ['clock.OUT', 'B.GP5'],
+      ],
+    });
+    const [uno, pico] = [board('A'), board('B')];
+    await uno.cmd('l 7');
+    await uno.cmd('l 8');
+    const made = [uno.edges(7), uno.edges(8)];
+    const heard = [pico.edges(4), pico.edges(5)];
+    await uno.cmd('s 7 8 A5');
+    /** Every edge of the lines, by when it came, from the first one on. */
+    const told = (lines: Edge[][]) => {
+      const all = lines.flatMap((line, i) => line.map(([us, level]) => ({ us, line: i, level })));
+      all.sort((a, b) => a.us - b.us);
+      return all.map((e) => ({ ...e, us: e.us - all[0].us }));
+    };
+    const [out, back] = [told(made), told(heard)];
+    expect(out.length).toBeGreaterThan(16);
+    expect(back.map(({ line, level }) => [line, level])).toEqual(out.map(({ line, level }) => [line, level]));
+    expect(Math.max(...back.map((e, i) => Math.abs(e.us - out[i].us)))).toBeLessThan(1);
+  });
+
+  // `b` writes MOSI, raises SCK and reads MISO with nothing in between.
+  it.each([
+    ['the first board', 'A', ['A.7', 'A.8', 'B.GP4'], 'b 13 7 8 A5'],
+    ['the second board', 'B', ['B.GP5', 'B.GP4', 'A.3'], 'b 6 5 4 A5'],
+  ] as Array<[string, string, Array<`${string}.${string}`>, string]>)(
+    'has none between a chip and the board with its input and its output: %s',
+    async (_name, letter, [input, output, far], bytes) => {
+      const { board } = await build({
+        boards: [UNO, PICO],
+        chips: [{ id: 'inv', ...INVERTER }],
+        wires: [
+          [far, 'inv.OUT'],
+          [input, 'inv.IN'],
+          [output, 'inv.OUT'],
+        ],
+      });
+      expect(await board(letter).cmd(bytes)).toBe('5A');
+    },
+  );
 });
 
 describe('a 74HC595 clocked by one board, with its outputs on another', () => {
@@ -194,6 +249,23 @@ describe('a board that stops, starts over or leaves', () => {
     start('A');
     await uno.cmd('h 7');
     expect(await pico.cmd('r 4')).toBe('0');
+  });
+
+  it('has the level of a chip that lives on another board from its first instruction', async () => {
+    const { board, start } = await build({
+      ...circuit,
+      wires: [
+        ['B.GP5', 'inv.IN'],
+        ['inv.OUT', 'B.GP4'],
+        ['inv.OUT', 'A.3'],
+      ],
+    });
+    const uno = board('A');
+    await board('B').cmd('l 5');
+    expect(await uno.cmd('r 3')).toBe('1');
+    useSimulatorStore.getState().resetBoard(uno.id);
+    start('A');
+    expect(await uno.cmd('r 3')).toBe('1');
   });
 
   it('leaves the chip to the other one when it is removed', async () => {
