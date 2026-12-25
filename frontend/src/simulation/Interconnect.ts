@@ -1095,7 +1095,11 @@ function buildRoute(a: BoardPad, b: BoardPad): Route | null {
 // ── Public API used by the store ─────────────────────────────────────────────
 
 export function bindBoard(boardId: string, kind: BoardKind | string): void {
-  if (boards.has(boardId)) return;
+  const bound = boards.get(boardId);
+  if (bound?.kind === kind) return;
+  // Another board has taken its place (a project imported over it): its pads
+  // are other pads, and its edges come another way.
+  if (bound) unbindBoard(boardId);
   boards.set(boardId, {
     id: boardId,
     kind: kind as BoardKind,

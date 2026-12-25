@@ -1993,10 +1993,12 @@ interface SimulatorState {
    *  the same way through the Stm32EngineFactory seam. No-op (false) for any
    *  other kind or while the board is running. */
   rebuildEsp32Bridge: (boardId: string) => boolean;
-  /** Bumped every time rebuildEsp32Bridge swaps a board's bridge, or a board
-   *  whose kind registered late gets its simulation (#209). Whatever captured
-   *  the old bridge (a board's built-ins: its buttons, keyboard, speaker) keys
-   *  on it to re-attach against the new one. */
+  /** Bumped every time rebuildEsp32Bridge swaps a board's bridge, setBoardType
+   *  gives a board a new simulation (also when the kind stays the same: a
+   *  project imported over a board like its own), or a board whose kind
+   *  registered late gets its simulation (#209). Whatever captured the old
+   *  bridge (a board's built-ins: its buttons, keyboard, speaker) keys on it
+   *  to re-attach against the new one. */
   esp32BridgeEpoch: number;
   removeBoard: (boardId: string) => void;
   /** Reload the entire workspace from a saved project payload. Tears down
@@ -2558,6 +2560,28 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     return Object.assign(feed, { wants, runs });
   }
 
+  /**
+   * Handler for the end of a bridge's run: its board has stopped. Not once
+   * another bridge has the board. A socket closes a while after it is told to,
+   * and the bridge that took over (rebuildEsp32Bridge, setBoardType) can be
+   * running by then: the board was shown as stopped, with no Stop, over a
+   * program that ran on.
+   */
+  function makeRunOverHandler(
+    id: string,
+    bridges: ReadonlyMap<string, unknown>,
+    bridge: unknown,
+  ): () => void {
+    return () => {
+      if (bridges.get(id) !== bridge) return;
+      set((s) => {
+        const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
+        const isActive = s.activeBoardId === id;
+        return { boards, ...(isActive ? { running: false } : {}) };
+      });
+    };
+  }
+
   // Create + fully wire the simulation bridge and shim for an ESP32-family
   // board. Shared by addBoard and rebuildEsp32Bridge: the pro overlay rebuilds
   // a board's bridge when it installs an Esp32BridgeFactory AFTER the board
@@ -2795,7 +2819,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }
       const bridge = new Stm32Bridge(id, boardKind);
       bridge.onSerialData = serialCallback;
-      bridge.onError = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
+      const refused = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
+      // As makeRunOverHandler: a bridge that lost the board has nothing to say of it.
+      bridge.onError = (message, code) => {
+        if (stm32BridgeMap.get(id) === bridge) refused(message, code);
+      };
       bridge.onPinChange = (gpioPin, state) => {
         const boardPm = pinManagerMap.get(id);
         if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
@@ -2807,13 +2835,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // Record the guest's internal pull so NetlistBuilder stamps the weak
       // resistor; the connector then drives the pin from the solved circuit.
       bridge.onPinPull = makePinPullHandler(id);
-      bridge.onDisconnected = () => {
-        set((s) => {
-          const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
-          const isActive = s.activeBoardId === id;
-          return { boards, ...(isActive ? { running: false } : {}) };
-        });
-      };
+      bridge.onDisconnected = makeRunOverHandler(id, stm32BridgeMap, bridge);
       stm32BridgeMap.set(id, bridge);
       // Shim so PartSimulationRegistry parts (I2C displays, sensors, SPI
       // panels) attach to this STM32 the same way they do on ESP32.
@@ -2951,13 +2973,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // UART TX bits).  Mirrors what AVR/RP2040 simulators get for free
     // by passing the oscilloscope callback into createSimulator().
     bridge.onPinChangeWithTime = getOscilloscopeCallback(id);
-    bridge.onDisconnected = () => {
-      set((s) => {
-        const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
-        const isActive = s.activeBoardId === id;
-        return { boards, ...(isActive ? { running: false } : {}) };
-      });
-    };
+    bridge.onDisconnected = makeRunOverHandler(id, bridges, bridge);
     signalRouterMap.set(id, new SignalRouter());
     bridge.onLedcDuty = makeLedcDutyHandler(id);
     bridge.onPinPwm = makePinPwmHandler(id);
@@ -4952,7 +4968,18 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           stm32Bridge.sdImage = builtInSdImage(board);
 
           if (!restoreProgram(board, stm32Bridge)) return;
-          stm32Bridge.connect();
+          // While an overlay loads, the stock bridge waits for it, with the
+          // board shown as running: an engine in the tab takes a running board
+          // over when it lands, and the server behind this bridge may run no
+          // STM32 at all. Not a board that was stopped or replaced meanwhile.
+          const ask = () => {
+            const bridge = getStm32Bridge(boardId);
+            const runs = get().boards.some((b) => b.id === boardId && b.running);
+            if (bridge instanceof Stm32Bridge && runs) bridge.connect();
+          };
+          if (!(stm32Bridge instanceof Stm32Bridge && deferUntilInstantEngine(boardId, ask))) {
+            stm32Bridge.connect();
+          }
         }
       } else {
         const rpSim = getBoardSimulator(boardId);
@@ -5094,7 +5121,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             | undefined;
           if (engine?.resetBoard) {
             engine.resetBoard();
-            runsOn = engine.connected === true;
+            // One that still waits for leave to start (its overlay asks a
+            // server) is not connected yet, and will be.
+            runsOn = board.running || engine.connected === true;
           }
           // NOTE: do NOT reassign sim.onSerialData here. sim.reset()
           // recreates the USART but the new usart.onByteTransmit
@@ -5220,6 +5249,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       simulatorMap.delete(boardId);
       getEsp32Bridge(boardId)?.disconnect();
       esp32BridgeMap.delete(boardId);
+      getStm32Bridge(boardId)?.disconnect();
+      stm32BridgeMap.delete(boardId);
 
       // The monitor is UART0. A bridge that names another UART (the C3/C5/C6
       // engines and the QEMU worker pass 1 for Serial1) is talking to a
@@ -5241,13 +5272,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         };
         bridge.onPinChangeWithTime = getOscilloscopeCallback(boardId);
         wireRunReports(boardId, type as BoardKind, bridge);
-        bridge.onDisconnected = () => {
-          set((s) => {
-            const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
-            const isActive = s.activeBoardId === boardId;
-            return { boards, ...(isActive ? { running: false } : {}) };
-          });
-        };
+        bridge.onDisconnected = makeRunOverHandler(boardId, esp32BridgeMap, bridge);
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
@@ -5277,6 +5302,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         set((s) => ({
           boardType: type,
           simulator: shim as any,
+          esp32BridgeEpoch: s.esp32BridgeEpoch + 1,
           compiledHex: null,
           serialOutput: '',
           serialBaudRate: 0,
@@ -5296,21 +5322,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ),
         }));
       } else {
-        const sim = createSimulator(
-          type as BoardKind,
-          pm,
-          serialCallback,
-          (baud, link) =>
-            set((s) => {
-              const boards = s.boards.map((b) =>
-                b.id === boardId
-                  ? { ...b, serialBaudRate: nominalBaud(baud), serialLink: link }
-                  : b,
-              );
-              return { boards, serialBaudRate: baud };
-            }),
-          getOscilloscopeCallback(boardId),
-        );
+        // An STM32 runs behind a bridge, which addBoard's own code builds.
+        const stm32 = isStm32BoardKind(type as BoardKind);
+        if (stm32) attachBoardRuntime(boardId, type as BoardKind, pm);
+        const sim = stm32
+          ? (getBoardSimulator(boardId) ?? null)
+          : createSimulator(
+              type as BoardKind,
+              pm,
+              serialCallback,
+              (baud, link) =>
+                set((s) => {
+                  const boards = s.boards.map((b) =>
+                    b.id === boardId
+                      ? { ...b, serialBaudRate: nominalBaud(baud), serialLink: link }
+                      : b,
+                  );
+                  return { boards, serialBaudRate: baud };
+                }),
+              getOscilloscopeCallback(boardId),
+            );
         if (sim) simulatorMap.set(boardId, sim);
         // The Interconnect's serial fan-out wraps the INSTANCE's
         // onSerialData; a fresh simulator (compile, reset, engine
@@ -5320,7 +5351,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
         set((s) => ({
           boardType: type,
-          simulator: sim,
+          simulator: sim as never,
+          esp32BridgeEpoch: s.esp32BridgeEpoch + 1,
           compiledHex: null,
           serialOutput: '',
           serialBaudRate: 0,
@@ -5387,13 +5419,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         };
         bridge.onPinChangeWithTime = getOscilloscopeCallback(boardId);
         wireRunReports(boardId, boardType as BoardKind, bridge);
-        bridge.onDisconnected = () => {
-          set((s) => {
-            const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
-            const isActive = s.activeBoardId === boardId;
-            return { boards, ...(isActive ? { running: false } : {}) };
-          });
-        };
+        bridge.onDisconnected = makeRunOverHandler(boardId, esp32BridgeMap, bridge);
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
