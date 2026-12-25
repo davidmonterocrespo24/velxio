@@ -256,6 +256,21 @@ describe('an STM32 board on an engine in the tab', () => {
     expect(boardOf(id).running).toBe(false);
   });
 
+  it('is still running after a Reset that comes before it has leave to start', () => {
+    const { id, engine } = place();
+    // An overlay that asks a server first: connected once the answer is in.
+    engine.connect = () => {};
+    const store = useSimulatorStore.getState();
+    store.compileBoardProgram(id, btoa('image'));
+    store.startBoard(id);
+    store.resetBoard(id);
+    expect(engine.resets).toHaveLength(1);
+    expect(boardOf(id).running).toBe(true);
+    store.stopBoard(id);
+    store.resetBoard(id);
+    expect(boardOf(id).running).toBe(false);
+  });
+
   it("tells the firmware's end without the notice of an ESP32, nor a second line of its fault", () => {
     const { id, engine } = place();
     const { raw, notes } = taps(id);
@@ -278,6 +293,51 @@ describe('an STM32 board on an engine in the tab', () => {
     installStm32EngineFactory((b, k) => new FakeEngine(b, k) as unknown as Esp32Bridge);
     expect(useSimulatorStore.getState().rebuildEsp32Bridge(id)).toBe(true);
     expect(getStm32Bridge(id)).toBeInstanceOf(FakeEngine);
+  });
+});
+
+describe('an STM32 that takes the place of another board (an imported project)', () => {
+  function uno(): string {
+    const id = useSimulatorStore.getState().addBoard('arduino-uno' as BoardKind, 0, 0);
+    added.push(id);
+    useSimulatorStore.getState().setActiveBoardId(id);
+    return id;
+  }
+
+  it('has the engine of its kind, and leaves it with the board that comes next', () => {
+    const made: FakeEngine[] = [];
+    installStm32EngineFactory((id, kind) => {
+      made.push(new FakeEngine(id, kind));
+      return made[made.length - 1] as unknown as Esp32Bridge;
+    });
+    const id = uno();
+    const store = useSimulatorStore.getState();
+    store.setBoardType(KIND as never);
+    expect(made.map((e) => e.boardKind)).toEqual([KIND]);
+    expect(getStm32Bridge(id)).toBe(made[0]);
+    expect(getBoardSimulator(id)).toBeInstanceOf(Esp32BridgeShim);
+
+    store.compileBoardProgram(id, btoa('image'));
+    store.startBoard(id);
+    expect(made[0].firmware).toBe(btoa('image'));
+    expect(made[0].connected).toBe(true);
+
+    store.setBoardType('stm32-blackpill' as never);
+    expect(made.map((e) => [e.boardKind, e.connected])).toEqual([
+      [KIND, false],
+      ['stm32-blackpill', false],
+    ]);
+    expect(getStm32Bridge(id)).toBe(made[1]);
+
+    store.setBoardType('arduino-uno' as never);
+    expect(getStm32Bridge(id)).toBeUndefined();
+    expect(getBoardSimulator(id)).toBeDefined();
+  });
+
+  it('has the stock bridge when no engine is installed', () => {
+    const id = uno();
+    useSimulatorStore.getState().setBoardType(KIND as never);
+    expect(getStm32Bridge(id)).toBeInstanceOf(Stm32Bridge);
   });
 });
 
