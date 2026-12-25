@@ -67,6 +67,8 @@ export interface Circuit {
   /** Their kinds: the first is A, the next B. */
   boards: string[];
   chips: ChipSpec[];
+  /** Parts of the catalog that run no chip. */
+  parts?: Array<{ id: string; part: string }>;
   wires: Array<[End, End]>;
   /** The program of each board: the console of its kind when left out. */
   programs?: Array<string | null>;
@@ -171,7 +173,8 @@ export function boardsBench(): (circuit: Circuit) => Promise<Bench> {
     }
     const idOf = (letter: string): string => ids[letter.charCodeAt(0) - 65];
 
-    const components = circuit.chips.map((chip, i) => ({
+    const onCanvas: ChipSpec[] = [...circuit.chips, ...(circuit.parts ?? [])];
+    const components = onCanvas.map((chip, i) => ({
       id: chip.id,
       metadataId: chip.part ?? 'custom-chip',
       x: 100 * i,

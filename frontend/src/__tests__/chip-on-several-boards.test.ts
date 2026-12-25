@@ -10,6 +10,7 @@
  * and what is asked is what those sketches read.
  */
 import { describe, expect, it } from 'vitest';
+import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import { getBoardPinManager, useSimulatorStore } from '../store/useSimulatorStore';
 import { boardsBench, type Circuit } from './helpers/boardsBench';
 
@@ -142,6 +143,29 @@ describe('an open-drain line over two boards and a chip', () => {
     await uno.cmd('l 8'); // the Uno does
     expect(await pico.cmd('r 4')).toBe('0');
     expect(await line()).toEqual(['1', '1']);
+  });
+});
+
+describe('a part on the output of a chip', () => {
+  it('hears it on the board the chip lives on, whichever board feeds the part', async () => {
+    const heard: boolean[] = [];
+    PartSimulationRegistry.register('level-probe', {
+      attachEvents: (_element, simulator, pinOf) =>
+        simulator.pinManager.onPinChange(pinOf('SIG')!, (_pin, level) => heard.push(level)),
+    });
+    const { board } = await build({
+      boards: [UNO, PICO],
+      chips: [{ id: 'inv', ...INVERTER }],
+      parts: [{ id: 'probe', part: 'level-probe' }],
+      wires: [
+        ['probe.GND', 'A.GND'],
+        ['probe.SIG', 'inv.OUT'],
+        ['inv.IN', 'B.GP5'],
+      ],
+    });
+    heard.length = 0;
+    for (const cmd of ['h 5', 'l 5', 'h 5']) await board('B').cmd(cmd);
+    expect(heard).toEqual([false, true, false]);
   });
 });
 
