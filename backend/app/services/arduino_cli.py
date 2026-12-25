@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from app.core.hooks import materialize_library_scope, scope_retry_allowed
+from app.services.library_search import LibrarySearch
 from app.services.partition_table import (
     USER_PARTITIONS_NAME,
     parse_user_partition_csv,
@@ -560,6 +561,9 @@ class ArduinoCLIService:
     CORE_INSTALL_VERSIONS: dict[str, str] = {
         "ATTinyCore:avr": "1.4.1",
     }
+
+    # Made at the first search.
+    _library_search: LibrarySearch | None = None
 
     def __init__(self, cli_path: str = "arduino-cli"):
         self.cli_path = cli_path
@@ -1378,65 +1382,14 @@ class ArduinoCLIService:
 
     async def search_libraries(self, query: str) -> dict:
         """
-        Search for Arduino libraries
+        Search for Arduino libraries: {"success": True, "body": JSON bytes}, or
+        {"success": False, "error", "raw_error"}. See library_search.py.
         """
-        try:
-            def _run():
-                return subprocess.run(
-                    # "--" ends arduino-cli's options: a query that starts with "-" is
-                    # searched for, never read as an option (velxio/velxio-prod#236).
-                    [self.cli_path, "lib", "search", "--format", "json", "--", query],
-                    capture_output=True, text=True, encoding='utf-8', errors='replace'
-                )
-
-            result = await asyncio.to_thread(_run)
-            stdout, stderr = result.stdout, result.stderr
-
-            if result.returncode != 0:
-                print(f"Error searching libraries: {stderr}")
-                return {
-                    "success": False,
-                    "error": humanize_cli_error(stderr or stdout, action="search libraries"),
-                    "raw_error": stderr,
-                }
-
-            import json
-            try:
-                results = json.loads(stdout)
-                libraries = results.get("libraries", [])
-
-                # arduino-cli search returns each lib with a "releases" dict.
-                # Inject a "latest" key with the data of the highest version so the
-                # frontend can access lib.latest.version / author / sentence directly.
-                def _parse_version(v: str):
-                    try:
-                        parts = v.split(".")
-                        # Reject if any part is not a digit (filters out "1_2_3", "beta", "latest")
-                        if any(not p.isdigit() for p in parts):
-                            return (0,)
-                        return tuple(int(p) for p in parts)
-                    except Exception:
-                        return (0,)
-
-                for lib in libraries:
-                    releases = lib.get("releases") or {}
-                    if releases:
-                        latest_key = max(releases.keys(), key=_parse_version)
-                        lib["latest"] = {**releases[latest_key], "version": latest_key}
-
-                return {"success": True, "libraries": libraries}
-            except json.JSONDecodeError:
-                # rc was 0 but stdout is not JSON: arduino-cli printed a
-                # progress/warning line ahead of (or instead of) the payload.
-                return {
-                    "success": False,
-                    "error": humanize_cli_error(stderr or stdout, action="search libraries"),
-                    "raw_error": (stderr or stdout)[:2000],
-                }
-
-        except Exception as e:
-            print(f"Exception searching libraries: {e}")
-            return {"success": False, "error": str(e)}
+        if self._library_search is None:
+            self._library_search = LibrarySearch(
+                self.cli_path, lambda said: humanize_cli_error(said, action="search libraries")
+            )
+        return await self._library_search.find(query)
 
     async def install_library(self, library_name: str) -> dict:
         """
