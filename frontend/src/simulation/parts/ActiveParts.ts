@@ -54,6 +54,8 @@ export const ACTIVE_METADATA_IDS: ReadonlySet<string> = new Set([
   'reg-7812',
   'reg-7905',
   'reg-lm317',
+  // TP4056 charger (SPICE model in componentToSpice.ts)
+  'tp4056',
   // Diodes
   'diode',
   'diode-1n4148',

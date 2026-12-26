@@ -1154,6 +1154,55 @@ const MAPPERS: Record<string, Mapper> = {
     };
   },
 
+  // ── TP4056 single-cell charger, the module with the protection chips ─────
+  // One board joins the three sides, as on the module sold as 03962A:
+  //   - B+ and OUT+ are one copper pour, and IN- and OUT- are another. The
+  //     protection (DW01A and FS8205A) switches the negative side, so B-
+  //     reaches OUT- through its two MOSFETs, about 50 mOhm.
+  //   - The charger is a 4.2 V source with a current limit, behind 50 mOhm: it
+  //     gives the set current up to about 4.15 V on the cell and falls to
+  //     nothing at 4.2 V. It takes nothing back, so a pack that does not belong
+  //     there (a 9 V battery) is left alone. It starts with 4 V on the input
+  //     and is all there from 4.5 V, and the input gives what the cell gets: a
+  //     linear charger burns the difference.
+  // Every side works without the others. With no USB the cell feeds the load,
+  // which is how the module is used most of the time; with no cell the charger
+  // holds the output near 4.2 V.
+  // Written as the bench supply's source and limiter, which converge; a current
+  // source that tapers with the cell's voltage does not in every circuit.
+  // Not modelled: the 130 mA trickle into a cell under 2.9 V, the protection's
+  // cut-off, and the state of charge (a battery here never fills or runs down).
+  'tp4056': (comp, netLookup) => {
+    const id = comp.id;
+    const inP = netLookup('IN+');
+    const cellP = netLookup('B+');
+    const outP = netLookup('OUT+');
+    const cellN = netLookup('B-');
+    const inN = netLookup('IN-');
+    const outN = netLookup('OUT-');
+    // The board's ground, and its positive side: the first pad that is wired.
+    const ground = outN ?? inN ?? cellN;
+    const plus = cellP ?? outP;
+    if (!ground || !plus) return null;
+    const cards = [`R_${id}_bleed ${plus} ${ground} 1Meg`];
+    if (cellP && outP && cellP !== outP) cards.push(`R_${id}_out ${cellP} ${outP} 0.001`);
+    if (inN && inN !== ground) cards.push(`R_${id}_gnd ${inN} ${ground} 0.001`);
+    if (cellN && cellN !== ground) cards.push(`R_${id}_prot ${cellN} ${ground} 0.05`);
+    if (inP && inP !== plus) {
+      const amps = Math.min(1, Math.max(0.05, parseValueWithUnits(comp.properties.chargeCurrent, 1)));
+      const i = `i(V_${id}_chg)`;
+      cards.push(
+        `B_${id}_cv ${id}_cv ${ground} V = max(0, min(4.2, (V(${inP})-V(${ground})-4)*8.4))` +
+          ` - ${SUPPLY_CC_GAIN}*max(${i}-${amps}, 0) + 1e6*max(-${i}, 0)`,
+        `R_${id}_cv ${id}_cv ${id}_chg 0.05`,
+        `V_${id}_chg ${id}_chg ${plus} DC 0`,
+        `B_${id}_in ${inP} ${ground} I = max(${i}, 0)`,
+      );
+      cards.push(`R_${id}_in ${inP} ${ground} 10Meg`);
+    }
+    return { cards, modelsUsed: new Set(), supplies: [outP ?? plus] };
+  },
+
   // ── Battery / DC cell sources ────────────────────────────────────────────
   // Modelled as a V-source + tiny series resistance (approx. ESR). The
   // positive terminal is 'VCC' / '+' and the negative is 'GND' / '−'.
