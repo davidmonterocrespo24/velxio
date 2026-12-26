@@ -14,6 +14,7 @@ import './velxio-elements';
 // double-registration and non-DOM environments).
 import './components/velxio-components/Attiny85Element';
 import './components/velxio-components/Bmp280Element';
+import './components/velxio-components/PowerModuleElements';
 import './components/velxio-components/DiodeElements';
 import './components/velxio-components/Ds3231Element';
 import './components/velxio-components/EPaperElement';
