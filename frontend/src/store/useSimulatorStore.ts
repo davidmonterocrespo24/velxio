@@ -4396,7 +4396,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const isActive = s.activeBoardId === boardId;
         return {
           boards,
-          ...(isActive ? { compiledHex: program, hexEpoch: s.hexEpoch + 1 } : {}),
+          // Every board's parts re-attach to its new MCU, the selected one or not.
+          hexEpoch: s.hexEpoch + 1,
+          ...(isActive ? { compiledHex: program } : {}),
         };
       });
     },
@@ -4682,7 +4684,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const isActive = s.activeBoardId === boardId;
         return {
           boards,
-          ...(isActive ? { compiledHex: 'micropython-loaded', hexEpoch: s.hexEpoch + 1 } : {}),
+          hexEpoch: s.hexEpoch + 1,
+          ...(isActive ? { compiledHex: 'micropython-loaded' } : {}),
         };
       });
     },
