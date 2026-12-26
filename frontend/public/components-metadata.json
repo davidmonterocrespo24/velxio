@@ -779,6 +779,42 @@
       "description": "JFET-input op-amp (one channel of the dual). Very high input impedance, low noise: audio and instrumentation. Power it through V+ and V-; the output stays about 2 V inside each rail. Unwired, it runs from the board's logic rail and ground."
     },
     {
+      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/><rect x=\"5\" y=\"15\" width=\"54\" height=\"34\" rx=\"1.5\" fill=\"#1552a0\" stroke=\"#0c3266\"/><rect x=\"3\" y=\"24.5\" width=\"13\" height=\"15\" rx=\"1.2\" fill=\"#d5d9dd\" stroke=\"#767c84\" stroke-width=\".6\"/><g fill=\"#cfd3d8\"><rect x=\"20\" y=\"17\" width=\"6\" height=\"3\"/><rect x=\"28\" y=\"17\" width=\"6\" height=\"3\"/><path d=\"M21.5 24.5h1.4v16h-1.4zM24.4 24.5h1.4v16h-1.4zM27.3 24.5h1.4v16h-1.4zM30.2 24.5h1.4v16h-1.4z\"/></g><rect x=\"20.5\" y=\"27\" width=\"12\" height=\"11\" fill=\"#15181e\"/><rect x=\"42\" y=\"21\" width=\"7\" height=\"5\" fill=\"#15181e\"/><rect x=\"42.5\" y=\"30\" width=\"6\" height=\"12\" fill=\"#15181e\"/><rect x=\"36\" y=\"28\" width=\"2.6\" height=\"5\" fill=\"#b08a5c\"/><g fill=\"#dfe2e5\"><rect x=\"6\" y=\"16.5\" width=\"4\" height=\"4\"/><rect x=\"6\" y=\"43.5\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"16.5\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"23\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"37\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"43.5\" width=\"4\" height=\"4\"/></g></svg>",
+      "tags": [
+        "tp4056",
+        "03962a",
+        "charger",
+        "lipo",
+        "cc-cv",
+        "power",
+        "analog"
+      ],
+      "properties": [
+        {
+          "name": "chargeCurrent",
+          "type": "string",
+          "defaultValue": "1",
+          "control": "select",
+          "description": "Charge current (A)",
+          "options": [
+            "0.1",
+            "0.2",
+            "0.5",
+            "1"
+          ]
+        }
+      ],
+      "defaultValues": {
+        "chargeCurrent": "1"
+      },
+      "pinCount": 6,
+      "id": "tp4056",
+      "tagName": "velxio-tp4056",
+      "name": "TP4056 LiPo Charger",
+      "category": "analog",
+      "description": "TP4056 single-cell Li-ion/LiPo charger module with protection (4.2 V, CC/CV). 5 V goes on IN+/IN−, the cell on B+/B−, and the load on OUT+/OUT−, which runs from the cell when there is no input. chargeCurrent is what R3 sets on the real board (1.2 kΩ is 1 A)."
+    },
+    {
       "id": "arduino-mega",
       "tagName": "wokwi-arduino-mega",
       "name": "Arduino Mega",
@@ -5201,42 +5237,6 @@
         "motion",
         "sensor"
       ]
-    },
-    {
-      "id": "tp4056",
-      "tagName": "velxio-tp4056",
-      "name": "TP4056 LiPo Charger",
-      "category": "analog",
-      "description": "TP4056 single-cell Li-ion/LiPo charger module with protection (4.2 V, CC/CV). 5 V goes on IN+/IN−, the cell on B+/B−, and the load on OUT+/OUT−, which runs from the cell when there is no input. chargeCurrent is what R3 sets on the real board (1.2 kΩ is 1 A).",
-      "properties": [
-        {
-          "name": "chargeCurrent",
-          "type": "string",
-          "defaultValue": "1",
-          "control": "select",
-          "description": "Charge current (A)",
-          "options": [
-            "0.1",
-            "0.2",
-            "0.5",
-            "1"
-          ]
-        }
-      ],
-      "defaultValues": {
-        "chargeCurrent": "1"
-      },
-      "pinCount": 6,
-      "tags": [
-        "tp4056",
-        "03962a",
-        "charger",
-        "lipo",
-        "cc-cv",
-        "power",
-        "analog"
-      ],
-      "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/><rect x=\"5\" y=\"15\" width=\"54\" height=\"34\" rx=\"1.5\" fill=\"#1552a0\" stroke=\"#0c3266\"/><rect x=\"3\" y=\"24.5\" width=\"13\" height=\"15\" rx=\"1.2\" fill=\"#d5d9dd\" stroke=\"#767c84\" stroke-width=\".6\"/><g fill=\"#cfd3d8\"><rect x=\"20\" y=\"17\" width=\"6\" height=\"3\"/><rect x=\"28\" y=\"17\" width=\"6\" height=\"3\"/><path d=\"M21.5 24.5h1.4v16h-1.4zM24.4 24.5h1.4v16h-1.4zM27.3 24.5h1.4v16h-1.4zM30.2 24.5h1.4v16h-1.4z\"/></g><rect x=\"20.5\" y=\"27\" width=\"12\" height=\"11\" fill=\"#15181e\"/><rect x=\"42\" y=\"21\" width=\"7\" height=\"5\" fill=\"#15181e\"/><rect x=\"42.5\" y=\"30\" width=\"6\" height=\"12\" fill=\"#15181e\"/><rect x=\"36\" y=\"28\" width=\"2.6\" height=\"5\" fill=\"#b08a5c\"/><g fill=\"#dfe2e5\"><rect x=\"6\" y=\"16.5\" width=\"4\" height=\"4\"/><rect x=\"6\" y=\"43.5\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"16.5\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"23\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"37\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"43.5\" width=\"4\" height=\"4\"/></g></svg>"
     }
   ]
 }
