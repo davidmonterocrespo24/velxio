@@ -94,6 +94,9 @@ export class PinManager {
   // The direction the guest programmed per pad (1 output, 0 input), for the
   // boards that report it. See setPinDirection.
   private pinDirections: Map<number, 0 | 1> = new Map();
+  // The level the engine last reported of each pad itself (source 'mcu'), which
+  // pinStates need not hold: a chip or another board may have the wire.
+  private reportedLevels: Map<number, boolean> = new Map();
   // Per-pin listeners on the direction and pull channels (see onPinConfigChange).
   private configListeners: Map<number, Set<() => void>> = new Map();
 
@@ -332,6 +335,7 @@ export class PinManager {
    * Used by RP2040Simulator which has individual GPIO listeners instead of PORT registers.
    */
   triggerPinChange(pin: number, state: boolean, source: 'mcu' | 'external' = 'external'): void {
+    if (source === 'mcu') this.reportedLevels.set(pin, state);
     // A full-netlist re-solve is only needed when this edge RE-CLASSIFIES the
     // pin (first MCU write → the netlist must grow a V-source for it). Once
     // the pin is a known output, per-edge voltage updates flow through
@@ -414,6 +418,17 @@ export class PinManager {
    *  never reports one. */
   getPinDirection(pin: number): 0 | 1 | undefined {
     return this.pinDirections.get(pin);
+  }
+
+  /**
+   * The level the guest drives an output at, for an engine that reports levels
+   * and no pads (peekPad answers undefined): the last one it reported, and LOW
+   * for a pad it only declared an output, whose latch has not moved. Undefined
+   * for an input, and for a pad the engine has said nothing of.
+   */
+  getReportedLevel(pin: number): boolean | undefined {
+    if (this.pinDirections.get(pin) === 0 || !this.outputPins.has(pin)) return undefined;
+    return this.reportedLevels.get(pin) ?? false;
   }
 
   /**
@@ -522,6 +537,7 @@ export class PinManager {
     const wereAnalog = [...this.pinVolts.keys()];
     this.outputPins.clear();
     this.pinDirections.clear();
+    this.reportedLevels.clear();
     this.pinPulls.clear();
     this.pwmValues.clear();
     this.pwmFreqs.clear();

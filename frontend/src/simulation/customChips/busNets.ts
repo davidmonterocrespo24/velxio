@@ -46,11 +46,17 @@
  * the last chip lets go of it: a drawn pull-up takes an open-collector line
  * back up, a switch closed to ground keeps it low.
  *
+ * A line over several boards (buses/boardLines) puts here what the far ends
+ * do to it, as one more driver of the pin each (FAR_DRIVER), and reads here
+ * what this board's own chips and modules put on it (localDrives), so the
+ * wired-AND is one over all the boards.
+ *
  * Single-chip-to-component synthetic pins keep the legacy direct PinManager
  * path untouched.
  */
 import { resolveNet, resolvedToBool, Strength, HIGHZ_DRIVE, type Drive, type Resolved } from './busLogic';
 import { publishNetLevel, resetBusKernel } from './busKernel';
+import { isSyntheticChipPin } from './syntheticPins';
 
 interface PinManagerLike {
   triggerPinChange(pin: number, state: boolean, source?: 'mcu' | 'external'): void;
@@ -63,7 +69,10 @@ interface PinManagerLike {
  * pulled, so a chip's own drive alone decides its pins.
  */
 export interface BoardPinHost extends PinManagerLike {
-  onPinChange?(pin: number, cb: (pin: number, state: boolean) => void): () => void;
+  onPinChange?(
+    pin: number,
+    cb: (pin: number, state: boolean, source?: 'mcu' | 'external') => void,
+  ): () => void;
   peekPad?(pin: number): { drive: 'low' | 'high' | 'z'; pull: 0 | 1 | 2 } | undefined;
   onPadChange?(pin: number, cb: () => void): () => void;
   /**
@@ -74,6 +83,8 @@ export interface BoardPinHost extends PinManagerLike {
    */
   getPinDirection?(pin: number): 0 | 1 | undefined;
   getPinPull?(pin: number): 0 | 1 | 2;
+  /** The level such an engine last said its program drives the pin at (PinManager.getReportedLevel). */
+  getReportedLevel?(pin: number): boolean | undefined;
   /** The level the channel carries now: what an output pad of such an
    *  engine last put on it, read when a net forms over that pad. */
   getPinState?(pin: number): boolean;
@@ -190,6 +201,14 @@ interface BoardNet {
   mcuLevel: boolean | undefined;
 }
 
+/**
+ * What the drivers a line over several boards adds to a pin are called: this
+ * and the end they come from. They hold the pin as a chip of this board does,
+ * and are none of this board's own (localDrives). No part's driver is called
+ * so: its id starts with the part's, which is never empty.
+ */
+export const FAR_DRIVER = '::';
+
 // One table per PinManager: board pin numbers repeat on every board, so D2
 // of two Unos in one project are two nets, never one.
 const boardNets = new Map<BoardPinHost, Map<number, BoardNet>>();
@@ -251,6 +270,7 @@ export function boardPinPulls(host: BoardPinHost): BoardPinPullEntry[] {
   const byPin = boardNets.get(host);
   if (!byPin) return out;
   for (const [pin, net] of byPin) {
+    if (isSyntheticChipPin(pin)) continue; // a chip's own key (setKeyLevel): the worker has no such pad
     for (const [owner, d] of net.drivers) {
       if (d.strength !== Strength.PULL) continue;
       out.push({ pin, pull: d.value === 1 ? 'up' : 'down', owner });
@@ -258,6 +278,96 @@ export function boardPinPulls(host: BoardPinHost): BoardPinPullEntry[] {
   }
   out.sort((a, b) => a.pin - b.pin || (a.owner < b.owner ? -1 : a.owner > b.owner ? 1 : 0));
   return out;
+}
+
+// ── What this board puts on a line over several ─────────────────────────────
+
+const driveListeners = new Map<BoardPinHost, Map<number, Set<() => void>>>();
+
+/** Hear that a chip or a module of this board took `pin`, let go of it or moved it. */
+export function onLocalDrives(host: BoardPinHost, pin: number, cb: () => void): () => void {
+  let byPin = driveListeners.get(host);
+  if (!byPin) driveListeners.set(host, (byPin = new Map()));
+  let set = byPin.get(pin);
+  if (!set) byPin.set(pin, (set = new Set()));
+  set.add(cb);
+  return () => {
+    set.delete(cb);
+    if (set.size === 0 && byPin.get(pin) === set) byPin.delete(pin);
+    if (byPin.size === 0 && driveListeners.get(host) === byPin) driveListeners.delete(host);
+  };
+}
+
+function localDrivesChanged(host: BoardPinHost, pin: number): void {
+  const set = driveListeners.get(host)?.get(pin);
+  if (set) for (const cb of [...set]) cb();
+}
+
+/** What the chips and the modules of this board put on `pin`, the far ends of its line left out. */
+export function localDrives(host: BoardPinHost, pin: number): Drive[] {
+  const out: Drive[] = [];
+  const net = boardNets.get(host)?.get(pin);
+  if (net) for (const [id, d] of net.drivers) if (!id.startsWith(FAR_DRIVER)) out.push(d);
+  return out;
+}
+
+/** Whether a far end of the line of `pin` drives it, or says it is high, over any pull. */
+export function drivenFromAfar(host: BoardPinHost, pin: number): boolean {
+  const net = boardNets.get(host)?.get(pin);
+  if (!net) return false;
+  for (const [id, d] of net.drivers) if (id.startsWith(FAR_DRIVER) && d.strength > Strength.PULL) return true;
+  return false;
+}
+
+/**
+ * The level `pin` has with `far` for what the far ends of its line do to it,
+ * by their driver ids: what an engine that runs ahead of this tab is told
+ * before the line has it here. Undefined when nothing says.
+ */
+export function levelWithFar(
+  host: BoardPinHost,
+  pin: number,
+  far: ReadonlyMap<string, Drive>,
+): boolean | undefined {
+  const drivers = new Map(far);
+  const net = boardNets.get(host)?.get(pin);
+  if (net) for (const [id, d] of net.drivers) if (!id.startsWith(FAR_DRIVER)) drivers.set(id, d);
+  const { v } = resolveBoardPin(drivers, padDrive(host, pin), outside.get(host)?.get(pin));
+  return v === '1' ? true : v === '0' ? false : circuitRest(host, pin);
+}
+
+/** The pin whose level this module is putting on the channel right now. */
+let landing: { host: BoardPinHost; pin: number } | null = null;
+
+function land(host: BoardPinHost, pin: number, put: () => void): void {
+  const outer = landing;
+  landing = { host, pin };
+  try {
+    put();
+  } finally {
+    landing = outer;
+  }
+}
+
+/** Whether the change of `pin` a listener is told of is the net's own word, and not a level something put on it. */
+export function isNetLevel(host: BoardPinHost, pin: number): boolean {
+  return landing !== null && landing.host === host && landing.pin === pin;
+}
+
+/**
+ * The level that something without a drive of its own on the net holds a pin
+ * at: a part that writes the guest's input, a unit of the board. On one board
+ * the last write simply stands. On a line over several, the pull of a far pad
+ * can come after it and is no reason to take the line from it: the end of the
+ * line says here what it saw put on the pin, and when that is over.
+ */
+const outside = new WeakMap<BoardPinHost, Map<number, boolean>>();
+
+export function setOutsideLevel(host: BoardPinHost, pin: number, level: boolean | undefined): void {
+  const byPin = outside.get(host);
+  if (level === undefined) byPin?.delete(pin);
+  else if (byPin) byPin.set(pin, level);
+  else outside.set(host, new Map([[pin, level]]));
 }
 
 // ── The solved circuit, on the same pins ────────────────────────────────────
@@ -282,10 +392,25 @@ export function circuitLevel(host: BoardPinHost, pin: number): boolean | null | 
   return circuitLevels.get(host)?.get(pin);
 }
 
-/** The level a pad goes to with the circuit alone on it: its pull's, or LOW as a contact opens. */
+/**
+ * The same for the pin of a chip whose line reaches only other boards. Its key
+ * is no pad of this board, so the solve of the pads says nothing of it, and
+ * each has its own word (connectChipInputsToSolve).
+ */
+const keyLevels = new WeakMap<BoardPinHost, Map<number, boolean>>();
+
+export function setKeyLevel(host: BoardPinHost, key: number, level: boolean | undefined): void {
+  const byKey = keyLevels.get(host);
+  if (level === undefined) byKey?.delete(key);
+  else if (byKey) byKey.set(key, level);
+  else keyLevels.set(host, new Map([[key, level]]));
+}
+
+/** The level a pin goes to with the circuit alone on it: its pull's, or LOW as a contact opens. */
 function circuitRest(host: BoardPinHost, pin: number): boolean | undefined {
   const level = circuitLevels.get(host)?.get(pin);
-  return level === null ? host.getPinPull?.(pin) === 1 : level;
+  if (level === null) return host.getPinPull?.(pin) === 1;
+  return level ?? keyLevels.get(host)?.get(pin);
 }
 
 /** Is a chip, a bus or a module's resistor right on this pad? Then its level is resolved here. */
@@ -294,9 +419,10 @@ export function hasBoardNet(host: BoardPinHost, pin: number): boolean {
 }
 
 /**
- * What the parts of this tab hold `pin` at: the level its chips drive
- * (`driven`), or with none driving the one a module's resistor gives it.
- * Undefined when neither is on the pin, or two of a kind disagree.
+ * What the parts of this tab hold `pin` at: the level its chips drive, or the
+ * far end of its line does (`driven`), or with none driving the one a module's
+ * resistor gives it. Undefined when neither is on the pin, or two of a kind
+ * disagree.
  */
 export function boardPinHeld(
   host: BoardPinHost,
@@ -304,9 +430,9 @@ export function boardPinHeld(
 ): { level: boolean; driven: boolean } | undefined {
   const net = boardNets.get(host)?.get(pin);
   if (!net) return undefined;
-  const { v, strength } = resolveBoardPin(net, HIGHZ_DRIVE);
+  const { v, strength } = resolveBoardPin(net.drivers, HIGHZ_DRIVE);
   if (v !== '0' && v !== '1') return undefined;
-  return { level: v === '1', driven: strength >= Strength.STRONG };
+  return { level: v === '1', driven: strength > Strength.PULL };
 }
 
 /**
@@ -386,22 +512,30 @@ function reportedPull(host: BoardPinHost, pin: number): Drive {
 
 /**
  * The net's resolution, in tiers (see the header): a strong drive, else the
- * modules' pulls, else the pad's own pull. The only PULL-strength drivers a
+ * level something else put on the pin (`put`, setOutsideLevel), else what is
+ * weaker than a drive, else the pad's own pull. The PULL-strength drivers a
  * board net holds are module pulls (ChipRuntime keeps a chip's VX_INPUT_PULLUP
- * off board pins), so the tier between them and the pad is the divider rule:
- * the module's resistor wins against the MCU's internal one.
+ * off board pins) and the pulls at the far ends of its line, so the tier
+ * between them and the pad is the divider rule: the module's resistor wins
+ * against the MCU's internal one.
  */
-function resolveBoardPin(net: BoardNet, pad: Drive): Resolved {
+function resolveBoardPin(drivers: ReadonlyMap<string, Drive>, pad: Drive, put?: boolean): Resolved {
   const strong: Drive[] = [];
-  const pulls: Drive[] = [];
-  for (const d of net.drivers.values()) {
+  const weak: Drive[] = [];
+  for (const d of drivers.values()) {
     if (d.strength >= Strength.STRONG) strong.push(d);
-    else if (d.strength === Strength.PULL) pulls.push(d);
+    else if (d.strength > Strength.HIGHZ) weak.push(d);
   }
   if (pad.strength >= Strength.STRONG) strong.push(pad);
   if (strong.length > 0) return resolveNet(strong);
-  if (pulls.length > 0) return resolveNet(pulls);
+  if (put !== undefined) return { v: put ? '1' : '0', strength: Strength.SOFT };
+  if (weak.length > 0) return resolveNet(weak);
   return resolveNet([pad]);
+}
+
+function onlyFarPulls(net: BoardNet): boolean {
+  for (const [id, d] of net.drivers) if (!id.startsWith(FAR_DRIVER) || d.strength > Strength.PULL) return false;
+  return true;
 }
 
 function modulePullsFight(net: BoardNet): boolean {
@@ -453,7 +587,7 @@ function proposeBoardPin(
     net.mcuLevel = proposed;
     return proposed;
   }
-  const resolved = resolveBoardPin(net, pad);
+  const resolved = resolveBoardPin(net.drivers, pad, outside.get(host)?.get(pin));
   if (resolved.v === 'X' || resolved.v === 'Z') return proposed;
   if (source === 'external' && resolved.strength < Strength.STRONG) return proposed;
   const level = resolved.v === '1';
@@ -463,7 +597,11 @@ function proposeBoardPin(
   // wire's level back into the guest through every chip's sink, as the
   // re-assertion after the write used to. The sink's own write comes back
   // here with the resolved level and changes nothing.
-  if (level !== proposed) for (const sink of net.sinks.values()) sink(level);
+  if (level !== proposed) {
+    land(host, pin, () => {
+      for (const sink of net.sinks.values()) sink(level);
+    });
+  }
   return level;
 }
 
@@ -479,7 +617,7 @@ function recomputeBoardPin(host: BoardPinHost, pin: number, net: BoardNet): void
     );
   }
   net.pullsFight = pullsFight;
-  const resolved = resolveBoardPin(net, pad);
+  const resolved = resolveBoardPin(net.drivers, pad, outside.get(host)?.get(pin));
   if (resolved.v === 'X') {
     if (resolved.strength >= Strength.STRONG && !net.contended) {
       net.contended = true;
@@ -523,12 +661,15 @@ function recomputeBoardPin(host: BoardPinHost, pin: number, net: BoardNet): void
   }
   let level: boolean;
   // With no chip and no module left on it, an input has the level the solved
-  // circuit gives it, which counts the pad's own pull too. The pull by itself
-  // took a line a switch holds low HIGH, and the connector, which had pushed
-  // that LOW already, never said it again. A drawn pull-up on a pad without
-  // one of its own was never heard at all.
+  // circuit gives it, which counts the pad's own pull too, and that of a pad at
+  // the far end of its line. The pull by itself took a line a switch holds low
+  // HIGH, and the connector, which had pushed that LOW already, never said it
+  // again. A drawn pull-up on a pad without one of its own was never heard at
+  // all.
   const circuit =
-    net.drivers.size === 0 && !isReportedOutput(host, pin) ? circuitRest(host, pin) : undefined;
+    resolved.strength < Strength.SOFT && !isReportedOutput(host, pin) && onlyFarPulls(net)
+      ? circuitRest(host, pin)
+      : undefined;
   // A pull (a module's resistor) loses to an output of an engine without the
   // pad channel exactly as to any strong drive: that output is simply not in
   // the resolution, so it is handled with the Z case below.
@@ -552,8 +693,10 @@ function recomputeBoardPin(host: BoardPinHost, pin: number, net: BoardNet): void
   const sinks = [...net.sinks.values()];
   publishNetLevel(host, pin, level, (lvl) => {
     net.lastLevel = lvl;
-    for (const sink of sinks) sink(lvl);
-    host.triggerPinChange(pin, lvl, 'external');
+    land(host, pin, () => {
+      for (const sink of sinks) sink(lvl);
+      host.triggerPinChange(pin, lvl, 'external');
+    });
   });
 }
 
@@ -578,6 +721,7 @@ export function setBoardPinDrive(
     boardNets.set(host, byPin);
   }
   let net = byPin.get(pin);
+  const local = !driverId.startsWith(FAR_DRIVER);
   const wasPull = net?.drivers.get(driverId)?.strength === Strength.PULL;
   if (wasPull || drive.strength === Strength.PULL) queuePullsChanged(host);
   if (drive.strength <= Strength.HIGHZ) {
@@ -592,6 +736,7 @@ export function setBoardPinDrive(
     recomputeBoardPin(host, pin, net);
     net.sinks.delete(driverId);
     if (net.drivers.size === 0) dropBoardNet(host, pin, net);
+    if (local) localDrivesChanged(host, pin);
     return;
   }
   if (!net) {
@@ -640,6 +785,7 @@ export function setBoardPinDrive(
   changes++;
   net.sinks.set(driverId, sink);
   recomputeBoardPin(host, pin, net);
+  if (local) localDrivesChanged(host, pin);
 }
 
 /**
@@ -698,6 +844,7 @@ export function clearBusDriversForChip(pm: PinManagerLike, componentId: string):
     recomputeBoardPin(pm as BoardPinHost, pin, net);
     for (const id of gone) net.sinks.delete(id);
     if (net.drivers.size === 0) dropBoardNet(pm as BoardPinHost, pin, net);
+    localDrivesChanged(pm as BoardPinHost, pin);
   }
 }
 
@@ -707,6 +854,7 @@ export function resetBusNets(): void {
   inContention.clear();
   for (const byPin of boardNets.values()) for (const net of byPin.values()) net.unwatch();
   boardNets.clear();
+  driveListeners.clear();
   changes++;
   pendingPulls.clear();
   resetBusKernel();

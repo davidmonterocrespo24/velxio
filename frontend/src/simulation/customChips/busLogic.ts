@@ -26,8 +26,16 @@ export type V4 = '0' | '1' | 'Z' | 'X';
 export enum Strength {
   HIGHZ = 0, // not driving (a tri-stated / input pin contributes this)
   PULL = 1, // pull-up / pull-down resistor, or INPUT_PULLUP/PULLDOWN
-  STRONG = 2, // a normal gate / chip output (the default for VX_OUTPUT)
-  SUPPLY = 3, // a hard power / ground rail
+  /**
+   * A level that beats every pull and gives way to any driver: a HIGH nobody
+   * says is driven, on the far end of a line over several boards
+   * (buses/boardLines). An engine that reports levels and no pads says HIGH
+   * of an open-drain output it has let go of, and a sensor says it of a line
+   * it only stopped pulling down.
+   */
+  SOFT = 2,
+  STRONG = 3, // a normal gate / chip output (the default for VX_OUTPUT)
+  SUPPLY = 4, // a hard power / ground rail
 }
 
 /** One driver's contribution to a net. `HIGHZ` strength means "not driving". */

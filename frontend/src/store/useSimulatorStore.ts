@@ -6929,7 +6929,12 @@ useSimulatorStore.subscribe((state) => {
 // The fabric reads the circuit from the store and recomputes which bus every
 // device sits on whenever the wiring, the parts or the boards change. Changes
 // are coalesced into one recompute per task: a drag emits dozens of updates.
-busRegistry.setResolver(createStoreNetResolver(() => useSimulatorStore.getState()));
+busRegistry.setResolver(
+  createStoreNetResolver(
+    () => useSimulatorStore.getState(),
+    (boardId) => ({ pins: getBoardPinManager(boardId) ?? null, sim: getBoardSimulator(boardId) ?? null }),
+  ),
+);
 {
   let lastWires = useSimulatorStore.getState().wires;
   let lastBoards = useSimulatorStore.getState().boards;
