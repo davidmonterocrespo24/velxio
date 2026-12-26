@@ -18,10 +18,20 @@
  *
  * A catalog part that runs a chip model (customChips/chipBackedParts) gets the
  * same feed on its pads: a 74HC595 with MR tied to VCC sees the rail rise.
+ *
+ * The key is on the PinManager of the board the chip lives on (chipSeats). A
+ * pin wired to another board has every edge from its line (buses/boardLines)
+ * at its moment, and the solve is a frame behind: it says only where the line
+ * rests with nobody driving it, and gives the pin that level when nobody does.
  */
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { useElectricalStore } from '../../store/useElectricalStore';
+import { busRegistry } from '../buses/registry';
+import { drivenFromAfar, setKeyLevel } from '../customChips/busNets';
+import { chipSeat } from '../customChips/chipSeats';
 import { syntheticChipPin } from '../customChips/syntheticPins';
+import type { PinManager } from '../PinManager';
+import { deckDrives } from './deckPads';
 import { getChipDrivenPins } from '../customChips/chipPinDrives';
 import { chipInputLevel, chipSupplyVolts } from '../customChips/padVolts';
 import { CUSTOM_CHIP_ID, chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
@@ -64,16 +74,23 @@ export function connectChipInputsToSolve(): () => void {
   // Last logic level written per synthetic pin, so we only emit real edges
   // (and so the hysteresis band can hold the previous level).
   const lastState = new Map<number, boolean>();
+  // The PinManager those levels went to, by chip: another has none of them.
+  const wroteTo = new Map<string, PinManager>();
 
   function writeChipInputs() {
-    const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
+    const { nodeVoltages, pinNetMap, sourcedNets, voltageSources } = useElectricalStore.getState();
     const sim = useSimulatorStore.getState();
-    const pinManager = sim.pinManager;
-    if (!pinManager) return;
+    const inDeck = deckDrives(sim.boards, pinNetMap, voltageSources);
 
     for (const comp of sim.components) {
       const pads = chipInputPads(comp);
       if (pads.length === 0) continue;
+      const { boardId, pinManager } = chipSeat(comp.id) ?? { boardId: null, pinManager: sim.pinManager };
+      if (!pinManager) continue;
+      if (wroteTo.get(comp.id) !== pinManager) {
+        wroteTo.set(comp.id, pinManager);
+        for (const [, pinName] of pads) lastState.delete(syntheticChipPin(comp.id, pinName));
+      }
       // Pins the chip is currently driving as outputs — never overwrite those.
       // The registry keys them by chip pin name.
       const driven = new Set(getChipDrivenPins(comp.id).map((d) => d.pin));
@@ -102,6 +119,15 @@ export function connectChipInputsToSolve(): () => void {
         // chip that expects its inputs to start low at power-on would notice
         // the difference. The proven defect is the non-finite one above.
         const next = chipInputLevel(v, prev, supply) ?? false;
+        if (boardId !== null && busRegistry.onLine(boardId, synth)) {
+          const driven = busRegistry.linePads(boardId, synth).some(inDeck);
+          const holds = sourcedNets.has(net);
+          if (!driven) setKeyLevel(pinManager, synth, holds ? next : undefined);
+          if (driven || !holds || busRegistry.lineEdgesDue(boardId, synth) || drivenFromAfar(pinManager, synth)) {
+            lastState.delete(synth);
+            continue;
+          }
+        }
         if (prev === next) continue;
         lastState.set(synth, next);
         pinManager.triggerPinChange(synth, next);
