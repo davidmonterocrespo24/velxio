@@ -7,6 +7,7 @@
 
 import type { AnySimulator } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
+import { guestMsOf } from '../spice/guestClock';
 
 /** DOM event fired when a runtime part mutates a user-facing property. */
 export const PROPERTY_CHANGE_EVENT = 'velxio:property-change';
@@ -50,6 +51,9 @@ export function getADC(avrSimulator: AnySimulator): any | null {
   return (avrSimulator as any).getADC?.() ?? null;
 }
 
+/** By simulator: what its boots before the present one came to, and its clock as last read. */
+const boots = new WeakMap<object, { before: number; last: number }>();
+
 /**
  * Elapsed GUEST time in milliseconds, or null when this simulator cannot say.
  *
@@ -62,10 +66,10 @@ export function getADC(avrSimulator: AnySimulator): any | null {
  * beat / period measured from `millis()` comes out nowhere near what the part
  * was asked to produce.
  *
- * Sources, in order:
- *  - `getGuestMicros()` — engines that carry their own virtual clock but no
- *    CPU cycle counter the host can read (the in-browser ESP32 engines).
- *  - `getCurrentCycles()` + `getClockHz()` — AVR and RP2040.
+ * Which clock that is, by engine: see guestMsOf. An engine's clock starts again
+ * from 0 when its program reboots the chip (ESP.restart(), a deep sleep, a
+ * watchdog). A part next to the board knows nothing of that: here its time
+ * goes on from where the boot before had got to.
  *
  * NOTE the cycle path is deliberately NOT reached through a "does this board
  * have cycles?" test: several parts use `getCurrentCycles() >= 0` to tell an
@@ -75,23 +79,13 @@ export function getADC(avrSimulator: AnySimulator): any | null {
  * callers fall back to wall time.
  */
 export function guestMillis(simulator: AnySimulator): number | null {
-  const sim = simulator as unknown as {
-    getGuestMicros?: () => number;
-    getCurrentCycles?: () => number;
-    getClockHz?: () => number;
-  };
-  if (typeof sim.getGuestMicros === 'function') {
-    const us = sim.getGuestMicros();
-    if (Number.isFinite(us) && us >= 0) return us / 1000;
-  }
-  if (typeof sim.getCurrentCycles === 'function' && typeof sim.getClockHz === 'function') {
-    const cycles = sim.getCurrentCycles();
-    const hz = sim.getClockHz();
-    if (Number.isFinite(cycles) && cycles >= 0 && Number.isFinite(hz) && hz > 0) {
-      return (cycles / hz) * 1000;
-    }
-  }
-  return null;
+  const ms = guestMsOf(simulator);
+  if (ms === null) return null;
+  let run = boots.get(simulator);
+  if (!run) boots.set(simulator, (run = { before: 0, last: ms }));
+  if (ms < run.last) run.before += run.last;
+  run.last = ms;
+  return run.before + ms;
 }
 
 /** A part's one-shot timer: run `cb` once `ms` have passed; the result cancels it. */
@@ -131,10 +125,12 @@ export function partTimeout(simulator: AnySimulator, cb: () => void, ms: number)
  * 25 C, and pins at full scale for everything below ~11 C — issue #233.)
  *
  * The split matches setAdcVoltage's own branches: AVR converts against a 5 V
- * reference, RP2040 and the ESP32 bridge against 3.3 V.
+ * reference, RP2040 and the ESP32 bridge against 3.3 V. A simulator whose board
+ * runs at another voltage says which (`analogRail`: an STM32F4 Discovery, 3.0 V).
  */
 export function analogRailVolts(simulator: AnySimulator): number {
-  if (typeof (simulator as any).setAdcVoltage === 'function') return 3.3; // ESP32 bridge
+  const bridge = simulator as { setAdcVoltage?: unknown; analogRail?: number };
+  if (typeof bridge.setAdcVoltage === 'function') return bridge.analogRail ?? 3.3; // ESP32 bridge
   if (simulator instanceof RP2040Simulator) return 3.3;
   return 5.0; // AVR
 }

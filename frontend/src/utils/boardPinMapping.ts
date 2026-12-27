@@ -310,7 +310,10 @@ export const BOARD_COMPONENT_IDS = [
 ];
 
 /**
- * Check whether a componentId represents a board (not an external component).
+ * Check whether a componentId represents a board (not an external component),
+ * going by the id alone. Where the project's boards are at hand, look the id
+ * up there first: what that list holds is a board whatever its id, and the
+ * agent places boards with ids that say nothing.
  */
 export function isBoardComponent(componentId: string): boolean {
   if (BOARD_COMPONENT_IDS.some((id) => componentId === id || componentId.startsWith(id))) {
@@ -319,8 +322,21 @@ export function isBoardComponent(componentId: string): boolean {
   // Overlay-registered boards (proBoardRegistry) are boards too — recognized
   // without listing their closed names in the OSS array. This is what lets a
   // wire to a pro board's Dx pad resolve through boardPinToNumber (which also
-  // consults the pro def), fixing the "wire to D2 does nothing" case.
-  return getProBoard(componentId) !== undefined;
+  // consults the pro def), fixing the "wire to D2 does nothing" case. The full
+  // id goes first: a kind can end in digits itself, as a copy's id does.
+  return (
+    getProBoard(componentId) !== undefined ||
+    getProBoard(withoutCopyNumber(componentId)) !== undefined
+  );
+}
+
+/**
+ * The kind in the id of a second or later board of it: the store numbers those
+ * '<kind>-2', '<kind>-3' (addBoard), and the first one has the bare kind. An
+ * id with no number at its end comes back as it is.
+ */
+export function withoutCopyNumber(boardId: string): string {
+  return boardId.replace(/-\d+$/, '');
 }
 
 /**

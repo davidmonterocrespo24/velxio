@@ -40,7 +40,7 @@
     "@wokwi/elements": "1.9.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "avr8js": "0.21.0",
+    "avr8js": "0.21.1",
     "axios": "^1.13.6",
     "esptool-js": "0.6.1",
     "i18next": "^23.16.4",
@@ -58,7 +58,7 @@
     "react-syntax-highlighter": "^16.1.1",
     "recharts": "^3.8.1",
     "remark-gfm": "^4.0.1",
-    "rp2040js": "1.4.3",
+    "rp2040js": "1.4.4",
     "zod": "^3.23.8",
     "zustand": "^5.0.11"
   },

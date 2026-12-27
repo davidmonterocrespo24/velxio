@@ -94,6 +94,30 @@ describe('BoardOnCanvas: every ESP32 kind receives the LED visuals on its elemen
   });
 });
 
+describe('BoardOnCanvas: the Pico', () => {
+  const dots = (el: HTMLElement) => [...el.shadowRoot!.querySelectorAll<HTMLElement>('[data-onboard-led]')];
+
+  it('lights the LED its picture draws, and puts it out', async () => {
+    const el = (await render('raspberry-pi-pico', { led: true }))!;
+    expect(dots(el)).toHaveLength(1);
+    const [dot] = dots(el);
+    expect(dot.style.opacity).toBe('1');
+    // On the LED's body: 21.9 to 25.4 by 31 to 34.7 of the 105 x 264 picture.
+    const middle = (at: string, across: string) => parseFloat(at) + parseFloat(across) / 2;
+    expect(middle(dot.style.left, dot.style.width)).toBeCloseTo(23.7, 1);
+    expect(middle(dot.style.top, dot.style.height)).toBeCloseTo(32.9, 1);
+    el.onboardLeds = { led: 0.25 };
+    expect(dot.style.opacity).toBe('0.5');
+    el.onboardLeds = undefined;
+    expect(dot.style.opacity).toBe('0');
+  });
+
+  it("the Pico W's hangs from its wireless chip: GP25 lights nothing", async () => {
+    const el = (await render('pi-pico-w', { led: true }))!;
+    expect(dots(el)).toHaveLength(0);
+  });
+});
+
 describe('BoardOnCanvas: the kinds that already worked read the same map', () => {
   it.each(['arduino-uno', 'arduino-nano', 'arduino-mega'] as const)('%s: led13 follows `led`', async (kind) => {
     const el = await render(kind, { led: true });

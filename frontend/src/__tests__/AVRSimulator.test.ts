@@ -269,6 +269,20 @@ describe('AVRSimulator — integration with real HEX', () => {
     expect(pm.getPinState(13)).toBe(true);
   });
 
+  it('a write to all of PORTB leaves A0 with its pull-up, and out of the scope', () => {
+    const pm = new PinManager();
+    const sim = new AVRSimulator(pm);
+    const edges: number[] = [];
+    sim.onPinChangeWithTime = (pin) => edges.push(pin);
+    // SBI PORTC,0 ; LDI r16,0xFF ; OUT DDRB,r16 ; LDI r16,0xE0 ; OUT PORTB,r16 ; RJMP .-2
+    sim.loadHex(':0C000000409A0FEF04B900EE05B9FFCFE5\n:00000001FF\n');
+    edges.length = 0;
+    for (let i = 0; i < 6; i++) sim.step();
+    expect(pm.getPinPull(14)).toBe(1);
+    expect([...pm.getOutputPins()].sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12, 13]);
+    expect(new Set(edges)).toEqual(new Set([14, 13])); // its pull-up's level, and PB5
+  });
+
   it('pin 13 is LOW before executing any instructions', () => {
     const pm = new PinManager();
     const sim = new AVRSimulator(pm);

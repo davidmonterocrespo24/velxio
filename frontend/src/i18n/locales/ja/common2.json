@@ -29,7 +29,7 @@
       },
       "import": "プロジェクトをインポート (.vlx Velxio または .zip Wokwi)",
       "export": "現在のプロジェクトを.zipファイルとしてエクスポート",
-      "uploadFirmware": "ファームウェアをアップロード (.hex, .bin, .elf, .ihex) してコンパイルをバイパス",
+      "uploadFirmware": "ファームウェアをアップロード (.hex, .bin, .elf, .uf2, .ihex) してコンパイルをバイパス",
       "toggleConsole": "出力コンソールの表示切替",
       "libHint": {
         "message": "ライブラリがありませんか？",
@@ -47,8 +47,8 @@
       "githubSyncLabel": "GitHub と同期",
       "uploadFirmwareLabel": "ファームウェアをアップロード",
       "recordLabel": "シミュレーションを録画",
-      "themeToLight": "Switch to light theme",
-      "themeToDark": "Switch to dark theme",
+      "themeToLight": "ライトテーマに切り替え",
+      "themeToDark": "ダークテーマに切り替え",
       "flash": {
         "label": "書き込み",
         "title": "USB で実機ボードに書き込む",
@@ -56,6 +56,14 @@
         "active": "アクティブ"
       },
       "dismissError": "エラーを閉じる"
+    },
+    "firmware": {
+      "unreadable": "このファームウェアファイルは破損しているか、途中で切れています。もう一度ビルドするか、ダウンロードし直してください。",
+      "otherChip": "このファームウェアは別のチップ ({{theirs}}) 用です。このボードのチップは {{chip}} です。",
+      "nothingToStart": "このファームウェアには、このボードで動くプログラムがありません。{{chip}} は {{address}} から起動しますが、そこにプログラムがありません。",
+      "needsMerged": "このファームウェアには {{chip}} のブートローダーが入っていないため、チップは起動できません。結合済みの .bin をアップロードしてください。Arduino が出力する *.merged.bin か、esptool merge-bin で作成したファイルです。",
+      "tooLarge": "このファームウェアは大きすぎます ({{size}})。このボードに入るのは最大 {{max}} です。",
+      "takesNone": "このボードはファームウェアファイルに対応していません。"
     },
     "fileExplorer": {
       "workspace": "ワークスペース",
@@ -173,6 +181,7 @@
       "addComponentTitle": "コンポーネントを追加",
       "add": "追加",
       "dismiss": "閉じる",
+      "engineFailed": "{{board}} のシミュレーションが停止しました: {{reason}}",
       "removeBoard": "ボードを削除",
       "wireCount_one": "{{count}} 本の配線",
       "wireCount_other": "{{count}} 本の配線",
@@ -195,6 +204,10 @@
         "uf2Download": "スケッチをコンパイルし、ボードの USB ドライブ用の .uf2 をダウンロード"
       },
       "wifiPanel": "WiFiパネル",
+      "addNodeHere": "ここにノードを追加",
+      "wireInHand": "接続するにはピンを、配線を曲げるには空いている場所をタップ",
+      "probeWire": "オシロスコープに追加",
+      "probeNothing": "この配線には、オシロスコープで読み取れる信号がまだありません。ボードのピンに接続するか、回路を実行して電圧を計算してください。",
       "dock": {
         "sdFiles": "SD カードのファイル: 自分のファイルをアップロード、スケッチが書いたファイルをダウンロード",
         "settings": "ボード設定",
@@ -290,8 +303,8 @@
       "triggerLevel": "レベル:",
       "triggerLevelTitle": "アナログトリガーチャンネルが横切る電圧。空欄: 各キャプチャの中央。",
       "circuitNets": "回路のネット",
-      "noNetsYet": "回路を実行するとここにネットが表示されます。または配線を右クリックして \"Add to scope\" を選びます。",
-      "noChannelsHintCircuit": "\"+ チャンネル追加\" をクリックして回路のネットを選ぶか、配線を右クリックして \"Add to scope\" を選びます。"
+      "noNetsYet": "回路を実行するとここにネットが表示されます。または配線を右クリックして \"オシロスコープに追加\" を選びます。",
+      "noChannelsHintCircuit": "\"+ チャンネル追加\" をクリックして回路のネットを選ぶか、配線を右クリックして \"オシロスコープに追加\" を選びます。"
     },
     "componentProps": {
       "close": "閉じる",
@@ -338,7 +351,36 @@
       "auto": "自動",
       "clear": "出力をクリア",
       "close": "閉じる",
-      "empty": "まだコンパイル出力がありません。「コンパイル」をクリックして開始してください。"
+      "empty": "まだコンパイル出力がありません。「コンパイル」をクリックして開始してください。",
+      "bluetooth": "Velxio はこのボードの Bluetooth をシミュレートしません。プログラムは Bluetooth を有効にする箇所で停止します。WiFi は使えます。",
+      "bluetoothNoRadio": "ESP32-P4 自体には無線機能がなく、Velxio は併載チップの Bluetooth をシミュレートしません。Bluetooth の有効化は失敗します。WiFi は使えます。"
+    },
+    "compileProgress": {
+      "compiling": "{{board}} をコンパイル中…",
+      "compilingBoards_one": "{{count}} 個のボードをコンパイル中…",
+      "compilingBoards_other": "{{count}} 個のボードをコンパイル中…",
+      "queued": "コンパイルの順番待ち…",
+      "queuedHint": "コンパイルは順番待ちです。自動で始まり、取り消されることはありません。",
+      "preparing": "コンパイルを準備中…",
+      "done": "コンパイルに成功しました",
+      "failed": "コンパイルに失敗しました",
+      "serverLoad": "サーバーの混雑状況",
+      "load": {
+        "low": "空いています",
+        "moderate": "普通",
+        "high": "混雑しています",
+        "peak": "非常に混雑しています"
+      },
+      "priority": "優先コンパイル",
+      "showOutput": "出力を表示",
+      "hide": "非表示 (コンパイルは続きます)"
+    },
+    "newProject": {
+      "title": "新しいプロジェクトを始める",
+      "subtitle": "空のワークスペースか、すぐに実行できる Blink サンプル付きのボードを選んでください。現在のワークスペースの内容はすべて置き換えられます。",
+      "blankTitle": "空のプロジェクト",
+      "blankDesc": "空のワークスペース。ボードやコンポーネントは自分で追加します",
+      "cancel": "キャンセル"
     },
     "boardPicker": {
       "title": "ボードを追加"
@@ -472,6 +514,7 @@
       "edit": "編集",
       "view": "表示",
       "language": "言語",
+      "account": "アカウント",
       "help": "ヘルプ",
       "newProject": "新しいワークスペース",
       "newFile": "新規ファイル",
@@ -492,10 +535,10 @@
       "run": "実行",
       "hideExplorer": "ファイルエクスプローラーを隠す",
       "showExplorer": "ファイルエクスプローラーを表示",
-      "appearance": "Appearance",
-      "themeDark": "Dark",
-      "themeLight": "Light",
-      "themeSystem": "Match system",
+      "appearance": "外観",
+      "themeDark": "ダーク",
+      "themeLight": "ライト",
+      "themeSystem": "システムに合わせる",
       "cut": "切り取り",
       "copy": "コピー",
       "paste": "貼り付け",
@@ -507,7 +550,7 @@
       "datasheetTab": "データシート",
       "examplesTitle": "サンプルプロジェクト",
       "productPage": "製品ページ",
-      "datasheetPage": "Specifications",
+      "datasheetPage": "仕様",
       "sensorValues": "センサー値",
       "sensorValuesHint": "シミュレーション開始時のセンサーの値で、Reset でこの値に戻ります。実行中にスライダーを動かしても変わりません。",
       "valueComma": "小数点にはピリオドを使ってください（4,7k ではなく 4.7k）。",

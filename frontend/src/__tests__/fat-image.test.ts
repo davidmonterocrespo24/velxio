@@ -4,8 +4,21 @@
  * and we assert a full round-trip (names + bytes), plus BPB/structure checks.
  */
 import { describe, it, expect } from 'vitest';
-import { buildFat16Image, normalizeSdPath, readFat16Image, type SdFile } from '../utils/fatImage';
-import { buildProjectSdImage, bytesToB64, decodeSdFiles } from '../utils/sdCardFiles';
+import {
+  buildFat16Image,
+  fatCapacity,
+  fitFiles,
+  normalizeSdPath,
+  readFat16Image,
+  type SdFile,
+} from '../utils/fatImage';
+import {
+  b64ToBytes,
+  buildProjectSdImage,
+  bytesToB64,
+  cardFullNote,
+  decodeSdFiles,
+} from '../utils/sdCardFiles';
 
 // ── Minimal FAT16 reader (test-only) — parses root dir + FAT chains ──────────
 function readFat16(img: Uint8Array): { name: string; data: Uint8Array }[] {
@@ -202,6 +215,29 @@ describe('sdCardFiles upload helpers', () => {
     expect(Array.from(decoded[0].data)).toEqual(Array.from(data));
   });
 
+  it('takes the browser its own conversions where it has them', () => {
+    const proto = Uint8Array.prototype as unknown as { toBase64?: () => string };
+    const type = Uint8Array as unknown as { fromBase64?: (b64: string) => Uint8Array };
+    const had = [proto.toBase64, type.fromBase64] as const;
+    const data = Uint8Array.from({ length: 100_000 }, (_, i) => (i * 7) ^ (i >> 5));
+    try {
+      delete proto.toBase64;
+      delete type.fromBase64;
+      const b64 = bytesToB64(data);
+      expect(b64).toBe(Buffer.from(data).toString('base64'));
+      expect(b64ToBytes(b64)).toEqual(data);
+      proto.toBase64 = () => 'the browser';
+      type.fromBase64 = () => Uint8Array.of(1);
+      expect(bytesToB64(data)).toBe('the browser');
+      expect(b64ToBytes(b64)).toEqual(Uint8Array.of(1));
+    } finally {
+      delete proto.toBase64;
+      delete type.fromBase64;
+      if (had[0]) proto.toBase64 = had[0];
+      if (had[1]) type.fromBase64 = had[1];
+    }
+  });
+
   it('decodeSdFiles ignores malformed entries', () => {
     expect(decodeSdFiles(undefined)).toEqual([]);
     expect(decodeSdFiles([{ name: 'a' }, { contentB64: 'AAA' }, 5, null]).length).toBe(0);
@@ -320,6 +356,103 @@ describe('folders: a "/" in the name puts the file in that directory', () => {
     const byName = Object.fromEntries(got.map((f) => [f.name, new TextDecoder().decode(f.data)]));
     expect(Object.keys(byName).sort()).toEqual(['DATA/config.json', 'MUSIC/tracklist.txt']);
     expect(byName['DATA/config.json']).toBe('{"a":2}'); // the upload wins
+  });
+});
+
+describe('fitFiles: what a card has room for', () => {
+  const sizeOf = (f: SdFile) => f.data.length;
+  const file = (name: string, bytes: number): SdFile => ({ name, data: new Uint8Array(bytes) });
+  const names = (files: SdFile[]) => files.map((f) => f.name);
+
+  it('fills it to its last byte and no further', () => {
+    const room = fatCapacity();
+    expect(room).toBe(16223 * 512); // 8 MB without the boot sector, the two FATs and the root
+    const all = file('all.bin', room);
+    expect(fitFiles([all], sizeOf)).toEqual({ fit: [all], left: [] });
+    expect(readFat16Image(buildFat16Image([all]))[0].size).toBe(room);
+    const more = file('more.bin', room + 1);
+    expect(fitFiles([more], sizeOf)).toEqual({ fit: [], left: [more] });
+    expect(() => buildFat16Image([more])).toThrow(/capacity/);
+  });
+
+  it('leaves out what does not fit, and takes a smaller one after it', () => {
+    const room = fatCapacity();
+    const files = [file('a', room - 1024), file('b', 2048), file('c', 1024), file('d', 0)];
+    const { fit, left } = fitFiles(files, sizeOf);
+    expect([names(fit), names(left)]).toEqual([
+      ['a', 'c'],
+      ['b', 'd'], // an empty file has a cluster here too
+    ]);
+  });
+
+  it('gives a file the room of the one it takes the place of', () => {
+    const room = fatCapacity();
+    const files = [file('Music/a.wav', room - 512), file('MUSIC/A.WAV', room - 512)];
+    expect(fitFiles(files, sizeOf).left).toEqual([]);
+    expect(readFat16Image(buildFat16Image(files))).toHaveLength(1);
+  });
+
+  it('knows that the root has 512 entries, one of them the label', () => {
+    const short = Array.from({ length: 600 }, (_, i) => file(`F${i}.TXT`, 1));
+    expect(fitFiles(short, sizeOf).fit).toHaveLength(511);
+    // a long name takes two entries more, and a folder has room for any number
+    const long = short.map(({ name }) => file(`a longer name ${name}`, 1));
+    expect(fitFiles(long, sizeOf).fit).toHaveLength(Math.floor(511 / 3));
+    const inside = short.map(({ name }) => file(`LOGS/${name}`, 1));
+    expect(fitFiles(inside, sizeOf).left).toEqual([]);
+    for (const files of [short, long, inside]) {
+      const { fit } = fitFiles(files, sizeOf);
+      expect(readFat16Image(buildFat16Image(fit))).toHaveLength(fit.length);
+    }
+  });
+
+  it('counts as buildFat16Image does', () => {
+    const volume = { volumeBytes: 4200 * 512 }; // about the smallest FAT16 there is
+    let seed = 1;
+    const rnd = (n: number) => {
+      seed = (Math.imul(seed, 0x41c64e6d) + 12345) >>> 0;
+      return Math.floor((seed / 2 ** 32) * n);
+    };
+    const parts = ['A', 'b', 'log.txt', 'A long folder name', 'another one, and longer.wav'];
+    let full = 0;
+    for (let round = 0; round < 40; round++) {
+      const files = Array.from({ length: 20 + rnd(150) }, (_, i) => {
+        const path = Array.from({ length: rnd(4) }, () => parts[rnd(parts.length)]);
+        // some of the names of folders, and some twice
+        const leaf = rnd(6) === 0 ? parts[rnd(parts.length)] : `file ${i}.bin`;
+        return file([...path, leaf].join('/'), rnd(3) === 0 ? rnd(1200) : rnd(90_000));
+      });
+      const { fit, left } = fitFiles(files, sizeOf, volume);
+      expect(fit.length + left.length).toBe(files.length);
+      expect(() => buildFat16Image(fit, volume)).not.toThrow();
+      for (const one of left.slice(0, 3)) {
+        full++;
+        const before = fit.filter((f) => files.indexOf(f) < files.indexOf(one));
+        expect(() => buildFat16Image([...before, one], volume)).toThrow(/fatImage/);
+      }
+    }
+    expect(full).toBeGreaterThan(50);
+  });
+
+  it('is no work for a folder with thousands of files', () => {
+    const files = Array.from({ length: 30_000 }, (_, i) => file(`DATA/D${i % 90}/F${i}.TXT`, 1));
+    // each its cluster, 90 folders of 180 files with 12 for their listing, and DATA with 6
+    expect(fitFiles(files, sizeOf).fit.length).toBeGreaterThan(15_000);
+  });
+
+  it('a project with more than fits has the ones that fit on its card, and the rest are named', () => {
+    const left: string[][] = [];
+    const image = buildProjectSdImage(
+      [{ name: 'notes.txt', content: 'hi' }],
+      [file('BIG.WAV', fatCapacity()), file('SMALL.WAV', 700)],
+      { onLeftOut: (some) => left.push(some) },
+    );
+    expect(readFat16Image(image).map((f) => f.name)).toEqual(['NOTES.TXT', 'SMALL.WAV']);
+    expect(left).toEqual([['BIG.WAV']]);
+    expect(cardFullNote(left[0])).toBe(
+      'The microSD card holds 7.9 MB, and has no room for BIG.WAV.',
+    );
+    expect(cardFullNote([...'abcdefg'])).toMatch(/ a, b, c, d, e and 2 more\.$/);
   });
 });
 

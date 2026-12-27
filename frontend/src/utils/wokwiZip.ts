@@ -10,9 +10,11 @@
  *   *.h / *.cpp      — additional files
  *   libraries.txt    — optional library list
  *   wokwi-project.txt — optional metadata
+ *
+ * The zip library comes when a .zip is written or read: the simulator's store
+ * reads the names of this file (savedProject.ts) and has no use for the rest.
  */
 
-import JSZip from 'jszip';
 import type { Wire } from '../types/wire';
 
 // ── Type definitions ──────────────────────────────────────────────────────────
@@ -64,6 +66,12 @@ export interface ImportResult {
    * Everything here used to happen silently.
    */
   warnings: string[];
+  /**
+   * What `<partId>:<pin>` of the diagram is called in this import, wired or
+   * not: for whoever goes on using the diagram's own names, as a test
+   * scenario does with the pins it reads. A wire's ends are named with it.
+   */
+  pinOf: (partId: string, pin: string) => string;
 }
 
 // ── Board mappings ────────────────────────────────────────────────────────────
@@ -175,7 +183,7 @@ const COMPONENT_PIN_ALIASES: Record<string, Record<string, string>> = {
   },
 };
 
-function normalizePinName(metadataId: string, pinName: string): string {
+export function normalizePinName(metadataId: string, pinName: string): string {
   return COMPONENT_PIN_ALIASES[metadataId]?.[pinName] ?? pinName;
 }
 
@@ -203,7 +211,7 @@ export function registerWokwiBoardPinResolver(resolver: WokwiBoardPinResolver | 
   boardPinResolver = resolver;
 }
 
-function resolveBoardPin(boardKind: string, pinName: string): string {
+export function resolveBoardPin(boardKind: string, pinName: string): string {
   if (!boardPinResolver || !boardKind || !pinName) return pinName;
   try {
     return boardPinResolver(boardKind, pinName) || pinName;
@@ -249,7 +257,10 @@ export function registerWokwiPartTranslator(translator: WokwiPartTranslator | nu
   partTranslator = translator;
 }
 
-function translatePart(type: string, attrs: Record<string, unknown>): WokwiPartTranslation | null {
+export function translatePart(
+  type: string,
+  attrs: Record<string, unknown>,
+): WokwiPartTranslation | null {
   if (!partTranslator) return null;
   try {
     const t = partTranslator(type, attrs);
@@ -299,7 +310,7 @@ const HEX_TO_COLOR_NAME: Record<string, string> = {
   '#ffd700': 'gold',
 };
 
-function colorToHex(color: string): string {
+export function colorToHex(color: string): string {
   if (!color) return '#888888';
   if (color.startsWith('#')) return color.toLowerCase();
   return COLOR_NAME_TO_HEX[color.toLowerCase()] ?? '#888888';
@@ -311,7 +322,7 @@ function hexToColorName(hex: string): string {
 
 // ── Type conversion ───────────────────────────────────────────────────────────
 
-function wokwiTypeToMetadataId(type: string): string {
+export function wokwiTypeToMetadataId(type: string): string {
   // Velxio has no half-size breadboard element; the full board is a strict
   // superset of its hole names (columns 1-30 exist on both), so every
   // connection stays valid — the part just renders longer.
@@ -494,6 +505,7 @@ export async function exportToWokwiZip(
   /** The other boards on the canvas — see buildWokwiDiagram. */
   foreignBoardIds: readonly string[] = [],
 ): Promise<void> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const diagram = buildWokwiDiagram(
     components,
@@ -566,6 +578,7 @@ export function retargetBoardWires(wires: Wire[], fromId: string, toId: string):
 // ── Import ────────────────────────────────────────────────────────────────────
 
 export async function importFromWokwiZip(file: File): Promise<ImportResult> {
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(file);
 
   // diagram.json is required
@@ -710,6 +723,24 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
     ([a, b]) => !isInstrumentRef(a) && !isInstrumentRef(b),
   );
 
+  // Wokwi uses signal names (SDA, SCL, VCC) while wokwi-elements use
+  // physical/board pin names (DATA, CLK, VIN). A board's pads go through the
+  // registered translation instead (see resolveBoardPin): the board is not a
+  // component, so it has no metadata id for the table. So do a translated
+  // part's pins (translatePart).
+  const pinOf = (partId: string, pin: string): string => {
+    if (partId === boardId && boardType) return resolveBoardPin(boardType, pin);
+    const translate = partPins.get(partId);
+    if (!translate) {
+      return normalizePinName(components.find((c) => c.id === partId)?.metadataId ?? '', pin);
+    }
+    try {
+      return translate(pin) || pin;
+    } catch {
+      return pin;
+    }
+  };
+
   // Convert connections to Velxio wires
   const wires: Wire[] = connections.map((conn, i) => {
     const [startStr, endStr, color, path] = conn;
@@ -729,35 +760,10 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
     const startId = startCompRaw === boardId ? velxioBoardId : startCompRaw;
     const endId = endCompRaw === boardId ? velxioBoardId : endCompRaw;
 
-    // Normalize pin names: Wokwi uses signal names (SDA, SCL, VCC) while
-    // wokwi-elements use physical/board pin names (DATA, CLK, VIN).
-    const startMetadataId = components.find((c) => c.id === startId)?.metadataId ?? '';
-    const endMetadataId = components.find((c) => c.id === endId)?.metadataId ?? '';
-    // A board's pads go through the registered translation instead (see
-    // resolveBoardPin): the board is not a component, so it has no metadata
-    // id for the table above. So do a translated part's pins (translatePart).
-    const partPin = (id: string, metadataId: string, pin: string): string => {
-      const translate = partPins.get(id);
-      if (!translate) return normalizePinName(metadataId, pin);
-      try {
-        return translate(pin) || pin;
-      } catch {
-        return pin;
-      }
-    };
-    const normalizedStartPin =
-      startCompRaw === boardId && boardType
-        ? resolveBoardPin(boardType, startPin)
-        : partPin(startId, startMetadataId, startPin);
-    const normalizedEndPin =
-      endCompRaw === boardId && boardType
-        ? resolveBoardPin(boardType, endPin)
-        : partPin(endId, endMetadataId, endPin);
-
     return {
       id: `wire-${i}-${Date.now()}`,
-      start: { componentId: startId, pinName: normalizedStartPin, x: 0, y: 0 },
-      end: { componentId: endId, pinName: normalizedEndPin, x: 0, y: 0 },
+      start: { componentId: startId, pinName: pinOf(startCompRaw, startPin), x: 0, y: 0 },
+      end: { componentId: endId, pinName: pinOf(endCompRaw, endPin), x: 0, y: 0 },
       waypoints: [],
       color: isSeating ? '#000000' : colorToHex(color),
       ...(isSeating ? { bb: true as const } : {}),
@@ -828,5 +834,5 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
     libraries.push(...parseLibrariesTxt(await libEntry.async('string')));
   }
 
-  return { boardType, boardPosition, components, wires, files, libraries, warnings };
+  return { boardType, boardPosition, components, wires, files, libraries, warnings, pinOf };
 }

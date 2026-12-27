@@ -31,19 +31,55 @@ export type PinState = boolean;
  */
 export type LevelSource = 'mcu' | 'external' | 'pull';
 export type LevelResolver = (proposed: boolean, source: LevelSource) => boolean | undefined;
-export type PinChangeCallback = (pin: number, state: PinState) => void;
+/** `source`: the board's own program moved the pin, or something outside it did. */
+export type PinChangeCallback = (pin: number, state: PinState, source?: 'mcu' | 'external') => void;
 export type AnalogCallback = (pin: number, voltage: number) => void;
 // timeMs (optional) is the precise simulated time of the duty-cycle change
 // (cpu.cycles / 16000). Parts that schedule audio/output use it for
 // sample-accurate timing instead of the per-frame delivery instant.
 export type PwmCallback = (pin: number, dutyCycle: number, timeMs?: number) => void;
 
+/** What an analog output of the chip (a channel of its DAC) puts on its pin. */
+export interface PinVolts {
+  /** The voltage the pin is at with nothing on it, V. */
+  volts: number;
+  /**
+   * The chip's output buffer is between the converter and the pin. An STM32's
+   * program can turn it off; a chip that has no such switch says true. The
+   * circuit takes what the output can carry from it (PinDrive.dac).
+   */
+  buffered: boolean;
+}
+export type PinVoltsCallback = (pin: number, output: PinVolts | null) => void;
+
+/**
+ * The slowest wave, Hz, that an engine which also plays a timer's edges tells
+ * as a duty. The circuit takes a duty as its average voltage, which is what
+ * the eye sees of an LED down to about here; under it the LED blinks.
+ */
+export const SLOWEST_PWM_HZ = 25;
+
+/**
+ * The pins of an ATmega328P's ports (Uno, Nano), bit by bit; -1 where the
+ * board has none. PB6 and PB7 are the crystal's and PC6 is the reset: a write
+ * to a whole port reaches their bits too, and moves no pin.
+ */
+export const ATMEGA328P_PORT_PINS: Readonly<Record<'PORTB' | 'PORTC' | 'PORTD', number[]>> = {
+  PORTB: [8, 9, 10, 11, 12, 13, -1, -1],
+  PORTC: [14, 15, 16, 17, 18, 19, -1, -1],
+  PORTD: [0, 1, 2, 3, 4, 5, 6, 7],
+};
+
 export class PinManager {
   private listeners: Map<number, Set<PinChangeCallback>> = new Map();
   private pwmListeners: Map<number, Set<PwmCallback>> = new Map();
   private analogListeners: Map<number, Set<AnalogCallback>> = new Map();
   private pinStates: Map<number, boolean> = new Map();
+  // See peekOutsideLevel.
+  private outsideLevels: Map<number, boolean> = new Map();
   private pwmValues: Map<number, number> = new Map();
+  private pinVolts: Map<number, PinVolts> = new Map();
+  private pinVoltsListeners: Map<number, Set<PinVoltsCallback>> = new Map();
   // Pins the MCU has driven (digitalWrite / PWM / port-listener fire).
   // Consumed by collectPinStates.ts to emit a SPICE V-source only for
   // real outputs — leaving INPUT pins floating so external sensors
@@ -58,6 +94,9 @@ export class PinManager {
   // The direction the guest programmed per pad (1 output, 0 input), for the
   // boards that report it. See setPinDirection.
   private pinDirections: Map<number, 0 | 1> = new Map();
+  // The level the engine last reported of each pad itself (source 'mcu'), which
+  // pinStates need not hold: a chip or another board may have the wire.
+  private reportedLevels: Map<number, boolean> = new Map();
   // Per-pin listeners on the direction and pull channels (see onPinConfigChange).
   private configListeners: Map<number, Set<() => void>> = new Map();
 
@@ -146,8 +185,7 @@ export class PinManager {
    * @param oldValue  Previous 8-bit port value (default 0).
    * @param pinMap    Optional per-bit Arduino pin numbers (length 8).
    *                  Use -1 for bits that are not exposed as Arduino pins.
-   *                  When omitted the legacy Uno/Nano fixed offsets are used:
-   *                  PORTB→8, PORTC→14, PORTD→0.
+   *                  When omitted, those of an Uno (ATMEGA328P_PORT_PINS).
    * @param ddrMask   Optional DDR register value (8 bits). When provided,
    *                  a pin is added to `outputPins` only if its DDR bit is
    *                  1 (the AVR is actively driving it as OUTPUT). Without
@@ -160,12 +198,10 @@ export class PinManager {
     portName: string,
     newValue: number,
     oldValue: number = 0,
-    pinMap?: number[],
+    pinMap: number[] = ATMEGA328P_PORT_PINS[portName as 'PORTB' | 'PORTC' | 'PORTD'],
     ddrMask?: number,
     cycle: number = -1,
   ) {
-    const legacyOffsets: Record<string, number> = { PORTB: 8, PORTC: 14, PORTD: 0 };
-
     // AVR internal pull-up: a pin configured as INPUT (DDR bit 0) with its PORT
     // bit set enables the ~35k internal pull-up. Surface it as a pin pull so the
     // SPICE netlist stamps the pull resistor and an INPUT_PULLUP input reads the
@@ -185,18 +221,28 @@ export class PinManager {
     // deck with sixteen pads instead of a rebuild per pin as the scan
     // reaches it (the Mega 16-LED bar spent its first seconds rebuilding).
     let newlyDriven = false;
+    // The pads whose level the simulator has just seen to (onPullChange).
+    let placed = 0;
+    // The pads that moved with no PORT bit written: held at the other level
+    // from outside until now, that the guest starts to drive them.
+    let taken = 0;
     if (ddrMask !== undefined) {
       for (let bit = 0; bit < 8; bit++) {
         const mask = 1 << bit;
-        const arduinoPin = pinMap ? pinMap[bit] : (legacyOffsets[portName] ?? 0) + bit;
+        const arduinoPin = pinMap[bit];
         if (arduinoPin < 0) continue;
         const isInput = (ddrMask & mask) === 0;
         const portBit = (newValue & mask) !== 0;
         if (!isInput && !this.outputPins.has(arduinoPin)) {
           this.outputPins.add(arduinoPin);
+          // An INPUT that was declared before is news the next time.
+          this.pinDirections.delete(arduinoPin);
           newlyDriven = true;
         }
-        this.setPinPull(arduinoPin, isInput && portBit ? 1 : 0);
+        if (!isInput && this.pads.peek(arduinoPin)?.drive !== (portBit ? 'high' : 'low')) {
+          if (this.pinStates.get(arduinoPin) === !portBit) taken |= mask;
+        }
+        if (this.setPinPull(arduinoPin, isInput && portBit ? 1 : 0)) placed |= mask;
         this.reportPad(
           arduinoPin,
           isInput ? 'z' : portBit ? 'high' : 'low',
@@ -211,8 +257,8 @@ export class PinManager {
       const oldState = (oldValue & mask) !== 0;
       const newState = (newValue & mask) !== 0;
 
-      if (oldState !== newState) {
-        const arduinoPin = pinMap ? pinMap[bit] : (legacyOffsets[portName] ?? 0) + bit;
+      if (oldState !== newState || taken & mask) {
+        const arduinoPin = pinMap[bit];
         if (arduinoPin < 0) continue; // unmapped bit
 
         // The latch of a pad the guest configured as an input is its pull,
@@ -228,6 +274,9 @@ export class PinManager {
           if (callbacks) callbacks.forEach((cb) => cb(arduinoPin, resolved));
           continue;
         }
+        // On any other pin the simulator has said it: the pull's level, or the
+        // circuit's where the circuit holds the pad and the pull moves nothing.
+        if (placed & mask) continue;
 
         this.pinStates.set(arduinoPin, newState);
         // Only mark as MCU-output if DDR bit is set (or DDR unknown → legacy).
@@ -262,6 +311,15 @@ export class PinManager {
   }
 
   /**
+   * The level that something outside the board put on the pin last, whatever
+   * the program has driven there since. peekPinState still has the program's
+   * own level when it lets go of the pin, until somebody puts another there.
+   */
+  peekOutsideLevel(arduinoPin: number): boolean | undefined {
+    return this.outsideLevels.get(arduinoPin);
+  }
+
+  /**
    * Set a single pin state and notify listeners.
    * Alias for triggerPinChange — used by ESP32-C3, RISC-V, and RP2040 simulators.
    *
@@ -277,6 +335,7 @@ export class PinManager {
    * Used by RP2040Simulator which has individual GPIO listeners instead of PORT registers.
    */
   triggerPinChange(pin: number, state: boolean, source: 'mcu' | 'external' = 'external'): void {
+    if (source === 'mcu') this.reportedLevels.set(pin, state);
     // A full-netlist re-solve is only needed when this edge RE-CLASSIFIES the
     // pin (first MCU write → the netlist must grow a V-source for it). Once
     // the pin is a known output, per-edge voltage updates flow through
@@ -287,11 +346,10 @@ export class PinManager {
     // thread until the sim WebSocket timed out.
     const newlyClassified = source === 'mcu' && !this.outputPins.has(pin);
     const resolver = this.levelResolvers.get(pin);
-    if (resolver) {
-      const resolved = resolver(state, source);
-      if (resolved === undefined) return;
-      state = resolved;
-    }
+    const resolved = typeof resolver === 'function' ? resolver(state, source) : state;
+    if (source === 'external') this.outsideLevels.set(pin, resolved ?? state);
+    if (resolved === undefined) return;
+    state = resolved;
     const current = this.pinStates.get(pin);
     if (current === state) {
       if (source === 'mcu') this.outputPins.add(pin);
@@ -302,7 +360,7 @@ export class PinManager {
     if (source === 'mcu') this.outputPins.add(pin);
     const callbacks = this.listeners.get(pin);
     if (callbacks) {
-      callbacks.forEach((cb) => cb(pin, state));
+      callbacks.forEach((cb) => cb(pin, state, source));
     }
     // WS-backed boards (ESP32 / STM32 / Raspberry Pi) reach the electrical sim
     // ONLY through here; the first write per pin triggers the rebuild that
@@ -363,6 +421,17 @@ export class PinManager {
   }
 
   /**
+   * The level the guest drives an output at, for an engine that reports levels
+   * and no pads (peekPad answers undefined): the last one it reported, and LOW
+   * for a pad it only declared an output, whose latch has not moved. Undefined
+   * for an input, and for a pad the engine has said nothing of.
+   */
+  getReportedLevel(pin: number): boolean | undefined {
+    if (this.pinDirections.get(pin) === 0 || !this.outputPins.has(pin)) return undefined;
+    return this.reportedLevels.get(pin) ?? false;
+  }
+
+  /**
    * Record the internal pull the MCU programmed for a pin (from the guest's
    * IO_MUX / pad config): 0 = none, 1 = pull-up, 2 = pull-down. The SPICE
    * collector reads this back via `getPinPull` to stamp a weak resistor.
@@ -372,17 +441,19 @@ export class PinManager {
    * enables it — closing the boot window where INPUT_PULLUP read LOW until
    * the first SPICE solve (~400 ms): 8/8 setup() reads plus the first two
    * loop() passes returned 0 in the deterministic repro, which is exactly
-   * the phantom emergency-stop latch of the 2026-07 audit. */
-  onPullChange: ((pin: number, pull: 0 | 1 | 2) => void) | null = null;
+   * the phantom emergency-stop latch of the 2026-07 audit. Answers whether it
+   * has put the pad at the level it has with that pull. */
+  onPullChange: ((pin: number, pull: 0 | 1 | 2) => boolean) | null = null;
 
-  setPinPull(pin: number, pull: 0 | 1 | 2): void {
+  /** The answer of onPullChange, and false for a pull that was on already. */
+  setPinPull(pin: number, pull: 0 | 1 | 2): boolean {
     const prev = this.pinPulls.get(pin) ?? 0;
     if (pull === 0) this.pinPulls.delete(pin);
     else this.pinPulls.set(pin, pull);
-    if (prev !== pull) {
-      this.onPullChange?.(pin, pull);
-      this.fireConfig(pin);
-    }
+    if (prev === pull) return false;
+    const placed = this.onPullChange?.(pin, pull) ?? false;
+    this.fireConfig(pin);
+    return placed;
   }
 
   /**
@@ -425,6 +496,7 @@ export class PinManager {
   resetPinStates(): void {
     this.outputPins.clear();
     this.pinDirections.clear();
+    this.pinVolts.clear();
   }
 
   /**
@@ -434,12 +506,21 @@ export class PinManager {
    * MCU is restarting from 0 — there's no "resume" race to worry
    * about; the firmware will re-drive every pin from setup() once it
    * boots.
+   *
+   * `held` is for a chip that starts over while the board stays on: the level
+   * that something outside it gives each pin. A pin that is at that level
+   * already keeps it, and the caller puts the others at it: nobody hears an
+   * edge that is not on the wire, nor one twice.
    */
-  hardResetPinStates(): void {
+  hardResetPinStates(held?: ReadonlyMap<number, boolean>): void {
     const wereHigh: number[] = [];
     for (const [pin, state] of this.pinStates) {
-      if (state) wereHigh.push(pin);
+      const level = held?.get(pin);
+      if (level === state) continue;
+      this.pinStates.delete(pin);
+      if (state && level === undefined) wereHigh.push(pin);
     }
+    this.outsideLevels = new Map(held);
     // Cutting power also stops the PWM peripherals. Their duty is a
     // SEPARATE channel from pinStates and used to survive the reset: on a
     // board whose PWM lives in hardware (ESP32 LEDC reports `ledc_duty`
@@ -453,12 +534,14 @@ export class PinManager {
     for (const [pin, duty] of this.pwmValues) {
       if (duty > 0) wereDriven.push(pin);
     }
-    this.pinStates.clear();
+    const wereAnalog = [...this.pinVolts.keys()];
     this.outputPins.clear();
     this.pinDirections.clear();
+    this.reportedLevels.clear();
     this.pinPulls.clear();
     this.pwmValues.clear();
     this.pwmFreqs.clear();
+    this.pinVolts.clear();
     // A cold boot releases every pad; the firmware re-configures each one from
     // setup(), and the next `reportPad` must see that as a change.
     this.pads.clear();
@@ -474,6 +557,9 @@ export class PinManager {
         callbacks.forEach((cb) => (cb.length >= 3 ? cb(pin, 0, undefined) : cb(pin, 0)));
       }
     }
+    for (const pin of wereAnalog) this.tellVolts(pin, null);
+    // The deck still has those outputs at the voltage they had (setPinVolts).
+    if (wereAnalog.length > 0) requestElectricalResolve();
     // Every pad is released with no pull now, and a net holding a pin (a
     // module's pull-up, busNets) puts its level back on the wire: a reset
     // button does not cut the module's supply, so its pulled lines stay HIGH.
@@ -533,6 +619,56 @@ export class PinManager {
     return this.pwmFreqs.get(pin) ?? 0;
   }
 
+  // ── Analog outputs ───────────────────────────────────────────────────────
+
+  /** Register callback for what an analog output of the chip puts on a pin; null as it lets go of it. */
+  onPinVoltsChange(pin: number, callback: PinVoltsCallback): () => void {
+    let set = this.pinVoltsListeners.get(pin);
+    if (!set) this.pinVoltsListeners.set(pin, (set = new Set()));
+    set.add(callback);
+    return () => {
+      this.pinVoltsListeners.get(pin)?.delete(callback);
+    };
+  }
+
+  /**
+   * An analog output of the chip (a channel of its DAC) drives a pin at a
+   * voltage, or lets go of it (null). It is neither a level nor a duty, and
+   * the pin is no digital output meanwhile. Not setAnalogVoltage, which goes
+   * the other way: what the circuit puts on an ADC's input.
+   *
+   * The netlist has the pin's source behind what the output can carry, so an
+   * output that comes on, goes off or loses its buffer asks for a new one; a
+   * new voltage does not (connectMcuEdgesToService).
+   */
+  setPinVolts(pin: number, output: PinVolts | null): void {
+    const before = this.pinVolts.get(pin);
+    if (before?.volts === output?.volts && before?.buffered === output?.buffered) return;
+    if (output) this.pinVolts.set(pin, output);
+    else this.pinVolts.delete(pin);
+    if (before?.buffered !== output?.buffered) requestElectricalResolve();
+    this.tellVolts(pin, output);
+  }
+
+  /**
+   * What an analog output of the chip puts on the pin, or null: none is on it,
+   * or the program has made the pin a digital output too, whose transistors
+   * are far the stronger.
+   */
+  getPinVolts(pin: number): PinVolts | null {
+    if (this.pinDirections.get(pin) === 1) return null;
+    return this.pinVolts.get(pin) ?? null;
+  }
+
+  /** The pins that are at the volts of an analog output (getPinVolts). */
+  analogOutputPins(): number[] {
+    return [...this.pinVolts.keys()].filter((pin) => this.getPinVolts(pin) !== null);
+  }
+
+  private tellVolts(pin: number, output: PinVolts | null): void {
+    for (const cb of this.pinVoltsListeners.get(pin) ?? []) cb(pin, output);
+  }
+
   // ── Analog voltage API ───────────────────────────────────────────────────
 
   /**
@@ -571,6 +707,7 @@ export class PinManager {
     this.listeners.clear();
     this.pwmListeners.clear();
     this.analogListeners.clear();
+    this.pinVoltsListeners.clear();
     this.outputPins.clear();
     this.pinDirections.clear();
   }

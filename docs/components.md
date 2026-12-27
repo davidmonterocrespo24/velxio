@@ -94,6 +94,8 @@ Every component on the canvas falls into one of three buckets, transparently:
 
 This is why a potentiometer wired to A0 works without a `setAnalog()` call: the canvas builds a real voltage divider, ngspice solves the node voltage, and the ADC injection pipe samples that voltage on every conversion. Wire an op-amp follower in between and it still works.
 
+A pin that the sketch reads right after it moved another one (a scanned button matrix, a multiplexer whose channel was just selected) reads the circuit as that write left it, not as the last frame drew it. See [Read-back](./wiki/read-back.md).
+
 Toggle the engine on or off with the **electrical-sim** toggle in the toolbar (lazy-loads the ~39 MB ngspice WASM bundle on first enable). See the [Electrical Simulation User Guide](./wiki/electrical-simulation-user-guide.md) for the full analog workflow.
 
 ---

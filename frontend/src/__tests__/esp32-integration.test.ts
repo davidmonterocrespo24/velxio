@@ -60,7 +60,7 @@ vi.mock('../simulation/I2CBusManager', async () => {
 
 vi.mock('../store/useOscilloscopeStore', () => ({
   useOscilloscopeStore: {
-    getState: vi.fn().mockReturnValue({ channels: [], pushSample: vi.fn() }),
+    getState: vi.fn().mockReturnValue({ channels: [], pushSample: vi.fn(), boardStarted: vi.fn() }),
   },
 }));
 
@@ -394,6 +394,45 @@ describe('useSimulatorStore — ESP32 boards', () => {
     const disconnectSpy = vi.spyOn(bridge, 'disconnect');
     stopBoard(id);
     expect(disconnectSpy).toHaveBeenCalledOnce();
+  });
+
+  it('resetBoard starts a running esp32 over, and says it runs once it does', () => {
+    vi.useFakeTimers();
+    try {
+      const { addBoard, startBoard, resetBoard, removeBoard } = useSimulatorStore.getState();
+      const id = addBoard('esp32', 300, 100);
+      const bridge = getEsp32Bridge(id)!;
+      const running = () => useSimulatorStore.getState().boards.find((b) => b.id === id)?.running;
+      let on = false;
+      vi.spyOn(bridge, 'connected', 'get').mockImplementation(() => on);
+      const connect = vi.spyOn(bridge, 'connect').mockImplementation(() => {
+        on = true;
+      });
+      vi.spyOn(bridge, 'disconnect').mockImplementation(() => {
+        on = false;
+        bridge.onDisconnected?.();
+      });
+      startBoard(id);
+      expect({ on, running: running() }).toEqual({ on: true, running: true });
+      resetBoard(id);
+      expect({ on, running: running() }).toEqual({ on: false, running: false });
+      vi.advanceTimersByTime(500);
+      expect({ on, running: running() }).toEqual({ on: true, running: true });
+      // Run pressed in that half second: one start, not two
+      resetBoard(id);
+      startBoard(id);
+      connect.mockClear();
+      vi.advanceTimersByTime(500);
+      expect(connect).not.toHaveBeenCalled();
+      expect(running()).toBe(true);
+      // a board taken off the canvas in it stays off
+      resetBoard(id);
+      removeBoard(id);
+      vi.advanceTimersByTime(500);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stopBoard hard-resets the pins BEFORE it disconnects the bridge', () => {

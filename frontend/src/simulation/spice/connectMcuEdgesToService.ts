@@ -36,6 +36,7 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { boardPinGroupFor } from './boardPinGroups';
 import { pinNameToArduinoPin } from './collectPinStates';
 import type { CircuitSimulationService } from './CircuitSimulationService';
+import { isFromSolve } from '../solvedLevels';
 import { guestMsOf } from './guestClock';
 
 /**
@@ -44,8 +45,10 @@ import { guestMsOf } from './guestClock';
  * should hold a single instance per editor mount.
  */
 export function connectMcuEdgesToService(service: CircuitSimulationService): () => void {
-  // Per-board, per-pin subscriptions (Arduino pin number → unsubscribe).
-  const boardSubs = new Map<string, Map<number, () => void>>();
+  // Per board, what lets go of each of its listeners. A list, not a map by
+  // pin number: a line wired on two of its pads has a listener for each, and
+  // the second one's entry replaced the first's, which was never let go of.
+  const boardSubs = new Map<string, Array<() => void>>();
   function arduinoPinToName(arduinoPin: number, boardKind: string): string | null {
     // Reverse of pinNameToArduinoPin in subscribeToStore.ts.  Both
     // need to live until subscribeToStore is deleted; trade-off
@@ -112,8 +115,8 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
     const group = boardPinGroupFor(boardKind);
     const vcc = group.vcc;
 
-    const pinSubs = new Map<number, () => void>();
-    boardSubs.set(boardId, pinSubs);
+    const subs: Array<() => void> = [];
+    boardSubs.set(boardId, subs);
 
     const wanted = pinsInCircuit(boardId);
 
@@ -152,6 +155,9 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
     }
 
     const sim = getBoardSimulator(boardId);
+    // Each pad's source takes the edges of its line; a new duty is one
+    // rebuild, however many pads the line has.
+    const dutyHeard = new Set<number>();
     for (const { pin, pinName } of listenPins) {
       const unsub = pm.onPinChange(pin, (_p, state) => {
         // Suppress digital edges when the pin has active PWM. The OCR-based
@@ -163,10 +169,22 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
         // making `analogWrite(pin, 128)` look like a binary blink instead
         // of a steady 2.5 V (Fade-LED example regression).
         if (pm.getPwmValue(pin) > 0) return;
-        void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim));
+        // An analog output is at its volts, whatever level its pad reads.
+        if (pm.getPinVolts(pin)) return;
+        void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim), isFromSolve());
       });
-      pinSubs.set(pin, unsub);
+      subs.push(unsub);
+      // A DAC moves its pad as an edge does, to any voltage. One that lets go
+      // of it asks for another deck (PinManager.setPinVolts).
+      subs.push(
+        pm.onPinVoltsChange(pin, () => {
+          const output = pm.getPinVolts(pin);
+          if (output) void service.handlePadVolts(boardId, pinName, output.volts, guestMsOf(sim));
+        }),
+      );
 
+      if (dutyHeard.has(pin)) continue;
+      dutyHeard.add(pin);
       // Re-tick when PWM duty changes so the duty-averaged V-source picks
       // up new analogWrite values. Without this, duty stays whatever it was
       // at first solve and `analogWrite()` in a loop never updates the
@@ -185,14 +203,12 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
           void service.tick();
         }, 16);
       });
-      pinSubs.set(pin + 1000, unsubPwm); // key offset to avoid collision
+      subs.push(unsubPwm);
     }
   }
 
   function unsubscribeBoard(boardId: string): void {
-    const pinSubs = boardSubs.get(boardId);
-    if (!pinSubs) return;
-    for (const unsub of pinSubs.values()) unsub();
+    for (const unsub of boardSubs.get(boardId) ?? []) unsub();
     boardSubs.delete(boardId);
   }
 
@@ -227,9 +243,6 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
   return () => {
     unsubBoards();
     unsubElectrical();
-    for (const pinSubs of boardSubs.values()) {
-      for (const unsub of pinSubs.values()) unsub();
-    }
-    boardSubs.clear();
+    for (const id of Array.from(boardSubs.keys())) unsubscribeBoard(id);
   };
 }

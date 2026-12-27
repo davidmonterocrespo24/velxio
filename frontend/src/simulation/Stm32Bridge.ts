@@ -85,6 +85,10 @@ export class Stm32Bridge {
   readonly boardId: string;
   readonly boardKind: BoardKind;
 
+  /** The card in the board's own microSD slot (Esp32Bridge.sdImage), for an
+   *  engine that has the chip's SDIO: the worker's machines have none. */
+  sdImage: Uint8Array | undefined = undefined;
+
   onSerialData: ((char: string, uart?: number) => void) | null = null;
   /** The bytes the guest transmitted on a USART, as they were on the pin, for
    *  the fabric's UART port (F6); see Esp32Bridge.onUartTxBytes. */

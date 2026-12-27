@@ -4,6 +4,7 @@
  * These are deliberately **narrow** re-shapes of the Velxio store types so
  * that the SPICE subsystem does not couple to the full simulator state shape.
  */
+import type { DacDrive } from './boardPinGroups';
 
 export interface ComponentForSpice {
   id: string;
@@ -44,6 +45,11 @@ export interface BoardForSpice {
    *   type === 'input'   → no source stamped (pin is high-impedance)
    */
   pins: Record<string, PinSourceState>;
+  /**
+   * The wired pads that are pins of the chip, driven at the moment or not. A
+   * part whose VCC pin is on one runs from that pin and from nothing else.
+   */
+  gpioPads?: string[];
   /** Names of pins that should be treated as ground (e.g., "GND", "GND.1"). */
   groundPinNames?: string[];
   /** Names of pins that should be treated as VCC rail. */
@@ -58,8 +64,8 @@ export interface BoardForSpice {
   auxVolts?: number;
   /**
    * Supply pins where the board or a bare chip takes its power in, with the
-   * voltages it runs from (BoardPinGroup.powerInputs). Read by the circuit
-   * check only; the netlist holds them on their rail.
+   * voltages it runs from (BoardPinGroup.powerInputs). The netlist holds one
+   * on its rail where no other board's supply feeds it (outranksSupply).
    */
   powerInputs?: Record<string, { min: number; max: number }>;
   /**
@@ -72,11 +78,28 @@ export interface BoardForSpice {
    * the pin's source sits behind it. Absent, the pin is an ideal source.
    */
   pinOutputOhms?: number;
+  /** What the chip's analog outputs can carry (PinDrive.dac). */
+  dac?: DacDrive;
+  /**
+   * The wired pads that are one line of the board, in lists of two or more
+   * (samePads()): one net, with one driver and one internal pull.
+   */
+  samePads?: string[][];
+  /** The chip's reset pin (BoardPinGroup.reset): pulled up on a wired pad. */
+  reset?: { pins: string[]; pullUpOhms: number };
+  /**
+   * The board's own resistors on the lines a wire lands on, each at one pad of
+   * its line (wiredPadLoads()): where they take it with nothing else on it,
+   * and through how many ohms.
+   */
+  padLoads?: Array<{ pin: string; volts: number; ohms: number }>;
 }
 
 export type PinSourceState =
   | { type: 'digital'; v: 0 | 5 | 3.3 | number }
   | { type: 'pwm'; duty: number }
+  // An analog output of the chip, a channel of its DAC, at `v` volts.
+  | { type: 'analog'; v: number; buffered: boolean }
   // An input pin. `pull` carries the MCU's internal pull config (from
   // INPUT_PULLUP / INPUT_PULLDOWN): 0/undefined = none, 1 = pull-up,
   // 2 = pull-down. The NetlistBuilder stamps a weak resistor to the rail so
@@ -222,11 +245,18 @@ export interface BuildNetlistInput {
    * examples' helper) says so here.
    */
   boardless?: boolean;
+  /**
+   * Leave out what the chips put out (customChips/chipPinDrives): the circuit
+   * that is there in every state of theirs (readBack/planGroups).
+   */
+  chipsOff?: boolean;
   analysis: AnalysisMode;
   /** Extra cards to append verbatim (e.g., `.options abstol=1n`). */
   extraCards?: string[];
   /** Where the parts with memory start (absent: from scratch). */
   memory?: CircuitMemory;
+  /** False: the circuit without the resistors of the modules' own boards (simulation/modulePulls). */
+  modulePulls?: boolean;
 }
 
 /**

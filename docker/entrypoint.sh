@@ -28,17 +28,21 @@ if [ ! -f /root/.arduino15/arduino-cli.yaml ]; then
     # See https://github.com/SpenceKonde/ATTinyCore
     arduino-cli config add board_manager.additional_urls \
         http://drazzy.com/package_drazzy.com_index.json 2>/dev/null || true
-    # STM32duino (STMicroelectronics:stm32) — needed for STM32 Blue/Black Pill
-    # FQBNs. Without this URL `core install STMicroelectronics:stm32` fails with
-    #   "Platform 'STMicroelectronics:stm32' not found: platform not installed".
-    # Registered only where STM32 can actually run: STM32 emulation is a paid
-    # feature of velxio.dev and Velxio Desktop, and the self-hosted image has no
-    # libqemu-arm, so the ~350 MB toolchain would only ever be downloaded to
-    # compile sketches nothing can execute. See install_stm32_core below.
-    if [ "${ENABLE_PRO:-}" = "true" ] || [ "${VELXIO_INSTALL_STM32:-}" = "1" ]; then
-        arduino-cli config add board_manager.additional_urls \
-            https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json 2>/dev/null || true
-    fi
+fi
+
+# STM32duino (STMicroelectronics:stm32), needed for the STM32 boards' FQBNs.
+# Without this URL `core install STMicroelectronics:stm32` fails with
+#   "Platform 'STMicroelectronics:stm32' not found: platform not installed".
+# Registered only where STM32 can actually run: STM32 emulation is a paid
+# feature of velxio.dev and Velxio Desktop, and the self-hosted image has no
+# emulator for it, so the ~350 MB toolchain would only ever be downloaded to
+# compile sketches nothing can execute.
+# Outside the block above because there may be a config file without it: an
+# older volume's, or the one an image's build wrote. Adding a URL that is there
+# already leaves one copy of it.
+if [ "${ENABLE_PRO:-}" = "true" ] || [ "${VELXIO_INSTALL_STM32:-}" = "1" ]; then
+    arduino-cli config add board_manager.additional_urls \
+        https://raw.githubusercontent.com/stm32duino/BoardManagerFiles/main/package_stmicroelectronics_index.json 2>/dev/null || true
 fi
 
 # Seed board-manager indexes vendored into the image (issue #254).
@@ -71,8 +75,18 @@ arduino-cli core install ATTinyCore:avr@1.4.1 2>/dev/null || true
 # 271 MiB + core + SVD, ~350 MiB from GitHub releases) is not pulled here.
 # The pro image sets ENABLE_PRO=true; a self-hoster who really wants the
 # compiler can opt in with VELXIO_INSTALL_STM32=1 (compile only, no run).
+# One version, compared at every start: an install that names none replaces the
+# core with the newest release, so a restart would change it under every user.
+# The simulator's STM32 pin tables hold this version's pins: a newer core goes
+# in together with them.
 if [ "${ENABLE_PRO:-}" = "true" ] || [ "${VELXIO_INSTALL_STM32:-}" = "1" ]; then
-    arduino-cli core install STMicroelectronics:stm32 2>/dev/null || true
+    STM32_CORE_VERSION=3.1.0
+    STM32_VER=$(arduino-cli core list 2>/dev/null | grep '^STMicroelectronics:stm32 ' | awk '{print $2}')
+    if [ "$STM32_VER" != "$STM32_CORE_VERSION" ]; then
+        echo "STM32 core is ${STM32_VER:-not installed}, need ${STM32_CORE_VERSION} - installing..."
+        arduino-cli core install "STMicroelectronics:stm32@${STM32_CORE_VERSION}" \
+            || echo "WARNING: STM32 core ${STM32_CORE_VERSION} could not be installed; starting with ${STM32_VER:-none}"
+    fi
 fi
 
 # ESP32 compilation now uses ESP-IDF instead of arduino-cli.

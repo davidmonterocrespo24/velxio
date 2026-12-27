@@ -123,6 +123,12 @@ export interface I2CControllerOptions {
    * Default 'static'.
    */
   routing?: () => I2cRouting | 'static';
+  /**
+   * Whether the START of a transaction goes out now, waits for the STOP of
+   * another master's (it is asked again an SCL period later), or was taken back
+   * by the program meanwhile. Default: 'go'.
+   */
+  startNow?: () => 'go' | 'wait' | 'gone';
 }
 
 /** A step of a transaction on the wire: a (repeated) START, a STOP, or a 9-bit byte packet. */
@@ -175,6 +181,17 @@ export class I2CBusManager implements TWIEventHandler, I2cControllerPort {
   private fabricOpen = false;
   /** When a step's completion reaches the peripheral (setBusTiming). */
   private timing: I2cBusTiming = COMPLETE_AT_ONCE;
+  /** How long a byte packet takes on the wire, in seconds. */
+  private byteSeconds: () => number = () => 0;
+  private readonly startNow: NonNullable<I2CControllerOptions['startNow']>;
+  /** Between a START of this controller and its STOP. */
+  private open = false;
+
+  /** A transaction of this controller's is under way. */
+  get mastering(): boolean {
+    return this.open;
+  }
+
   /** Hears every step with its outcome (setScopeTap). */
   private scopeTap: I2cScopeTap | null = null;
 
@@ -191,6 +208,7 @@ export class I2CBusManager implements TWIEventHandler, I2cControllerPort {
     this.unit = controller.unit ?? 0;
     this.name = controller.name ?? `I2C${this.unit}`;
     this.route = controller.routing ?? (() => 'static');
+    this.startNow = controller.startNow ?? (() => 'go');
     this.bindEventHandler(master);
   }
 
@@ -221,6 +239,7 @@ export class I2CBusManager implements TWIEventHandler, I2cControllerPort {
     this.master = master;
     this.fabricActive = false;
     this.fabricOpen = false;
+    this.open = false;
     this.bindEventHandler(master);
   }
 
@@ -255,10 +274,11 @@ export class I2CBusManager implements TWIEventHandler, I2cControllerPort {
   /**
    * When the peripheral hears that each step is over (I2cBusTiming); null
    * restores "at once". The targets still answer the moment the step starts:
-   * only the completion waits.
+   * only the completion waits. `byteSeconds` is how long a byte packet takes.
    */
-  setBusTiming(timing: I2cBusTiming | null): void {
+  setBusTiming(timing: I2cBusTiming | null, byteSeconds?: () => number): void {
     this.timing = timing ?? COMPLETE_AT_ONCE;
+    this.byteSeconds = byteSeconds ?? (() => 0);
   }
 
   /**
@@ -272,25 +292,59 @@ export class I2CBusManager implements TWIEventHandler, I2cControllerPort {
 
   // ── TWIEventHandler implementation (master-side events from the local MCU) ──
 
-  start(_repeated: boolean): void {
+  /**
+   * A target holds SCL low (I2cTarget.holds): the step comes again an SCL
+   * period later, with the program going on meanwhile. A peripheral that hears
+   * at once that a step is over has no later.
+   */
+  private held(step: () => void): boolean {
+    if (this.timing === COMPLETE_AT_ONCE || !this.handler?.holds?.(this.byteSeconds())) return false;
+    this.timing('start', step);
+    return true;
+  }
+
+  start(repeated: boolean): void {
+    if (this.held(() => this.start(repeated))) return;
+    if (!this.open) {
+      const now = this.startNow();
+      if (now === 'wait') this.timing('start', () => this.start(repeated));
+      if (now !== 'go') return;
+      this.open = true;
+      // Its STOP is owed to whoever keeps off the bus from here on.
+      this.fabricOpen = this.handler?.busy !== undefined;
+      this.handler?.busy?.();
+    }
     const master = this.master;
     this.scopeTap?.start();
     this.timing('start', () => master.completeStart());
   }
 
-  stop(): void {
-    // Everything is settled before completeStop: an RP2040 starts its next
-    // queued transaction from inside that call.
+  /** The bus is free again, and whoever is owed the STOP has it. */
+  private close(): void {
     const owed = this.fabricOpen ? this.handler : null;
+    this.open = false;
     this.fabricOpen = false;
     this.fabricActive = false;
     owed?.stop();
+  }
+
+  /** The controller was switched off: what it had on the wire ends there, with both lines let go. */
+  release(): void {
+    if (this.open) this.close();
+  }
+
+  stop(): void {
+    if (this.held(() => this.stop())) return;
+    // Everything is settled before completeStop: an RP2040 starts its next
+    // queued transaction from inside that call.
+    this.close();
     const master = this.master;
     this.scopeTap?.stop();
     this.timing('stop', () => master.completeStop());
   }
 
   connectToSlave(addr: number, write: boolean): void {
+    if (this.held(() => this.connectToSlave(addr, write))) return;
     // The address phase reaches the fabric's targets; its ACK is the whole
     // answer, a NACK when no target on this controller's bus has the address.
     const h = this.handler;
@@ -306,6 +360,7 @@ export class I2CBusManager implements TWIEventHandler, I2cControllerPort {
   }
 
   writeByte(value: number): void {
+    if (this.held(() => this.writeByte(value))) return;
     const ack = this.fabricActive && this.handler ? this.handler.write(value) : false;
     const master = this.master;
     this.scopeTap?.write(value & 0xff, ack);
@@ -313,6 +368,7 @@ export class I2CBusManager implements TWIEventHandler, I2cControllerPort {
   }
 
   readByte(ack: boolean): void {
+    if (this.held(() => this.readByte(ack))) return;
     // Open-drain: with nobody addressed the line reads the pull-up.
     const value = (this.fabricActive && this.handler ? this.handler.read() : 0xff) & 0xff;
     const master = this.master;

@@ -17,13 +17,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   bytesToB64,
-  SD_UPLOAD_MAX_BYTES,
+  cardFullNote,
+  SD_CARD_BYTES,
   type UploadedSdFile,
 } from '../../utils/sdCardFiles';
-import { normalizeSdPath, readFat16Image, type FatDirFile } from '../../utils/fatImage';
+import { fitFiles, normalizeSdPath, readFat16Image, type FatDirFile } from '../../utils/fatImage';
 import { sdCardUploadAllowed, triggerSdCardUpgradePrompt } from '../../lib/proSdCardGate';
 import {
   getEsp32Bridge,
+  getStm32Bridge,
   readCanvasSdCardImage,
   readSdCardImage,
   useSimulatorStore,
@@ -63,6 +65,8 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const total = files.reduce((s, f) => s + fileBytes(f), 0);
+  /** Files of the last pick that the card has no room for. */
+  const [leftOut, setLeftOut] = useState<string[]>([]);
   // Whether THIS user may upload. Read at render so the panel can say so
   // before the click: a "Paid" tag alone left people clicking "Add files"
   // and only then learning it was gated, with no word about the free way
@@ -93,21 +97,26 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({
     let img = readSdCardImage(componentId) ?? readSdCardImage(boardId);
     if (!img && !componentId && !boardId) img = readCanvasSdCardImage();
     if (!img) {
-      type SdBridge = { readSdImage?: () => Uint8Array | null };
-      let bridge = boardId ? (getEsp32Bridge(boardId) as SdBridge | undefined) : undefined;
-      if (!bridge?.readSdImage) {
-        const activeId = useSimulatorStore.getState().activeBoardId;
-        bridge = activeId ? (getEsp32Bridge(activeId) as SdBridge | undefined) : undefined;
-      }
+      // A panel opened on a board is about that board's slot and no other's.
+      const id = boardId ?? useSimulatorStore.getState().activeBoardId;
+      const bridge = id
+        ? ((getEsp32Bridge(id) ?? getStm32Bridge(id)) as
+            | { readSdImage?: () => Uint8Array | null }
+            | undefined)
+        : undefined;
       img = bridge?.readSdImage?.() ?? null;
     }
     setLive(img ? readFat16Image(img) : null);
   }, [boardId, componentId]);
 
   // Read on open and whenever the run state flips (start mounts the card,
-  // stop freezes its final contents).
+  // stop freezes its final contents), and once more a moment later: a board
+  // whose CPU runs in a worker mounts its card, and has the last writes of a
+  // stopped run, only after the worker has answered.
   useEffect(() => {
     refreshLive();
+    const again = setTimeout(refreshLive, 500);
+    return () => clearTimeout(again);
   }, [refreshLive, running]);
 
   const download = (f: FatDirFile): void => {
@@ -134,19 +143,28 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({
   // (webkitRelativePath, "MUSIC/tracklist.txt"); a plain file pick has no
   // path and lands in the root.
   const handlePick = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const picked = Array.from(e.target.files ?? []);
+    const picked = Array.from(e.target.files ?? []).map((file) => {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      return { name: normalizeSdPath(rel || file.name), size: file.size, file };
+    });
     e.target.value = '';
     if (picked.length === 0) return;
+    // by their sizes, before any is read: what does not fit may be of any size
+    const { fit, left } = fitFiles<{ name: string; size: number; file?: File }>(
+      [
+        ...files.map((f) => ({ name: f.name, size: fileBytes(f) })),
+        ...picked.filter((p) => p.name),
+      ],
+      (f) => f.size,
+    );
+    setLeftOut(left.map((f) => f.name));
     const next = [...files];
-    let running = total;
-    for (const file of picked) {
-      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
-      const name = normalizeSdPath(rel || file.name);
-      if (!name) continue;
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      if (running + bytes.length > SD_UPLOAD_MAX_BYTES) continue; // skip oversize
-      running += bytes.length;
-      const entry: UploadedSdFile = { name, contentB64: bytesToB64(bytes) };
+    for (const { name, file } of fit) {
+      if (!file) continue; // on the card already
+      const entry: UploadedSdFile = {
+        name,
+        contentB64: bytesToB64(new Uint8Array(await file.arrayBuffer())),
+      };
       const idx = next.findIndex((f) => f.name.toLowerCase() === name.toLowerCase());
       if (idx >= 0) next[idx] = entry;
       else next.push(entry);
@@ -160,7 +178,10 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({
     folderInputRef.current?.setAttribute('webkitdirectory', '');
   }, []);
 
-  const remove = (name: string): void => onChange(files.filter((f) => f.name !== name));
+  const remove = (name: string): void => {
+    setLeftOut([]);
+    onChange(files.filter((f) => f.name !== name));
+  };
 
   return (
     <div className="sd-card-section">
@@ -197,6 +218,11 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({
           </button>
         </div>
       ))}
+      {leftOut.length > 0 && (
+        <div className="sd-card-hint sd-card-hint--full" role="status">
+          {cardFullNote(leftOut)}
+        </div>
+      )}
       <div className="sd-card-footer">
         <span className="sd-card-add-group">
           <button
@@ -219,7 +245,7 @@ export const SdCardPanel: React.FC<SdCardPanelProps> = ({
           </button>
         </span>
         <span className="sd-card-total">
-          {humanSize(total)} / {humanSize(SD_UPLOAD_MAX_BYTES)}
+          {humanSize(total)} / {humanSize(SD_CARD_BYTES)}
         </span>
       </div>
       <input

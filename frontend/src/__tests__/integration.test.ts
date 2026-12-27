@@ -250,8 +250,8 @@ describe('Integration — RP2040Simulator + PinManager', () => {
     pm.triggerPinChange(25, false);
 
     expect(cb).toHaveBeenCalledTimes(2);
-    expect(cb).toHaveBeenNthCalledWith(1, 25, true);
-    expect(cb).toHaveBeenNthCalledWith(2, 25, false);
+    expect(cb).toHaveBeenNthCalledWith(1, 25, true, 'external');
+    expect(cb).toHaveBeenNthCalledWith(2, 25, false, 'external');
   });
 
   it('setPinState does not throw for all 30 GPIO pins', () => {
@@ -275,7 +275,7 @@ describe('Integration — RP2040Simulator + PinManager', () => {
 
     pm.triggerPinChange(25, true);
 
-    expect(cb25).toHaveBeenCalledWith(25, true);
+    expect(cb25).toHaveBeenCalledWith(25, true, 'external');
     expect(cb7).not.toHaveBeenCalled();
     expect(cb0).not.toHaveBeenCalled();
   });
@@ -288,7 +288,7 @@ describe('Integration — RP2040Simulator + PinManager', () => {
     pm.onPinChange(25, cb);
     pm.triggerPinChange(25, true);
 
-    expect(cb).toHaveBeenCalledWith(25, true);
+    expect(cb).toHaveBeenCalledWith(25, true, 'external');
   });
 
   it('getADC() returns null before loadBinary()', () => {
@@ -329,7 +329,7 @@ describe('Integration — board switching (AVR ↔ RP2040)', () => {
     const cb = vi.fn();
     pm.onPinChange(13, cb);
     pm.triggerPinChange(13, true);
-    expect(cb).toHaveBeenCalledWith(13, true);
+    expect(cb).toHaveBeenCalledWith(13, true, 'external');
   });
 
   it('clearAllListeners resets PinManager between board switches', () => {
@@ -371,7 +371,7 @@ describe('Integration — board switching (AVR ↔ RP2040)', () => {
 
     // Simulate RP2040 driving GPIO13 LOW via triggerPinChange
     pm.triggerPinChange(13, false);
-    expect(rpCb).toHaveBeenCalledWith(13, false);
+    expect(rpCb).toHaveBeenCalledWith(13, false, 'external');
   });
 });
 

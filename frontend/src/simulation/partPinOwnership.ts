@@ -73,6 +73,19 @@ export function isPartOwnedPin(boardId: string, pin: number): boolean {
   return !!claims.get(boardId)?.has(pin);
 }
 
+/**
+ * True when no layer that carries the circuit's level is to set this pad of a
+ * board: a part drives it itself, or a model of a part does that the board runs
+ * on its own clock (`ownsPin`, simulation/line).
+ */
+export function isPadTaken(
+  boardId: string,
+  board: { ownsPin?(pin: number): boolean } | null | undefined,
+  pin: number,
+): boolean {
+  return isPartOwnedPin(boardId, pin) || (board?.ownsPin?.(pin) ?? false);
+}
+
 /** Test/reset seam — also used when the whole workspace is replaced. */
 export function clearPartPinOwnership(): void {
   claims.clear();

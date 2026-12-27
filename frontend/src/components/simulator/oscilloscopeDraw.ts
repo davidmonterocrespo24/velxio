@@ -169,7 +169,11 @@ function drawNoData(
   }
 }
 
-/** One digital channel: a step function between its HIGH and LOW levels. */
+/**
+ * One digital channel: a step function between its HIGH and LOW levels, or,
+ * where an analog output of the chip drives the pin (OscSample.volts), one of
+ * any level between them.
+ */
 export function drawWaveform(
   ctx: CanvasRenderingContext2D,
   size: CanvasSize,
@@ -181,6 +185,8 @@ export function drawWaveform(
   triggerXFrac: number | null = null,
   /** What the stretch before a first sample that says `unknownBefore` reads. */
   noDataLabel: string | null = null,
+  /** The volts of the HIGH level: what a sample in volts is drawn against. */
+  highV = 0,
 ): void {
   const { width, height } = size;
   ctx.clearRect(0, 0, width, height);
@@ -202,6 +208,11 @@ export function drawWaveform(
     const period = 1000 / smp.pwm.freqHz;
     const phase = (((t - smp.timeMs) % period) + period) % period;
     return phase < smp.pwm.duty * period;
+  };
+
+  const yOf = (smp: OscSample): number => {
+    if (smp.volts === undefined || !(highV > 0)) return smp.state ? HIGH_Y : LOW_Y;
+    return LOW_Y + (HIGH_Y - LOW_Y) * Math.max(0, Math.min(1, smp.volts / highV));
   };
 
   let initState = false;
@@ -231,7 +242,8 @@ export function drawWaveform(
   ctx.beginPath();
 
   const xOf = (t: number) => Math.max(0, Math.min(width, toX(t)));
-  let penY = initState ? HIGH_Y : LOW_Y;
+  const first = inForce ?? (startX > 0 ? samples[0]! : null);
+  let penY = first && !first.pwm ? yOf(first) : initState ? HIGH_Y : LOW_Y;
   ctx.moveTo(startX, penY);
   /** An edge at x: along the current level to x, then up or down. */
   const edge = (x: number, y: number) => {
@@ -251,7 +263,7 @@ export function drawWaveform(
     const pwm = smp?.pwm;
     const periodMs = pwm && pwm.freqHz > 0 ? 1000 / pwm.freqHz : 0;
     if (!smp || !pwm) {
-      edge(x0, (smp ? smp.state : initState) ? HIGH_Y : LOW_Y);
+      edge(x0, smp ? yOf(smp) : initState ? HIGH_Y : LOW_Y);
     } else if ((periodMs / windowMs) * width < MIN_PERIOD_PX) {
       edge(x0, LOW_Y);
       if (x1 > x0) bands.push([x0, x1]);
@@ -293,8 +305,13 @@ export function drawWaveform(
 
   ctx.fillStyle = color;
   ctx.font = '9px monospace';
-  ctx.fillText('H', width - 12, HIGH_Y + 3);
-  ctx.fillText('L', width - 12, LOW_Y + 3);
+  if (inForce?.volts !== undefined && highV > 0) {
+    ctx.fillText(`${highV} V`, width - 32, HIGH_Y - 3);
+    ctx.fillText('0 V', width - 20, LOW_Y + 11);
+  } else {
+    ctx.fillText('H', width - 12, HIGH_Y + 3);
+    ctx.fillText('L', width - 12, LOW_Y + 3);
+  }
 }
 
 /**

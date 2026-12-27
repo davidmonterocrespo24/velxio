@@ -272,7 +272,7 @@ interface PartSimulation {
 | `dip-switch-8` | Input | 8 independent switches |
 | `potentiometer`, `slide-potentiometer` | Input | Value (0–1023) -> ADC voltage injection; also a SPICE resistor in analog mode |
 | `analog-joystick` | Input | VRX/VRY (ADC) + SW (digital) |
-| `servo` | Output | Polls OCR1A/ICR1 -> angle 0–180° |
+| `servo` | Output | Pulse width on the net of its signal (a pin of a board or an output of a chip) -> angle 0 to 180° |
 | `buzzer` | Output | Web Audio API, reads Timer2 registers |
 | `lcd1602`, `lcd2004` | Output | Full HD44780 4-bit protocol |
 | `neopixel-*` | Output | RMT-decoded 24-bit GRB frame -> per-LED color |

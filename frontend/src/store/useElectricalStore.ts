@@ -13,6 +13,7 @@
  * changes (the engine still holds the last result so LEDs stay lit).
  */
 import { create } from 'zustand';
+import type { NetHold } from '../simulation/spice/NetlistBuilder';
 import type { TimeWaveforms } from '../simulation/spice/types';
 
 /**
@@ -81,6 +82,11 @@ export interface ElectricalSnapshot {
    *  case (`v_<board>_<pin>` for a board pad). connectDigitalInputsToMcu
    *  uses it to recognise a pad reading its own stale source. */
   voltageSources?: string[];
+  /** How well each net is held (BuildNetlistResult.netHold).
+   *  connectDigitalInputsToMcu tells the 0 V of an open contact and the level
+   *  of a pad's own pull from the circuit's by it, and a level that no pull of
+   *  the pad moves. */
+  netHold?: ReadonlyMap<string, NetHold>;
 }
 
 interface ElectricalState extends ElectricalSnapshot {
@@ -113,6 +119,7 @@ const EMPTY: ElectricalSnapshot = {
   submittedNetlist: '',
   sourcedNets: new Set(),
   voltageSources: [],
+  netHold: undefined,
 };
 
 export const useElectricalStore = create<ElectricalState>((set) => ({

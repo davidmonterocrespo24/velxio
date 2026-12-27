@@ -27,7 +27,7 @@
  * electrolytic capacitors (over-voltage / reverse polarity).
  */
 import { useElectricalStore } from '../../store/useElectricalStore';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
+import { getBoardPinManager, useSimulatorStore } from '../../store/useSimulatorStore';
 import { parseValueWithUnits } from '../spice/valueParser';
 import { pinCurrentFindings } from '../verify/pinCurrent';
 import { solvedGpioOverVoltages } from '../verify/gpioOverVoltage';
@@ -269,7 +269,9 @@ function checkPinCurrents(): void {
   const { boards } = useSimulatorStore.getState();
   const { branchCurrents, pinNetMap } = useElectricalStore.getState();
   if (!boards?.length || !branchCurrents) return;
-  for (const f of pinCurrentFindings(boards, branchCurrents, pinNetMap)) {
+  const dacAt = (boardId: string, pin: number) =>
+    getBoardPinManager(boardId)?.getPinVolts(pin) ?? null;
+  for (const f of pinCurrentFindings(boards, branchCurrents, pinNetMap, dacAt)) {
     const key = `${f.boardId}:${f.pinName ?? '*'}`;
     const before = reportedPinCurrent.get(key);
     if (before === f.severity || before === 'error') continue;
@@ -298,10 +300,10 @@ function checkPinCurrents(): void {
 const reportedGpioOver = new Set<string>();
 
 function checkGpioOverVoltages(): void {
-  const { boards } = useSimulatorStore.getState();
+  const { boards, components } = useSimulatorStore.getState();
   const { nodeVoltages, pinNetMap } = useElectricalStore.getState();
   if (!boards?.length || !nodeVoltages || !pinNetMap) return;
-  for (const f of solvedGpioOverVoltages(boards, nodeVoltages, pinNetMap)) {
+  for (const f of solvedGpioOverVoltages(boards, nodeVoltages, pinNetMap, components)) {
     const key = `${f.boardId}:${f.pinName}`;
     if (reportedGpioOver.has(key)) continue;
     reportedGpioOver.add(key);

@@ -114,6 +114,9 @@ export {
   sensorRecordOwnsPin,
 } from './sensorModels';
 
+/** How long a waveform that the guest has is not sent again, in ms. */
+const WAVEFORM_AGAIN_MS = 1000;
+
 const API_BASE = (): string => {
   // The desktop shell injects the sidecar URL at runtime (random port) via
   // window.__VELXIO_API_BASE__; honor it first so the QEMU-board WebSocket
@@ -170,6 +173,13 @@ export interface PinPwm {
    *  200 or 330 Hz, and a fixed 20 ms period misreads every one but the first. */
   freq_hz?: number;
 }
+/** What an analog output of the chip (a channel of its DAC) has on a pin, null as it lets go of it. */
+export interface PinDac {
+  gpio: number;
+  volts: number | null;
+  /** The chip's output buffer is on (PinVolts.buffered). */
+  buffered: boolean;
+}
 /** GPIO Matrix routing event — `gpio_out_sel[gpio]` was set to
  *  `signal_id`.  Maintained by the backend SignalRouter; emitted on
  *  every observed change so the frontend mirror stays in lock-step. */
@@ -187,6 +197,13 @@ export interface WifiStatus {
    *  in-chip HTTP server can't answer. Unset = server runs backend-side. */
   inBrowser?: boolean;
 }
+/** What a camera sensor puts out: pictures of this size, as JPEG or in the pixel format named. */
+export interface CameraMode {
+  format: string;
+  width: number;
+  height: number;
+}
+
 export interface BleStatus {
   status: string;
 }
@@ -208,18 +225,19 @@ export class Esp32Bridge {
   wifiEnabled = false;
 
   /**
-   * Base64 FAT16 image for the BOARD's own microSD slot, set before connect().
-   * Undefined for a board with no slot.
+   * The FAT16 image of the card in the BOARD's own microSD slot, set before
+   * connect(). Undefined for a board with no slot.
    *
    * It is not sent to the worker any more (project board-buses-2026-09, F4):
    * the slot is a device of the bus fabric, and the card that answers the
    * guest is the portable model the bus map carries. This is what the shim
    * builds that card from, on every engine.
    */
-  sdImageB64: string | undefined = undefined;
+  sdImage: Uint8Array | undefined = undefined;
 
   // Callbacks wired up by useSimulatorStore
-  onSerialData: ((char: string, uart?: number) => void) | null = null;
+  /** Console text. `source` 'usb': it came over the board's USB and was on no UART's wire. */
+  onSerialData: ((char: string, uart?: number, source?: 'usb') => void) | null = null;
   /**
    * The bytes the guest transmitted on a UART, as they were on the pin, for
    * the fabric's UART port of this board (project board-buses-2026-09, F6):
@@ -278,6 +296,9 @@ export class Esp32Bridge {
   /** PWM on a pin, resolved by the engine (see PinPwm). Wired by the store to
    *  `makePinPwmHandler`. */
   onPinPwm: ((pwm: PinPwm) => void) | null = null;
+  /** An analog output of the chip moved, on an engine that has a DAC. Wired by
+   *  the store to `makePinDacHandler`. */
+  onPinDac: ((dac: PinDac) => void) | null = null;
   /**
    * A decoded WS2812 frame from the engine's RMT peripheral.
    *
@@ -328,6 +349,13 @@ export class Esp32Bridge {
   onError: ((msg: string) => void) | null = null;
   onSystemEvent: ((event: string, data: Record<string, unknown>) => void) | null = null;
   onCrash: ((data: Record<string, unknown>) => void) | null = null;
+  /**
+   * A line for the user about this board's run, from an engine an overlay runs
+   * in the tab (this worker's protocol has none). The store writes it into the
+   * monitor as its own (appendSimulatorNote): given to onSerialData it would
+   * pass for something the firmware printed.
+   */
+  onNote?: ((text: string) => void) | null;
   onWifiStatus: ((status: WifiStatus) => void) | null = null;
   onBleStatus: ((status: BleStatus) => void) | null = null;
   /**
@@ -340,6 +368,11 @@ export class Esp32Bridge {
   onSerialLink: ((link: SerialLink | null) => void) | null = null;
 
   private socket: WebSocket | null = null;
+  /** The waveform that the guest has on each ADC channel, and when it was sent. */
+  private readonly sentWaveforms = new Map<
+    number,
+    { samples: Uint16Array; periodNs: number; at: number }
+  >();
   private _connected = false;
   private _pendingFirmware: string | null = null;
   private _pendingSensors: Array<Record<string, unknown>> = [];
@@ -493,6 +526,8 @@ export class Esp32Bridge {
           wifi_enabled: this.wifiEnabled,
         },
       });
+      // What went before the start reached no guest.
+      this.sentWaveforms.clear();
     };
 
     socket.onmessage = (event: MessageEvent) => {
@@ -707,6 +742,8 @@ export class Esp32Bridge {
           if (evt === 'crash') {
             this.onCrash?.(msg.data);
           }
+          // A new guest has no waveform, also after a hot reload.
+          if (evt === 'booted') this.sentWaveforms.clear();
           // The worker took a line sensor it has no model for. It is the only
           // side that knows, which is why the declaration above carries no
           // list; the gap reaches the user through the circuit check.
@@ -866,10 +903,15 @@ export class Esp32Bridge {
    * until it is let go — and the guest's own writes never reach the wire again.
    * The QEMU worker has no such ownership (a host injection just writes the
    * GPIO_IN register, and the guest's GPIO_OUT is reported independently), so
-   * the default does nothing; an overlay bridge with an engine overrides it.
+   * for a pad the guest takes as an output there is nothing to do; an overlay
+   * bridge with an engine overrides it.
+   *
+   * `pull` is the level of the pad's own pull, given when the circuit lets go
+   * of an input (Esp32BridgeShim.releasePinState). The worker has no pulls
+   * either: what the register was last told stays in it, so it is told that.
    */
-  releasePinEvent(_gpioPin: number): void {
-    /* no host-held pad on the QEMU path — see the doc comment */
+  releasePinEvent(gpioPin: number, pull?: boolean): void {
+    if (pull !== undefined) this.sendPinEvent(gpioPin, pull);
   }
 
   /**
@@ -913,8 +955,21 @@ export class Esp32Bridge {
    * Samples are sent as base64-encoded uint16 little-endian. Clearing the
    * waveform (returning to DC `setAdc` behavior) is done by passing an
    * empty `samples` array.
+   *
+   * The feed pushes a waveform again at every line that a program prints, and
+   * QEMU plays it from its beginning each time that it gets it. A guest that
+   * restarts can lose it, so the same one still goes once in a while.
    */
   setAdcWaveform(channel: number, samples: Uint16Array, periodNs: number): void {
+    const sent = this.sentWaveforms.get(channel);
+    const at = performance.now();
+    if (
+      sent?.samples === samples &&
+      sent.periodNs === periodNs &&
+      at - sent.at < WAVEFORM_AGAIN_MS
+    )
+      return;
+    this.sentWaveforms.set(channel, { samples, periodNs, at });
     // Encode little-endian uint16 → base64 (transport-safe for JSON stdin/WS).
     const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
     let binary = '';
@@ -929,6 +984,7 @@ export class Esp32Bridge {
 
   /** Clear a previously-pushed ADC waveform, reverting to DC `setAdc`. */
   clearAdcWaveform(channel: number): void {
+    this.sentWaveforms.delete(channel);
     this._send({
       type: 'esp32_adc_waveform',
       data: { channel: this.workerAdcSlot(channel), samples_u12_b64: '', period_ns: 0 },
@@ -1120,6 +1176,10 @@ export class Esp32Bridge {
       data: { fmt: 'jpeg', w: width, h: height, b64 },
     });
   }
+
+  /** What the program has set the camera sensor to put out: null until it has.
+   *  Only of a bridge whose engine knows; the one on the server does not tell. */
+  cameraMode?(): CameraMode | null;
 
   /** Drop the queued frame. Call when the user stops the webcam. */
   sendCameraDetach(): void {

@@ -21,7 +21,7 @@ import {
   BLACKPILL_F411_TABLE,
   BLUEPILL_F103_TABLE,
   DISCO_F407_TABLE,
-  GENERIC_F205RG_TABLE,
+  GENERIC_F205RF_TABLE,
   GENERIC_F405RG_TABLE,
 } from './stm32';
 import { BCM2711_TABLE, BCM2835_TABLE, RP1_TABLE } from './raspberryPi';
@@ -51,7 +51,7 @@ export const OSS_BOARD_PIN_TABLES: Record<BoardKind, BoardPinFunctions> = {
   'stm32-f4-discovery': DISCO_F407_TABLE,
   'stm32-olimex-h405': GENERIC_F405RG_TABLE,
   'stm32-netduino-plus2': GENERIC_F405RG_TABLE,
-  'stm32-netduino2': GENERIC_F205RG_TABLE,
+  'stm32-netduino2': GENERIC_F205RF_TABLE,
   'raspberry-pi-zero': BCM2835_TABLE,
   'raspberry-pi-1': BCM2835_TABLE,
   'raspberry-pi-2': BCM2835_TABLE,

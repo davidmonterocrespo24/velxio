@@ -75,6 +75,8 @@ const MINIMAL_FIXTURES: Record<string, Fixture> = {
   'reg-7905': { pins: ['VIN', 'GND', 'VOUT'], topology: { VIN: 'vcc', GND: 'gnd', VOUT: 'load' } },
   'reg-lm317': { pins: ['VIN', 'ADJ', 'VOUT'], topology: { VIN: 'vcc', ADJ: 'gnd', VOUT: 'load' } },
   'battery-9v': { pins: ['+', '−'] },
+  // TP4056 charger: cell on B+/B-, load on OUT+; the charger needs an input rail.
+  'tp4056': { pins: ['IN+', 'IN-', 'B+', 'B-', 'OUT+', 'OUT-'], topology: { 'IN+': 'vcc', 'IN-': 'gnd', 'B+': 'bat', 'B-': 'gnd', 'OUT+': 'load', 'OUT-': 'gnd' } },
   'battery-aa': { pins: ['+', '−'] },
   'battery-coin-cell': { pins: ['+', '−'] },
   // Signal generator drives SIG via a V-source; load it to GND, don't short it.

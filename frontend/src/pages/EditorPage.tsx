@@ -35,6 +35,7 @@ import {
 } from '../components/editor/NewProjectDialog';
 import { useAutoSaveProject } from '../hooks/useAutoSaveProject';
 import { registerEditorCommand } from '../lib/editorCommands';
+import { takeNewProjectRequest } from '../lib/newProjectRequest';
 import { whenNewsClear } from '../lib/newsGate';
 import { EditorMenuBar } from '../components/editor/EditorMenuBar';
 import type { CompilationLog } from '../utils/compilationLogger';
@@ -144,8 +145,13 @@ export const EditorPage: React.FC = () => {
   // announcement flow is done (nothing to show, or its modal was closed).
   // The 2.5s bound applies only while the news decision is pending, so a
   // dead feed can't hold the dialog hostage — see lib/newsGate.ts.
+  //
+  // A page that sent the person here to start something new asked for the
+  // window (lib/newProjectRequest.ts): then it opens whatever is on the
+  // canvas, which Cancel leaves as it is.
   useEffect(() => {
-    if (starterDialogShownThisLoad) return;
+    const requested = takeNewProjectRequest();
+    if (starterDialogShownThisLoad && !requested) return;
     const locale = getLocaleFromPath(window.location.pathname);
     // /editor is prerendered, so a fresh load arrives as /editor/ (nginx
     // adds the slash); client-side navigation lands on /editor. Both count.
@@ -158,9 +164,9 @@ export const EditorPage: React.FC = () => {
       sim.boards[0].id === 'arduino-uno' &&
       sim.components.length === 2 &&
       sim.components.every((c) => c.id === 'led_builtin' || c.id === 'r_builtin');
-    if (!pristine) return;
+    if (!pristine && !requested) return;
     starterDialogShownThisLoad = true;
-    clearWorkspaceForStarter();
+    if (pristine) clearWorkspaceForStarter();
     let cancelled = false;
     void whenNewsClear(2500).then(() => {
       if (!cancelled) setShowNewProjectDialog(true);

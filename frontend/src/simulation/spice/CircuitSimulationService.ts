@@ -27,9 +27,9 @@
  *     — those bindings live in the wiring file (start.ts).
  *   - No SPICE-engine knowledge — that's in the adapters.
  */
-import { buildInputFromStore } from './storeAdapter';
+import { buildInputFromStore, liveParts } from './storeAdapter';
 import { beginEdgeSolve } from './edgeSolveHold';
-import { buildNetlist, sanitizeSpiceId } from './NetlistBuilder';
+import { buildNetlist, sanitizeSpiceId, type NetHold } from './NetlistBuilder';
 import { isGateLoadCard } from './gateLoad';
 import type { NodeMemoryCell, SwitchMemoryCell, TimeWaveforms } from './types';
 import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
@@ -154,6 +154,8 @@ export interface ElectricalSnapshot {
   /** Lower-case names of the deck's V-sources, so a consumer can tell a pad's
    *  own source apart from the rest of what holds its net. */
   voltageSources?: string[];
+  /** How well each net is held (BuildNetlistResult.netHold). */
+  netHold?: ReadonlyMap<string, NetHold>;
 }
 
 /** What the service needs from the scheduler. */
@@ -668,6 +670,7 @@ export class CircuitSimulationService {
      *  axis, so the readers get a window that starts at 0. */
     start?: number;
     sourcedNets: Set<string>;
+    netHold: ReadonlyMap<string, NetHold>;
     /** The deck's capacitors and inductors (reactiveDevicesOf). */
     reactive: ReactiveDevice[];
     /** How long a step of this deck takes to settle, when the deck is a
@@ -988,11 +991,12 @@ export class CircuitSimulationService {
   ) {}
 
   /**
-   * Permanently stop the orchestration loop. Work already on the chain
-   * still completes (its Promise was already scheduled), but no further
-   * tick, window or edge schedules any. A test fixture that disposes the
-   * scheduler without this would have the next window throw "call
-   * loadCircuit first" from a timer, forever.
+   * Permanently stop the orchestration loop: no further tick, window or edge
+   * schedules any work, and the solve that is under way is the last. Nothing
+   * comes of it, for the next page's service may have the solver and the
+   * store by then.
+   * A test fixture that disposes the scheduler without this would have the
+   * next window throw "call loadCircuit first" from a timer, forever.
    */
   stop(): void {
     this.stopped = true;
@@ -1153,14 +1157,46 @@ export class CircuitSimulationService {
    * sketch wrote it, or it is wired to nothing) asks for a rebuild, at
    * most once per HEAL_RETRY_MS: the rebuild reads the live pin states,
    * so it carries the level. See `healRequests` for why not once per deck.
+   *
+   * `solved`: the level is one that a solve of the circuit put on the pad.
+   * That is no news here. Only a source that the deck still has on such a pad
+   * has to follow it, or it would hold the net where the program left it.
    */
   async handleMcuEdge(
-    boardId: string, pinName: string, state: boolean, vcc: number,
+    boardId: string,
+    pinName: string,
+    state: boolean,
+    vcc: number,
     guestMs: number | null = null,
+    solved = false,
+  ): Promise<void> {
+    if (solved && !this.padIndex.has(`${boardId}|${pinName}`)) return;
+    return this.padMoved(boardId, pinName, state ? vcc : 0, guestMs, false);
+  }
+
+  /**
+   * An analog output of the MCU (a channel of its DAC) moved to `volts`: as an
+   * edge in all, but that it may go on for ever, a wave at any rate, which the
+   * timeline makes a few states of (PadTimeline).
+   */
+  async handlePadVolts(
+    boardId: string,
+    pinName: string,
+    volts: number,
+    guestMs: number | null = null,
+  ): Promise<void> {
+    return this.padMoved(boardId, pinName, volts, guestMs, true);
+  }
+
+  private async padMoved(
+    boardId: string,
+    pinName: string,
+    volts: number,
+    guestMs: number | null,
+    analog: boolean,
   ): Promise<void> {
     if (this.stopped) return;
     const key = `${boardId}|${pinName}`;
-    const volts = state ? vcc : 0;
     const at = nowMs();
     this.recentLevels.set(key, { volts, at });
     this.lastEdge = { wallMs: at, board: boardId, guestMs };
@@ -1188,7 +1224,7 @@ export class CircuitSimulationService {
     // toggle (see `settled`).
     if (opens && this.settled) this.timeline.restartAt(at);
     this.settled = false;
-    this.timeline.record({ index, volts, wallMs: at, guestMs, board: boardId });
+    this.timeline.record({ index, volts, wallMs: at, guestMs, board: boardId, analog });
     if (opens) {
       this.windowTimer = setTimeout(() => this.closeWindow(), CircuitSimulationService.PUBLISH_WINDOW_MS);
       if (!this.streaming) {
@@ -1761,6 +1797,7 @@ export class CircuitSimulationService {
    *  that state (every pad whose level differs from what it holds) and
    *  resolved once. */
   private async vectorsFor(levels: number[], key: string): Promise<StateVectors | null> {
+    if (this.stopped) return null;
     const hit = this.cache.get(key);
     if (hit) {
       this.cacheHitCount++;
@@ -1934,7 +1971,7 @@ export class CircuitSimulationService {
         }
         index.set(`${board.id}|${pinName}`, sources.length);
         sources.push(name);
-        levels.push(state.type === 'digital' ? (state.v ?? 0) : (state.duty ?? 0) * board.vcc);
+        levels.push(state.type === 'pwm' ? (state.duty ?? 0) * board.vcc : (state.v ?? 0));
       }
     }
     const samePads = sameShape && sources.length === this.padSources.length && sources.every((s, i) => s === this.padSources[i]);
@@ -1986,14 +2023,11 @@ export class CircuitSimulationService {
       this.switchMemory = new Map();
       this.nodeMemory = new Map();
     }
-    // P4: a runtime-destroyed part is excluded from the netlist so it actually
-    // goes open — its current stops and anything it fed loses power (cascading
-    // failure), the way real hardware behaves once a component burns out.
-    const burnt = state.burntComponents;
-    const liveComponents =
-      burnt && burnt.size > 0 ? state.components.filter((c) => !burnt.has(c.id)) : state.components;
     const snap = {
-      components: liveComponents,
+      // P4: a runtime-destroyed part is excluded from the netlist so it actually
+      // goes open — its current stops and anything it fed loses power (cascading
+      // failure), the way real hardware behaves once a component burns out.
+      components: liveParts(state),
       wires: state.wires,
       boards: state.boards.map((b) => ({
         id: b.id,
@@ -2026,7 +2060,8 @@ export class CircuitSimulationService {
       },
     };
     const built = buildNetlist(input);
-    const { netlist, pinNetMap, nets, voltageSources, sourcedNets, staticPads, memoryCells, nodeMemoryCells } = built;
+    const { netlist, pinNetMap, nets, voltageSources, sourcedNets, netHold, staticPads, memoryCells, nodeMemoryCells } =
+      built;
     let analysis = built.analysis;
     const padNames = new Set<string>();
     for (const b of input.boards) {
@@ -2081,6 +2116,7 @@ export class CircuitSimulationService {
 
     const loadStart = nowMs();
     await this.scheduler.loadCircuit(netlist, pinNetMap);
+    if (this.stopped) return;
     const loadMs = nowMs() - loadStart;
     // A step-response deck the circuit enters from a known state is solved
     // as an operating point first: when the circuit already sits there, the
@@ -2115,6 +2151,7 @@ export class CircuitSimulationService {
     } else {
       await this.scheduler.resolveDc();
     }
+    if (this.stopped) return;
     this.lastRebuildMs = nowMs() - this.rebuildStartedAt;
     if (this.lastRebuildMs > this.maxRebuildMs) this.maxRebuildMs = this.lastRebuildMs;
     this.note({ rebuilt: this.rebuildCount, ms: Math.round(this.lastRebuildMs), loadMs: Math.round(loadMs) });
@@ -2135,6 +2172,7 @@ export class CircuitSimulationService {
       period: analysis.kind === 'tran' ? analysis.period : undefined,
       start: analysis.kind === 'tran' && analysis.start ? Number(analysis.start) : undefined,
       sourcedNets,
+      netHold,
       reactive,
       settleS: padSettleS,
       switchSettleS,
@@ -2274,7 +2312,7 @@ export class CircuitSimulationService {
     mix?: ReadonlyArray<{ result: SolveResult; weight: number }>,
   ): void {
     const ctx = this.loadedContext;
-    if (!ctx) return;
+    if (!ctx || this.stopped) return;
     // The pad state a step was run into publishes the step beside its
     // operating point: the curve is what the circuit does from the edge on,
     // the operating point where it ends up (ElectricalSnapshot.stepWaveforms).
@@ -2306,6 +2344,7 @@ export class CircuitSimulationService {
       warnings: vec.warnings,
       sourcedNets: ctx.sourcedNets,
       voltageSources: ctx.voltageSources.map((vs) => vs.toLowerCase()),
+      netHold: ctx.netHold,
     };
     // A step started by hand goes out along its curve (see `following`),
     // to the pins too: what the work solved on the way was held from them.

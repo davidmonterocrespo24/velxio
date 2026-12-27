@@ -11,8 +11,9 @@
  *     the engine's clocks, with nothing layered over them;
  *   - the monitor's line is the rate the guest programmed for its clk_peri,
  *     and it is republished when clk_peri moves under a programmed divisor;
- *   - a guest second costs the same number of core cycles at 125, 133 or
- *     200 MHz: the wrapper runs the core at a fixed 8 ns per cycle.
+ *   - the count that parts, buses and other boards read goes on at 125 MHz,
+ *     8 ns each, at any clk_sys (what the core and the PIO do with theirs is
+ *     in rp2040-pio-clock.test.ts).
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { RP2040Simulator } from '../simulation/RP2040Simulator';
@@ -114,7 +115,7 @@ describe('the clocks an RP2040 guest programs', () => {
     ['200 MHz', 100, 3, 2],
     ['133 MHz', 133, 6, 2],
     ['125 MHz', 125, 6, 2],
-  ])('runs a guest second in the same number of core cycles at %s', (_name, fbdiv, post1, post2) => {
+  ])('counts a guest second in the same number of cycles at %s', (_name, fbdiv, post1, post2) => {
     const { sim, mcu } = spinning();
     guestClocks(mcu, fbdiv, post1, post2);
     expect(sim.getClockHz()).toBe(125_000_000);

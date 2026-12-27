@@ -21,12 +21,9 @@ import { useSimulatorStore } from '../../store/useSimulatorStore';
 
 interface CameraToggleProps {
   boardId: string | null;
-  /** Per-board frame byte budget (see useWebcamFrames). Omit for the
-   *  default QEMU ESP32-CAM bound. */
-  maxFrameBytes?: number;
 }
 
-export const CameraToggle: React.FC<CameraToggleProps> = ({ boardId, maxFrameBytes }) => {
+export const CameraToggle: React.FC<CameraToggleProps> = ({ boardId }) => {
   const {
     status,
     errorMessage,
@@ -36,7 +33,7 @@ export const CameraToggle: React.FC<CameraToggleProps> = ({ boardId, maxFrameByt
     lastDownscaled,
     start,
     stop,
-  } = useWebcamFrames(maxFrameBytes);
+  } = useWebcamFrames();
 
   // Auto-start when the sketch RUNS. An ESP32-CAM sketch exists to capture, so
   // waiting for a click on this toggle just reads as "the camera is broken":

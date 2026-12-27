@@ -21,6 +21,7 @@ import { useElectricalStore } from '../store/useElectricalStore';
 import { PROPERTY_CHANGE_EVENT, type PropertyChangeDetail } from '../simulation/parts/partUtils';
 import { BUZZER_SOUND_A, BUZZER_TONE_HZ, sevenSegmentSenseKey } from '../simulation/benchParts';
 import { elementValueOf } from '../simulation/spice/valueFields';
+import { syntheticChipPin } from '../simulation/customChips/syntheticPins';
 
 type Note = { kind: 'start' | 'stop'; freq?: number };
 let notes: Note[] = [];
@@ -433,14 +434,16 @@ describe('7-segment display as the page attaches it: a pin manager, and a resolv
     lines = new Map();
   });
   /** `traced`: the pin the canvas traces each display pin to (a chip's
-   *  output has a number of its own); the commons are left open. */
-  const attach = (traced: Record<string, number> = {}, shown: number[] = []) => {
+   *  output has a number of its own); the commons are left open. `pm`: the
+   *  board's pin manager, which carries a board pin's level as its resolver
+   *  reads it. */
+  const attach = (traced: Record<string, number> = {}, shown: number[] = [], pm = new PinManager()) => {
     const el = document.createElement('div') as unknown as HTMLElement & { values: number[]; digits: number };
     el.digits = 1;
     el.values = shown;
     detach = PartSimulationRegistry.get('7segment')!.attachEvents!(
       el,
-      { pinManager: new PinManager() } as never,
+      { pinManager: pm } as never,
       (pin) => traced[pin] ?? null,
       'seg',
       resolverOf as never,
@@ -452,7 +455,7 @@ describe('7-segment display as the page attaches it: a pin manager, and a resolv
   it('one a chip drives keeps what its pins show through a solve that does not hold it', () => {
     vi.useFakeTimers();
     line('A').state = 'HIGH';
-    const el = attach({ A: 1000 });
+    const el = attach({ A: syntheticChipPin('u1', 'Q0') });
     vi.advanceTimersByTime(20);
     expect(el.values).toEqual(A_LIT);
     // The netlist leaves such a display out: the solve has no die of it.
@@ -496,7 +499,9 @@ describe('7-segment display as the page attaches it: a pin manager, and a resolv
     vi.useFakeTimers();
     setBoards([BOARD]);
     line('A').state = 'HIGH';
-    const el = attach({ A: 9 });
+    const pm = new PinManager();
+    pm.triggerPinChange(9, true, 'mcu');
+    const el = attach({ A: 9 }, [], pm);
     solve({ [sevenSegmentSenseKey('seg', 0, 'C')]: 0.012 });
     vi.advanceTimersByTime(20);
     expect(el.values).toEqual(A_LIT);

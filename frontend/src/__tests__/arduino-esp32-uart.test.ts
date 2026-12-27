@@ -192,6 +192,15 @@ describe('Arduino Uno ↔ ESP32 — hardware UART (byte shortcut over WS)', () =
     expect(fed_A).toBe(true);
   });
 
+  it('what a board prints on its own USB does not go down the UART0 wire', () => {
+    const { unoId, espId } = setupMixedEsp32Uart();
+    const simUno = getBoardSimulator(unoId) as any;
+    const espBridge = getEsp32Bridge(espId) as any;
+    espBridge.onSerialData('U', undefined, 'usb');
+    expect(simUno.feedUart).not.toHaveBeenCalledWith(expect.anything(), 'U');
+    expect(simUno.serialWrite).not.toHaveBeenCalledWith('U');
+  });
+
   it('ESP32 byte from UART2 (different UART than the wired one) is NOT forwarded', () => {
     const { unoId, espId } = setupMixedEsp32Uart();
     const simUno = getBoardSimulator(unoId) as any;

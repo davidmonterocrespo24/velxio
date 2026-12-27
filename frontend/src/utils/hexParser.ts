@@ -6,20 +6,29 @@
  * :LLAAAATT[DD...]CC
  *
  * LL = byte count
- * AAAA = address
- * TT = record type (00=data, 01=EOF)
+ * AAAA = address, its low 16 bits
+ * TT = record type (00=data, 01=EOF, 02 and 04=what the addresses after it count from)
  * DD = data bytes
  * CC = checksum
+ *
+ * The address of a record reaches 64 KB. A program that goes further has a
+ * record of type 02 (a segment: its 16 bytes from there on) or 04 (the upper
+ * 16 bits) before the data of each next 64 KB: avr-objcopy writes a 02 in the
+ * program of an ATmega2560.
  */
 
-export function hexToUint8Array(hexContent: string): Uint8Array {
-  const lines = hexContent.split('\n').filter((line) => line.trim().startsWith(':'));
+/**
+ * The bytes a program has in the flash that starts at `base`, up to its last
+ * one there. What it has past the `size` bytes of that flash (the EEPROM and
+ * the fuses are far beyond it) is left out.
+ */
+export function hexToUint8Array(hexContent: string, size = Infinity, base = 0): Uint8Array {
+  const dataRecords: Array<{ at: number; data: number[] }> = [];
+  let length = 0;
+  // What the 16 bits of an address count from.
+  let from = 0;
 
-  // Determine max address to size the array
-  let maxAddress = 0;
-  const dataRecords: Array<{ address: number; data: number[] }> = [];
-
-  for (const line of lines) {
+  for (const line of hexContent.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed.startsWith(':')) continue;
 
@@ -30,31 +39,35 @@ export function hexToUint8Array(hexContent: string): Uint8Array {
     const byteCount = parseInt(bytes.substring(0, 2), 16);
     const address = parseInt(bytes.substring(2, 6), 16);
     const recordType = parseInt(bytes.substring(6, 8), 16);
+    const data: number[] = [];
+    for (let i = 0; i < byteCount; i++) {
+      data.push(parseInt(bytes.substring(8 + i * 2, 10 + i * 2), 16));
+    }
 
     // Type 00 = data record
     if (recordType === 0x00) {
-      const data: number[] = [];
-      for (let i = 0; i < byteCount; i++) {
-        const dataByte = parseInt(bytes.substring(8 + i * 2, 10 + i * 2), 16);
-        data.push(dataByte);
-      }
-
-      dataRecords.push({ address, data });
-      maxAddress = Math.max(maxAddress, address + byteCount);
+      const at = from + address - base;
+      if (at < 0 || at >= size) continue;
+      dataRecords.push({ at, data });
+      length = Math.max(length, Math.min(at + byteCount, size));
     }
     // Type 01 = end of file
     else if (recordType === 0x01) {
       break;
     }
+    // Type 02 = extended segment address, type 04 = extended linear address
+    else if (recordType === 0x02 || recordType === 0x04) {
+      from = (data[0] * 256 + data[1]) * (recordType === 0x02 ? 16 : 65536);
+    }
   }
 
   // Create array with enough space
-  const result = new Uint8Array(maxAddress);
+  const result = new Uint8Array(length);
 
   // Fill with data
-  for (const record of dataRecords) {
-    for (let i = 0; i < record.data.length; i++) {
-      result[record.address + i] = record.data[i];
+  for (const { at, data } of dataRecords) {
+    for (let i = 0; i < data.length && at + i < length; i++) {
+      result[at + i] = data[i];
     }
   }
 

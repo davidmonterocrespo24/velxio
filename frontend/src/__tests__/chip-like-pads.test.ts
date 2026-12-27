@@ -90,6 +90,7 @@ vi.stubGlobal('cancelAnimationFrame', vi.fn());
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { traceDetailed } from '../simulation/PinTrace';
 import {
+  isChipOutputPad,
   registerChipLikePads,
   resetChipLikePadsForTest,
 } from '../simulation/customChips/chipLikePads';
@@ -162,5 +163,13 @@ describe('chip-like pads', () => {
     ] as never);
 
     expect(trace('motor', '+').arduinoPin).toBe(7);
+  });
+
+  it('tells the output of a chip from a contact', () => {
+    registerChipLikePads('grove-x', ['NO']);
+    expect(isChipOutputPad('grove-x', 'NO')).toBe(false);
+    registerChipLikePads('grove-x', ['NO'], { chip: true });
+    expect(isChipOutputPad('grove-x', 'NO')).toBe(true);
+    expect(isChipOutputPad('grove-x', 'COM')).toBe(false);
   });
 });

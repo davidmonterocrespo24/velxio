@@ -651,10 +651,9 @@ export function createNeopixelDecoder(
   // bit decoded as 0, and the part painted #000000 on every frame. Reading
   // black off a real signal looks exactly like a part that does nothing.
   // Prefer NANOSECONDS. A cycle count is the wrong ruler for a signal a
-  // PERIPHERAL emits: the RP2040/RP2350 PIO steps between CPU instructions off
-  // its own divider, so several pixel edges land inside one cycle and read back
-  // as simultaneous. Cycles remain the fallback for cores that bit-bang from
-  // CPU code (the AVR), where they are exact.
+  // PERIPHERAL emits: an RP2350 brings its own up to date once a frame, so the
+  // edges its PIO makes read back as simultaneous. Cycles remain the fallback
+  // for cores that bit-bang from CPU code (the AVR), where they are exact.
   let unitHz = Number(simulator.getClockHz?.()) || 16_000_000;
   const readNanos = (): number => {
     const ns = simulator.getCurrentNanos?.();
@@ -678,10 +677,9 @@ export function createNeopixelDecoder(
   // Classify each bit AGAINST ITS OWN BIT PERIOD, not against an absolute
   // width. A WS2812 '1' holds the line high for ~56% of the bit period and a
   // '0' for ~28%, and that RATIO is the one thing every engine reproduces: it
-  // is 70/125 vs 35/125 on real silicon, 2/3 vs 1/3 under rp2040js (which does
-  // not model PIO instruction delays, so its waveform is ~3x fast), and 7/10 vs
-  // 2/10 under rp2350js. An absolute threshold is right for exactly one of
-  // those three and silently reads 0x00 or 0xFF for the others.
+  // is 70/125 vs 35/125 in the pixel's datasheet, and 7/10 vs 2/10 from the PIO
+  // program of an RP2040 or an RP2350. An absolute threshold is right only where
+  // the whole waveform is, and silently reads 0x00 or 0xFF anywhere else.
   //
   // WHERE the ratio is cut matters as much. The pixel samples the line a fixed
   // time after the rising edge (about 0.48 us: T0H is at most 380 ns, T1H at
@@ -693,8 +691,8 @@ export function createNeopixelDecoder(
   // '0' any driver emits (1/3) and below the shortest '1' (1/2).
   //
   // Seeded from the nominal 1.25 us bit period so the very first edge pair of a
-  // run has something to compare against; every completed bit replaces it with
-  // what this board actually produces.
+  // run has something to compare against; the first bit of every frame replaces
+  // it with what this board actually produces.
   const perSecond = () => unitHz;
   let periodRef = Math.max(2, Math.round(perSecond() * 1.25e-6));
   // The only threshold that stays absolute, because it separates FRAMES rather
@@ -739,17 +737,22 @@ export function createNeopixelDecoder(
   };
 
   const unsub = pinManager.onPinChange(pinDIN, (_: number, high: boolean) => {
+    // A chip that starts over drives a line LOW that is LOW already: no edge.
+    if (high === lastHigh) return;
     const now = readCycles();
+    // The clock of a board that is switched on again starts over. The line was at rest.
+    if (now < lastFallingCycle) lastFallingCycle = -Infinity;
 
     if (high) {
       const lowDur = now - lastFallingCycle;
       const isLatch = lowDur > latchGap();
-      // Learn this board's real bit period from the bit that just finished —
-      // its high plus the low that followed. A latch gap is not a bit, so it
-      // never pollutes the reference.
+      // Learn this board's real bit period from the bit that just finished:
+      // its high plus the low that followed. A latch gap is not a bit. Neither
+      // is the wait of a driver that runs dry between two pixels, so within a
+      // frame it is the shortest one that counts.
       if (!isLatch && lowDur > 0) {
         if (pendingHigh >= 0) periodRef = pendingHigh + lowDur;
-        else if (lastHighDur > 0) periodRef = lastHighDur + lowDur;
+        else if (lastHighDur > 0) periodRef = Math.min(periodRef, lastHighDur + lowDur);
       }
       if (pendingHigh >= 0) {
         pushBit(bitOf(pendingHigh));
@@ -857,8 +860,8 @@ function reportNoPixelData(pinDIN: number): void {
   const message =
     `NeoPixel on DIN ${pinDIN}: no pixel data reached this part in the first ` +
     `${NO_PIXEL_GRACE_MS / 1000} s of the run. The usual cause is that this ` +
-    `board's core drives WS2812 through a hardware peripheral (RMT on ESP32, ` +
-    `PIO on RP2040) that this engine does not decode, and then changing the ` +
+    `board's core drives WS2812 through a hardware peripheral (RMT on ESP32) ` +
+    `that this engine does not decode, and then changing the ` +
     `colour order, the supply pad or the data pin will not help. A board that ` +
     `is merely slow to boot looks the same at this point; if that is what ` +
     `happened, the line below corrects this one.`;
@@ -1003,10 +1006,9 @@ export function attachWs2812Part(
   // user two weeks, not the missing pixels.
   //
   // Deliberately a LIVENESS check and not a capability check. A capability
-  // probe answers "yes" for three of the boards that are actually dark: the
-  // ESP32 shim exposes subscribeWs2812 whatever engine is behind it, and the
-  // RP2040 answers getCurrentCycles() even though its PIO produces no
-  // decodable edges. Only observing that no frame arrived is honest.
+  // probe answers "yes" for boards that are actually dark: the ESP32 shim
+  // exposes subscribeWs2812 whatever engine is behind it. Only observing that
+  // no frame arrived is honest.
   //
   // Armed off the store's run epoch, never off attach: parts attach at MOUNT
   // and re-attach on any rewire, so a timer started here would fire long

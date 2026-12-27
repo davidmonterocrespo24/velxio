@@ -47,14 +47,31 @@ export function isBreadboard(metadataId: string): boolean {
 export type InternalNetGroupFn = (pinName: string) => string | null;
 
 const internalNets = new Map<string, InternalNetGroupFn>();
+const levelShifts = new Map<string, (pinName: string) => boolean>();
 
 /**
  * Declare that a part shorts some of its own pins together — a hub, a
  * multiplexer, a terminal breakout. Registered at load time by whoever owns
  * the part (overlays included); calling twice for one id replaces the entry.
+ *
+ * `shifts` names the pads whose group is one line at two levels: a level
+ * shifter's LV1 and HV1, 3.3 V and 5 V. The netlist joins them like any
+ * other group, with no model of the transistor between them, so the voltage
+ * it solves there is not the one either pad has.
  */
-export function registerInternalNetGroups(metadataId: string, fn: InternalNetGroupFn): void {
+export function registerInternalNetGroups(
+  metadataId: string,
+  fn: InternalNetGroupFn,
+  shifts?: (pinName: string) => boolean,
+): void {
   internalNets.set(metadataId, fn);
+  if (shifts) levelShifts.set(metadataId, shifts);
+  else levelShifts.delete(metadataId);
+}
+
+/** True for a pad of a line the part carries at two levels (registerInternalNetGroups, `shifts`). */
+export function shiftsLevel(metadataId: string, pinName: string): boolean {
+  return levelShifts.get(metadataId)?.(pinName) === true;
 }
 
 /** True when a part has internal nets at all — a breadboard or a registrant. */

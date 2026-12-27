@@ -54,7 +54,7 @@ vi.mock('../simulation/PinManager', () => ({
 
 vi.mock('../store/useOscilloscopeStore', () => ({
   useOscilloscopeStore: {
-    getState: vi.fn().mockReturnValue({ channels: [], pushSample: vi.fn() }),
+    getState: vi.fn().mockReturnValue({ channels: [], pushSample: vi.fn(), boardStarted: vi.fn() }),
   },
 }));
 

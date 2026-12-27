@@ -14,6 +14,57 @@
 import { readPinInfo } from './readPinInfo';
 
 /**
+ * The pin that goes by `pinName`, or undefined. A name the part does not have
+ * may still be one of its pins: boards, gallery examples and saved projects do
+ * not all spell them alike (GND for GND.1, D13 for 13, 3V3 for 3.3V). Whoever
+ * needs the pin a wire is drawn to asks here, so that all of them mean the same.
+ */
+export function findPin<T extends { name: string; description?: string }>(
+  pinInfo: readonly T[],
+  pinName: string,
+): T | undefined {
+  const named = (name: string) => pinInfo.find((p) => p.name === name);
+  let pin = named(pinName);
+  // Fallback: try numbered variant (e.g. GND → GND.1) for pins that have suffix variants
+  if (!pin && !pinName.includes('.')) {
+    pin = named(`${pinName}.1`);
+  }
+  // Fallback: GP-prefix → match description field (e.g. 'GP15' → description 'GPIO15')
+  // Needed for Nano RP2040 Connect which uses D-prefix pin names but GPIO descriptions
+  if (!pin && pinName.startsWith('GP')) {
+    const gpioNum = parseInt(pinName.substring(2), 10);
+    if (!isNaN(gpioNum)) {
+      pin = pinInfo.find((p) => p.description === `GPIO${gpioNum}`);
+    }
+  }
+  if (pin) return pin;
+  // Generic alias fallbacks — every unresolved endpoint used to silently
+  // anchor at the board CORNER (0,0 of the element), which users read as a
+  // broken circuit. The names below are electrically identical spellings
+  // that boards/examples/saved projects disagree on (a 2026-08 audit found
+  // 15 gallery examples and 28 saved projects wired to a spelling their
+  // board element doesn't expose). Only consulted after exact + the two
+  // legacy fallbacks above miss, so no existing resolution changes.
+  const candidates: string[] = [];
+  const dot = pinName.match(/^(.+)\.\d+$/);
+  if (dot) candidates.push(dot[1]); // GND.1 -> GND (esp32 classic)
+  if (pinName === '3.3V') candidates.push('3V3', '3V3.1', '3V');
+  if (pinName === '3V3') candidates.push('3V3.1', '3.3V', '3V');
+  if (pinName === '5V') candidates.push('5V.1', 'VBUS', 'VIN');
+  if (pinName === 'GND2') candidates.push('GND.2');
+  const dNum = pinName.match(/^D(\d+)$/);
+  if (dNum) candidates.push(dNum[1], `GP${dNum[1]}`); // D13 -> 13 (esp32) / GP13 (pico)
+  if (/^\d+$/.test(pinName)) candidates.push(`D${pinName}`, `GP${pinName}`);
+  if (pinName === '36') candidates.push('VP'); // ESP32 devkit silk for GPIO36
+  if (pinName === '39') candidates.push('VN'); // ESP32 devkit silk for GPIO39
+  for (const c of candidates) {
+    pin = named(c);
+    if (pin) return pin;
+  }
+  return undefined;
+}
+
+/**
  * Calculates the absolute canvas position of a specific pin.
  *
  * @param componentId - The DOM ID of the component element
@@ -66,45 +117,7 @@ export function calculatePinPosition(
     return null;
   }
 
-  // Find the specific pin
-  let pin = pinInfo.find((p: any) => p.name === pinName);
-  // Fallback: try numbered variant (e.g. GND → GND.1) for pins that have suffix variants
-  if (!pin && !pinName.includes('.')) {
-    pin = pinInfo.find((p: any) => p.name === `${pinName}.1`);
-  }
-  // Fallback: GP-prefix → match description field (e.g. 'GP15' → description 'GPIO15')
-  // Needed for Nano RP2040 Connect which uses D-prefix pin names but GPIO descriptions
-  if (!pin && pinName.startsWith('GP')) {
-    const gpioNum = parseInt(pinName.substring(2), 10);
-    if (!isNaN(gpioNum)) {
-      pin = pinInfo.find((p: any) => p.description === `GPIO${gpioNum}`);
-    }
-  }
-  // Generic alias fallbacks — every unresolved endpoint used to silently
-  // anchor at the board CORNER (0,0 of the element), which users read as a
-  // broken circuit. The names below are electrically identical spellings
-  // that boards/examples/saved projects disagree on (a 2026-08 audit found
-  // 15 gallery examples and 28 saved projects wired to a spelling their
-  // board element doesn't expose). Only consulted after exact + the two
-  // legacy fallbacks above miss, so no existing resolution changes.
-  if (!pin) {
-    const candidates: string[] = [];
-    const dot = pinName.match(/^(.+)\.\d+$/);
-    if (dot) candidates.push(dot[1]); // GND.1 -> GND (esp32 classic)
-    if (pinName === '3.3V') candidates.push('3V3', '3V3.1', '3V');
-    if (pinName === '3V3') candidates.push('3V3.1', '3.3V', '3V');
-    if (pinName === '5V') candidates.push('5V.1', 'VBUS', 'VIN');
-    if (pinName === 'GND2') candidates.push('GND.2');
-    const dNum = pinName.match(/^D(\d+)$/);
-    if (dNum) candidates.push(dNum[1], `GP${dNum[1]}`); // D13 -> 13 (esp32) / GP13 (pico)
-    if (/^\d+$/.test(pinName)) candidates.push(`D${pinName}`, `GP${pinName}`);
-    if (pinName === '36') candidates.push('VP'); // ESP32 devkit silk for GPIO36
-    if (pinName === '39') candidates.push('VN'); // ESP32 devkit silk for GPIO39
-    for (const c of candidates) {
-      pin = pinInfo.find((p: any) => p.name === c);
-      if (pin) break;
-    }
-  }
+  const pin = findPin(pinInfo, pinName);
   if (!pin) {
     console.warn(`[pinPositionCalculator] Pin ${pinName} not found on component ${componentId}`);
     console.warn(

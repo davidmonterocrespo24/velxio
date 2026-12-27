@@ -186,21 +186,31 @@ export const LibraryManagerModal: React.FC<LibraryManagerModalProps> = ({ isOpen
       setLoadingSearch(false);
       return;
     }
+    // The answer for "ser" can come after the one for "servo": it is for words
+    // that are not in the box any more.
+    let wanted = true;
     debounceRef.current = setTimeout(async () => {
       setLoadingSearch(true);
       setStatusMsg(null);
       try {
-        if (isMpy) setMpyResults(await searchMpyPackages(searchQuery));
-        else setSearchResults(await searchLibraries(searchQuery));
+        if (isMpy) {
+          const found = await searchMpyPackages(searchQuery);
+          if (wanted) setMpyResults(found);
+        } else {
+          const found = await searchLibraries(searchQuery);
+          if (wanted) setSearchResults(found);
+        }
       } catch (e: unknown) {
+        if (!wanted) return;
         setStatusMsg({ type: 'error', text: e instanceof Error ? e.message : 'Search failed' });
         if (isMpy) setMpyResults([]);
         else setSearchResults([]);
       } finally {
-        setLoadingSearch(false);
+        if (wanted) setLoadingSearch(false);
       }
     }, 400);
     return () => {
+      wanted = false;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [searchQuery, isOpen, isMpy]);

@@ -8,12 +8,14 @@
  * doesn't own) the per-board pin-number mapping.
  */
 import { getBoardPinManager } from '../../store/useSimulatorStore';
-import type { PinSourceState } from './types';
+import type { PinManager } from '../PinManager';
+import type { BoardForSpice, PinSourceState } from './types';
 import type { BoardKind } from '../../types/board';
 import { isStm32BoardKind } from '../../types/board';
 import { stm32PinNameToLinear } from '../Stm32Bridge';
 import { boardPinGroupFor } from './boardPinGroups';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
+import { getBoardPadLoads } from '../../lib/proBoardRegistry';
 
 /**
  * Convert a board pin name (e.g. "9", "A0", "GP26", "GPIO32") to the
@@ -74,6 +76,44 @@ export function pinNameToArduinoPin(pinName: string, boardKind: BoardKind): numb
 }
 
 /**
+ * The pads among `pinNames` that are one line of the board, in lists of two or
+ * more: a header pin brought out twice ('PA5' and 'PA5.1' on a Nucleo, 'A4'
+ * and 'A4.2' on an Uno), one hole with two names ('10' and 'D2' on a XIAO), or
+ * the pads of the reset pin, which is no GPIO.
+ */
+export function samePads(boardKind: BoardKind, pinNames: Iterable<string>): string[][] {
+  const reset = boardPinGroupFor(boardKind).reset?.pins ?? [];
+  const lines = new Map<number | 'reset', string[]>();
+  for (const pinName of new Set(pinNames)) {
+    const pin = reset.includes(pinName) ? 'reset' : pinNameToArduinoPin(pinName, boardKind);
+    if (pin !== 'reset' && pin < 0) continue;
+    const pads = lines.get(pin);
+    if (pads) pads.push(pinName);
+    else lines.set(pin, [pinName]);
+  }
+  return [...lines.values()].filter((pads) => pads.length > 1);
+}
+
+/** The board's own resistors (registerBoardPadLoads) on the lines of `pinNames`, each at the first of those pads. */
+export function wiredPadLoads(boardKind: BoardKind, pinNames: readonly string[]): BoardForSpice['padLoads'] {
+  return getBoardPadLoads(boardKind).flatMap(({ pad, volts, ohms }) => {
+    const pin = pinNameToArduinoPin(pad, boardKind);
+    const wired = pinNames.find((name) => pinNameToArduinoPin(name, boardKind) === pin);
+    return pin >= 0 && wired ? [{ pin: wired, volts, ohms }] : [];
+  });
+}
+
+/**
+ * What an analog output of the chip (a channel of its DAC) has on a pin, if one
+ * has it. A duty that is still on the pin's books is not on the pin then: on an
+ * ESP32 a DAC takes the pad off the GPIO matrix, and the PWM behind it goes on.
+ */
+function analogOutput(pm: PinManager, pin: number): PinSourceState | null {
+  const out = pm.getPinVolts(pin);
+  return out && { type: 'analog', v: out.volts, buffered: out.buffered };
+}
+
+/**
  * Build the `pinStates` field for a board going into the
  * NetlistBuilder.  Iterates pins that any wire references for this
  * board, asks PinManager for the current digital / PWM value, and
@@ -117,6 +157,11 @@ export function collectPinStates(
     for (const pinName of pinNames) {
       const linear = stm32PinNameToLinear(pinName);
       if (linear < 0) continue;
+      const analog = analogOutput(pm, linear);
+      if (analog) {
+        result[pinName] = analog;
+        continue;
+      }
       // Reported by an engine in the tab; the QEMU worker sends no PWM.
       const duty = pm.getPwmValue(linear);
       if (duty > 0) {
@@ -139,6 +184,11 @@ export function collectPinStates(
   for (const pinName of pinNames) {
     const arduinoPin = pinNameToArduinoPin(pinName, boardKind);
     if (arduinoPin < 0) continue;
+    const analog = analogOutput(pm, arduinoPin);
+    if (analog) {
+      result[pinName] = analog;
+      continue;
+    }
     const pwmDuty = pm.getPwmValue(arduinoPin);
     if (pwmDuty > 0) {
       result[pinName] = { type: 'pwm', duty: pwmDuty };

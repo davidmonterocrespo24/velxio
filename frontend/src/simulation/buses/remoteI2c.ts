@@ -44,6 +44,9 @@ export interface RemoteI2cMapEntry {
   addresses: number[];
   /** Also placed on another board's bus (a net wired to two boards). */
   shared?: boolean;
+  /** It may refuse its address or a byte (I2cTarget.mayNak): a worker that
+   *  answers ahead of the tab asks for this one. */
+  may_nak?: boolean;
 }
 
 /**
@@ -136,6 +139,7 @@ export class RemoteI2cLane {
                 addresses: [...m.addresses],
                 // On another board's bus as well: that guest changes the chip too.
                 ...(busRegistry.i2cPlacements(m.owner).length > 1 ? { shared: true } : {}),
+                ...(m.target.mayNak ? { may_nak: true } : {}),
               }
             : { owner: m.owner, bus_id: null, sda: null, scl: null, addresses: [...m.addresses] },
         );

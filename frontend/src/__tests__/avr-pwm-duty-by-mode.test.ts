@@ -60,6 +60,7 @@ describe('AVR PWM duty by timer mode (velxio/velxio-prod#155)', () => {
   it('fast PWM with OCR at MAX is constantly high', () => {
     const { sim, pm, data, poll } = rig(EMPTY_HEX);
     data[0x44] = 0x80 | 0x03; // TCCR0A: COM0A1, WGM01:0 = 3 (fast PWM, TOP 0xFF)
+    data[0x45] = 0x03; // TCCR0B: the clock over 64, as init() leaves it
     data[0x47] = 255; // OCR0A
     poll();
     expect(pm.getPwmValue(6)).toBe(1);
@@ -69,6 +70,7 @@ describe('AVR PWM duty by timer mode (velxio/velxio-prod#155)', () => {
   it('inverting fast PWM is the complement', () => {
     const { sim, pm, data, poll } = rig(EMPTY_HEX);
     data[0x44] = 0xc0 | 0x03; // COM0A1:0 = 3 (set on match, clear at BOTTOM)
+    data[0x45] = 0x03;
     data[0x47] = 63;
     poll();
     expect(pm.getPwmValue(6)).toBeCloseTo(1 - 64 / 256, 9);
@@ -103,6 +105,7 @@ describe('AVR PWM duty by timer mode (velxio/velxio-prod#155)', () => {
   it("the Mega's Timer0 pins (13 and 4) are fast PWM too", () => {
     const { sim, pm, data, poll } = rig(EMPTY_HEX, 'mega');
     data[0x44] = 0x80 | 0x20 | 0x03; // COM0A1, COM0B1, fast PWM
+    data[0x45] = 0x03;
     data[0x47] = 127; // OCR0A -> D13
     data[0x48] = 0; // OCR0B -> D4: a one-tick spike
     poll();

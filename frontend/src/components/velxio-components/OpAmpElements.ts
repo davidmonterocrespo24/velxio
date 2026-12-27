@@ -29,10 +29,11 @@
  * IN+, IN- and OUT keep their places so circuits drawn before stay wired.
  */
 
+import { ON_CANVAS } from './symbolNames';
+
 const FILL = '#eef3fa';
 const STROKE = '#2a2a2a';
 const LEAD = '#555555';
-const LABEL = '#333333';
 const STYLE = ':host{display:inline-block;line-height:0}';
 
 function opampPinInfo(supply: boolean) {
@@ -56,8 +57,8 @@ function opampSvg(label: string, supply: boolean): string {
     ? `
       <line x1="40" y1="0"  x2="40" y2="18" stroke="${LEAD}" stroke-width="2"/>
       <line x1="40" y1="46" x2="40" y2="64" stroke="${LEAD}" stroke-width="2"/>
-      <text x="43" y="7"  font-family="sans-serif" font-size="6" fill="${LABEL}">V+</text>
-      <text x="43" y="63" font-family="sans-serif" font-size="6" fill="${LABEL}">V−</text>`
+      <text x="43" y="7"  font-family="sans-serif" font-size="6" ${ON_CANVAS}>V+</text>
+      <text x="43" y="63" font-family="sans-serif" font-size="6" ${ON_CANVAS}>V−</text>`
     : '';
   return `
     <style>${STYLE}</style>
@@ -73,11 +74,11 @@ function opampSvg(label: string, supply: boolean): string {
       <text x="24" y="16" font-family="sans-serif" font-size="10" fill="${STROKE}" font-weight="bold">+</text>
       <text x="24" y="56" font-family="sans-serif" font-size="12" fill="${STROKE}" font-weight="bold">−</text>
       <!-- Pin labels -->
-      <text x="2"  y="10" font-family="sans-serif" font-size="6" fill="${LABEL}">IN+</text>
-      <text x="2"  y="50" font-family="sans-serif" font-size="6" fill="${LABEL}">IN-</text>
-      <text x="64" y="28" font-family="sans-serif" font-size="6" fill="${LABEL}">OUT</text>
+      <text x="2"  y="10" font-family="sans-serif" font-size="6" ${ON_CANVAS}>IN+</text>
+      <text x="2"  y="50" font-family="sans-serif" font-size="6" ${ON_CANVAS}>IN-</text>
+      <text x="64" y="28" font-family="sans-serif" font-size="6" ${ON_CANVAS}>OUT</text>
       <!-- Part number -->
-      <text x="${supply ? 62 : 40}" y="74" text-anchor="middle" font-family="sans-serif" font-size="7" fill="${LABEL}" font-weight="bold">${label}</text>
+      <text x="${supply ? 62 : 40}" y="74" text-anchor="middle" font-family="sans-serif" font-size="7" ${ON_CANVAS} font-weight="bold">${label}</text>
     </svg>`;
 }
 

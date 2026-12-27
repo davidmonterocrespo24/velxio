@@ -322,6 +322,23 @@ function resampleOnto(time: readonly number[], x: readonly number[], onto: reado
 }
 
 /**
+ * A waveform at `steps` even steps of a span, both its ends included.
+ * ngspice keeps the points of its own time step, crowded wherever a source
+ * moves fast, so its samples by themselves do not say when they are.
+ */
+export function sampleEvenly(
+  time: readonly number[],
+  x: readonly number[],
+  span: { from: number; to: number },
+  steps: number,
+): number[] {
+  const step = (span.to - span.from) / steps;
+  const onto: number[] = [];
+  for (let i = 0; i <= steps; i++) onto.push(span.from + i * step);
+  return resampleOnto(time, x, onto);
+}
+
+/**
  * Element-wise difference of two waveforms sampled on the same time base.
  * If lengths differ, the shorter wins. Used by voltmeter (probe+ − probe−).
  */

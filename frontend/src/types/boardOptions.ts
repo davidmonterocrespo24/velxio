@@ -1,10 +1,11 @@
-// Per-board ESP32 build options, mirroring the Arduino IDE Tools menu.
+// Per-board build options, mirroring the Arduino IDE Tools menu.
 // Values get serialised inside the board entry of `boards_json` (no DB
-// migration). The backend translates them into sdkconfig knobs and a
-// generated partitions.csv at compile time.
+// migration). For an ESP32 the backend translates them into sdkconfig knobs
+// and a generated partitions.csv at compile time, for an STM32 into the menu
+// options of its FQBN.
 //
-// Non-ESP32 boards (AVR / RP2040 / Pi3) leave these undefined — the
-// modal isn't exposed there.
+// The other boards (AVR / RP2040 / Pi3) leave these undefined — there is no
+// dialog for them.
 
 import type { BoardKind } from './board';
 import { getProBoard } from '../lib/proBoardRegistry';
@@ -40,6 +41,16 @@ export interface ESP32BoardOptions {
   eventsRunOnCore: ESP32CoreSelect;
   arduinoRunsOnCore: ESP32CoreSelect;
 }
+
+/** The STM32 core's `usb` menu: what a sketch has on the chip's own USB. */
+export type Stm32UsbOption = 'none' | 'CDCgen' | 'CDC' | 'HID';
+
+/** Without a choice the build goes by what the sketch uses (backend, stm32_fqbn_with_options). */
+export interface Stm32BoardOptions {
+  usb?: Stm32UsbOption;
+}
+
+export type BoardOptions = ESP32BoardOptions | Stm32BoardOptions;
 
 // One uploaded file destined for the SPIFFS partition. `contentB64` is a
 // raw base64 of the file bytes (no data: prefix). Used for both UI display

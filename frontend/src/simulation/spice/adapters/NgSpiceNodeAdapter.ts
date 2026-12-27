@@ -67,7 +67,7 @@ interface NgSpiceApi {
     bg: number,
     arg: number,
   ) => number;
-  command: (cmd: string) => number;
+  command: (cmd: string | null) => number;
   circ: (linesPtr: number) => number;
   allVecs: (plot: string) => number;
   curPlot: () => string;
@@ -206,12 +206,8 @@ export class NgSpiceNodeAdapter implements SolverPort {
     this.api.setInputPath('/');
     this.api.command('set xspice_enabled');
     this.api.command('source /spinit');
-    // Convergence helpers — relaxed gmin lets op-amp + diode circuits
-    // bias correctly without needing `.option gmin=...` in every
-    // user netlist.  Method=gear maxord=2 stabilises stiff transient
-    // solves involving B-source clamps and reactive networks.
-    this.api.command('set noaskquit');
-    this.api.command('option gmin=1e-10 gminsteps=20 sourcesteps=10 method=gear maxord=2');
+    // ngspice's own options, as the browser's worker solves with: what a deck
+    // needs beside them it carries itself (`.options`).
   }
 
   async loadCircuit(netlist: string): Promise<void> {
@@ -260,6 +256,10 @@ export class NgSpiceNodeAdapter implements SolverPort {
         case 'ac': return `ac ${analysis.sweep} ${analysis.points} ${analysis.fstart} ${analysis.fstop}`;
       }
     })();
+    // Nobody reads the results before this one, nor the library's copies of
+    // the commands it was given (see the worker's dropResults, runCommand).
+    this.api.command('destroy all');
+    this.api.command(null);
     for (const ic of initialConditionCommands(analysis)) this.api.command(ic);
     const rc = this.api.command(cmd);
     if (rc !== 0) throw new Error(`ngspice command '${cmd}' returned ${rc}`);

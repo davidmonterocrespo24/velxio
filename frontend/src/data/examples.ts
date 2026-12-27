@@ -1788,7 +1788,7 @@ void loop() {
         x: 100,
         y: 90,
         code: `// STM32 Blue Pill (F103) — DS1307 RTC over I2C1
-// Wiring: SDA -> PB7  |  SCL -> PB6  |  VCC -> 3V3  |  GND -> GND
+// Wiring: SDA -> PB7  |  SCL -> PB6  |  5V -> 5V  |  GND -> GND
 #include <Wire.h>
 
 const uint8_t DS_ADDR = 0x68;  // 'RTC' is a reserved STM32 HAL macro
@@ -1828,8 +1828,8 @@ void loop() {
     wires: [
       {
         id: 'rtc-vcc',
-        start: { componentId: 'stm32-bluepill', pinName: '3V3' },
-        end: { componentId: 'rtc1', pinName: 'VCC' },
+        start: { componentId: 'stm32-bluepill', pinName: '5V' },
+        end: { componentId: 'rtc1', pinName: '5V' },
         color: '#ff4444',
       },
       {
@@ -2481,6 +2481,8 @@ void loop() {
     ],
     code: '',
     components: [
+      // The motor's own supply: the board feeds the driver's logic (VDD) alone.
+      { type: 'wokwi-power-supply', id: 'psu1', x: 230, y: -20, properties: { mode: 'dc', voltage: 12, currentLimit: 2 } },
       { type: 'velxio-a4988', id: 'drv1', x: 330, y: 70, properties: {} },
       { type: 'wokwi-stepper-motor', id: 'stp1', x: 560, y: 120, properties: {} },
     ],
@@ -2521,6 +2523,36 @@ void loop() {
         end: { componentId: 'stp1', pinName: 'A-' },
         color: '#aa77ff',
       },
+      {
+        id: 'u-vdd',
+        start: { componentId: 'arduino-uno', pinName: '5V' },
+        end: { componentId: 'drv1', pinName: 'VDD' },
+        color: '#ff4444',
+      },
+      {
+        id: 'u-gnd',
+        start: { componentId: 'arduino-uno', pinName: 'GND.1' },
+        end: { componentId: 'drv1', pinName: 'GND.2' },
+        color: '#000000',
+      },
+      {
+        id: 'u-vmot',
+        start: { componentId: 'psu1', pinName: 'SIG' },
+        end: { componentId: 'drv1', pinName: 'VMOT' },
+        color: '#ff4444',
+      },
+      {
+        id: 'u-mgnd',
+        start: { componentId: 'psu1', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND' },
+        color: '#000000',
+      },
+      {
+        id: 'u-rst',
+        start: { componentId: 'drv1', pinName: 'RESET' },
+        end: { componentId: 'drv1', pinName: 'SLEEP' },
+        color: '#888888',
+      },
     ],
     tags: ['arduino', 'uno', 'stepper', 'motor', 'a4988', 'driver'],
   },
@@ -2559,6 +2591,8 @@ void loop() {
     ],
     code: '',
     components: [
+      // The motor's own supply: the board feeds the driver's logic (VDD) alone.
+      { type: 'wokwi-power-supply', id: 'psu1', x: 230, y: -20, properties: { mode: 'dc', voltage: 12, currentLimit: 2 } },
       { type: 'velxio-a4988', id: 'drv1', x: 330, y: 70, properties: {} },
       { type: 'wokwi-stepper-motor', id: 'stp1', x: 560, y: 120, properties: {} },
     ],
@@ -2599,6 +2633,36 @@ void loop() {
         end: { componentId: 'stp1', pinName: 'A-' },
         color: '#aa77ff',
       },
+      {
+        id: 'e-vdd',
+        start: { componentId: 'esp32', pinName: '3V3' },
+        end: { componentId: 'drv1', pinName: 'VDD' },
+        color: '#ff4444',
+      },
+      {
+        id: 'e-gnd',
+        start: { componentId: 'esp32', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND.2' },
+        color: '#000000',
+      },
+      {
+        id: 'e-vmot',
+        start: { componentId: 'psu1', pinName: 'SIG' },
+        end: { componentId: 'drv1', pinName: 'VMOT' },
+        color: '#ff4444',
+      },
+      {
+        id: 'e-mgnd',
+        start: { componentId: 'psu1', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND' },
+        color: '#000000',
+      },
+      {
+        id: 'e-rst',
+        start: { componentId: 'drv1', pinName: 'RESET' },
+        end: { componentId: 'drv1', pinName: 'SLEEP' },
+        color: '#888888',
+      },
     ],
     tags: ['esp32', 'stepper', 'motor', 'a4988', 'driver'],
   },
@@ -2637,6 +2701,8 @@ void loop() {
     ],
     code: '',
     components: [
+      // The motor's own supply: the board feeds the driver's logic (VDD) alone.
+      { type: 'wokwi-power-supply', id: 'psu1', x: 230, y: -20, properties: { mode: 'dc', voltage: 12, currentLimit: 2 } },
       { type: 'velxio-a4988', id: 'drv1', x: 330, y: 70, properties: {} },
       { type: 'wokwi-stepper-motor', id: 'stp1', x: 560, y: 120, properties: {} },
     ],
@@ -2676,6 +2742,36 @@ void loop() {
         start: { componentId: 'drv1', pinName: '2B' },
         end: { componentId: 'stp1', pinName: 'A-' },
         color: '#aa77ff',
+      },
+      {
+        id: 'p-vdd',
+        start: { componentId: 'raspberry-pi-pico', pinName: '3V3' },
+        end: { componentId: 'drv1', pinName: 'VDD' },
+        color: '#ff4444',
+      },
+      {
+        id: 'p-gnd',
+        start: { componentId: 'raspberry-pi-pico', pinName: 'GND.1' },
+        end: { componentId: 'drv1', pinName: 'GND.2' },
+        color: '#000000',
+      },
+      {
+        id: 'p-vmot',
+        start: { componentId: 'psu1', pinName: 'SIG' },
+        end: { componentId: 'drv1', pinName: 'VMOT' },
+        color: '#ff4444',
+      },
+      {
+        id: 'p-mgnd',
+        start: { componentId: 'psu1', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND' },
+        color: '#000000',
+      },
+      {
+        id: 'p-rst',
+        start: { componentId: 'drv1', pinName: 'RESET' },
+        end: { componentId: 'drv1', pinName: 'SLEEP' },
+        color: '#888888',
       },
     ],
     tags: ['raspberry pi pico', 'rp2040', 'stepper', 'motor', 'a4988', 'driver'],
@@ -4963,7 +5059,7 @@ void loop() {
     wires: [
       {
         id: 'w1',
-        start: { componentId: 'arduino-uno', pinName: 'GP2' },
+        start: { componentId: 'arduino-uno', pinName: 'GP25' },
         end: { componentId: 'led-status', pinName: 'A' },
         color: '#00cc00',
       },
@@ -5040,50 +5136,10 @@ void loop() {
     components: [
       i2cRtc('ds3231', 'rtc1', 560, 100),
       i2cEeprom24c01('eeprom1', 560, 240),
-      { type: 'wokwi-resistor', id: 'r-led-scan-a', x: 280, y: 100, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-found-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-scan', x: 400, y: 100, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'led-found', x: 400, y: 180, properties: { color: 'green' } },
     ],
     wires: [
       ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
       ...i2cEepromWires('eeprom1', PICO_I2C),
-      {
-        id: 'w1',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-scan-a', pinName: '1' },
-        color: '#4488ff',
-      },
-      {
-        id: 'w-r-led-scan-a',
-        start: { componentId: 'r-led-scan-a', pinName: '2' },
-        end: { componentId: 'led-scan', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w2',
-        start: { componentId: 'arduino-uno', pinName: 'GP10' },
-        end: { componentId: 'r-led-found-a', pinName: '1' },
-        color: '#00cc00',
-      },
-      {
-        id: 'w-r-led-found-a',
-        start: { componentId: 'r-led-found-a', pinName: '2' },
-        end: { componentId: 'led-found', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w3',
-        start: { componentId: 'led-scan', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w4',
-        start: { componentId: 'led-found', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
     ],
   },
 
@@ -5164,49 +5220,9 @@ void loop() {
 `,
     components: [
       i2cRtc('ds3231', 'rtc1', 560, 140),
-      { type: 'wokwi-resistor', id: 'r-led-i2c-a', x: 280, y: 80, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-rtc-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-i2c', x: 400, y: 100, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'led-rtc', x: 400, y: 180, properties: { color: 'yellow' } },
     ],
     wires: [
       ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
-      {
-        id: 'w-sda',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-i2c-a', pinName: '1' },
-        color: '#4488ff',
-      },
-      {
-        id: 'w-r-led-i2c-a',
-        start: { componentId: 'r-led-i2c-a', pinName: '2' },
-        end: { componentId: 'led-i2c', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-scl',
-        start: { componentId: 'arduino-uno', pinName: 'GP10' },
-        end: { componentId: 'r-led-rtc-a', pinName: '1' },
-        color: '#ffaa00',
-      },
-      {
-        id: 'w-r-led-rtc-a',
-        start: { componentId: 'r-led-rtc-a', pinName: '2' },
-        end: { componentId: 'led-rtc', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-sda-gnd',
-        start: { componentId: 'led-i2c', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-scl-gnd',
-        start: { componentId: 'led-rtc', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
     ],
   },
 
@@ -5292,49 +5308,9 @@ void loop() {
 `,
     components: [
       i2cEeprom24c01('eeprom1', 560, 140),
-      { type: 'wokwi-resistor', id: 'r-led-write-a', x: 280, y: 100, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-read-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-write', x: 400, y: 100, properties: { color: 'red' } },
-      { type: 'wokwi-led', id: 'led-read', x: 400, y: 180, properties: { color: 'green' } },
     ],
     wires: [
       ...i2cEepromWires('eeprom1', PICO_I2C),
-      {
-        id: 'w-sda',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-write-a', pinName: '1' },
-        color: '#ff4444',
-      },
-      {
-        id: 'w-r-led-write-a',
-        start: { componentId: 'r-led-write-a', pinName: '2' },
-        end: { componentId: 'led-write', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-scl',
-        start: { componentId: 'arduino-uno', pinName: 'GP10' },
-        end: { componentId: 'r-led-read-a', pinName: '1' },
-        color: '#00cc00',
-      },
-      {
-        id: 'w-r-led-read-a',
-        start: { componentId: 'r-led-read-a', pinName: '2' },
-        end: { componentId: 'led-read', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-write-gnd',
-        start: { componentId: 'led-write', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-read-gnd',
-        start: { componentId: 'led-read', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
     ],
   },
 
@@ -5387,68 +5363,13 @@ void loop() {
   delay(10000);
 }
 `,
-    components: [
-      { type: 'wokwi-resistor', id: 'r-led-mosi-a', x: 280, y: 100, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-miso-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-sck-a', x: 280, y: 260, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-mosi', x: 400, y: 100, properties: { color: 'red' } },
-      { type: 'wokwi-led', id: 'led-miso', x: 400, y: 180, properties: { color: 'green' } },
-      { type: 'wokwi-led', id: 'led-sck', x: 400, y: 260, properties: { color: 'yellow' } },
-    ],
+    components: [],
     wires: [
       {
-        id: 'w-mosi',
-        start: { componentId: 'arduino-uno', pinName: 'GP7' },
-        end: { componentId: 'r-led-mosi-a', pinName: '1' },
-        color: '#ff4444',
-      },
-      {
-        id: 'w-r-led-mosi-a',
-        start: { componentId: 'r-led-mosi-a', pinName: '2' },
-        end: { componentId: 'led-mosi', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-miso',
-        start: { componentId: 'arduino-uno', pinName: 'GP4' },
-        end: { componentId: 'r-led-miso-a', pinName: '1' },
-        color: '#00cc00',
-      },
-      {
-        id: 'w-r-led-miso-a',
-        start: { componentId: 'r-led-miso-a', pinName: '2' },
-        end: { componentId: 'led-miso', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-sck',
-        start: { componentId: 'arduino-uno', pinName: 'GP6' },
-        end: { componentId: 'r-led-sck-a', pinName: '1' },
-        color: '#ffaa00',
-      },
-      {
-        id: 'w-r-led-sck-a',
-        start: { componentId: 'r-led-sck-a', pinName: '2' },
-        end: { componentId: 'led-sck', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-mosi-gnd',
-        start: { componentId: 'led-mosi', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-miso-gnd',
-        start: { componentId: 'led-miso', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-sck-gnd',
-        start: { componentId: 'led-sck', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
+        id: 'w-loopback',
+        start: { componentId: 'arduino-uno', pinName: 'GP19' },
+        end: { componentId: 'arduino-uno', pinName: 'GP16' },
+        color: '#ff8800',
       },
     ],
   },
@@ -5499,10 +5420,8 @@ void loop() {
 }
 `,
     components: [
-      { type: 'wokwi-resistor', id: 'r-led-temp-a', x: 280, y: 320, properties: { value: '220' } },
       { type: 'wokwi-potentiometer', id: 'pot-a0', x: 400, y: 80, properties: {} },
       { type: 'wokwi-potentiometer', id: 'pot-a1', x: 400, y: 200, properties: {} },
-      { type: 'wokwi-led', id: 'led-temp', x: 400, y: 320, properties: { color: 'red' } },
     ],
     wires: [
       {
@@ -5516,18 +5435,6 @@ void loop() {
         start: { componentId: 'arduino-uno', pinName: 'A1' },
         end: { componentId: 'pot-a1', pinName: 'SIG' },
         color: '#44cc44',
-      },
-      {
-        id: 'w-temp',
-        start: { componentId: 'arduino-uno', pinName: 'GP2' },
-        end: { componentId: 'r-led-temp-a', pinName: '1' },
-        color: '#ff4444',
-      },
-      {
-        id: 'w-r-led-temp-a',
-        start: { componentId: 'r-led-temp-a', pinName: '2' },
-        end: { componentId: 'led-temp', pinName: 'A' },
-        color: '#e74c3c',
       },
       {
         id: 'w-pot-a0-vcc',
@@ -5551,12 +5458,6 @@ void loop() {
         id: 'w-pot-a1-gnd',
         start: { componentId: 'arduino-uno', pinName: 'GND.1' },
         end: { componentId: 'pot-a1', pinName: 'GND' },
-        color: '#000000',
-      },
-      {
-        id: 'w-temp-gnd',
-        start: { componentId: 'led-temp', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
         color: '#000000',
       },
     ],
@@ -5686,11 +5587,7 @@ void loop() {
     components: [
       i2cRtc('ds3231', 'rtc1', 560, 60),
       i2cEeprom24c01('eeprom1', 560, 200),
-      { type: 'wokwi-resistor', id: 'r-led-i2c-a', x: 280, y: 80, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-spi-a', x: 280, y: 160, properties: { value: '220' } },
       { type: 'wokwi-resistor', id: 'r-led-gpio-a', x: 280, y: 360, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-i2c', x: 400, y: 80, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'led-spi', x: 400, y: 160, properties: { color: 'yellow' } },
       { type: 'wokwi-potentiometer', id: 'pot-adc', x: 400, y: 240, properties: {} },
       { type: 'wokwi-led', id: 'led-gpio', x: 400, y: 360, properties: { color: 'green' } },
     ],
@@ -5698,28 +5595,10 @@ void loop() {
       ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
       ...i2cEepromWires('eeprom1', PICO_I2C),
       {
-        id: 'w-i2c',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-i2c-a', pinName: '1' },
-        color: '#4488ff',
-      },
-      {
-        id: 'w-r-led-i2c-a',
-        start: { componentId: 'r-led-i2c-a', pinName: '2' },
-        end: { componentId: 'led-i2c', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-spi',
-        start: { componentId: 'arduino-uno', pinName: 'GP7' },
-        end: { componentId: 'r-led-spi-a', pinName: '1' },
-        color: '#ffaa00',
-      },
-      {
-        id: 'w-r-led-spi-a',
-        start: { componentId: 'r-led-spi-a', pinName: '2' },
-        end: { componentId: 'led-spi', pinName: 'A' },
-        color: '#e74c3c',
+        id: 'w-loopback',
+        start: { componentId: 'arduino-uno', pinName: 'GP19' },
+        end: { componentId: 'arduino-uno', pinName: 'GP16' },
+        color: '#ff8800',
       },
       {
         id: 'w-adc',
@@ -5729,7 +5608,7 @@ void loop() {
       },
       {
         id: 'w-gpio',
-        start: { componentId: 'arduino-uno', pinName: 'GP2' },
+        start: { componentId: 'arduino-uno', pinName: 'GP25' },
         end: { componentId: 'r-led-gpio-a', pinName: '1' },
         color: '#00cc00',
       },
@@ -5738,18 +5617,6 @@ void loop() {
         start: { componentId: 'r-led-gpio-a', pinName: '2' },
         end: { componentId: 'led-gpio', pinName: 'A' },
         color: '#e74c3c',
-      },
-      {
-        id: 'w-i2c-gnd',
-        start: { componentId: 'led-i2c', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-spi-gnd',
-        start: { componentId: 'led-spi', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
       },
       {
         id: 'w-gpio-gnd',
@@ -8784,13 +8651,13 @@ void loop() {
       },
       {
         id: 'pcs-trig',
-        start: { componentId: 'arduino-uno', pinName: 'GP5' },
+        start: { componentId: 'arduino-uno', pinName: 'GP17' },
         end: { componentId: 'pico-sr1', pinName: 'TRIG' },
         color: '#ff8800',
       },
       {
         id: 'pcs-echo',
-        start: { componentId: 'arduino-uno', pinName: 'GP6' },
+        start: { componentId: 'arduino-uno', pinName: 'GP18' },
         end: { componentId: 'pico-sr1', pinName: 'ECHO' },
         color: '#22cc22',
       },
@@ -8852,7 +8719,7 @@ void loop() {
       },
       {
         id: 'pp-out',
-        start: { componentId: 'arduino-uno', pinName: 'GP4' },
+        start: { componentId: 'arduino-uno', pinName: 'GP16' },
         end: { componentId: 'pico-pir1', pinName: 'OUT' },
         color: '#ffcc00',
       },
@@ -9062,7 +8929,7 @@ void loop() {
       },
       {
         id: 'pj-sel',
-        start: { componentId: 'arduino-uno', pinName: 'GP4' },
+        start: { componentId: 'arduino-uno', pinName: 'GP16' },
         end: { componentId: 'pico-joy1', pinName: 'SEL' },
         color: '#aa44ff',
       },

@@ -17,6 +17,12 @@ export interface UartFrameSpec {
   stopBits: number;
 }
 
+/** The rate a receiver takes a line at, and its frame. */
+export interface UartLine {
+  baud: number;
+  spec: UartFrameSpec;
+}
+
 export const DEFAULT_UART_FRAME: UartFrameSpec = { dataBits: 8, parity: 'N', stopBits: 1 };
 
 /** '8N1', '7E1', '8N2' (Arduino's SERIAL_xxx names without the prefix). Anything else is 8N1. */
@@ -114,34 +120,43 @@ interface Edge {
 export class UartBitDecoder {
   /** Time at which the open frame must be finalized, or null with none open. */
   deadline: number | null = null;
+  /**
+   * The line is high again after it was low for longer than a frame of this
+   * receiver: a break, and how long it was. Its byte, zeros with a framing
+   * error, went to the sink when the frame was sampled. A receiver that measures
+   * a break (LIN) counts beside its frames, wherever in one the line fell.
+   */
+  onBreak: ((low: number) => void) | null = null;
+  private fell: number | null = null;
   private open = false;
   private t0 = 0;
   private edges: Edge[] = [];
   private lastLevel: boolean;
-  private readonly spec: UartFrameSpec;
-  /** The bit time of the open frame, fixed when it opened. */
+  /** The frame that is open, and its bit time: both fixed when it opened. */
+  private spec: UartFrameSpec;
   private bitTime: number;
-  /** The bit time the next frame opens with (retime() moves it). */
+  /** What the next one opens with (retime() moves them). */
+  private nextSpec: UartFrameSpec;
   private nextBitTime: number;
   private readonly sink: UartByteSink;
 
   constructor(spec: UartFrameSpec, bitTime: number, sink: UartByteSink, initialLevel = true) {
-    this.spec = spec;
-    this.bitTime = bitTime;
-    this.nextBitTime = bitTime;
+    this.spec = this.nextSpec = spec;
+    this.bitTime = this.nextBitTime = bitTime;
     this.sink = sink;
     this.lastLevel = initialLevel;
   }
 
   /**
-   * The bit time for the frames that open from now on. A guest clock is not a
-   * constant: the ESP32 engines boot at the ROM rate and the app raises it,
-   * and a board between runs has no clock at all, so a receiver built then
-   * would keep a bit time that is wrong by the ratio. The frame in progress
-   * keeps the one it opened with.
+   * The bit time, and the frame, for those that open from now on. A guest
+   * clock is not a constant: the ESP32 engines boot at the ROM rate and the app
+   * raises it, and a board between runs has no clock at all, so a receiver
+   * built then would keep a bit time that is wrong by the ratio. The frame in
+   * progress keeps the one it opened with.
    */
-  retime(bitTime: number): void {
+  retime(bitTime: number, spec: UartFrameSpec = this.nextSpec): void {
     this.nextBitTime = bitTime;
+    this.nextSpec = spec;
   }
 
   /** The line changed (or was seen) at `t`. A level equal to the last one is nothing. */
@@ -149,6 +164,9 @@ export class UartBitDecoder {
     if (this.open && this.deadline !== null && t >= this.deadline) this.finalize();
     if (level === this.lastLevel) return;
     this.lastLevel = level;
+    const { fell } = this;
+    this.fell = level ? null : t;
+    if (fell !== null && t - fell > this.sampledBits(this.spec) * this.bitTime) this.onBreak?.(t - fell);
     if (!this.open) {
       if (!level) this.start(t);
       return;
@@ -162,16 +180,21 @@ export class UartBitDecoder {
     this.deadline = null;
     this.edges = [];
     this.lastLevel = level;
+    this.fell = null;
+  }
+
+  /** Bit times from a frame's start to the middle of its (first) stop bit, the last sample it needs. */
+  private sampledBits(spec: UartFrameSpec): number {
+    return 1 + spec.dataBits + (spec.parity === 'N' ? 0 : 1) + 0.5;
   }
 
   private start(t: number): void {
     this.open = true;
+    this.spec = this.nextSpec;
     this.bitTime = this.nextBitTime;
     this.t0 = t;
     this.edges = [];
-    const slots = 1 + this.spec.dataBits + (this.spec.parity === 'N' ? 0 : 1);
-    // The middle of the (first) stop bit: the last sample the frame needs.
-    this.deadline = t + (slots + 0.5) * this.bitTime;
+    this.deadline = t + this.sampledBits(this.spec) * this.bitTime;
   }
 
   /** Sample the recorded frame; hands the byte to the sink (a false start hands nothing). */
@@ -205,12 +228,47 @@ export class UartBitDecoder {
   }
 }
 
+/** Who hears a line: its bytes, each with what was wrong with its frame, and the breaks. */
+export interface UartReceiver {
+  receive(byte: number, errors: UartFrameErrors): void;
+  /** The line was low for `seconds`, longer than a frame of this receiver, and is high again (UartBitDecoder.onBreak). */
+  breakEnded?(seconds: number): void;
+}
+
+/** What a receiver on `line` makes of these edges, [microseconds, level], of a line that idles high and is left so. */
+function hear(edges: Iterable<readonly [t: number, level: boolean]>, line: UartLine, to: UartReceiver): void {
+  const dec = new UartBitDecoder(line.spec, 1e6 / line.baud, (b, errors) => to.receive(b, errors));
+  dec.onBreak = (low) => to.breakEnded?.(low / 1e6);
+  for (const [t, level] of edges) dec.edge(t, level);
+  // The line idles high after the last, for as long as the receiver needs.
+  if (dec.deadline !== null) dec.finalize();
+}
+
 /**
- * What a receiver clocked at `rxBaud` with frame `rxSpec` reads from one
- * frame sent at `txBaud` with `txSpec`: the same byte when the rates agree,
- * and otherwise the garbage silicon reads (fewer, more or different bytes).
- * A byte with a parity error is dropped, as Arduino's HardwareSerial drops
- * it; one with only a framing error is delivered, as the AVR delivers it.
+ * What a receiver on `line` reads from one frame sent on `sender`: the same
+ * byte when the rates agree, and otherwise the garbage silicon reads (fewer,
+ * more or different bytes, with their errors).
+ */
+export function hearUartFrame(byte: number, sender: UartLine, line: UartLine, to: UartReceiver): void {
+  const b = byte & 0xff;
+  if (baudsMatch(sender.baud, line.baud) && sameFrame(sender.spec, line.spec)) {
+    to.receive(b, { framing: false, parity: false });
+    return;
+  }
+  const bit = 1e6 / sender.baud;
+  const edges = frameTransitions(b, sender.spec).map((tr) => [tr.slot * bit, tr.level] as const);
+  hear([...edges, [frameBitCount(sender.spec) * bit, true]], line, to);
+}
+
+/** What a receiver on `line` reads from a line that is low for `seconds`: a break, or the byte a shorter one makes. */
+export function hearUartBreak(seconds: number, line: UartLine, to: UartReceiver): void {
+  hear([[0, false], [seconds * 1e6, true]], line, to);
+}
+
+/**
+ * The bytes a driver has of hearUartFrame(). One with a parity error is
+ * dropped, as Arduino's HardwareSerial drops it; one with only a framing error
+ * is delivered, as the AVR delivers it.
  */
 export function resampleUartFrame(
   byte: number,
@@ -219,15 +277,12 @@ export function resampleUartFrame(
   rxSpec: UartFrameSpec,
   rxBaud: number,
 ): number[] {
-  if (baudsMatch(txBaud, rxBaud) && sameFrame(txSpec, rxSpec)) return [byte & 0xff];
-  const txBit = 1e6 / txBaud;
   const out: number[] = [];
-  const dec = new UartBitDecoder(rxSpec, 1e6 / rxBaud, (b, e) => {
-    if (!e.parity) out.push(b);
-  });
-  for (const tr of frameTransitions(byte & 0xff, txSpec)) dec.edge(tr.slot * txBit, tr.level);
-  // The line idles high after the stop bit, for as long as the receiver needs.
-  dec.edge(frameBitCount(txSpec) * txBit, true);
-  if (dec.deadline !== null) dec.finalize();
+  hearUartFrame(byte, { baud: txBaud, spec: txSpec }, { baud: rxBaud, spec: rxSpec }, driverOf((b) => out.push(b)));
   return out;
+}
+
+/** The receiver of a part, or of any driver that has nowhere to put a frame's errors (see resampleUartFrame). */
+export function driverOf(take: (byte: number) => void): UartReceiver {
+  return { receive: (byte, errors) => errors.parity || take(byte) };
 }

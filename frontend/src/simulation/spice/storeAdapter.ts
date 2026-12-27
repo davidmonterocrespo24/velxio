@@ -17,7 +17,8 @@ import type {
 import type { Wire } from '../../types/wire';
 import { analogScopeWantsTransient } from './analogScopeFeed';
 import type { BoardKind } from '../../types/board';
-import { boardPinGroupFor } from './boardPinGroups';
+import { boardPinGroupFor, dacDriveOf } from './boardPinGroups';
+import { pinNameToArduinoPin, samePads, wiredPadLoads } from './collectPinStates';
 import { parseValueWithUnits } from './valueParser';
 import { PASSIVE_PRESETS, isHandSwitch, partSettleS, periodicSourceHz } from './componentToSpice';
 
@@ -118,11 +119,11 @@ function periodicSteps(
   return { step: Math.min(plain, Math.max(fine, MIN_TRAN_STOP_S / RESONANT_MAX_STEPS)), plain };
 }
 
-/** True if any board has at least one actively-driven pin (digital or PWM). */
+/** True if any board has at least one actively-driven pin (a level, a duty or a DAC's voltage). */
 function hasDrivenPin(boards: StoreSnapshot['boards']): boolean {
   for (const b of boards) {
     for (const state of Object.values(b.pinStates)) {
-      if (state.type === 'digital' || state.type === 'pwm') return true;
+      if (state.type !== 'input') return true;
     }
   }
   return false;
@@ -262,6 +263,15 @@ function switchSettleS(components: StoreSnapshot['components']): number | undefi
   return reactiveSettle(components)?.settleS;
 }
 
+/** The parts that conduct: one that burnt out is open, as if it were not there. */
+export function liveParts<Part extends { id: string }>(state: {
+  components: Part[];
+  burntComponents?: ReadonlySet<string>;
+}): Part[] {
+  const { components, burntComponents: burnt } = state;
+  return burnt?.size ? components.filter((c) => !burnt.has(c.id)) : components;
+}
+
 export interface StoreSnapshot {
   components: Array<{
     id: string;
@@ -295,11 +305,17 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
 
   const boards: BoardForSpice[] = snap.boards.map((b) => {
     const group = boardPinGroupFor(b.boardKind);
+    const wired = wires
+      .flatMap((w) => [w.start, w.end])
+      .filter((end) => end.componentId === b.id)
+      .map((end) => end.pinName);
+    const twice = samePads(b.boardKind, wired);
     return {
       id: b.id,
       boardKind: b.boardKind,
       vcc: group.vcc,
       pins: b.pinStates,
+      gpioPads: [...new Set(wired)].filter((pin) => pinNameToArduinoPin(pin, b.boardKind) >= 0),
       groundPinNames: group.gnd,
       vccPinNames: group.vcc_pins,
       auxPinNames: group.aux?.pins,
@@ -307,6 +323,10 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
       powerInputs: group.powerInputs,
       pinLoads: group.pinLoads,
       pinOutputOhms: group.pinDrive?.ohms,
+      dac: dacDriveOf(group),
+      ...(twice.length ? { samePads: twice } : {}),
+      reset: group.reset,
+      padLoads: wiredPadLoads(b.boardKind, wired),
     };
   });
 

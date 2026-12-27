@@ -140,11 +140,13 @@ export const FlashBoardSettings = ({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const changeRef = useRef<HTMLButtonElement | null>(null);
 
+  // Shown for the ESP32 family alone (FlashModal).
+  const options = board.boardOptions as ESP32BoardOptions | undefined;
   const effective = useMemo(
-    () => effectiveBoardOptions(board.boardKind, board.boardOptions),
-    [board.boardKind, board.boardOptions],
+    () => effectiveBoardOptions(board.boardKind, options),
+    [board.boardKind, options],
   );
-  const saved = !!board.boardOptions;
+  const saved = !!options;
   const showPsram = boardSupportsPsram(board.boardKind);
 
   // What the proposal would change, key by key; empty = nothing to offer.
@@ -284,7 +286,7 @@ export const FlashBoardSettings = ({
           boardId={board.id}
           boardName={board.name}
           boardKind={board.boardKind}
-          currentOptions={board.boardOptions}
+          currentOptions={options}
           spiffsFiles={board.spiffsFiles ?? []}
           zIndex={optionsZIndex}
           onClose={() => setOptionsOpen(false)}

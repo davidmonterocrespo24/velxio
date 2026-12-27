@@ -160,12 +160,13 @@ export class RiscVSimulator {
     const mem = (this.core as unknown as { mem: Uint8Array }).mem;
     mem.fill(0, 0, FLASH_SIZE);
 
-    const bytes = hexToUint8Array(hexContent);
-    const maxCopy = Math.min(bytes.length, FLASH_SIZE);
-    mem.set(bytes.subarray(0, maxCopy), 0);
+    // Its addresses are the ones the code runs from, or count from 0.
+    const mapped = hexToUint8Array(hexContent, FLASH_SIZE, FLASH_BASE);
+    const bytes = mapped.length > 0 ? mapped : hexToUint8Array(hexContent, FLASH_SIZE);
+    mem.set(bytes, 0);
 
     this.core.reset(FLASH_BASE);
-    console.log(`[RiscV] Loaded ${maxCopy} bytes`);
+    console.log(`[RiscV] Loaded ${bytes.length} bytes`);
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────

@@ -11,7 +11,14 @@
  * `element.sdImageData`.
  */
 import { isProjectOnlyFile } from './projectOnlyFiles';
-import { buildFat16Image, normalizeSdPath, type SdFile, type BuildFatOptions } from './fatImage';
+import {
+  buildFat16Image,
+  fatCapacity,
+  fitFiles,
+  normalizeSdPath,
+  type SdFile,
+  type BuildFatOptions,
+} from './fatImage';
 
 export interface WorkspaceFileLike {
   name: string;
@@ -27,10 +34,14 @@ export interface UploadedSdFile {
   contentB64: string;
 }
 
-/** Max total size of uploaded files — matches the FAT16 volume (Wokwi ~8 MB). */
-export const SD_UPLOAD_MAX_BYTES = 8 * 1024 * 1024;
+/** What the card has room for (a FAT16 volume of 8 MB, Wokwi's size). */
+export const SD_CARD_BYTES = fatCapacity();
 
+// Both use the browser's own conversion where it has one: 15 ms for a card full
+// of files, where the loops below take a tenth of a second.
 export function b64ToBytes(b64: string): Uint8Array {
+  const own = Uint8Array as unknown as { fromBase64?: (b64: string) => Uint8Array };
+  if (own.fromBase64) return own.fromBase64(b64);
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -38,10 +49,13 @@ export function b64ToBytes(b64: string): Uint8Array {
 }
 
 export function bytesToB64(bytes: Uint8Array): string {
+  const own = bytes as unknown as { toBase64?: () => string };
+  if (own.toBase64) return own.toBase64();
   let bin = '';
   const CHUNK = 0x8000;
   for (let i = 0; i < bytes.length; i += CHUNK) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+    // apply(), since a spread goes through the array's iterator: ten times slower
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK) as unknown as number[]);
   }
   return btoa(bin);
 }
@@ -70,6 +84,19 @@ export function decodeSdFiles(raw: unknown): SdFile[] {
  *  an explicit upload always lands, whatever its extension. */
 const SD_EXCLUDED_SOURCES = /\.(ino|h|hpp|c|cpp|py)$/i;
 
+export interface ProjectSdOptions extends BuildFatOptions {
+  /** Hears the names of the files the card has no room for: they are not on it. */
+  onLeftOut?: (names: string[]) => void;
+}
+
+/** What to tell the user of files a card has no room for. */
+export function cardFullNote(names: readonly string[]): string {
+  const some = names.slice(0, 5).join(', ');
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : '';
+  const room = (SD_CARD_BYTES / (1024 * 1024)).toFixed(1);
+  return `The microSD card holds ${room} MB, and has no room for ${some}${more}.`;
+}
+
 /**
  * Build the SD image from the project workspace files (auto-copied, free) plus
  * any uploaded files (paid). Uploaded files override same-named project files.
@@ -77,7 +104,7 @@ const SD_EXCLUDED_SOURCES = /\.(ino|h|hpp|c|cpp|py)$/i;
 export function buildProjectSdImage(
   workspaceFiles: WorkspaceFileLike[],
   uploaded: SdFile[] = [],
-  opts?: BuildFatOptions,
+  opts?: ProjectSdOptions,
 ): Uint8Array {
   // Keyed by normalised, case-folded PATH: FAT is case-insensitive and
   // "MUSIC/a.txt" and "music/a.txt" are the same file.
@@ -93,7 +120,9 @@ export function buildProjectSdImage(
     if (!name) continue;
     byName.set(name.toLowerCase(), { name, data: f.data });
   }
-  return buildFat16Image([...byName.values()], opts);
+  const { fit, left } = fitFiles([...byName.values()], (f) => f.data.length, opts);
+  if (left.length > 0) opts?.onLeftOut?.(left.map((f) => f.name));
+  return buildFat16Image(fit, opts);
 }
 
 /**

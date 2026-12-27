@@ -43,6 +43,12 @@ export function normalizeSdPath(raw: string): string {
 }
 
 const SEC = 512;
+/** Sectors per cluster of the images made here. */
+const SPC = 1;
+const CLUSTER = SPC * SEC;
+/** The root directory has a place of its own, with so many entries. */
+const ROOT_ENTRIES = 512;
+const DEFAULT_VOLUME = 8 * 1024 * 1024;
 
 function writeU16(buf: Uint8Array, off: number, v: number): void {
   buf[off] = v & 0xff;
@@ -349,34 +355,107 @@ const ATTR_VOLUME = 0x08;
 const ATTR_DIR = 0x10;
 const ATTR_ARCHIVE = 0x20;
 
-/**
- * Build a FAT16 image containing `files`; a '/' in a name puts the file in
- * that folder (created as needed). Throws if the files don't fit the volume
- * or the root directory.
- */
-export function buildFat16Image(files: SdFile[], opts: BuildFatOptions = {}): Uint8Array {
-  const volumeBytes = opts.volumeBytes ?? 8 * 1024 * 1024;
+/** Clusters of a chain with so many bytes: an empty file has one here too. */
+const chainOf = (bytes: number): number => Math.max(1, Math.ceil(bytes / CLUSTER));
+
+/** The entries a name takes in its directory: the 8.3 one, and those of a long name (lfnEntriesFor). */
+const entriesOf = (name: string): number =>
+  1 + (fitsShort(name) ? 0 : Math.ceil((name.length + 1) / 13));
+
+/** Where the parts of a volume of so many bytes are. */
+function geometry(volumeBytes: number) {
   const totalSectors = Math.floor(volumeBytes / SEC);
-  const spc = 1; // sectors per cluster
   const reserved = 1;
   const numFats = 2;
-  const rootEntries = 512;
-  const rootDirSectors = Math.ceil((rootEntries * 32) / SEC);
+  const rootDirSectors = Math.ceil((ROOT_ENTRIES * 32) / SEC);
 
   // Iteratively size the FAT so it can map every data cluster.
   let fatSz = 1;
   for (;;) {
     const dataSectors = totalSectors - reserved - numFats * fatSz - rootDirSectors;
-    const clusters = Math.floor(dataSectors / spc);
+    const clusters = Math.floor(dataSectors / SPC);
     const needed = Math.ceil(((clusters + 2) * 2) / SEC);
     if (needed <= fatSz) break;
     fatSz = needed;
   }
   const dataSectors = totalSectors - reserved - numFats * fatSz - rootDirSectors;
-  const totalClusters = Math.floor(dataSectors / spc);
+  const totalClusters = Math.floor(dataSectors / SPC);
   if (totalClusters < 4085 || totalClusters > 65524) {
     throw new Error(`fatImage: cluster count ${totalClusters} outside FAT16 range — adjust volumeBytes`);
   }
+  return { totalSectors, reserved, numFats, rootDirSectors, fatSz, totalClusters };
+}
+
+/** Bytes that one file alone can have in an image. */
+export function fatCapacity({ volumeBytes = DEFAULT_VOLUME }: BuildFatOptions = {}): number {
+  return geometry(volumeBytes).totalClusters * CLUSTER;
+}
+
+/**
+ * Which of `files` an image has room for, taken in their order. One that does
+ * not fit is left out, and a smaller one after it may still find its place. It
+ * keeps the books of buildFat16Image without making an image: every file and
+ * every folder has whole clusters, a folder's listing grows with what is in it,
+ * and the root has a fixed number of entries.
+ */
+export function fitFiles<T extends { name: string }>(
+  files: readonly T[],
+  sizeOf: (file: T) => number,
+  { volumeBytes = DEFAULT_VOLUME }: BuildFatOptions = {},
+): { fit: T[]; left: T[] } {
+  let free = geometry(volumeBytes).totalClusters;
+  // Both by path, in lower case as FAT compares them. The entries of the root
+  // begin with the volume label, those of a folder with "." and "..".
+  const folders = new Map([['', 1]]);
+  const placed = new Map<string, number>();
+  const fit: T[] = [];
+  const left: T[] = [];
+  for (const file of files) {
+    const own = chainOf(sizeOf(file));
+    const grown = new Map<string, number>();
+    const inFolder = (path: string) => grown.get(path) ?? folders.get(path);
+    const names = normalizeSdPath(file.name).split('/');
+    let path = '';
+    let cost = own;
+    names.forEach((name, i) => {
+      const folder = path;
+      path += `${i > 0 ? '/' : ''}${name.toLowerCase()}`;
+      const isFile = i === names.length - 1;
+      const there = isFile ? placed.get(path) : inFolder(path);
+      // a file with the name of a folder is not laid out at all
+      if (isFile && folders.has(path)) cost = 0;
+      else if (there === undefined) {
+        const before = inFolder(folder)!;
+        const after = before + entriesOf(name);
+        grown.set(folder, after);
+        if (folder !== '') cost += chainOf(after * 32) - chainOf(before * 32);
+        if (!isFile) {
+          grown.set(path, 2);
+          cost += chainOf(2 * 32);
+        }
+      } else if (isFile) cost -= there; // it takes the place of one with its name
+    });
+    if (cost > free || inFolder('')! > ROOT_ENTRIES) {
+      left.push(file);
+      continue;
+    }
+    free -= cost;
+    for (const [folder, entries] of grown) folders.set(folder, entries);
+    placed.set(path, own);
+    fit.push(file);
+  }
+  return { fit, left };
+}
+
+/**
+ * Build a FAT16 image containing `files`; a '/' in a name puts the file in
+ * that folder (created as needed). Throws if the files don't fit the volume
+ * or the root directory (`fitFiles` says which do).
+ */
+export function buildFat16Image(files: SdFile[], opts: BuildFatOptions = {}): Uint8Array {
+  const volumeBytes = opts.volumeBytes ?? DEFAULT_VOLUME;
+  const { totalSectors, reserved, numFats, rootDirSectors, fatSz, totalClusters } =
+    geometry(volumeBytes);
 
   const img = new Uint8Array(totalSectors * SEC);
 
@@ -386,10 +465,10 @@ export function buildFat16Image(files: SdFile[], opts: BuildFatOptions = {}): Ui
   img[2] = 0x90;
   writeAscii(img, 3, 'VELXIO  ', 8); // OEM name
   writeU16(img, 11, SEC); // bytes per sector
-  img[13] = spc; // sectors per cluster
+  img[13] = SPC; // sectors per cluster
   writeU16(img, 14, reserved); // reserved sectors
   img[16] = numFats;
-  writeU16(img, 17, rootEntries);
+  writeU16(img, 17, ROOT_ENTRIES);
   writeU16(img, 19, totalSectors < 0x10000 ? totalSectors : 0); // total sectors (16)
   img[21] = 0xf8; // media descriptor (fixed disk)
   writeU16(img, 22, fatSz); // sectors per FAT
@@ -418,8 +497,6 @@ export function buildFat16Image(files: SdFile[], opts: BuildFatOptions = {}): Ui
 
   const rootStart = (reserved + numFats * fatSz) * SEC;
   const dataStart = (reserved + numFats * fatSz + rootDirSectors) * SEC;
-  const clusterBytes = spc * SEC;
-  const entriesPerCluster = clusterBytes / 32;
 
   let nextCluster = 2;
   /** Reserve a chain of `count` clusters, linked in the FAT; returns the
@@ -437,8 +514,8 @@ export function buildFat16Image(files: SdFile[], opts: BuildFatOptions = {}): Ui
   };
   const writeChain = (first: number, bytes: Uint8Array): void => {
     let cl = first;
-    for (let off = 0; off < bytes.length; off += clusterBytes) {
-      img.set(bytes.subarray(off, off + clusterBytes), dataStart + (cl - 2) * clusterBytes);
+    for (let off = 0; off < bytes.length; off += CLUSTER) {
+      img.set(bytes.subarray(off, off + CLUSTER), dataStart + (cl - 2) * CLUSTER);
       cl = readU16(img, fat1 + cl * 2);
     }
   };
@@ -467,11 +544,11 @@ export function buildFat16Image(files: SdFile[], opts: BuildFatOptions = {}): Ui
     let selfCluster = 0;
     if (isRoot) {
       // +1: the volume-label entry below.
-      if (entryCount + 1 > rootEntries) {
+      if (entryCount + 1 > ROOT_ENTRIES) {
         throw new Error('fatImage: too many files for the root directory (max 512 entries)');
       }
     } else {
-      selfCluster = allocChain(Math.max(1, Math.ceil(entryCount / entriesPerCluster)));
+      selfCluster = allocChain(chainOf(entryCount * 32));
     }
 
     const entries: Uint8Array[] = [];
@@ -493,7 +570,7 @@ export function buildFat16Image(files: SdFile[], opts: BuildFatOptions = {}): Ui
       } else {
         const data = p.file!.data;
         size = data.length;
-        first = allocChain(Math.max(1, Math.ceil(size / clusterBytes)));
+        first = allocChain(chainOf(size));
         writeChain(first, data);
         attr = ATTR_ARCHIVE;
       }

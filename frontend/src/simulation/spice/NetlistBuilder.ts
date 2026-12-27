@@ -27,8 +27,10 @@ import {
   OPEN_CONTACT_OHMS,
   saturatingOpampGain,
 } from './componentToSpice';
-import { auxRailNetName, isAuxRailNet } from './boardPinGroups';
-import { hasInternalNets, breadboardGroupKey } from '../../utils/breadboardNets';
+import { auxRailNetName, isAuxRailNet, logicRailNetName } from './boardPinGroups';
+import { hasInternalNets, breadboardGroupKey, isBreadboard } from '../../utils/breadboardNets';
+import { isJunction } from '../../utils/junction';
+import { MODULE_PULL_OHMS, modulePulls } from '../modulePulls';
 import { isChipLikePad } from '../customChips/chipLikePads';
 import { CUSTOM_CHIP_ID } from '../customChips/chipBackedParts';
 import type {
@@ -41,9 +43,10 @@ import type {
   NodeMemoryCell,
 } from './types';
 import { settledStepS, startUpSeconds } from './settleTime';
+import { dacOutputCards } from './dacOutput';
 
 /** True for any self-driven supply net: ground, the main rail, or an aux rail. */
-function isRailNet(net: string): boolean {
+export function isRailNet(net: string): boolean {
   return net === '0' || net === 'vcc_rail' || isAuxRailNet(net);
 }
 
@@ -91,6 +94,38 @@ export const VCC_PIN_RE = /^(vcc|vdd|vcc_rail|5v|3v3|3\.3v)$/i;
 /** The `vcc_rail` node named anywhere in a card: as a terminal or inside V(). */
 const VCC_RAIL_TOKEN = /\bvcc_rail\b/;
 
+/** What a board puts on one of its supply pads. */
+export interface BoardSupply {
+  volts: number;
+  /**
+   * The board takes its power in there and makes none (a bare chip's VCC, in
+   * BoardForSpice.powerInputs): the volts are what it runs at where nothing
+   * else feeds the pad.
+   */
+  takesIn: boolean;
+}
+
+/** The supply on a board's pad, or undefined for a pad that is no supply (a GPIO, a ground, a VIN on no rail). */
+export function boardSupplyAt(board: BoardForSpice, pinName: string): BoardSupply | undefined {
+  const aux = board.auxVolts !== undefined && !!board.auxPinNames?.includes(pinName);
+  if (!aux && !board.vccPinNames?.includes(pinName) && !VCC_PIN_RE.test(pinName)) return undefined;
+  return {
+    volts: aux ? board.auxVolts! : board.vcc,
+    takesIn: board.powerInputs?.[pinName] !== undefined,
+  };
+}
+
+/**
+ * Whether board supply `a` holds a net that `b` is on too. A pad that makes a
+ * supply feeds one that takes it in, whatever their volts: an ATtiny85's VCC
+ * on an ESP32's 3V3 is at 3.3 V. Of two that make one, the higher feeds the
+ * other's regulator backwards: an Uno's 5V on a 3V3 pad is 5 V.
+ */
+export function outranksSupply(a: BoardSupply, b: BoardSupply | undefined): boolean {
+  if (!b) return true;
+  return a.takesIn === b.takesIn ? a.volts > b.volts : b.takesIn;
+}
+
 /** metadataId prefixes of components that must NOT be auto-canonicalized
  *  by the pin-name regex (their pins are just probe labels). */
 function skipCanonicalization(metadataId: string): boolean {
@@ -112,6 +147,9 @@ export function sanitizeSpiceId(id: string): string {
   return id.replace(/-/g, '_');
 }
 
+/** What has a net: see BuildNetlistResult.netHold. */
+export type NetHold = 'firm' | 'open' | 'pull';
+
 export interface BuildNetlistResult {
   netlist: string;
   /** "boardId:pinName" → SPICE net name, from the same UF used to build the netlist. */
@@ -132,16 +170,34 @@ export interface BuildNetlistResult {
   voltageSources: string[];
   /**
    * Nets that are backed by a real electrical source/element — a power rail
-   * ('0' / 'vcc_rail'), a board GPIO V-source, an internal pull resistor, or
-   * any net a componentToSpice mapper emitted a card for (resistor, button
-   * switch, divider, etc.). Excludes purely-floating nets (which only get the
-   * step-7 auto-pull-down). `connectDigitalInputsToMcu` drives an MCU input pin
+   * ('0' / 'vcc_rail'), a board GPIO V-source, a pull of a pin or a resistor
+   * soldered on a board when no part is on its line, or any net a
+   * componentToSpice mapper emitted a card for (resistor, button switch,
+   * divider, etc.). Excludes purely-floating nets (which only get the step-7
+   * auto-pull-down). `connectDigitalInputsToMcu` drives an MCU input pin
    * from the solve ONLY when its net is in here, so event-driven parts with no
    * SPICE model (rotary encoder, keypad, dialer, dip-switch, stepper) keep
    * driving their own pins via the part layer instead of being forced LOW by a
    * floating-net read.
    */
   sourcedNets: Set<string>;
+  /**
+   * How well each net but the rails is held, for the pads that read it.
+   * 'firm': ground, a supply or a source has it through resistors a pad's own
+   * pull cannot beat (FIRM_OHMS), so it reads the same with that pull on.
+   * 'open': nothing has it. There are only open contacts, capacitors and
+   * gates on it, and the 0 V it solves at are the pull-down of step 7, not a
+   * level of the circuit. 'pull': nothing has it but the pulls of the pads that
+   * are on it. Of any other net only a solve can tell, and it is left out: one
+   * behind a junction, a relay's contact or a larger resistor, the pull of a
+   * pad on another net among them.
+   */
+  netHold: Map<string, NetHold>;
+  /**
+   * The pull-downs of step 7, by card, each with the nets it is the reference
+   * of: the ones that nothing ties to ground with the pins as they are.
+   */
+  autoPulls: Array<{ card: string; nets: readonly string[] }>;
   /**
    * Nets of wired board pins (rails excepted) that a part powers: net -> the
    * ids of those parts. A battery's or a bench supply's +, a generator's
@@ -187,7 +243,7 @@ export interface BuildNetlistResult {
 }
 
 export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
-  const { components, wires, boards, analysis, extraCards = [], memory } = input;
+  const { components, wires, boards, analysis, extraCards = [], memory, chipsOff } = input;
   // The parts that are in the circuit only on a bench (BENCH_MAPPERS) ask.
   const boardless = input.boardless ?? boards.length === 0;
 
@@ -214,6 +270,18 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // Breadboards: join wired holes that share an internal strip/rail.
   unionBreadboardGroups(uf, components, wires, pinKey);
 
+  // The pads a board brings one line out on are copper between them.
+  // `lineOf`: each further pad of a line to its first.
+  const lineOf = new Map<string, string>();
+  for (const board of boards) {
+    for (const [first, ...others] of board.samePads ?? []) {
+      for (const pinName of others) {
+        uf.union(pinKey(board.id, first!), pinKey(board.id, pinName));
+        lineOf.set(pinKey(board.id, pinName), first!);
+      }
+    }
+  }
+
   // The wired pads a chip model drives: every pin of a custom chip, and the
   // pads a part registered as chip-like (a chip-backed part's outputs). A
   // part that follows such a pad from its own logic asks whether one is on
@@ -236,21 +304,24 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // Aux rails above their board's logic rail: VIN / 5V / VBUS / VSYS of a
   // 3.3 V board, the side the board takes its power in on (step 6).
   const inputRails = new Set<string>();
+  const supplyPads: Array<{ key: string; net: string; supply: BoardSupply }> = [];
   for (const board of boards) {
     const auxNet = board.auxVolts !== undefined ? auxRailNetName(board.auxVolts) : null;
     const auxPins = new Set(auxNet ? (board.auxPinNames ?? []) : []);
     for (const pinName of board.groundPinNames ?? []) {
       uf.setCanonical(pinKey(board.id, pinName), '0');
     }
-    for (const pinName of board.vccPinNames ?? []) {
-      uf.setCanonical(pinKey(board.id, pinName), 'vcc_rail');
-    }
+    const logicRail = logicRailNetName(board, boards[0]);
+    if (logicRail !== 'vcc_rail') auxRailVolts.set(logicRail, board.vcc);
+    const supplyPad = (pinName: string, net: string) => {
+      const supply = boardSupplyAt(board, pinName);
+      if (supply) supplyPads.push({ key: pinKey(board.id, pinName), net, supply });
+    };
+    for (const pinName of board.vccPinNames ?? []) supplyPad(pinName, logicRail);
     if (auxNet) {
       auxRailVolts.set(auxNet, board.auxVolts!);
       if (board.auxVolts! > board.vcc) inputRails.add(auxNet);
-      for (const pinName of auxPins) {
-        uf.setCanonical(pinKey(board.id, pinName), auxNet);
-      }
+      for (const pinName of auxPins) supplyPad(pinName, auxNet);
     }
     // Fallback: any board pin a wire references whose name looks like a
     // ground pin (GND, GND.1, GND.9, etc.) is canonicalized to "0" even if
@@ -263,9 +334,17 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       if (GROUND_PIN_RE.test(pinName)) {
         uf.setCanonical(pinKey(board.id, pinName), '0');
       } else if (!auxPins.has(pinName) && VCC_PIN_RE.test(pinName)) {
-        uf.setCanonical(pinKey(board.id, pinName), 'vcc_rail');
+        supplyPad(pinName, logicRail);
       }
     }
+  }
+  // Supply pads wired together are on the net of the one that holds it.
+  const holding = new Map<string, BoardSupply>();
+  for (const { key, supply } of supplyPads) {
+    if (outranksSupply(supply, holding.get(uf.root(key)))) holding.set(uf.root(key), supply);
+  }
+  for (const { key, net, supply } of supplyPads) {
+    if (!outranksSupply(holding.get(uf.root(key))!, supply)) uf.setCanonical(key, net);
   }
   // A part's pin names hint at a rail too, but only on a net no board pin
   // names: a board's supply and ground pins are facts, a part's names are a
@@ -314,7 +393,25 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // 2.50 V, the battery pushed 2.67 A into the hidden rail and Run called it
   // a short; a generator or a 7805 on a pot's VCC left no solution at all
   // (velxio/velxio-prod#102). Nets no supply reaches keep the hint.
-  const supplied = suppliedRoots(uf, components, resistiveWires, pinKey, dominantVcc, boardless, padKeys);
+  //
+  // A pin of a board beats it too. A sensor whose VCC is on a GPIO runs from
+  // what the sketch puts there, and from nothing while that is nothing: on the
+  // rail, it read the same with the pin LOW as with it HIGH
+  // (velxio/velxio-prod#651).
+  const gpioKeys = boards.flatMap((board) =>
+    (board.gpioPads ?? []).map((pin) => pinKey(board.id, pin)),
+  );
+  const supplied = suppliedRoots(
+    uf,
+    components,
+    resistiveWires,
+    pinKey,
+    dominantVcc,
+    boardless,
+    padKeys,
+    gpioKeys,
+    chipsOff,
+  );
   hinted(VCC_PIN_RE, (key) => {
     if (!supplied.has(uf.root(key))) uf.setCanonical(key, 'vcc_rail');
   });
@@ -379,6 +476,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
       vcc: dominantVcc,
       boardless,
       padDriven,
+      chipsOff,
       operated,
       ...(latch.nets.size > 0 ? { latchNets: latch.nets, latchLoadNets: latch.holding } : {}),
     });
@@ -441,58 +539,147 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // hyphenated source names — making MCU pin transitions stop propagating
   // after the very first solve. So MixedModeScheduler.onMcuPinChange must
   // build the same sanitized name we emit here. See sanitizeSpiceId().
-  // Set when an internal pull-up is stamped to vcc_rail but no wired pin
-  // referenced VCC — we must still emit the rail source (step 6) or the
-  // pull-up would hang off a dead node and the input would read LOW anyway.
-  let vccRailNeeded = false;
+  // The logic rails an internal pull-up is stamped to. No wired pin may
+  // reference them: we must still emit their source (step 6) or the pull-up
+  // would hang off a dead node and the input would read LOW anyway.
+  const railsNeeded = new Set<string>();
+  // Where a board's internal pull-ups go: its own supply, which for a bare
+  // chip is whatever feeds its VCC.
+  const pullUpRail = (board: BoardForSpice): string => {
+    const input = board.vccPinNames?.find((pinName) => board.powerInputs?.[pinName]);
+    return (input && netLookup(board.id, input)) || logicRailNetName(board, boards[0]);
+  };
+  // A line with no part of the canvas on it (a breadboard and a junction only
+  // join wires) is, to every pad it reaches, at what the resistors of the
+  // boards make of it: the pull a sketch turned on, the pull-up of a reset pin,
+  // one soldered on a pad. The net of a part is sourced by the part's cards
+  // (step 4), or stays unsourced: a part with no model (a rotary encoder, a
+  // keypad) drives it, and the level of a pull must not go over its pulses.
+  const parts = new Set(
+    components.filter((c) => !isBreadboard(c.metadataId) && !isJunction(c.metadataId)).map((c) => c.id),
+  );
+  const netsOfParts = new Set(
+    wires
+      .flatMap(({ start, end }) => [start, end])
+      .filter((end) => parts.has(end.componentId))
+      .map((end) => netLookup(end.componentId, end.pinName)),
+  );
   // The nodes between a pin's source and its output impedance.
   const padNodes = new Set<string>();
+  // The pulls that the sketches turned on: each card, and the net it is on.
+  const padPulls = new Map<string, string>();
   for (const board of boards) {
+    // The lines that have their driver, and their pull: a line on two pads has one of each.
+    const drivenLines = new Set<string>();
+    const pulledLines = new Set<string>();
     for (const [pinName, state] of Object.entries(board.pins)) {
       const net = netLookup(board.id, pinName);
+      const line = lineOf.get(pinKey(board.id, pinName)) ?? pinName;
       if (state.type === 'input') {
         // Internal pull-up / pull-down (INPUT_PULLUP / INPUT_PULLDOWN): a weak
         // resistor to the rail so the idle level is correct. 45 kΩ matches the
         // ESP32 internal pull and is weak enough that any real external driver
         // or pull (<= 10 kΩ) dominates. An input is never driven otherwise.
-        if (state.pull && net && !isRailNet(net)) {
-          const rail = state.pull === 1 ? 'vcc_rail' : '0';
-          if (state.pull === 1) vccRailNeeded = true;
-          cards.push(
-            `R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} 45000`,
-          );
-          // NOTE: deliberately do NOT add this net to sourcedNets. An internal
-          // pull ALONE must not make connectDigitalInputsToMcu drive the pin —
-          // else an INPUT_PULLUP pin wired to an event-driven part with no SPICE
-          // model (rotary encoder, keypad, …) would be pinned at the idle pull
-          // level and clobber the part's own pulses. A net counts as
-          // source-backed only when a real component card / rail also touches it
-          // (button switch, divider, cross-board output). The pull resistor is
-          // still stamped so component-driven nets read the correct idle level.
+        if (state.pull && net && !isRailNet(net) && !pulledLines.has(line)) {
+          pulledLines.add(line);
+          const rail = state.pull === 1 ? pullUpRail(board) : '0';
+          if (state.pull === 1) railsNeeded.add(rail);
+          const card = `R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} 45000`;
+          cards.push(card);
+          padPulls.set(card, net);
+          if (!netsOfParts.has(net)) sourcedNets.add(net);
         }
         continue;
       }
       if (!net) continue;
-      const v = state.type === 'digital' ? state.v : state.duty * board.vcc;
-      const source = `V_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
-      const ohms = board.pinOutputOhms ?? 0;
-      if (ohms > 0) {
-        // A real output pin: its driver behind the pin's output impedance
-        // (velxio/velxio-prod#140). The source keeps its name, so the
-        // scheduler's alters and the branch current, which is the pin's
-        // current, are unchanged; its own node sits between the two. A pin on
-        // a rail gets its driver too: driven HIGH into GND it is the short it
-        // is on hardware, which the run checks (verify/pinCurrent).
-        const pad = `pad_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
+      const v = state.type === 'pwm' ? state.duty * board.vcc : state.v;
+      const id = `${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`;
+      const source = `V_${id}`;
+      const pad = `pad_${id}`;
+      // What stands between the source and the net: a real output pin's
+      // impedance (velxio/velxio-prod#140), or the output of a DAC.
+      const output =
+        state.type === 'analog'
+          ? dacOutputCards(id, pad, net, board.vcc, board.dac, state.buffered)
+          : board.pinOutputOhms
+            ? [`R_${id}_out ${pad} ${net} ${board.pinOutputOhms}`]
+            : [];
+      if (output.length === 0 && isRailNet(net)) continue; // already served by a rail source
+      if (drivenLines.has(line)) {
+        // The line's driver is at another of its pads. This pad keeps a source
+        // of its name, which its readers look up and its edges alter, on a
+        // node of its own: it carries nothing.
         cards.push(`${source} ${pad} 0 DC ${v}`);
-        cards.push(`R_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}_out ${pad} ${net} ${ohms}`);
+        padNodes.add(pad);
+        continue;
+      }
+      drivenLines.add(line);
+      if (output.length > 0) {
+        // The source keeps its name, so the scheduler's alters and the branch
+        // current, which is the pin's current, are those of a pin without an
+        // output of its own; its own node sits between the two. A pin on a
+        // rail gets its driver too: driven HIGH into GND it is the short it is
+        // on hardware, which the run checks (verify/pinCurrent).
+        cards.push(`${source} ${pad} 0 DC ${v}`, ...output);
         padNodes.add(pad);
         if (!isRailNet(net)) sourcedNets.add(net);
         continue;
       }
-      if (isRailNet(net)) continue; // already served by a rail source
       cards.push(`${source} ${net} 0 DC ${v}`);
       sourcedNets.add(net); // board GPIO V-source drives this net (e.g. cross-board input)
+    }
+  }
+
+  // The reset pin's pull-up (BoardForSpice.reset), on the pad a wire lands on:
+  // without it an open reset button leaves the line at 0 V.
+  for (const board of boards) {
+    const { pins = [], pullUpOhms = 0 } = board.reset ?? {};
+    const pinName = pins.find((p) => netLookup(board.id, p));
+    const net = pinName && netLookup(board.id, pinName);
+    if (!net || isRailNet(net)) continue;
+    const rail = pullUpRail(board);
+    railsNeeded.add(rail);
+    cards.push(`R_pull_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)} ${net} ${rail} ${pullUpOhms}`);
+    if (!netsOfParts.has(net)) sourcedNets.add(net);
+  }
+
+  // The board's own resistors on a wired line (BoardForSpice.padLoads): one to
+  // its supply, one to ground, or for a level between the two the pair of them
+  // that gives it.
+  for (const board of boards) {
+    for (const { pin, volts, ohms } of board.padLoads ?? []) {
+      const net = netLookup(board.id, pin);
+      if (!net || isRailNet(net)) continue;
+      if (!netsOfParts.has(net)) sourcedNets.add(net);
+      const name = `R_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pin)}`;
+      const up = volts / board.vcc;
+      if (up > 0) {
+        const rail = pullUpRail(board);
+        railsNeeded.add(rail);
+        cards.push(`${name}_up ${net} ${rail} ${ohms / up}`);
+      }
+      if (up < 1) cards.push(`${name}_down ${net} 0 ${ohms / (1 - up)}`);
+    }
+  }
+
+  // The modules' own resistors (simulation/modulePulls), each to the supply or
+  // the ground its module is wired to. The line has a source if that pad does.
+  const modulePulled: Array<{ net: string; rail: string }> = [];
+  for (const comp of input.modulePulls === false ? [] : components) {
+    const pulls = modulePulls(comp);
+    if (pulls.length === 0) continue;
+    const wired = pinsReferencedByWires(comp.id, wires);
+    const railPad = {
+      up: wired.find((p) => /^v(cc|dd|in)$/i.test(p)) ?? wired.find((p) => VCC_PIN_RE.test(p)),
+      down: wired.find((p) => GROUND_PIN_RE.test(p)),
+    };
+    for (const { pad, pull, ohms = MODULE_PULL_OHMS } of pulls) {
+      const net = netLookup(comp.id, pad);
+      const rail = railPad[pull] && netLookup(comp.id, railPad[pull]);
+      if (!net || !rail || isRailNet(net) || net === rail) continue;
+      cards.push(`R_${`${comp.id}_${pad}`.replace(/\W/g, '_')}_pull ${net} ${rail} ${ohms}`);
+      modulePulled.push({ net, rail });
+      partNets.push({ nets: [net, rail].filter((n) => !isRailNet(n)), reactive: false });
     }
   }
 
@@ -515,8 +702,28 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // the rail, no source was emitted, and the op-amp's supply floated: every
   // op-amp example in the analog gallery solved to nonsense
   // (velxio/velxio-prod#126).
+  //
+  // A rail that only a chip taking its power in is on (BoardSupply.takesIn)
+  // gets no source where a connection joins it to a supply that a board makes:
+  // an ATtiny85's VCC behind an ammeter on an ESP32's 3V3 is at 3.3 V too. A
+  // hand switch there counts open as well: open, it turns the chip off.
+  const madeRails = new Set(supplyPads.filter((p) => !p.supply.takesIn).map((p) => p.net));
+  const fedRails = new Set(supplyPads.map((p) => p.net).filter((net) => !madeRails.has(net)));
+  if (fedRails.size > 0) {
+    const joined = new UnionFind();
+    const contacts = cards.map((c) => c.trim().split(/\s+/)).filter(([name]) => handContacts.has(name!.toLowerCase()));
+    for (const [a, b] of [
+      ...partConnections().flatMap((c) => c.pairs),
+      ...contacts.map(([, a, b]) => [a!, b!] as const),
+    ]) {
+      if (a !== '0' && b !== '0') joined.union(a, b);
+    }
+    const supplied = new Set([...madeRails].map((net) => joined.find(net)));
+    for (const net of fedRails) if (!supplied.has(joined.find(net))) fedRails.delete(net);
+  }
   const vccRailEmitted =
-    hasNet(netNames, 'vcc_rail') || vccRailNeeded || cards.some((c) => VCC_RAIL_TOKEN.test(c));
+    !fedRails.has('vcc_rail') &&
+    (hasNet(netNames, 'vcc_rail') || railsNeeded.has('vcc_rail') || cards.some((c) => VCC_RAIL_TOKEN.test(c)));
   if (vccRailEmitted) {
     cards.unshift(`V_VCC_RAIL vcc_rail 0 DC ${dominantVcc}`);
   }
@@ -554,7 +761,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   }
   const powered = poweredBy(inputRails, powering, partConnections);
   for (const [auxNet, volts] of auxRailVolts) {
-    if (!hasNet(netNames, auxNet)) continue;
+    if (fedRails.has(auxNet) || (!hasNet(netNames, auxNet) && !railsNeeded.has(auxNet))) continue;
     const name = `V_${auxNet.toUpperCase()}`;
     if (powered.has(auxNet)) {
       const own = `board_${auxNet}`;
@@ -584,6 +791,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     sourcedNets.add(b);
     partNets.push({ nets: [a, b].filter((n) => !isRailNet(n)), reactive: false });
   }
+  for (const { net, rail } of modulePulled) if (sourcedNets.has(rail)) sourcedNets.add(net);
 
   // ── 6.6. Board pads that drive a static load ──────────────────────────────
   // A pad's network is every net it reaches through the parts wired to it. A
@@ -630,16 +838,34 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // one, so the wire labels read from there, as on a bench
   // (velxio/velxio-prod#258).
   const floating = detectFloatingNets(netNames, cards, padNodes);
+  const netHold = new Map<string, NetHold>();
+  if (boards.length > 0) {
+    const firm = reachedFromRails(cards, firmPathNodes);
+    const maybe = reachedFromRails(cards, possiblePathNodes);
+    for (const net of netNames.values()) {
+      if (isRailNet(net)) continue;
+      if (firm.has(net)) netHold.set(net, 'firm');
+      else if (!maybe.has(net)) netHold.set(net, 'open');
+    }
+    if (padPulls.size > 0) {
+      const circuit = cards.filter((card) => !padPulls.has(card));
+      const held = reachedFromRails(circuit, possiblePathNodes);
+      const pulled = new Set([...padPulls.values()].filter((net) => !held.has(net)));
+      for (const nets of floatingGroups(pulled, circuit))
+        if (nets.length === 1) netHold.set(nets[0]!, 'pull');
+    }
+  }
   const negatives = new Set<string>();
   for (const comp of components) {
     if (!/^battery/.test(comp.metadataId)) continue;
     const neg = netLookup(comp.id, '−') ?? netLookup(comp.id, '-') ?? netLookup(comp.id, 'GND');
     if (neg) negatives.add(neg);
   }
-  for (const group of floatingGroups(floating, cards)) {
-    const ref = group.find((n) => negatives.has(n)) ?? group[0]!;
-    cards.push(`R_autopull_${ref} ${ref} 0 100Meg`);
-  }
+  const autoPulls = floatingGroups(floating, cards).map((nets) => {
+    const ref = nets.find((n) => negatives.has(n)) ?? nets[0]!;
+    return { card: `R_autopull_${ref}`, ref, nets };
+  });
+  for (const { card, ref } of autoPulls) cards.push(`${card} ${ref} 0 100Meg`);
 
   // ── 7.5. Op-amps on positive feedback ────────────────────────────────────
   // An op-amp whose resistors take its output back to IN+ more than to IN-
@@ -826,6 +1052,8 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     nets,
     voltageSources,
     sourcedNets,
+    netHold,
+    autoPulls,
     partPoweredNets: poweredBy(boardPinNets, powering, partConnections),
     staticPads,
     analysis: resolved,
@@ -1157,6 +1385,10 @@ const ZERO_VOLTS = /^(dc\s+)?0+(\.0*)?$/i;
  * an op-amp output reached the pot that sets its input, and the pot lost the
  * rail it runs from.
  *
+ * A pin of a board counts on its own net as well, driven or not, and past an
+ * ammeter in the wire. Not past a contact: a button from a module's VCC to a
+ * pin is a button to be read, on a canvas that lacks the wire to 5V.
+ *
  * The parts are emitted once with provisional net names for this. A part
  * that supplies or drives a net never conducts here (a battery would
  * otherwise carry its positive net through itself onto its negative side),
@@ -1171,6 +1403,8 @@ function suppliedRoots(
   vcc: number,
   boardless: boolean,
   padKeys: ReadonlyArray<string>,
+  gpioKeys: ReadonlyArray<string>,
+  chipsOff: boolean | undefined,
 ): Set<string> {
   // Provisional names: the rails and ground keep theirs, every other net a
   // token no mapper can mistake for anything else.
@@ -1195,6 +1429,11 @@ function suppliedRoots(
   };
   const supplies = new Set<string>();
   const driven = new Set<string>();
+  // Nets that are one wire but for an instrument in it, or its own length.
+  const oneWire = new UnionFind();
+  const joinWire = (a: string, b: string) => {
+    if (!isRailNet(a) && !isRailNet(b)) oneWire.union(a, b);
+  };
   // The same parts are in this pass as in the deck: one that stays out of it
   // for a chip's pad on its net stays out here too.
   const padTokens = new Set(padKeys.filter((key) => uf.has(key)).map(token));
@@ -1210,7 +1449,7 @@ function suppliedRoots(
         external.add(t);
         return t;
       },
-      { vcc, boardless, padDriven },
+      { vcc, boardless, padDriven, chipsOff },
     );
     if (!emission) continue;
     const own = new Set([...(emission.supplies ?? []), ...(emission.drives ?? [])]);
@@ -1241,6 +1480,9 @@ function suppliedRoots(
           : kind === 'B' || kind === 'E' || kind === 'H';
       if (holds && external.has(t[1]!)) own.add(t[1]!);
     }
+    if (comp.metadataId.startsWith('instr-')) {
+      for (const [a, b] of connectionPairs(emission.cards)) joinWire(a, b);
+    }
     if (own.size > 0) {
       for (const n of own) driven.add(n);
     } else {
@@ -1250,7 +1492,9 @@ function suppliedRoots(
   for (const w of resistiveWires) {
     const a = pinKey(w.start.componentId, w.start.pinName);
     const b = pinKey(w.end.componentId, w.end.pinName);
-    if (uf.has(a) && uf.has(b)) link(token(a), token(b));
+    if (!uf.has(a) || !uf.has(b)) continue;
+    link(token(a), token(b));
+    joinWire(token(a), token(b));
   }
 
   // Board rails supply what they reach, as a source's output does.
@@ -1265,8 +1509,13 @@ function suppliedRoots(
     reached.add(n);
     for (const m of adj.get(n) ?? []) if (!spread.has(m)) queue.push(m);
   }
+  const onPad = new Set(
+    gpioKeys.filter((key) => uf.has(key)).map((key) => oneWire.find(token(key))),
+  );
   const out = new Set<string>();
-  for (const [root, t] of tokenOfRoot) if (reached.has(t)) out.add(root);
+  for (const [root, t] of tokenOfRoot) {
+    if (reached.has(t) || onPad.has(oneWire.find(t))) out.add(root);
+  }
   return out;
 }
 
@@ -1462,6 +1711,33 @@ function dcPathNodes(card: string): string[] {
   }
 }
 
+/** The most an external resistor may have for a pad's pull (step 4) to lose to it. */
+const FIRM_OHMS = 10_000;
+
+/** The two nodes of a card that holds one at the other's voltage plus its own, whatever a pad's pull draws. */
+function firmPathNodes(card: string): string[] {
+  const t = card.trim().split(/\s+/);
+  const nodes = [t[1]!, t[2]!];
+  switch (t[0]!.charAt(0).toUpperCase()) {
+    case 'R':
+      return parseValueWithUnits(t[3], Infinity) <= FIRM_OHMS ? nodes : [];
+    case 'L':
+    case 'V':
+    case 'E':
+    case 'H':
+      return nodes;
+    case 'B':
+      return /^v/i.test(t[3] ?? '') ? nodes : [];
+    default:
+      return [];
+  }
+}
+
+/** The DC paths of a card and the contact of a relay or a multiplexer (S), which the solve may have closed. */
+function possiblePathNodes(card: string): string[] {
+  return /^\s*s/i.test(card) ? card.trim().split(/\s+/).slice(1, 5) : dcPathNodes(card);
+}
+
 /**
  * Detect nets that lack a DC path to ground.
  *
@@ -1594,9 +1870,19 @@ function detectFloatingNets(
   // Internal nodes (a pin's driver behind its output impedance) are paths
   // like any net, so a load reached through one is not floating.
   const nets = new Set([...netNames.values(), ...internalNodes]);
+  const reachable = reachedFromRails(cards, dcPathNodes);
+  const floating = new Set<string>();
+  for (const net of nets) {
+    if (isRailNet(net)) continue;
+    if (!reachable.has(net)) floating.add(net);
+  }
+  return floating;
+}
 
-  // Build an undirected adjacency list over the DC paths of every card: the
-  // nodes a card joins (dcPathNodes) are all connected to one another.
+/** The nodes `joined` ties to ground or to a supply, through any number of cards. */
+function reachedFromRails(cards: readonly string[], joined: (card: string) => string[]): Set<string> {
+  // An undirected adjacency list: the nodes a card joins are all connected to
+  // one another.
   const adj = new Map<string, Set<string>>();
   function ensure(n: string) {
     if (!adj.has(n)) adj.set(n, new Set());
@@ -1609,7 +1895,7 @@ function detectFloatingNets(
   }
 
   for (const line of cards) {
-    const nodes = dcPathNodes(line);
+    const nodes = joined(line);
     for (let i = 1; i < nodes.length; i++) link(nodes[0]!, nodes[i]!);
   }
 
@@ -1629,13 +1915,7 @@ function detectFloatingNets(
     if (!neigh) continue;
     for (const m of neigh) if (!reachable.has(m)) queue.push(m);
   }
-
-  const floating = new Set<string>();
-  for (const net of nets) {
-    if (isRailNet(net)) continue;
-    if (!reachable.has(net)) floating.add(net);
-  }
-  return floating;
+  return reachable;
 }
 
 /**

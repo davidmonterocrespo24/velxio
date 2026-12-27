@@ -553,15 +553,19 @@ dark. Where to say it:
 | a custom chip (`chip.json`) | `"pulls": { "CLK": "up", "DIO": "up" }`, by pin name |
 | a host that creates a `ChipInstance` | `pulls: { CLK: 'up', DIO: 'up' }` in the options, by chip pin (a key of `wires`) |
 | a Grove chip module (velxio-prod) | `sim: { kind: 'chip', ..., pulls: { CLK: 'up', DIO: 'up' } }`, by pad |
-| any other part with the PinManager at hand | `setBoardPinPull(pm, pin, '<componentId>::<pad>~pull', 'up', sink)`, and `null` on cleanup; `sink` puts the level into the guest (the simulator's `setPinState`) |
+| any other part with the PinManager at hand | `setBoardPinPull(pm, pin, '<componentId>::<pad>~pull', 'up', sink)`, and `null` on cleanup; `sink` puts the level into the guest (the simulator's `setPinState`). For the circuit, `registerModulePulls('<metadata id>', [{ pad: 'DQ', pull: 'up', ohms: 4700 }])` |
+| an I2C module | `registerModulePulls('<metadata id>', i2cPullUps())` (`simulation/modulePulls.ts`), with the ohms if the schematic gives them; a Grove or a Gravity def has them by its SDA and SCL pads |
 
 The rule the net applies is in board-buses.md, "Pull resistors on a line":
 any strong drive beats the pull with no warning, the pull beats the MCU's
 internal pull the other way, and the pulled level reaches both the sketch
-and the parts on the pin. Do not declare one for SDA and SCL: the I2C fabric
-already models the bus pull-up, on hardware and software I2C alike. Do not
-declare one to fix a line your own model drives: a 1-Wire model that owns
-its line answers a read slot with its own rise.
+and the parts on the pin. The circuit solve has the same resistors, so the
+idle line is at the supply for a meter too. SDA and SCL do not go in `pulls`:
+the I2C fabric has the bus pull-up on the digital side, and
+`registerModulePulls` puts the two in the circuit. Without that call the bus
+solves at 0 V. A bare chip (an EEPROM in a DIP) has none, as on a breadboard.
+Do not declare one to fix a line your own model drives: a 1-Wire model that
+owns its line answers a read slot with its own rise.
 
 Tests: drive the library's exact pin sequence with `pinMode(INPUT)`
 releases and no pull on the pad (never an injected HIGH standing in for the

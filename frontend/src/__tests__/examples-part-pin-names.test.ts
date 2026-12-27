@@ -49,7 +49,6 @@ const KNOWN: ReadonlySet<string> = new Set([
   "stm32-bluepill-7segment: wokwi-7segment 'COM'",
   "uno-7segment: wokwi-7segment 'COM'",
   "i2c-rtc-read: wokwi-ds1307 'VCC'",
-  "stm32-bluepill-rtc: wokwi-ds1307 'VCC'",
 ]);
 
 const raw = JSON.parse(

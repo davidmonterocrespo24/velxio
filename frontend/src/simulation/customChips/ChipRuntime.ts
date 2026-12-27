@@ -9,13 +9,16 @@
 import type { PinManager } from '../PinManager';
 import { SPIDevice } from './SPIBus';
 import { attachI2cTarget, attachSpiDevice, attachUartEndpoint } from '../buses';
+import type { BusKind } from '../buses/pinFunctions';
 import type { BusHandle, GuestClock, I2cTarget, SpiMode, UartHandle } from '../buses/types';
 import { WasiShim, type SimNanosFn, type WriteStdoutFn } from './WasiShim';
+import { chipDriveChanged } from './chipDriveWatch';
 import { setChipPinDrive } from './chipPinDrives';
 import { isSyntheticChipPin, isSyntheticNetPin } from './syntheticPins';
 import { requestElectricalResolve } from '../spice/electricalResolveHook';
 import { chipBusEnabled } from './chipNets';
 import { setBusDrive, setBoardPinDrive, setBoardPinPull, clearBusDriversForChip } from './busNets';
+import { dropPadVolts, holdPadVolts } from './chipPadVolts';
 import { modeToDrive, Strength, HIGHZ_DRIVE } from './busLogic';
 import { chipSupplyVolts, onSolve, padNet, padVolts } from './padVolts';
 
@@ -118,9 +121,10 @@ interface PinEntry {
    *  a level on the wire, the bus's protocol is. See _busOwnsPin. */
   busOwned?: boolean;
   /** The voltage the last vx_pin_dac_write put on the pad's net (a synthetic
-   *  pad, not a bus net). It holds there until vx_pin_write or
-   *  vx_pin_set_mode takes the pad back; a solve that re-publishes the
-   *  chip's outputs leaves it (_syncSpiceDrive). */
+   *  pad, not a bus net) or on the board's pad it is wired to. It holds there
+   *  until vx_pin_write or vx_pin_set_mode takes the pad back; a solve that
+   *  re-publishes the chip's outputs leaves it (_syncSpiceDrive), and so does
+   *  one that has the board's pad without the chip (chipPadVolts). */
   dacVolts?: number;
 }
 
@@ -246,6 +250,18 @@ export interface ChipInstanceOptions {
    * off board pins (see _boardDrive). A pad wired to no board pin ignores it.
    */
   pulls?: Record<string, 'up' | 'down'> | null;
+  /**
+   * The pins on another board than the one `pinManager` is of, by chip pin
+   * name. Their key in `wires` is the chip's own, on a line of the bus fabric
+   * (buses/boardLines): it is driven, let go of and pulled as a pin of the
+   * board is, and the line takes that to the other board.
+   */
+  farPins?: ReadonlySet<string> | null;
+  /**
+   * The canvas pads a bus attach named, which that bus carries from here on, or
+   * (null) one that the chip drives as a plain level again.
+   */
+  onBusPads?: ((pads: readonly string[], bus: BusKind | null) => void) | null;
   /** User-editable attributes — keyed by name. */
   attrs?: Map<string, number>;
   /** String attribute values (vx_attr_register_string), from chip.json. */
@@ -341,6 +357,8 @@ export class ChipInstance {
   private wires: Map<string, number>;
   private unwired: ReadonlySet<string>;
   private pulls: Record<string, 'up' | 'down'>;
+  private farPins: ReadonlySet<string>;
+  private onBusPads: ((pads: readonly string[], bus: BusKind | null) => void) | null;
   private attrs: Map<string, number>;
   private strAttrs: Map<string, string>;
   private liveAttrs: ((name: string) => number | string | undefined) | null;
@@ -457,6 +475,8 @@ export class ChipInstance {
     this.wires = opts.wires ?? new Map();
     this.unwired = opts.unwired ?? new Set();
     this.pulls = opts.pulls ?? {};
+    this.farPins = opts.farPins ?? new Set();
+    this.onBusPads = opts.onBusPads ?? null;
     this.attrs = opts.attrs ?? new Map();
     this.strAttrs = opts.strAttrs ?? new Map();
     this.liveAttrs = opts.liveAttrs ?? null;
@@ -749,6 +769,7 @@ export class ChipInstance {
     // Stop driving any bus nets this chip contributed to, then re-resolve them
     // so a removed chip releases the bus (its drivers no longer count).
     if (this.componentId) clearBusDriversForChip(this.pinManager, this.componentId);
+    for (const p of this.pins) this._endDac(p);
     this._unwatchSupply?.();
     this._unwatchSupply = null;
     this.disposed = true;
@@ -928,10 +949,15 @@ export class ChipInstance {
     );
   }
 
-  /** True if this pin is wired to a pin of the board (a numbered GPIO), as
-   *  opposed to a chip-only net or to nothing. */
+  /** True if this pin is wired to a pin of a board (a numbered GPIO of this
+   *  one, or a line to another: farPins), as opposed to a chip-only net or to
+   *  nothing. */
   private _isBoardPin(p: PinEntry): boolean {
-    return p.arduinoPin != null && p.arduinoPin >= 0 && !isSyntheticChipPin(p.arduinoPin);
+    return (
+      p.arduinoPin != null &&
+      p.arduinoPin >= 0 &&
+      (!isSyntheticChipPin(p.arduinoPin) || this.farPins.has(p.name))
+    );
   }
 
   /**
@@ -954,6 +980,7 @@ export class ChipInstance {
    */
   private _boardDrive(p: PinEntry): void {
     if (p.arduinoPin == null) return;
+    if (p.busOwned) this.onBusPads?.([this._padOf(p)], null);
     p.busOwned = false;
     const name = p.name;
     const drive = modeToDrive(p.mode, p.value);
@@ -978,7 +1005,7 @@ export class ChipInstance {
     for (const [name, pull] of Object.entries(this.pulls)) {
       if (pull !== 'up' && pull !== 'down') continue;
       const pin = this.wires.get(name);
-      if (pin == null || pin < 0 || isSyntheticChipPin(pin)) continue;
+      if (pin == null || pin < 0 || (isSyntheticChipPin(pin) && !this.farPins.has(name))) continue;
       setBoardPinPull(
         this.pinManager,
         pin,
@@ -1015,6 +1042,15 @@ export class ChipInstance {
     p.busOwned = true;
   }
 
+  /** A bus attach named these pins: the registry has them on their board's bus,
+   *  whichever board that is, and a digital line would bring every edge of them
+   *  a second time. A select on another board comes from its bus too
+   *  (_mirrorSelect). */
+  private _busTakes(bus: BusKind, ...handles: number[]): void {
+    const pads = handles.flatMap((h) => this._busPad(h) ?? []);
+    if (pads.length > 0) this.onBusPads?.(pads, bus);
+  }
+
   private _syncSpiceDrive(p: PinEntry): void {
     // A bus net is served by the digital driver-strength path; emitting a SPICE
     // chip source per chip on the same net would create false analog contention.
@@ -1025,7 +1061,13 @@ export class ChipInstance {
     // it back. The solve that re-publishes the outputs (_watchSupply) used to
     // drop it here as soon as any pin of the chip was an OUTPUT_LOW/HIGH.
     if (p.dacVolts !== undefined) {
-      if (setChipPinDrive(this.componentId, p.name, p.dacVolts)) requestElectricalResolve();
+      if (setChipPinDrive(this.componentId, p.name, p.dacVolts)) this._driveChanged(p.name);
+      return;
+    }
+    if (this.farPins.has(p.name)) {
+      // Its level is on the line, as that of a pin of this board is on the
+      // board's: the netlist has no source for either.
+      if (setChipPinDrive(this.componentId, p.name, null)) requestElectricalResolve();
       return;
     }
     const isOutput =
@@ -1035,7 +1077,12 @@ export class ChipInstance {
       ? setChipPinDrive(this.componentId, p.name, this.pinManager.getPinState(p.arduinoPin) ? supply : 0, supply)
       : setChipPinDrive(this.componentId, p.name, null);
     if (isOutput) this._watchSupply();
-    if (changed) requestElectricalResolve();
+    if (changed) this._driveChanged(p.name);
+  }
+
+  private _driveChanged(pin: string): void {
+    chipDriveChanged(this.componentId, pin);
+    requestElectricalResolve();
   }
 
   /**
@@ -1063,6 +1110,13 @@ export class ChipInstance {
   }
 
   private _unwatchSupply: (() => void) | null = null;
+
+  /** The pads the chip has registered, by the name each has on the canvas, and whether it is an output now. */
+  padModes(): Array<{ pad: string; output: boolean }> {
+    return this.pins
+      .filter((p) => p.name)
+      .map((p) => ({ pad: this._padOf(p), output: modeToDrive(p.mode, p.value).strength === Strength.STRONG }));
+  }
 
   private _pin_register(namePtr: number, mode: number): number {
     const name = readCString(this.memory!, namePtr);
@@ -1111,7 +1165,7 @@ export class ChipInstance {
     // Kept on a pin with no wire too: the chip reads its own level back.
     p.value = value !== 0 ? 1 : 0;
     // A digital write takes the pad back from a DAC level.
-    p.dacVolts = undefined;
+    this._endDac(p);
     if (p.arduinoPin == null) return;
     if (this._isBusPin(p)) {
       this._busDrive(p);
@@ -1174,11 +1228,27 @@ export class ChipInstance {
     // it until a digital write or a mode change (dacVolts).
     if (this.componentId && p.name && isSyntheticChipPin(p.arduinoPin) && !this._isBusPin(p)) {
       p.dacVolts = voltage;
-      if (setChipPinDrive(this.componentId, p.name, voltage)) requestElectricalResolve();
+      if (setChipPinDrive(this.componentId, p.name, voltage)) this._driveChanged(p.name);
+    } else if (this._isBoardPin(p) && (!this.drivesWires || this.drivesWires())) {
+      // On a board's pad the solve has no card for the chip: held until the
+      // same two calls, over what a solve without the chip says of the pad.
+      p.dacVolts = voltage;
+      holdPadVolts(this.pinManager, p.arduinoPin, `${this.componentId}::${p.name}`, voltage);
     }
     // Board ADC path: nothing subscribes to PinManager's analog listeners in
     // production, so the part host forwards this into setAdcVoltage.
     this._onDacWrite?.(p.name, voltage);
+  }
+
+  /** The pad is no longer at the voltage of the last vx_pin_dac_write. */
+  private _endDac(p: PinEntry): void {
+    if (p.dacVolts === undefined) return;
+    p.dacVolts = undefined;
+    // On a key of the chip's own the source in the netlist held it (_syncSpiceDrive).
+    if (p.arduinoPin == null || p.arduinoPin < 0 || isSyntheticChipPin(p.arduinoPin)) return;
+    dropPadVolts(this.pinManager, p.arduinoPin, `${this.componentId}::${p.name}`);
+    // What the circuit gives the pad without the chip comes with the next solve.
+    requestElectricalResolve();
   }
 
   /** Report a PWM duty on the pin's net. Deliberately NOT a drive: the duty
@@ -1236,7 +1306,7 @@ export class ChipInstance {
     if (!p) return;
     p.mode = mode;
     // A mode change takes the pad back from a DAC level.
-    p.dacVolts = undefined;
+    this._endDac(p);
     // OUTPUT_LOW/HIGH carry an initial level; plain OUTPUT keeps the last value.
     if (mode === ChipInstance.MODE_OUTPUT_LOW) p.value = 0;
     if (mode === ChipInstance.MODE_OUTPUT_HIGH) p.value = 1;
@@ -1371,6 +1441,7 @@ export class ChipInstance {
     const cfg = readI2CConfig(this.memory!, cfgPtr);
     this._busOwnsPin(cfg.sda);
     this._busOwnsPin(cfg.scl);
+    this._busTakes('i2c', cfg.sda, cfg.scl);
     const callFn = (idx: number, ...args: any[]) => {
       const table = this.exports?.__indirect_function_table as WebAssembly.Table | undefined;
       if (!table) return 0;
@@ -1549,6 +1620,7 @@ export class ChipInstance {
   private _uart_attach(cfgPtr: number): number {
     const cfg = readUartConfig(this.memory!, cfgPtr);
     this._busOwnsPin(cfg.tx);
+    this._busTakes('uart', cfg.rx, cfg.tx);
     const handle = this.uarts.length;
     const entry: UartEntry = { cfg, bus: null };
     this.uarts.push(entry);
@@ -1717,6 +1789,7 @@ export class ChipInstance {
   private _spi_attach(cfgPtr: number): number {
     const cfg = readSpiConfig(this.memory!, cfgPtr);
     this._busOwnsPin(cfg.miso);
+    this._busTakes('spi', cfg.sck, cfg.mosi, cfg.miso, cfg.cs);
     const handle = this.spiDevices.length;
     // The completion is handed THIS handle's buffer pointer. It used to be an
     // instance-wide field, so the last vx_spi_start of any handle decided what
@@ -1754,18 +1827,15 @@ export class ChipInstance {
    */
   private _joinSpiBus(entry: SpiEntry, handle: number): BusHandle | null {
     const { cfg } = entry;
-    const pinName = (h: number): string | undefined => {
-      const p = h >= 0 ? this.pins[h] : undefined;
-      return p && p.name ? p.name : undefined;
-    };
-    const sck = pinName(cfg.sck);
+    const sck = this._busPad(cfg.sck);
     if (!this.componentId || !sck) return null;
-    const drivesMiso = pinName(cfg.miso) !== undefined;
+    const miso = this._busPad(cfg.miso);
+    const drivesMiso = miso !== undefined;
     return attachSpiDevice(
       {
         owner: `${this.componentId}:spi${handle}`,
         componentId: this.componentId,
-        pins: { sck, mosi: pinName(cfg.mosi), miso: pinName(cfg.miso), cs: pinName(cfg.cs) },
+        pins: { sck, mosi: this._busPad(cfg.mosi), miso, cs: this._busPad(cfg.cs) },
         // The mode the chip was written for, and the order it shifts in: the
         // ABI has no bit-order field (velxio-chip.h: a chip exchanges bytes
         // MSB first, the way every part datasheet the gallery models does), so

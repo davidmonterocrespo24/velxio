@@ -86,9 +86,12 @@ void qemu_picsimlab_set_apin_waveform(int chn,
   varies by board).
 - `samples` — array of 12-bit raw ADC counts (`0..4095`). When the frontend
   quantises a SPICE voltage it uses `round(v / 3.3 · 4095)`, clamped.
-- `n` — number of samples. Pass `0` (or `samples=NULL`) to clear.
-- `period_ns` — full period of the waveform in nanoseconds. Usually the
-  last entry of `timeWaveforms.time` × 1e9.
+- `n`: number of samples, at even steps. Pass `0` (or `samples=NULL`) to
+  clear.
+- `period_ns`: how long the samples last, in nanoseconds: the whole periods
+  in the settled half of `timeWaveforms` (`readSpan` in `waveformStats.ts`).
+  The solver's own time points are not even, so the frontend samples the
+  waveform again (`sampleEvenly`).
 
 ### Device-state additions
 
@@ -215,10 +218,12 @@ on ADC1 + 10 on ADC2. The frontend stores the mapping in `ADC_PIN_TO_GPIO`
 
 ## 6. Data-rate sanity check
 
-At peak we push 400 samples × 2 bytes × 8 channels = 6.4 KB per solve per
-board. `CircuitScheduler` rate-limits to ~5 solves / sec under heavy
-activity, so worst-case traffic is ~32 KB/s — comfortable on the local
-WebSocket and well below the `ws_max_message_size` default.
+A waveform is 4097 samples × 2 bytes, 11 KB in base64, so a board with a
+signal on 8 channels gets 88 KB per solve. `CircuitScheduler` rate-limits to
+~5 solves / sec under heavy activity, so worst-case traffic is ~440 KB/s,
+comfortable on the local WebSocket, and each message is well below the
+`ws_max_message_size` default. Between solves `Esp32Bridge` sends a waveform
+that the guest has again at most once a second.
 
 If you add a board with 20+ ADC channels, increase `MAX_PUSH_BYTES` in
 `Esp32Bridge.ts` before running large `.tran` windows.

@@ -54,6 +54,7 @@ import { isBoardComponent, boardPinToNumber } from '../../utils/boardPinMapping'
 import { isBreadboard } from '../../utils/breadboardNets';
 import { pickDropSlot } from '../../utils/dropSlot';
 import { registerEditorCommand, setEditingPane } from '../../lib/editorCommands';
+import { registerCanvasPan } from '../../lib/canvasView';
 import { canvasMayTakeFocus } from '../../utils/canvasFocus';
 import {
   autoWireColor,
@@ -87,6 +88,7 @@ import {
   snapToNearest,
 } from '../../utils/wireHitDetection';
 import { useIsCoarsePointer } from '../../utils/useTouchDevice';
+import { isRestOfDoubleClick, type ClickedPin, type PinClick } from '../../utils/wireStartPin';
 import type { ComponentMetadata } from '../../types/component-metadata';
 import type { BoardKind, BoardInstance } from '../../types/board';
 import { BOARD_KIND_FQBN, boardDisplayName } from '../../types/board';
@@ -99,7 +101,8 @@ import {
   requestFlashDialog,
   type OpenFlashDetail,
 } from '../../lib/flashRequest';
-import { isEsp32Family } from '../../types/boardOptions';
+import { isEsp32Family, type ESP32BoardOptions } from '../../types/boardOptions';
+import { boardOptionsDialogOf } from '../../lib/boardOptionsDialog';
 import { BoardOptionsModal } from './BoardOptionsModal';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { resolveProbe } from '../../simulation/probeResolve';
@@ -415,7 +418,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
   // ESP32 crash notification
   const esp32CrashBoardId = useSimulatorStore((s) => s.esp32CrashBoardId);
+  const esp32CrashReason = useSimulatorStore((s) => s.esp32CrashReason);
   const dismissEsp32Crash = useSimulatorStore((s) => s.dismissEsp32Crash);
+  const crashedBoard = boards.find((b) => b.id === esp32CrashBoardId);
 
   // Component picker modal
   const [showComponentPicker, setShowComponentPicker] = useState(false);
@@ -1665,8 +1670,8 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         const isSelfEnd = w.end.componentId === component.id;
         if (!isSelfStart && !isSelfEnd) return false;
         const otherEndpoint = isSelfStart ? w.end : w.start;
-        if (!isBoardComponent(otherEndpoint.componentId)) return false;
         const boardInstance = boards.find((b) => b.id === otherEndpoint.componentId);
+        if (!boardInstance && !isBoardComponent(otherEndpoint.componentId)) return false;
         const lookupKey = boardInstance ? boardInstance.boardKind : otherEndpoint.componentId;
         return boardPinToNumber(lookupKey, otherEndpoint.pinName) === -1;
       });
@@ -1826,13 +1831,13 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
         const isStartSelf = wire.start.componentId === component.id;
         const otherEndpoint = isStartSelf ? wire.end : wire.start;
 
-        if (!isBoardComponent(otherEndpoint.componentId)) return;
-
         const boardId = otherEndpoint.componentId;
+        const boardInstance = boards.find((b) => b.id === boardId);
+        if (!boardInstance && !isBoardComponent(boardId)) return;
+
         const bridge = getEsp32Bridge(boardId);
         if (!bridge) return; // not an ESP32 board
 
-        const boardInstance = boards.find((b) => b.id === boardId);
         const lookupKey = boardInstance ? boardInstance.boardKind : boardId;
         const gpioPin = boardPinToNumber(lookupKey, otherEndpoint.pinName);
         // boardPinToNumber returns -1 (not null) for power/ground pins, so a `=== null`
@@ -2693,15 +2698,27 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
       registerEditorCommand('view.reset', handleResetView),
       registerEditorCommand('view.zoomIn', () => viewCommandsRef.current.zoom(-100)),
       registerEditorCommand('view.zoomOut', () => viewCommandsRef.current.zoom(100)),
+      registerCanvasPan((dx, dy) => {
+        panRef.current = { x: panRef.current.x + dx, y: panRef.current.y + dy };
+        setPan(panRef.current);
+      }),
     ];
     return () => offs.forEach((off) => off());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Wire creation via pin clicks
-  const handlePinClick = (componentId: string, pinName: string, x: number, y: number) => {
+  // The pin clicked last, while no press elsewhere came after it.
+  const lastPinClickRef = useRef<ClickedPin | null>(null);
+
+  // Wire creation via pin clicks. No `click` for a pin picked from a list,
+  // which is never the rest of a double click: the list closes at the first.
+  const handlePinClick = (componentId: string, pinName: string, x: number, y: number, click?: PinClick) => {
     // No making connections while the simulation runs — interact-only.
     if (interactionRunningRef.current) return;
+    // The rest of a double click changes nothing: what the first one did stands.
+    const before = lastPinClickRef.current;
+    if (before && click && isRestOfDoubleClick(before, { componentId, pinName }, click)) return;
+    lastPinClickRef.current = { componentId, pinName, timeStamp: click?.timeStamp ?? -Infinity };
     // Close property dialog when starting wire creation
     if (showPropertyDialog) {
       setShowPropertyDialog(false);
@@ -2749,23 +2766,25 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
 
     if (wireInProgress) {
       // Finish wire: the store atomically appends the new wire and clears
-      // `wireInProgress`. Once that's done, we look up the wire it just
-      // created and push a CanvasCommand with applyNow:false (state is
-      // already at the post-add state). Undo removes the wire; redo re-adds.
-      finishWireCreation({ componentId, pinName, x, y });
-      trackCreateWire();
-      const wires = useSimulatorStore.getState().wires;
-      const created = wires[wires.length - 1];
-      if (created) {
-        useSimulatorStore.getState().pushCommand(
-          {
-            description: 'Add wire',
-            execute: () => useSimulatorStore.getState().addWire(created),
-            undo: () => useSimulatorStore.getState().removeWire(created.id),
-          },
-          { applyNow: false },
-        );
+      // `wireInProgress`. It answers the wire it made, for a CanvasCommand
+      // with applyNow:false (state is already at the post-add state). Undo
+      // removes the wire; redo re-adds.
+      const created = finishWireCreation({ componentId, pinName, x, y });
+      if (!created) {
+        // The pin the wire starts from: no wire, and the one in the hand is
+        // put down there.
+        cancelWireCreation();
+        return;
       }
+      trackCreateWire();
+      useSimulatorStore.getState().pushCommand(
+        {
+          description: 'Add wire',
+          execute: () => useSimulatorStore.getState().addWire(created),
+          undo: () => useSimulatorStore.getState().removeWire(created.id),
+        },
+        { applyNow: false },
+      );
     } else {
       // Start wire: rails mandate red (+) / black (−); other breadboard
       // holes pick a random jumper color (like a real jumper kit — a board
@@ -2819,7 +2838,10 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     updateWire,
   ]);
 
-  // Recalculate wire positions when components change (e.g., when loading an example)
+  // Recalculate wire positions when components change (e.g., when loading an example),
+  // and when a board comes: a wire of a saved project can be waiting for it. By
+  // id, so that dragging a board, or its serial output, asks for nothing here.
+  const boardIds = boards.map((b) => b.id).join('|');
   useEffect(() => {
     // Wait for components to render and pinInfo to be available
     // Use multiple retries to ensure pinInfo is ready
@@ -2831,7 +2853,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     timers.push(setTimeout(() => recalculateAllWirePositions(), 500));
 
     return () => timers.forEach((t) => clearTimeout(t));
-  }, [components, recalculateAllWirePositions]);
+  }, [components, boardIds, recalculateAllWirePositions]);
 
   // A wire endpoint still at (0,0) was STORED after every timer above had
   // already fired — the example loader writes wires with zeroed endpoints
@@ -3190,10 +3212,19 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
           }}
         >
-          <span>
-            ESP32 crash detected on board <strong>{esp32CrashBoardId}</strong> — cache error (IDF
-            incompatibility)
-          </span>
+          {esp32CrashReason ? (
+            <span>
+              {t('editor.canvas.engineFailed', {
+                board: crashedBoard ? boardDisplayName(crashedBoard) : esp32CrashBoardId,
+                reason: esp32CrashReason,
+              })}
+            </span>
+          ) : (
+            <span>
+              ESP32 crash detected on board <strong>{esp32CrashBoardId}</strong> — cache error (IDF
+              incompatibility)
+            </span>
+          )}
           <button
             onClick={dismissEsp32Crash}
             style={{
@@ -3535,6 +3566,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           tabIndex={0}
           onFocus={() => setEditingPane('circuit')}
           onMouseDownCapture={(event) => {
+            // A press beside the pins: a click on a pin right after it is that
+            // pin's first one, whatever the browser's count says.
+            if (!(event.target as Element).closest('[data-pin-overlay]')) lastPinClickRef.current = null;
             // Parts and drag handles can stop the mouse event before it
             // reaches the canvas, so focus it here, in capture. Not when
             // what was pressed takes focus itself (a control, or a part with
@@ -3835,7 +3869,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           {/* Wire creation mode banner — visible on both desktop and mobile */}
           {wireInProgress && (
             <WireModeBanner
-              message="Tap a pin to connect — tap canvas for waypoints"
+              message={t('editor.canvas.wireInHand')}
               onCancel={() => cancelWireCreation()}
             />
           )}
@@ -3981,7 +4015,9 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
             const meta = c ? registry.getById(c.metadataId) : null;
             if (meta) title = meta.name;
           }
-          const subtitle = wireInProgress ? 'Tap a pin to connect' : 'Tap a pin to start a wire';
+          const subtitle = wireInProgress
+            ? t('editor.componentProps.tapToConnect')
+            : t('editor.componentProps.tapToWire');
           // Rotate is only meaningful for components (boards have no rotation).
           const handlePickerRotate =
             pinPicker.kind === 'component'
@@ -4130,7 +4166,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           const element = document.getElementById(boardContextMenu.boardId);
           const boardPins = element ? (element as any).pinInfo : [];
           const actions: InspectorAction[] = [];
-          if (isEsp32Family(board.boardKind)) {
+          if (isEsp32Family(board.boardKind) || boardOptionsDialogOf(board.boardKind)) {
             actions.push({
               id: 'board-options',
               label: t('editor.canvas.boardOptions'),
@@ -4304,7 +4340,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           // off-screen) and that kept marching further out as boards were
           // added, even after they had been moved away or removed.
           const { x, y } = nextDropSlot();
-          addBoard(kind, x, y);
+          addBoard(kind, x, y, undefined, { keepProgram: true });
           // file group is created inside addBoard
         }}
       />
@@ -4543,18 +4579,28 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
           );
         })()}
 
-      {/* Board Options modal (ESP32 only) */}
+      {/* Board Options modal: the ESP32 family's, or the one an extension has for the kind */}
       {boardOptionsModalFor &&
         (() => {
           const b = boards.find((x) => x.id === boardOptionsModalFor);
           if (!b) return null;
+          const Dialog = boardOptionsDialogOf(b.boardKind);
+          if (Dialog) {
+            return (
+              <Dialog
+                board={b}
+                onApply={(opts) => updateBoard(b.id, { boardOptions: opts })}
+                onClose={() => setBoardOptionsModalFor(null)}
+              />
+            );
+          }
           return (
             <BoardOptionsModal
               isOpen={true}
               boardId={b.id}
               boardName={b.name}
               boardKind={b.boardKind}
-              currentOptions={b.boardOptions}
+              currentOptions={b.boardOptions as ESP32BoardOptions | undefined}
               spiffsFiles={b.spiffsFiles ?? []}
               onClose={() => setBoardOptionsModalFor(null)}
               onApply={(opts) => updateBoard(b.id, { boardOptions: opts })}

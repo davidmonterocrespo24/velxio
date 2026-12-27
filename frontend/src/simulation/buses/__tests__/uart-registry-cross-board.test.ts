@@ -326,7 +326,7 @@ describe('UART between boards: one wire, a controller on each end', () => {
     expect(tx).toHaveLength(1);
     expect(tx[0].message).toContain('USART1 of a (pin 18)');
     expect(tx[0].message).toContain('UART1 of b (pin 8)');
-    expect(tx[0].message).toContain("each board's TX to the other board's RX");
+    expect(tx[0].message).toContain('Wire each TX to the RX pin of the other');
     const rx = r.codes('uart-wiring');
     expect(rx).toHaveLength(1);
     expect(rx[0].message).toContain('USART1 of a (pin 19)');

@@ -1,7 +1,7 @@
 import { deviceFiles } from '../utils/projectOnlyFiles';
 import axios from 'axios';
 import { getApiBase } from '../lib/apiBase';
-import type { ESP32BoardOptions, SpiffsFile } from '../types/boardOptions';
+import type { BoardOptions, SpiffsFile } from '../types/boardOptions';
 import { implicitBoardOptions } from '../types/boardOptions';
 
 export interface SketchFile {
@@ -16,7 +16,7 @@ export interface SketchFile {
  * (if non-empty) are baked into a SPIFFS partition image via `mkspiffs`.
  */
 export interface CompileExtras {
-  boardOptions?: ESP32BoardOptions;
+  boardOptions?: BoardOptions;
   spiffsFiles?: SpiffsFile[];
   // P2.3 — declared library manifest (the loaded example/project's libraries).
   // Sent as the ESP-IDF resolution SCOPE; null/omitted = legacy scan-all.
@@ -274,6 +274,22 @@ export async function compileCode(
   ).__velxio_prebuilt_firmware__?.(files, board);
   if (prebuilt) return prebuilt;
 
+  // Python alone, for a compiler of C++: a main.py on a board that does not run
+  // it. With no sketch among the files the server builds an empty one, so this
+  // read "Compilation successful" and the board did nothing.
+  const python = files.map((f) => f.name).filter((name) => /\.py$/i.test(name));
+  if (python.length > 0 && !files.some((f) => /\.(ino|pde|c|cc|cpp|cxx|s)$/i.test(f.name))) {
+    return {
+      success: false,
+      stdout: '',
+      stderr: '',
+      error:
+        `Nothing to build: this board is set to C++ and its files are Python (${python.join(', ')}). ` +
+        'Write a sketch.ino, or choose MicroPython in the language menu of a board that has it, such as ' +
+        'an ESP32 or a Raspberry Pi Pico. Choosing it starts a new main.py: copy yours first.',
+    };
+  }
+
   console.log('Sending compilation request to:', `${getApiBase()}/compile/start`);
   console.log('Board:', board);
   console.log(
@@ -282,7 +298,7 @@ export async function compileCode(
   );
 
   // Translate camelCase frontend keys to snake_case backend keys. Backend
-  // only inspects these fields for esp32:* FQBNs — other boards pass them
+  // inspects these fields for ESP32 and STM32 FQBNs — other boards pass them
   // through unread.
   // A project that never opened the Board Options modal still has to build for
   // the module it is running on: ask the board what it ships with. Null for

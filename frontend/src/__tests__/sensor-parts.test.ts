@@ -9,12 +9,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import { dispatchSensorUpdate } from '../simulation/SensorUpdateRegistry';
 import { SENSOR_CONTROLS } from '../simulation/sensorControlConfig';
+import { PinManager } from '../simulation/PinManager';
 
 // Side-effect imports — register all parts (including SensorParts)
 import '../simulation/parts/BasicParts';
 import '../simulation/parts/ComplexParts';
 import '../simulation/parts/ChipParts';
-import '../simulation/parts/SensorParts';
+import { createNeopixelDecoder } from '../simulation/parts/SensorParts';
 
 // ─── RAF mock (no-op to prevent infinite loops) ───────────────────────────────
 beforeEach(() => {
@@ -742,12 +743,18 @@ function makeBitBangSimulator(clockHz: number) {
     /**
      * Clock out 24 bits MSB-first after a reset gap. Real WS2812 widths by
      * default; `timing` is [T0H, T0L, T1H, T1L] in microseconds for a driver
-     * that uses others.
+     * that uses others, and `gap` the low before the first bit.
      */
-    sendPixel(r: number, g: number, b: number, timing: readonly number[] = [0.35, 0.9, 0.7, 0.55]) {
+    sendPixel(
+      r: number,
+      g: number,
+      b: number,
+      timing: readonly number[] = [0.35, 0.9, 0.7, 0.55],
+      gap = 80, // >50us latch
+    ) {
       const us = (n: number) => Math.max(1, Math.round(clockHz * n * 1e-6));
       const [t0h, t0l, t1h, t1l] = timing;
-      cycles += us(80); // >50us latch
+      cycles += us(gap);
       for (const byte of [g, r, b]) {
         for (let i = 7; i >= 0; i--) {
           const one = (byte >> i) & 1;
@@ -824,6 +831,25 @@ describe('WS2812 edge decode — scales to the board clock', () => {
   });
 
   /**
+   * A driver that computes its pixels while it sends them lets the line rest
+   * between two of them, for less than a latch. The rest is no part of a bit: a
+   * pixel samples the line a fixed time after the rise that comes next.
+   */
+  it('reads the first bit after a wait inside a frame', () => {
+    const sim = makeBitBangSimulator(125_000_000);
+    const pixels: number[][] = [];
+    createNeopixelDecoder(sim, 6, (...pixel) => pixels.push(pixel));
+    sim.sendPixel(155, 140, 129);
+    sim.sendPixel(155, 140, 129, undefined, 20);
+    sim.sendPixel(255, 255, 255, undefined, 45);
+    expect(pixels).toEqual([
+      [0, 155, 140, 129],
+      [1, 155, 140, 129],
+      [2, 255, 255, 255],
+    ]);
+  });
+
+  /**
    * An engine whose PIO does not model instruction delays (rp2040js) emits the
    * right SHAPE at the wrong scale: measured, a '1' comes out 2 steps high / 1
    * low and a '0' 1 high / 2 low, a bit period of 3 where the wire says 10.
@@ -881,6 +907,44 @@ describe('WS2812 edge decode — scales to the board clock', () => {
     logic.attachEvents!(el, sim as any, pinMap({ DIN: 6 }));
 
     expect(sim.pinManager.onPinChange).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The first thing a program does with the line is to drive it LOW, which is
+   * told after every reset although nothing moves. The strip has seen the line
+   * rest since the last frame, so the next bit is the first of a new one.
+   */
+  it.each([
+    ['restarted by its own program', 5_000_000],
+    ['switched off and on, its clock with it', 1_000],
+  ])('begins with the first pixel when the board was %s', (_, start) => {
+    const pinManager = new PinManager();
+    let ns = 0;
+    const seen: number[][] = [];
+    createNeopixelDecoder({ pinManager, getCurrentNanos: () => ns }, 6, (...pixel) =>
+      seen.push(pixel),
+    );
+    const program = (byte: number) => {
+      const level = (high: boolean) => pinManager.triggerPinChange(6, high, 'mcu');
+      level(false);
+      ns += 300;
+      for (let bit = 23; bit >= 0; bit--) {
+        const width = (byte >> (bit % 8)) & 1 ? 800 : 400;
+        level(true);
+        ns += width;
+        level(false);
+        ns += 1250 - width;
+      }
+    };
+    ns = 1_000;
+    program(0x55);
+    pinManager.hardResetPinStates();
+    ns = start;
+    program(0xaa);
+    expect(seen).toEqual([
+      [0, 0x55, 0x55, 0x55],
+      [0, 0xaa, 0xaa, 0xaa],
+    ]);
   });
 });
 

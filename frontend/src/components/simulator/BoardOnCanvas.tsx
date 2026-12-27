@@ -22,6 +22,7 @@ import { Attiny85 } from '../velxio-components/Attiny85';
 import { PiPico, PiPicoW } from '../velxio-components/PiPicoW';
 import { Stm32Board } from '../velxio-components/Stm32Board';
 import { PinOverlay } from './PinOverlay';
+import type { PinClick } from '../../utils/wireStartPin';
 
 // The size table lives in utils/boardGeometry (the store needs it too, for
 // rotated pin positions); re-exported for existing importers.
@@ -45,7 +46,7 @@ interface BoardOnCanvasProps {
   onContextMenu?: (e: React.MouseEvent) => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
-  onPinClick: (componentId: string, pinName: string, x: number, y: number) => void;
+  onPinClick: (componentId: string, pinName: string, x: number, y: number, click: PinClick) => void;
   zoom?: number;
 }
 
@@ -150,7 +151,7 @@ export const BoardOnCanvas = ({
       // and each draws as itself: the Pico W's wireless module is not on a
       // plain Pico (issue #429).
       case 'raspberry-pi-pico':
-        return <PiPico id={id} x={x} y={y} />;
+        return <PiPico id={id} x={x} y={y} onboardLeds={onboardLeds} />;
       case 'pi-pico-w':
         return <PiPicoW id={id} x={x} y={y} />;
       // Each Pi draws as itself. Zero/1/2 used to borrow the Pi 3's picture

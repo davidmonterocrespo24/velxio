@@ -29,7 +29,7 @@
       },
       "import": "导入项目 (.vlx Velxio 或 .zip Wokwi)",
       "export": "将当前项目导出为 .zip 文件",
-      "uploadFirmware": "上传固件 (.hex, .bin, .elf, .ihex) 以跳过编译",
+      "uploadFirmware": "上传固件 (.hex, .bin, .elf, .uf2, .ihex) 以跳过编译",
       "toggleConsole": "切换输出控制台",
       "libHint": {
         "message": "缺少库？从",
@@ -47,8 +47,8 @@
       "githubSyncLabel": "同步到 GitHub",
       "uploadFirmwareLabel": "上传固件",
       "recordLabel": "录制仿真",
-      "themeToLight": "Switch to light theme",
-      "themeToDark": "Switch to dark theme",
+      "themeToLight": "切换到浅色主题",
+      "themeToDark": "切换到深色主题",
       "flash": {
         "label": "烧录",
         "title": "通过 USB 烧录到真实开发板",
@@ -56,6 +56,14 @@
         "active": "当前"
       },
       "dismissError": "关闭错误提示"
+    },
+    "firmware": {
+      "unreadable": "该固件文件已损坏或不完整。请重新编译或重新下载。",
+      "otherChip": "该固件适用于其他芯片（{{theirs}}）。这块开发板使用的是 {{chip}}。",
+      "nothingToStart": "该固件中没有适合这块开发板的程序：{{chip}} 从 {{address}} 启动，而该位置没有程序。",
+      "needsMerged": "该固件不包含 {{chip}} 的引导加载程序，没有它芯片无法启动。请上传合并后的 .bin：Arduino 生成的 *.merged.bin，或 esptool merge-bin 生成的文件。",
+      "tooLarge": "该固件过大：{{size}}。这块开发板最多支持 {{max}}。",
+      "takesNone": "这块开发板不支持固件文件。"
     },
     "fileExplorer": {
       "workspace": "工作区",
@@ -173,6 +181,7 @@
       "addComponentTitle": "添加元件",
       "add": "添加",
       "dismiss": "忽略",
+      "engineFailed": "{{board}} 的仿真已停止：{{reason}}",
       "removeBoard": "移除板",
       "wireCount_one": "{{count}} 根导线",
       "wireCount_other": "{{count}} 根导线",
@@ -195,6 +204,10 @@
         "uf2Download": "编译程序并下载用于开发板 USB 驱动器的 .uf2"
       },
       "wifiPanel": "WiFi 面板",
+      "addNodeHere": "在此处添加节点",
+      "wireInHand": "点击引脚以连接，点击空白处可让导线拐弯",
+      "probeWire": "添加到示波器",
+      "probeNothing": "这根导线上还没有示波器可以读取的信号。请将它连接到开发板引脚，或运行电路以计算其电压。",
       "dock": {
         "sdFiles": "SD 卡文件：上传你自己的文件，下载程序写入的文件",
         "settings": "开发板设置",
@@ -290,8 +303,8 @@
       "triggerLevel": "电平:",
       "triggerLevelTitle": "模拟触发通道必须穿越的电压。留空：每次采集的中间值。",
       "circuitNets": "电路网络",
-      "noNetsYet": "运行电路后可在此列出其网络，或右键单击导线并选择“Add to scope”。",
-      "noChannelsHintCircuit": "点击“+ 添加通道”选择电路中的网络，或右键单击导线并选择“Add to scope”。"
+      "noNetsYet": "运行电路后可在此列出其网络，或右键单击导线并选择“添加到示波器”。",
+      "noChannelsHintCircuit": "点击“+ 添加通道”选择电路中的网络，或右键单击导线并选择“添加到示波器”。"
     },
     "componentProps": {
       "close": "关闭",
@@ -338,7 +351,36 @@
       "auto": "自动",
       "clear": "清除输出",
       "close": "关闭",
-      "empty": "尚无编译输出。点击“编译”开始。"
+      "empty": "尚无编译输出。点击“编译”开始。",
+      "bluetooth": "Velxio 不仿真这块开发板的蓝牙：程序会停在启用蓝牙的地方。WiFi 可以正常使用。",
+      "bluetoothNoRadio": "ESP32-P4 本身没有无线功能，Velxio 也不仿真它旁边芯片的蓝牙：启用蓝牙会失败。WiFi 可以正常使用。"
+    },
+    "compileProgress": {
+      "compiling": "正在编译 {{board}}…",
+      "compilingBoards_one": "正在编译 {{count}} 块开发板…",
+      "compilingBoards_other": "正在编译 {{count}} 块开发板…",
+      "queued": "正在排队等待编译…",
+      "queuedHint": "编译已进入队列，会自动开始，绝不会被取消。",
+      "preparing": "正在准备编译…",
+      "done": "编译成功",
+      "failed": "编译失败",
+      "serverLoad": "服务器负载",
+      "load": {
+        "low": "空闲",
+        "moderate": "适中",
+        "high": "繁忙",
+        "peak": "非常繁忙"
+      },
+      "priority": "优先编译",
+      "showOutput": "查看输出",
+      "hide": "隐藏 (编译会继续)"
+    },
+    "newProject": {
+      "title": "新建项目",
+      "subtitle": "选择空白工作区，或选择一块带有可直接运行的 Blink 示例的开发板。这将替换当前工作区中的所有内容。",
+      "blankTitle": "空白项目",
+      "blankDesc": "空白工作区，自行添加开发板和元件",
+      "cancel": "取消"
     },
     "boardPicker": {
       "title": "添加板"
@@ -472,6 +514,7 @@
       "edit": "编辑",
       "view": "视图",
       "language": "语言",
+      "account": "账户",
       "help": "帮助",
       "newProject": "新建工作区",
       "newFile": "新建文件",
@@ -492,10 +535,10 @@
       "run": "运行",
       "hideExplorer": "隐藏文件资源管理器",
       "showExplorer": "显示文件资源管理器",
-      "appearance": "Appearance",
-      "themeDark": "Dark",
-      "themeLight": "Light",
-      "themeSystem": "Match system",
+      "appearance": "外观",
+      "themeDark": "深色",
+      "themeLight": "浅色",
+      "themeSystem": "跟随系统",
       "cut": "剪切",
       "copy": "复制",
       "paste": "粘贴",
@@ -507,7 +550,7 @@
       "datasheetTab": "数据手册",
       "examplesTitle": "示例项目",
       "productPage": "产品页面",
-      "datasheetPage": "Specifications",
+      "datasheetPage": "规格",
       "sensorValues": "传感器数值",
       "sensorValuesHint": "仿真开始时传感器使用的数值，Reset 也会恢复到这些数值。运行时拖动滑块不会改变它们。",
       "valueComma": "小数点请用英文句点（写 4.7k，不要写 4,7k）。",

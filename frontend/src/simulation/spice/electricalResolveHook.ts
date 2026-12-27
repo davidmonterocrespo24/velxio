@@ -24,3 +24,22 @@ export function requestElectricalResolve(): void {
     /* a failed solve must never break the chip's execution loop */
   }
 }
+
+type PartListener = (componentId: string) => void;
+
+const partListeners = new Set<PartListener>();
+
+/**
+ * A part puts something else into the circuit, by nothing that the canvas
+ * shows: a program has written the register of a DAC. The circuit is solved
+ * again, and who has cut a piece out of it (readBack) hears whose it is.
+ */
+export function partCircuitChanged(componentId: string): void {
+  requestElectricalResolve();
+  for (const listener of partListeners) listener(componentId);
+}
+
+export function onPartCircuitChange(listener: PartListener): () => void {
+  partListeners.add(listener);
+  return () => void partListeners.delete(listener);
+}

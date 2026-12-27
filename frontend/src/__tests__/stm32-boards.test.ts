@@ -236,7 +236,8 @@ describe('the supplies', () => {
   it('5V is 5 V and 3V3 is the logic rail, on every board', () => {
     for (const kind of KINDS) {
       const g = boardPinGroupFor(kind);
-      expect(g.vcc).toBe(3.3);
+      // UM1472 7.4: 3.0 V, behind a diode, on the Discovery
+      expect(g.vcc, kind).toBe(kind === 'stm32-f4-discovery' ? 3 : 3.3);
       expect(g.vcc_pins, kind).not.toContain('5V');
       expect(g.aux, kind).toMatchObject({ volts: 5 });
       for (const n of names(kind)) {

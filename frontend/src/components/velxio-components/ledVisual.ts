@@ -32,3 +32,29 @@ export function ledVisualColor(
 export function ledVisualOpacity(visual: OnboardLedVisual | undefined): number {
   return typeof visual === 'number' ? Math.sqrt(Math.min(1, Math.max(0, visual))) : 1;
 }
+
+/**
+ * Light the dot that lies on an LED's body (`size` px across), or put it out.
+ *
+ * A white-hot core inside the LED's colour and a halo around the body: at the
+ * zoom people work at (0.5 to 1) the body alone is a few px and reads as
+ * "slightly different grey", the halo is what says lit. The halo never shrinks
+ * below an 8 px body's, so a 0603 (the SuperMini's, the XIAO's) glows as wide
+ * as the DevKit V1's.
+ */
+export function lightLedDot(
+  el: HTMLElement,
+  visual: OnboardLedVisual | undefined,
+  size: number,
+  own: string | undefined,
+): void {
+  const color = ledVisualColor(visual, own);
+  if (!color) {
+    el.style.opacity = '0';
+    return;
+  }
+  const glow = Math.max(8, size);
+  el.style.background = `radial-gradient(circle, #ffffff 0%, ${color} 45%, ${color} 100%)`;
+  el.style.boxShadow = `0 0 ${glow}px ${Math.round(glow / 2)}px ${color}`;
+  el.style.opacity = String(ledVisualOpacity(visual));
+}

@@ -2,8 +2,7 @@
  * RP2040 PIO → GPIO → Servo test
  *
  * Tests the full chain: PIO state machine → GPIO output → listener callback.
- * This verifies that PIO side-set actually drives GPIO pins and that
- * the RP2040Simulator's synchronous PIO stepping works correctly.
+ * When a state machine does what it does is in rp2040-pio-clock.test.ts.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -281,35 +280,6 @@ describe('RP2040 PIO → GPIO chain', () => {
     const pin15Changes = pinChanges.filter((c) => c.pin === 15);
     expect(pin15Changes.length).toBeGreaterThan(0);
   });
-
-  it('stepPIO is accessible and works', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const stepPIO = (sim as any).stepPIO.bind(sim);
-    // Should not throw even with no PIO enabled
-    expect(() => stepPIO()).not.toThrow();
-  });
-
-  it('getPIOClockDiv returns default when no SM is enabled', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const getDiv = (sim as any).getPIOClockDiv.bind(sim);
-    expect(getDiv()).toBe(64);
-  });
-
-  it('getPIOClockDiv returns clockDivInt from enabled SM', () => {
-    const mcu = sim.getMCU()!;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pio0 = (mcu as any).pio[0];
-
-    // Set clock divider to 125 (SM0_CLKDIV: int part in bits [31:16])
-    pio0.writeUint32(SM0_CLKDIV, 125 << 16);
-
-    // Enable SM0
-    pio0.writeUint32(CTRL, 0x01);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const getDiv = (sim as any).getPIOClockDiv.bind(sim);
-    expect(getDiv()).toBe(125);
-  });
 });
 
 describe('RP2040 PIO servo pulse width measurement', () => {
@@ -349,7 +319,8 @@ describe('RP2040 PIO servo pulse width measurement', () => {
     pio0.writeUint32(INSTR_MEM0 + 16, pioSetPins(0)); // SET pins, 0
     pio0.writeUint32(INSTR_MEM0 + 20, pioNop()); // NOP
 
-    // Configure SM0: SET_BASE=15, SET_COUNT=1, wrap 1-5
+    // Configure SM0: SET_BASE=15, SET_COUNT=1, wrap 1-5, a tick every 64 cycles
+    pio0.writeUint32(SM0_CLKDIV, 64 << 16);
     pio0.writeUint32(SM0_PINCTRL, (15 << 5) | (1 << 26));
     pio0.writeUint32(SM0_EXECCTRL, (5 << 12) | (1 << 7)); // wrap 1-5
 
@@ -362,29 +333,14 @@ describe('RP2040 PIO servo pulse width measurement', () => {
     // Enable SM0
     pio0.writeUint32(CTRL, 0x01);
 
-    // Step PIO with clock advancement
-    // Each PIO step = 1 PIO cycle. Advance clock by clockDiv * CYCLE_NANOS per step.
-    const CYCLE_NANOS = 8; // 125 MHz
-    const clockDiv = 64; // typical servo divider
-    for (let i = 0; i < 100; i++) {
-      clock.tick(clockDiv * CYCLE_NANOS);
-      pio0.step();
-    }
+    // The engine's clock is all it takes: 8 ns a cycle, the rate the chip starts at
+    clock.tick(100 * 64 * 8);
 
-    console.log(`Servo transitions: ${JSON.stringify(transitions.slice(0, 20))}`);
-
-    // We should see alternating HIGH/LOW transitions
-    if (transitions.length >= 2) {
-      const risingIdx = transitions.findIndex((t) => t.state === true);
-      const fallingIdx = transitions.findIndex((t, i) => i > risingIdx && t.state === false);
-
-      if (risingIdx >= 0 && fallingIdx >= 0) {
-        const pulseMs = transitions[fallingIdx].timeMs - transitions[risingIdx].timeMs;
-        console.log(`Measured pulse width: ${(pulseMs * 1000).toFixed(1)} µs`);
-        expect(pulseMs).toBeGreaterThan(0);
-      }
-    }
-
-    expect(transitions.length).toBeGreaterThan(0);
+    // HIGH for three ticks of five, 512 ns each
+    const edges = transitions.filter((t, i) => i === 0 || t.state !== transitions[i - 1].state);
+    const high = edges.findIndex((t) => t.state);
+    expect(edges.length).toBeGreaterThan(30);
+    expect((edges[high + 1].timeMs - edges[high].timeMs) * 1e6).toBeCloseTo(1536, 6);
+    expect((edges[high + 2].timeMs - edges[high].timeMs) * 1e6).toBeCloseTo(2560, 6);
   });
 });

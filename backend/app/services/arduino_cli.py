@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from app.core.hooks import materialize_library_scope, scope_retry_allowed
+from app.services.library_search import LibrarySearch
 from app.services.partition_table import (
     USER_PARTITIONS_NAME,
     parse_user_partition_csv,
@@ -319,6 +320,32 @@ _KEYPAD_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Keypad\.h[>"]', re
 _INPUT_PULLUP_DEFINED = re.compile(r"^[ \t]*#[ \t]*define[ \t]+INPUT_PULLUP\b", re.MULTILINE)
 
 
+# What a project can hold that the STM32 core includes nothing from.
+_NOT_FOR_THE_STM32_CORE = frozenset(
+    (".ino", ".pde", ".c", ".cpp", ".cc", ".cxx", ".md", ".txt", ".json", ".csv", ".html")
+)
+
+
+def stm32_core_reads_the_project(names) -> bool:
+    """Whether a file of the project can end up inside the compiled core.
+
+    The STM32 core is compiled with the sketch's folder first on its include
+    path: a hal_conf_extra.h there sets its serial buffers and HAL modules, and
+    any header with a name the core includes is found before the core's own.
+    arduino-cli keeps the compiled core for the board's next build, and tells
+    one core from another by the board and its options, not by what went into
+    it. So one project's settings went into the next one's program: with bigger
+    serial buffers in the first, a sketch with a serial port of its own
+    (`Uart Port2(PA3, PA2)`) printed nothing. In the other order the settings
+    were left out of the core.
+
+    Such a project is built with a core of its own, which takes a few seconds
+    more. It goes by the kind of file, not by a list of the core's headers:
+    that list changes with each release of the core.
+    """
+    return any(Path(name).suffix.lower() not in _NOT_FOR_THE_STM32_CORE for name in names)
+
+
 def prepare_stm32_sketch(sketch_dir: Path, sources: dict[str, str]) -> list[str]:
     """Put the empty header in a sketch for an STM32, unless it has its own.
 
@@ -347,6 +374,59 @@ def prepare_stm32_sketch(sketch_dir: Path, sources: dict[str, str]) -> list[str]
             "#define INPUT_PULLUP INPUT_PULLUP"
         )
     return notes
+
+
+# The STM32 core's `usb` menu ("USB support" in the Arduino IDE): what a sketch has on
+# the chip's own USB. The board's `usb` option is one of its values.
+_STM32_USB_MENU = {
+    "none": "None",
+    "CDCgen": "CDC (generic 'Serial' supersede U(S)ART)",
+    "CDC": "CDC (no generic 'Serial')",
+    "HID": "HID (keyboard and mouse)",
+}
+# What a sketch cannot be built without: the core's Keyboard.h and Mouse.h stop a build
+# that has no HID, and SerialUSB is declared with a serial port there alone.
+_STM32_USB_NEEDS = [
+    ("Keyboard.h", re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Keyboard\.h[>"]', re.MULTILINE), "HID"),
+    ("Mouse.h", re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]Mouse\.h[>"]', re.MULTILINE), "HID"),
+    ("SerialUSB", re.compile(r"\bSerialUSB\b"), "CDC"),
+]
+_NO_CODE = frozenset((".md", ".txt", ".json", ".csv", ".html"))
+
+
+def stm32_fqbn_with_options(
+    fqbn: str, board_options: dict | None, sources: dict[str, str],
+) -> tuple[str, list[str]]:
+    """The FQBN an STM32 build is run with, and what the build log says of it.
+
+    `usb` of the board's options is the core's menu of that name. Without it the sketch
+    gets what it cannot be built without. `sources` is the project, text by file name:
+    a Keyboard.h of its own is not the core's. An option the FQBN carries stays.
+    """
+    parts = fqbn.split(":")
+    if len(parts) not in (3, 4) or (len(parts) == 4 and re.search(r"(^|,)usb=", parts[3])):
+        return fqbn, []
+    chosen = _option_text((board_options if isinstance(board_options, dict) else {}).get("usb"))
+    notes: list[str] = []
+    if chosen not in _STM32_USB_MENU:
+        chosen = None
+        files = {Path(name).name for name in sources}
+        code = [text for name, text in sources.items() if Path(name).suffix.lower() not in _NO_CODE]
+        for word, pattern, value in _STM32_USB_NEEDS:
+            # The comments are taken out of a file only when it has the word somewhere.
+            if word not in files and any(
+                pattern.search(text) and pattern.search(_strip_comments(text)) for text in code
+            ):
+                chosen = value
+                notes.append(
+                    f"[velxio] building with USB support, {_STM32_USB_MENU[value]}: the sketch "
+                    f"uses {word} (in the Arduino IDE it is chosen under Tools, here under "
+                    "Board Options)"
+                )
+                break
+    if chosen is None or chosen == "none":
+        return fqbn, notes
+    return f"{fqbn}{',' if len(parts) == 4 else ':'}usb={chosen}", notes
 
 
 _FQBN_BOARD_OK = re.compile(r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+")
@@ -481,6 +561,9 @@ class ArduinoCLIService:
     CORE_INSTALL_VERSIONS: dict[str, str] = {
         "ATTinyCore:avr": "1.4.1",
     }
+
+    # Made at the first search.
+    _library_search: LibrarySearch | None = None
 
     def __init__(self, cli_path: str = "arduino-cli"):
         self.cli_path = cli_path
@@ -806,12 +889,13 @@ class ArduinoCLIService:
         name matches the directory ("sketch").  If none exists we promote the
         first .ino file to sketch.ino automatically.
 
-        `board_options` are the ESP32 Board Options of the UI (partition
-        scheme, CPU frequency, flash, PSRAM, debug level, cores). For an
-        ESP32 board they become the FQBN's menu options, kept to what the
-        board offers (esp32_fqbn_with_options); a partitions.csv among the
-        files replaces the scheme's table when it is usable. Other families
-        have no such options and ignore them.
+        `board_options` are the Board Options of the UI. An ESP32's
+        (partition scheme, CPU frequency, flash, PSRAM, debug level, cores)
+        become the FQBN's menu options, kept to what the board offers
+        (esp32_fqbn_with_options); a partitions.csv among the files replaces
+        the scheme's table when it is usable. An STM32's say what it has on
+        the chip's USB (stm32_fqbn_with_options). Other families have none
+        and ignore them.
 
         `allowed_libraries` is the per-board manifest = library resolution SCOPE
         (P2.1f). When set, ONLY those libraries are made visible to arduino-cli
@@ -986,11 +1070,16 @@ class ArduinoCLIService:
                             )
                     cmd += ["--output-dir", str(build_dir), str(sketch_dir)]
                 else:
+                    fqbn = board_fqbn
                     if self._is_stm32_board(board_fqbn):
-                        build_notes += prepare_stm32_sketch(
-                            sketch_dir, {f["name"]: f["content"] for f in files},
-                        )
-                    cmd = [self.cli_path, "compile", "--fqbn", board_fqbn,
+                        sources = {f["name"]: f["content"] for f in files}
+                        fqbn, build_notes = stm32_fqbn_with_options(fqbn, board_options, sources)
+                        build_notes += prepare_stm32_sketch(sketch_dir, sources)
+                        if stm32_core_reads_the_project(sources):
+                            compile_env["ARDUINO_BUILD_CACHE_PATH"] = str(
+                                Path(temp_dir) / "build-cache"
+                            )
+                    cmd = [self.cli_path, "compile", "--fqbn", fqbn,
                            "--output-dir", str(build_dir),
                            str(sketch_dir)]
                 print(f"Running command: {' '.join(cmd)}")
@@ -1293,65 +1382,14 @@ class ArduinoCLIService:
 
     async def search_libraries(self, query: str) -> dict:
         """
-        Search for Arduino libraries
+        Search for Arduino libraries: {"success": True, "body": JSON bytes}, or
+        {"success": False, "error", "raw_error"}. See library_search.py.
         """
-        try:
-            def _run():
-                return subprocess.run(
-                    # "--" ends arduino-cli's options: a query that starts with "-" is
-                    # searched for, never read as an option (velxio/velxio-prod#236).
-                    [self.cli_path, "lib", "search", "--format", "json", "--", query],
-                    capture_output=True, text=True, encoding='utf-8', errors='replace'
-                )
-
-            result = await asyncio.to_thread(_run)
-            stdout, stderr = result.stdout, result.stderr
-
-            if result.returncode != 0:
-                print(f"Error searching libraries: {stderr}")
-                return {
-                    "success": False,
-                    "error": humanize_cli_error(stderr or stdout, action="search libraries"),
-                    "raw_error": stderr,
-                }
-
-            import json
-            try:
-                results = json.loads(stdout)
-                libraries = results.get("libraries", [])
-
-                # arduino-cli search returns each lib with a "releases" dict.
-                # Inject a "latest" key with the data of the highest version so the
-                # frontend can access lib.latest.version / author / sentence directly.
-                def _parse_version(v: str):
-                    try:
-                        parts = v.split(".")
-                        # Reject if any part is not a digit (filters out "1_2_3", "beta", "latest")
-                        if any(not p.isdigit() for p in parts):
-                            return (0,)
-                        return tuple(int(p) for p in parts)
-                    except Exception:
-                        return (0,)
-
-                for lib in libraries:
-                    releases = lib.get("releases") or {}
-                    if releases:
-                        latest_key = max(releases.keys(), key=_parse_version)
-                        lib["latest"] = {**releases[latest_key], "version": latest_key}
-
-                return {"success": True, "libraries": libraries}
-            except json.JSONDecodeError:
-                # rc was 0 but stdout is not JSON: arduino-cli printed a
-                # progress/warning line ahead of (or instead of) the payload.
-                return {
-                    "success": False,
-                    "error": humanize_cli_error(stderr or stdout, action="search libraries"),
-                    "raw_error": (stderr or stdout)[:2000],
-                }
-
-        except Exception as e:
-            print(f"Exception searching libraries: {e}")
-            return {"success": False, "error": str(e)}
+        if self._library_search is None:
+            self._library_search = LibrarySearch(
+                self.cli_path, lambda said: humanize_cli_error(said, action="search libraries")
+            )
+        return await self._library_search.find(query)
 
     async def install_library(self, library_name: str) -> dict:
         """

@@ -107,6 +107,16 @@ except KeyboardInterrupt:
     GPIO.cleanup()
 `;
 
+/** The texts above: what the app puts in a board's first file by itself,
+ *  nobody's work (utils/boardlessSketch.ts). */
+export const STARTER_CONTENTS: readonly string[] = [
+  DEFAULT_INO_CONTENT,
+  DEFAULT_MICROPYTHON_CONTENT,
+  DEFAULT_ESP32_MICROPYTHON_CONTENT,
+  DEFAULT_ESPIDF_CONTENT,
+  DEFAULT_PY_CONTENT,
+];
+
 const DEFAULT_FILE: WorkspaceFile = {
   id: MAIN_ID,
   name: 'sketch.ino',
@@ -138,6 +148,19 @@ export const CHIP_GROUP_PREFIX = 'group-chip-';
  * workflow.
  */
 export type EditorViewMode = 'code' | 'circuit' | 'both';
+
+/** A file group put aside: its files (the store's own objects), its empty
+ *  folders and its tabs. */
+export interface KeptGroup {
+  groupId: string;
+  files: WorkspaceFile[];
+  folders: string[];
+  openFileIds: string[];
+  activeFileId: string;
+  /** No board has them: the first one came with a program of its own
+   *  (utils/boardlessSketch.ts, putProgramAside). */
+  aside?: true;
+}
 
 interface RevealLocation {
   groupId: string;
@@ -176,6 +199,10 @@ interface EditorState {
   activeGroupFileId: Record<string, string>;
   /** Open file IDs within each group */
   openGroupFileIds: Record<string, string[]>;
+  /** The program the canvas had with no board, as its first board found it.
+   *  Removing a board deletes its files. The last one of such a canvas leaves
+   *  them there, or else this (utils/boardlessSketch.ts, programAfter). */
+  programBeforeBoard: KeptGroup | null;
 
   // ── Folders ──────────────────────────────────────────────────────────────
   /**
@@ -205,9 +232,12 @@ interface EditorState {
   loadFiles: (files: { name: string; content: string }[]) => void;
 
   // File group management
+  /** `boardKind` picks the default file; without it the group's id does, which
+   *  names the kind only on the first board of it. */
   createFileGroup: (
     groupId: string,
     languageModeOrFiles?: string | { name: string; content: string }[],
+    boardKind?: string,
   ) => void;
   deleteFileGroup: (groupId: string) => void;
   setActiveGroup: (groupId: string) => void;
@@ -270,6 +300,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeGroupId: DEFAULT_GROUP_ID,
   activeGroupFileId: { [DEFAULT_GROUP_ID]: MAIN_ID },
   openGroupFileIds: { [DEFAULT_GROUP_ID]: [MAIN_ID] },
+  programBeforeBoard: null,
 
   codeChangedSinceLastCompile: true,
   markCompiled: () => set({ codeChangedSinceLastCompile: false }),
@@ -481,6 +512,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   createFileGroup: (
     groupId: string,
     languageModeOrFiles?: string | { name: string; content: string }[],
+    boardKind?: string,
   ) => {
     set((s) => {
       if (s.fileGroups[groupId]) return s; // already exists
@@ -499,15 +531,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           modified: false,
         }));
       } else {
-        // Determine default file by group name convention or language mode.
+        // Determine default file by the board's kind and the language mode.
         // All QEMU-Linux boards (Pi Zero/1/2/3/4/5 plus overlay piFamily
-        // kinds like the UNIHIKER) default to script.py. Group ids follow
-        // `group-<boardId>`; the first board of a kind uses the kind as its
-        // id, later instances append '-N'. Test the FULL id first — kinds
-        // themselves end in digits ('raspberry-pi-3'), so stripping the
-        // numeric suffix unconditionally would mangle them ('raspberry-pi'
-        // matched nothing and Pis regressed to sketch.ino).
-        const boardIdPart = groupId.replace(/^group-/, '');
+        // kinds like the UNIHIKER) default to script.py. A caller that gives
+        // no kind leaves the group's id, `group-<boardId>`: the first board of
+        // a kind uses the kind as its id, later instances append '-N'. Test
+        // the FULL id first — kinds themselves end in digits
+        // ('raspberry-pi-3'), so stripping the numeric suffix unconditionally
+        // would mangle them ('raspberry-pi' matched nothing and Pis regressed
+        // to sketch.ino). The id is a guess: a second Pico,
+        // 'raspberry-pi-pico-2', opened with the RPi.GPIO script (2026-12-22).
+        const boardIdPart = boardKind ?? groupId.replace(/^group-/, '');
         const isPi =
           isPiBoardKind(boardIdPart) || isPiBoardKind(boardIdPart.replace(/-\d+$/, ''));
         const isMicroPython = languageMode === 'micropython';
@@ -519,7 +553,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         // (m5stack-core, cardputer-adv), and those used to be seeded the Pico's
         // `Pin(25)` blink, a dead pin on both.
         const isEsp32 =
-          groupId.includes('esp32') ||
+          boardIdPart.includes('esp32') ||
           getProBoard(boardIdPart)?.esp32Family !== undefined ||
           getProBoard(boardIdPart.replace(/-\d+$/, ''))?.esp32Family !== undefined;
         if (languageMode === 'espidf') {

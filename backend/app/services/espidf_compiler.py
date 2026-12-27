@@ -2755,7 +2755,42 @@ class ESPIDFCompiler:
         f = board_fqbn.lower()
         if 'esp32s3' in f:
             return True
-        return any(v in f for v in ('nano_nora', 'm5stack_cardputer', 'm5stack_stamps3', 'm5stamp_s3'))
+        if any(v in f for v in ('nano_nora', 'm5stack_cardputer', 'm5stack_stamps3', 'm5stamp_s3')):
+            return True
+        # Any other board of the core: boards.txt says which chip it carries
+        # (lolin_s3_mini, lilygo_t_display_s3, um_feathers3 name no chip).
+        return self._boards_txt_mcu(board_fqbn) == 'esp32s3'
+
+    # (board id, core root) -> build.mcu; boards.txt never changes at runtime.
+    _mcu_cache: dict = {}
+
+    def _boards_txt_mcu(self, board_fqbn: str) -> str | None:
+        """``<board>.build.mcu`` from arduino-esp32's boards.txt, or None when no
+        installed core defines the board."""
+        board_id, _ = self._fqbn_board_id_and_options(board_fqbn)
+        if not board_id:
+            return None
+        needle = f'{board_id}.build.mcu='
+        for root in (
+            os.environ.get('ARDUINO_ESP32_V3_PATH', '/opt/arduino-esp32-3'),
+            os.environ.get('ARDUINO_ESP32_PATH', '/opt/arduino-esp32'),
+        ):
+            if not root:
+                continue
+            key = (board_id, root)
+            if key not in self._mcu_cache:
+                try:
+                    text = (Path(root) / 'boards.txt').read_text(encoding='utf-8', errors='ignore')
+                except OSError:
+                    # Not cached: a core that is not there yet may be later.
+                    continue
+                self._mcu_cache[key] = next(
+                    (ln.split('=', 1)[1].strip() for ln in text.splitlines() if ln.startswith(needle)),
+                    None,
+                )
+            if self._mcu_cache[key]:
+                return self._mcu_cache[key]
+        return None
 
     # Cache: boards.txt is a few hundred KB and never changes at runtime.
     _variant_cache: dict = {}

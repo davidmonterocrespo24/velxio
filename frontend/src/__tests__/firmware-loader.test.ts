@@ -14,13 +14,15 @@ import { join } from 'path';
 import {
   detectFirmwareFormat,
   detectArchitectureFromElf,
-  extractLoadSegmentsFromElf,
-  binaryToIntelHex,
   readFirmwareFile,
 } from '../utils/firmwareLoader';
+import { binaryToIntelHex, FirmwareRefusal, readElf } from '../utils/firmwareFormats';
 import { hexToUint8Array } from '../utils/hexParser';
 import { AVRSimulator } from '../simulation/AVRSimulator';
 import { PinManager } from '../simulation/PinManager';
+import type { BoardKind } from '../types/board';
+import { SAMPLES } from './helpers/boardUploads';
+import { fileOf, uf2File, type Piece } from './helpers/firmwareFiles';
 
 // ── Mock requestAnimationFrame (not available in Node) ───────────────────────
 beforeEach(() => {
@@ -118,9 +120,12 @@ function buildElf32Header(opts: {
 // ═════════════════════════════════════════════════════════════════════════════
 
 describe('firmwareLoader — format detection', () => {
-  it('detects Intel HEX by magic byte (colon)', () => {
+  it('detects Intel HEX by its first record, and not by a colon alone', () => {
     const hex = new TextEncoder().encode(':00000001FF\n');
     expect(detectFirmwareFormat('firmware', hex)).toBe('hex');
+    // An ATtiny85's program begins with a jump, whose first byte can be any.
+    const jump = new Uint8Array([0x3a, 0xc0, 0x55, 0xc0, 0x54, 0xc0, 0x53, 0xc0, 0x52, 0xc0]);
+    expect(detectFirmwareFormat('blink.bin', jump)).toBe('bin');
   });
 
   it('detects Intel HEX by .hex extension', () => {
@@ -141,6 +146,12 @@ describe('firmwareLoader — format detection', () => {
   it('detects ELF by .elf extension', () => {
     const data = new Uint8Array([0x00, 0x01, 0x02]);
     expect(detectFirmwareFormat('blink.elf', data)).toBe('elf');
+  });
+
+  it('detects UF2 by its first words, whatever its name, and by .uf2 extension', () => {
+    const uf2 = new Uint8Array([0x55, 0x46, 0x32, 0x0a, 0x57, 0x51, 0x5d, 0x9e, 0, 0]);
+    expect(detectFirmwareFormat('firmware.bin', uf2)).toBe('uf2');
+    expect(detectFirmwareFormat('blink.uf2', new Uint8Array([0x00]))).toBe('uf2');
   });
 
   it('defaults to bin for unknown formats', () => {
@@ -212,6 +223,124 @@ describe('firmwareLoader — ELF architecture detection', () => {
   });
 });
 
+describe('firmwareLoader — which boards an ELF is for', () => {
+  /** The board refuses one for another processor, before it looks at what the file holds. */
+  const fits = async (machine: number, kind: BoardKind) => {
+    const segments = [{ type: 1, offset: 84, paddr: 0, filesz: 32 }];
+    const file = mockFile('firmware.elf', buildElf32Header({ machine, segments }));
+    const refusal = await readFirmwareFile(file, kind).catch((err) => err);
+    return !(refusal instanceof FirmwareRefusal && refusal.code === 'otherChip');
+  };
+
+  it.each([
+    [0x28, 'ARM', ['stm32-bluepill', 'stm32-f4-discovery', 'raspberry-pi-pico', 'pi-pico-w']],
+    [0x53, 'AVR', ['arduino-uno', 'arduino-nano', 'arduino-mega', 'attiny85']],
+    [0x5e, 'Xtensa', ['esp32', 'esp32-cam', 'esp32-s3', 'arduino-nano-esp32']],
+    [0xf3, 'RISC-V', ['esp32-c3', 'xiao-esp32-c3']],
+  ] as Array<[number, string, BoardKind[]]>)('machine %i (%s)', async (machine, _name, kinds) => {
+    for (const kind of kinds) expect(await fits(machine, kind), kind).toBe(true);
+    // An x86 program is for none of them, and each family's for no other's.
+    for (const kind of kinds) expect(await fits(0x03, kind), kind).toBe(false);
+    for (const kind of ['stm32-bluepill', 'arduino-uno', 'esp32', 'esp32-c3'] as BoardKind[]) {
+      expect(await fits(machine, kind), kind).toBe(kinds.includes(kind));
+    }
+  });
+});
+
+describe('firmwareLoader — a file that is not a whole ELF', () => {
+  /** A program in two segments, which begins as the board's chip wants it. */
+  function filesFor(machine: number, paddr: number, start = new Uint8Array(0)) {
+    const segments = [
+      { type: 1, offset: 116, paddr, filesz: 256 },
+      { type: 1, offset: 372, paddr: paddr + 256, filesz: 200 },
+    ];
+    const elf = buildElf32Header({ machine, segments });
+    const headersLast = buildElf32Header({ machine, segments, phoff: 572 });
+    for (const file of [elf, headersLast]) file.set(start, 116);
+    const of64Bits = Uint8Array.from(elf);
+    of64Bits[4] = 2;
+    const page = new TextEncoder().encode('<!DOCTYPE html>Not found');
+    const broken: [what: string, bytes: Uint8Array, why: string][] = [
+      ['cut in its program', elf.slice(0, 400), 'extends beyond file'],
+      ['cut in its program headers', headersLast.slice(0, 616), 'program headers are not whole'],
+      ['cut in its header', elf.slice(0, 40), 'its header is not whole'],
+      ['that is empty', new Uint8Array(0), 'not an ELF file'],
+      ['that is a web page', page, 'not an ELF file'],
+      ['of 64 bits', of64Bits, 'Only 32-bit ELF files'],
+      ['with nothing to load', buildElf32Header({ machine }), 'no program headers'],
+    ];
+    return { whole: [elf, headersLast], broken };
+  }
+  const blink = readFileSync(join(RP2040_FIXTURE_DIR, 'rp2040-blink.ino.bin'));
+
+  // An STM32 takes the file as it is, and it has to be as good as any other board's.
+  describe.each([
+    ['stm32-bluepill', filesFor(0x28, 0x08000000)],
+    ['raspberry-pi-pico', filesFor(0x28, 0x10000000, blink.subarray(0, 256))],
+    ['arduino-uno', filesFor(0x53, 0)],
+  ] as Array<[BoardKind, ReturnType<typeof filesFor>]>)('%s', (kind, { whole, broken }) => {
+    it.each(broken)('refuses one %s', async (_what, bytes, why) => {
+      await expect(readFirmwareFile(mockFile('firmware.elf', bytes), kind)).rejects.toThrow(why);
+    });
+
+    it('takes a whole one', async () => {
+      for (const bytes of whole) {
+        const { format } = await readFirmwareFile(mockFile('firmware.elf', bytes), kind);
+        expect(format).toBe('elf');
+      }
+    });
+  });
+});
+
+describe('firmwareLoader — STM32', () => {
+  it('hands an ELF over whole: its segments say where in the flash the program goes', async () => {
+    const elf = buildElf32Header({
+      machine: 0x28,
+      segments: [{ type: 1, offset: 84, paddr: 0x08002000, filesz: 32 }],
+    });
+    const result = await readFirmwareFile(mockFile('behind.elf', elf), 'stm32-bluepill');
+    expect(result.format).toBe('elf');
+    expect(Uint8Array.from(atob(result.program), (c) => c.charCodeAt(0))).toEqual(elf);
+  });
+
+  it('passes a .hex as its text and a .bin in base64', async () => {
+    const hex = binaryToIntelHex(Uint8Array.of(1, 2, 3));
+    expect((await readFirmwareFile(mockFile('a.hex', hex), 'stm32-bluepill')).program).toBe(hex);
+    const bin = await readFirmwareFile(mockFile('a.bin', Uint8Array.of(1, 2, 3)), 'stm32-bluepill');
+    expect(bin.program).toBe(btoa('\x01\x02\x03'));
+  });
+});
+
+describe('firmwareLoader — UF2 for an STM32', () => {
+  const { address, data } = SAMPLES.STM32F4;
+
+  it.each([
+    ['any F4', 0x57755a57],
+    ['the F407', 0x6d0922fa],
+    ['the F407VG of the Discovery', 0x8fb060fe],
+    ['the F411xE of the Black Pill', 0x2dc309c5],
+    ['the F411xC', 0x06d1097b],
+  ])('is taken by an F4 board, and by no F1, when it is for %s', async (_chip, family) => {
+    const upload = (kind: BoardKind) =>
+      readFirmwareFile(fileOf('app.uf2', uf2File({ address, data }, family)), kind);
+    const { program } = await upload('stm32-f4-discovery');
+    expect(hexToUint8Array(program, data.length, address)).toEqual(data);
+    await expect(upload('stm32-bluepill')).rejects.toMatchObject({
+      code: 'otherChip',
+      params: { theirs: 'STM32F4', chip: 'STM32F1' },
+    });
+  });
+
+  it('is refused when the chip starts nothing from it', async () => {
+    const refused = (piece: Piece) =>
+      expect(
+        readFirmwareFile(fileOf('app.uf2', uf2File(piece)), 'stm32-blackpill'),
+      ).rejects.toMatchObject({ code: 'nothingToStart', params: { address: '0x8000000' } });
+    await refused({ address: address + 0x10000, data }); // behind a bootloader it does not have
+    await refused({ address: 0x2000, data }); // for a chip with its flash elsewhere
+  });
+});
+
 describe('firmwareLoader — binaryToIntelHex round-trip', () => {
   it('converts 10 bytes and round-trips through hexParser', () => {
     const original = new Uint8Array([0x0f, 0xef, 0x04, 0xb9, 0x00, 0xe2, 0x05, 0xb9, 0xff, 0xcf]);
@@ -253,65 +382,87 @@ describe('firmwareLoader — binaryToIntelHex round-trip', () => {
   });
 });
 
-describe('firmwareLoader — extractLoadSegmentsFromElf', () => {
-  it('extracts PT_LOAD segments from synthetic ELF', () => {
-    const dataOffset = 52 + 32; // header + 1 program header
-    const elf = buildElf32Header({
-      machine: 0x53,
-      segments: [{ type: 1 /* PT_LOAD */, offset: dataOffset, paddr: 0x0000, filesz: 16 }],
-    });
-    const result = extractLoadSegmentsFromElf(elf);
-    expect(result.length).toBe(16);
-    // Verify data matches what buildElf32Header wrote
-    for (let i = 0; i < 16; i++) {
-      expect(result[i]).toBe((i + 1) & 0xff);
+describe('firmwareLoader — a program over 64 KB', () => {
+  /** 70 KB with a mark at each end and on both sides of the 64 KB. */
+  const big = () => {
+    const image = new Uint8Array(70 * 1024);
+    for (const at of [0, 0xffff, 0x10000, image.length - 1]) image[at] = 1 + (at % 251);
+    return image;
+  };
+
+  it('says where its second 64 KB go, and comes back whole', () => {
+    const lines = binaryToIntelHex(big()).split('\n');
+    expect(lines[4096]).toBe(':020000040001F9');
+    expect(lines[4097]).toMatch(/^:10000000/);
+    expect(lines.filter((line) => line.slice(7, 9) === '04')).toHaveLength(1);
+    expect(hexToUint8Array(lines.join('\n'))).toEqual(big());
+  });
+
+  it('reads the segments of avr-objcopy (type 02) and the upper halves of others (type 04)', () => {
+    const at = (record: string) =>
+      hexToUint8Array(`:0100000011EE\r\n${record}\r\n:0100080022D5\r\n:00000001FF\r\n`);
+    for (const [record, address] of [
+      [':020000021000EC', 0x10008],
+      [':020000022000DC', 0x20008],
+      [':020000040001F9', 0x10008],
+      [':020000040003F7', 0x30008],
+    ] as const) {
+      const image = at(record);
+      expect(image.length).toBe(address + 1);
+      expect([image[0], image[8], image[address]]).toEqual([0x11, 0, 0x22]);
     }
   });
 
-  it('extracts multiple PT_LOAD segments and sorts by address', () => {
-    const seg1Offset = 52 + 64; // after 2 program headers
-    const seg2Offset = seg1Offset + 8;
-    const elf = buildElf32Header({
-      machine: 0x28,
-      segments: [
-        { type: 1, offset: seg2Offset, paddr: 0x1000, filesz: 8 }, // higher addr first
-        { type: 1, offset: seg1Offset, paddr: 0x0000, filesz: 8 }, // lower addr second
-      ],
-    });
-    const result = extractLoadSegmentsFromElf(elf);
-    // Should include gap between 0x0000+8 and 0x1000+8
-    expect(result.length).toBe(0x1000 + 8);
+  it('is read into the flash of a chip: from its base on, and no further than it goes', () => {
+    // 1 byte at 0x08000000, 4 at 0x0800000E, 1 at 0x1FFF0000.
+    const hex = [
+      ':020000040800F2',
+      ':0100000011EE',
+      ':04000E0001020304E4',
+      ':020000041FFFDC',
+      ':0100000022DD',
+      ':00000001FF',
+    ].join('\n');
+    const flash = hexToUint8Array(hex, 16, 0x08000000);
+    expect(Array.from(flash)).toEqual([0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2]);
+    expect(hexToUint8Array(hex, 16).length).toBe(0);
   });
 
-  it('skips non-PT_LOAD segments', () => {
-    const dataOffset = 52 + 64;
+  it('is not made of what an AVR ELF keeps for the EEPROM and the fuses', async () => {
     const elf = buildElf32Header({
       machine: 0x53,
       segments: [
-        { type: 2 /* PT_DYNAMIC */, offset: dataOffset, paddr: 0x0000, filesz: 16 },
-        { type: 1 /* PT_LOAD */, offset: dataOffset + 16, paddr: 0x0000, filesz: 8 },
+        { type: 1, offset: 148, paddr: 0, filesz: 6 },
+        { type: 1, offset: 154, paddr: 0x810000, filesz: 2 },
+        { type: 1, offset: 156, paddr: 0x820000, filesz: 3 },
       ],
     });
-    const result = extractLoadSegmentsFromElf(elf);
-    expect(result.length).toBe(8);
+    elf.set([0x0c, 0x94, 0x34, 0x00, 0xff, 0xcf, 0xa5, 0x5a, 0xff, 0xde, 0xfd], 148);
+    const { program } = await readFirmwareFile(mockFile('eeprom.elf', elf), 'arduino-uno');
+    expect(Array.from(hexToUint8Array(program))).toEqual([0x0c, 0x94, 0x34, 0x00, 0xff, 0xcf]);
+  });
+});
+
+describe('firmwareLoader: the segments of an ELF', () => {
+  it('are its PT_LOAD ones, each at its physical address, in the order of the file', () => {
+    const elf = buildElf32Header({
+      machine: 0x28,
+      segments: [
+        { type: 1, offset: 156, paddr: 0x1000, filesz: 8 },
+        { type: 2 /* PT_DYNAMIC */, offset: 148, paddr: 0x0000, filesz: 8 },
+        { type: 1, offset: 164, paddr: 0x0000, filesz: 4 },
+      ],
+    });
+    expect(readElf(elf)).toEqual([
+      { address: 0x1000, data: Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8) },
+      { address: 0x0000, data: Uint8Array.of(1, 2, 3, 4) },
+    ]);
   });
 
-  it('throws on ELF with no program headers', () => {
-    const elf = buildElf32Header({ machine: 0x53, phoff: 0, phnum: 0 });
-    expect(() => extractLoadSegmentsFromElf(elf)).toThrow('no program headers');
-  });
-
-  it('parses existing ESP32-C3 blink.elf fixture', () => {
-    const elfPath = join(ESP32C3_FIXTURE_DIR, 'blink.elf');
-    if (!existsSync(elfPath)) return; // skip if fixture missing
-    const elfData = new Uint8Array(readFileSync(elfPath));
-
-    const info = detectArchitectureFromElf(elfData);
-    expect(info).not.toBeNull();
-    expect(info!.architectureName).toBe('RISC-V');
-
-    const segments = extractLoadSegmentsFromElf(elfData);
-    expect(segments.length).toBeGreaterThan(0);
+  it('are read from the ESP32-C3 blink.elf fixture', () => {
+    const elfData = new Uint8Array(readFileSync(join(ESP32C3_FIXTURE_DIR, 'blink.elf')));
+    expect(detectArchitectureFromElf(elfData)!.architectureName).toBe('RISC-V');
+    expect(readElf(elfData).length).toBeGreaterThan(0);
   });
 });
 
@@ -492,26 +643,15 @@ describe('firmwareLoader — ESP32-C3 integration (fixture)', () => {
     expect(info!.suggestedBoard).toBe('esp32-c3');
   });
 
-  it('readFirmwareFile loads .bin for ESP32-C3 board → base64', async () => {
-    if (!esp32BinData) return;
-    const file = mockFile('blink.bin', esp32BinData);
-    const result = await readFirmwareFile(file, 'esp32-c3');
-
-    expect(result.format).toBe('bin');
-    const decoded = atob(result.program);
-    expect(decoded.length).toBe(esp32BinData.length);
-  });
-
-  it('readFirmwareFile loads .elf for ESP32-C3 board → base64', async () => {
-    if (!esp32ElfData) return;
-    const file = mockFile('blink.elf', esp32ElfData);
-    const result = await readFirmwareFile(file, 'esp32-c3');
-
-    expect(result.format).toBe('elf');
-    expect(result.elfInfo!.architectureName).toBe('RISC-V');
-    // base64 output
-    const decoded = atob(result.program);
-    expect(decoded.length).toBeGreaterThan(0);
+  it('is a program with no bootloader: the board refuses it in both forms', async () => {
+    for (const [name, data] of [
+      ['blink.bin', esp32BinData],
+      ['blink.elf', esp32ElfData],
+    ] as const) {
+      await expect(readFirmwareFile(mockFile(name, data!), 'esp32-c3')).rejects.toMatchObject({
+        code: 'needsMerged',
+      });
+    }
   });
 });
 
@@ -551,43 +691,38 @@ describe('firmwareLoader — cross-format compatibility', () => {
     expect(() => atob(result.program)).not.toThrow();
   });
 
-  it('.hex file loaded for ESP32-C3 → still works (HEX text passed through)', async () => {
-    if (!avrHexData) return;
-    const file = mockFile('blink.hex', avrHexData);
-    const result = await readFirmwareFile(file, 'esp32-c3');
-    // HEX is passed through as text regardless of board
-    expect(result.format).toBe('hex');
-    expect(result.program).toContain(':');
+  it('.hex file of an AVR for ESP32-C3 → refused: it has nothing the chip starts', async () => {
+    const file = mockFile('blink.hex', avrHexData!);
+    await expect(readFirmwareFile(file, 'esp32-c3')).rejects.toMatchObject({ code: 'needsMerged' });
   });
 
-  it('AVR .elf loaded for ESP32 board → detects architecture mismatch', async () => {
-    if (!avrElfData) return;
-    const file = mockFile('blink.elf', avrElfData);
-    const result = await readFirmwareFile(file, 'esp32');
-
-    // Should still load (no error), but elfInfo shows AVR
-    expect(result.format).toBe('elf');
-    expect(result.elfInfo!.architectureName).toBe('AVR');
-    expect(result.elfInfo!.suggestedBoard).toBe('arduino-uno');
-    // For ESP32 board, output should be base64 (not HEX)
-    expect(result.program).not.toContain(':00000001FF');
+  it('AVR .elf for ESP32 board → refused, with the architecture it is for', async () => {
+    const file = mockFile('blink.elf', avrElfData!);
+    await expect(readFirmwareFile(file, 'esp32')).rejects.toMatchObject({
+      code: 'otherChip',
+      params: { theirs: 'AVR', chip: 'ESP32' },
+    });
   });
 
-  it('.bin file loaded for AVR board → returns base64 (user responsibility)', async () => {
-    if (!rp2040BinData) return;
-    const file = mockFile('firmware.bin', rp2040BinData);
-    // Should not throw — it's the user's choice
-    const result = await readFirmwareFile(file, 'arduino-uno');
-    expect(result.format).toBe('bin');
-    // Even though board is AVR, .bin returns base64 (compileBoardProgram will route it)
-    expect(() => atob(result.program)).not.toThrow();
+  it('.bin file of a Pico for an Uno → refused: it is larger than its flash', async () => {
+    const file = mockFile('firmware.bin', rp2040BinData!);
+    await expect(readFirmwareFile(file, 'arduino-uno')).rejects.toMatchObject({ code: 'tooLarge' });
   });
 
-  it('rejects files over 16MB', async () => {
-    // Create a fake File that reports large size
+  it('takes a program from a file larger than any flash: an ELF has its debug information', async () => {
+    const withDebug = new Uint8Array(20 * 1024 * 1024);
+    withDebug.set(avrElfData!);
+    const programOf = async (bytes: Uint8Array) =>
+      (await readFirmwareFile(mockFile('blink.elf', bytes), 'arduino-uno')).program;
+    expect(await programOf(withDebug)).toBe(await programOf(avrElfData!));
+  });
+
+  it('refuses a file of 1 GB without reading it', async () => {
     const largeFile = new File([new Uint8Array(1)], 'huge.bin');
-    Object.defineProperty(largeFile, 'size', { value: 17 * 1024 * 1024 });
+    Object.defineProperty(largeFile, 'size', { value: 1024 * 1024 * 1024 });
+    const read = vi.spyOn(largeFile, 'arrayBuffer');
 
     await expect(readFirmwareFile(largeFile, 'arduino-uno')).rejects.toThrow('too large');
+    expect(read).not.toHaveBeenCalled();
   });
 });

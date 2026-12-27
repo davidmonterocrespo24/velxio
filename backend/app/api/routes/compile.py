@@ -1097,9 +1097,8 @@ async def _run_compile(
             error=f"Failed to install required core: {core_status.get('core_id')}",
         )
 
-    # AVR / RP2040 / ATTiny path. `board_options` is accepted for API
-    # symmetry but currently ignored — those toolchains don't expose the
-    # ESP32 partition / PSRAM knobs we're surfacing. P2.1f: the manifest scope
+    # AVR / RP2040 / STM32 / ATTiny path. Of these `board_options` says
+    # something to the STM32 alone (its USB). P2.1f: the manifest scope
     # + owner now flow through so arduino-cli reads the content-addressed cache
     # (via a scoped ARDUINO_DIRECTORIES_USER sketchbook) instead of the shared
     # global volume.

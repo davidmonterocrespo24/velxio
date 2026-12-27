@@ -265,7 +265,7 @@ describe('RP2040Simulator — PinManager integration', () => {
     // Simulate what would happen when GPIO25 goes HIGH inside the RP2040
     pm.triggerPinChange(25, true);
 
-    expect(cb).toHaveBeenCalledWith(25, true);
+    expect(cb).toHaveBeenCalledWith(25, true, 'external');
   });
 });
 

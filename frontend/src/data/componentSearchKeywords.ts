@@ -188,7 +188,7 @@ const BOARD_KEYWORDS: Record<string, string> = {
   'stm32-f4-discovery': 'stm32 arm cortex m4 f407 discovery stmicro',
   'stm32-olimex-h405': 'stm32 arm cortex m4 f405 olimex stmicro',
   'stm32-netduino-plus2': 'stm32 arm cortex m4 netduino stmicro',
-  'stm32-netduino2': 'stm32 arm cortex m4 netduino stmicro',
+  'stm32-netduino2': 'stm32 arm cortex m3 netduino stmicro',
   attiny85: 'attiny avr tiny digispark small',
 };
 

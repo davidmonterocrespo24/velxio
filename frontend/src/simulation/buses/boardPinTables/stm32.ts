@@ -364,7 +364,7 @@ const DISCO_F407_BINDINGS: Record<string, Pick<ControllerDef, 'arduino' | 'defau
   I2C1: { arduino: ['Wire'], defaultPins: { sda: P('PB7'), scl: P('PB8') } },
 };
 
-/** variant_generic.h of GENERIC_F405RGTX and GENERIC_F205RGTX: Serial is UART4 on PA0/PA1. */
+/** variant_generic.h of GENERIC_F405RGTX and GENERIC_F205RFTX: Serial is UART4 on PA0/PA1. */
 const GENERIC_RG_BINDINGS: Record<string, Pick<ControllerDef, 'arduino' | 'defaultPins'>> = {
   UART4: { arduino: ['Serial', 'Serial4'], defaultPins: { rx: P('PA1'), tx: P('PA0') } },
   SPI1: {
@@ -435,9 +435,9 @@ export const GENERIC_F405RG_TABLE: BoardPinFunctions = stm32Table(
     '(pnum GENERIC_F405RGTX, the FQBN velxio builds the Olimex H405 and Netduino Plus 2 with).',
 );
 
-export const GENERIC_F205RG_TABLE: BoardPinFunctions = stm32Table(
+export const GENERIC_F205RF_TABLE: BoardPinFunctions = stm32Table(
   F405RX_ROWS,
   GENERIC_RG_BINDINGS,
   `${CORE} variants/STM32F2xx/F205RE(T-Y)_F205R(B-C-F)T_F205RG(E-T-Y)_F215R(E-G)T/` +
-    'PeripheralPins.c and variant_generic.h (pnum GENERIC_F205RGTX).',
+    'PeripheralPins.c and variant_generic.h (pnum GENERIC_F205RFTX).',
 );

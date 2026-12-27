@@ -201,7 +201,7 @@ export interface BoardInstance {
   // canvas context menu. Undefined for AVR / RP2040 / Pi3 and for
   // pre-feature saved projects (compiler falls back to defaults).
   // Types live in `./boardOptions` to avoid a circular import.
-  boardOptions?: import('./boardOptions').ESP32BoardOptions;
+  boardOptions?: import('./boardOptions').BoardOptions;
   spiffsFiles?: import('./boardOptions').SpiffsFile[];
   /** User uploads for a board's BUILT-IN microSD slot (a ProBoardDef with
    *  builtInSd, e.g. the XIAO ESP32S3 Sense). Same shape the
@@ -323,7 +323,7 @@ export const BOARD_KIND_FQBN: Record<BoardKind, string | null> = {
   'stm32-f4-discovery': 'STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG',
   'stm32-olimex-h405': 'STMicroelectronics:stm32:GenF4:pnum=GENERIC_F405RGTX',
   'stm32-netduino-plus2': 'STMicroelectronics:stm32:GenF4:pnum=GENERIC_F405RGTX',
-  'stm32-netduino2': 'STMicroelectronics:stm32:GenF2:pnum=GENERIC_F205RGTX',
+  'stm32-netduino2': 'STMicroelectronics:stm32:GenF2:pnum=GENERIC_F205RFTX',
   attiny85: 'ATTinyCore:avr:attinyx5:chip=85,clock=16pll',
 };
 
@@ -398,10 +398,9 @@ export const BOARD_ONBOARD_LEDS: Record<BoardKind, readonly OnboardLed[]> = {
   'arduino-nano': [{ id: 'led', kind: 'gpio', pin: 13, activeLow: false }],
   'arduino-mega': [{ id: 'led', kind: 'gpio', pin: 13, activeLow: false }],
   // GP25 on the Pico. The Pico W's LED hangs off the CYW43's own GPIO, not
-  // the RP2040's, so this row is only right for the plain Pico; both keep
-  // the pin the canvas has always watched, and the Pico element draws no LED
-  // yet, so nothing is visible either way. When it learns to, the W needs
-  // its own path.
+  // the RP2040's, so this row is only right for the plain Pico, whose element
+  // draws it. The W keeps the pin the canvas has always watched and shows
+  // nothing: lighting its LED needs a path of its own.
   'raspberry-pi-pico': [{ id: 'led', kind: 'gpio', pin: 25, activeLow: false }],
   'pi-pico-w': [{ id: 'led', kind: 'gpio', pin: 25, activeLow: false }],
   // A Pi's ACT LED is driven by the kernel's LED class, not by the user's

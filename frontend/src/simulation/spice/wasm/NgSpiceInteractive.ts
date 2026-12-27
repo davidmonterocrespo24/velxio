@@ -97,6 +97,11 @@ interface SubscriberCallbacks {
 
 const DEFAULT_ASSET_BASE = '/wasm/ngspice-interactive/';
 
+/** The engine trapped while it answered. It will answer nothing any more. */
+export class EngineDeadError extends Error {
+  override name = 'EngineDeadError';
+}
+
 export class NgSpiceInteractive {
   private worker: Worker | null = null;
   private initPromise: Promise<void> | null = null;
@@ -105,6 +110,8 @@ export class NgSpiceInteractive {
   private subscribers: SubscriberCallbacks = {};
   private readonly assetBaseUrl: string;
   private readonly workerUrl: string;
+  /** Why it was disposed. */
+  private end: Error | null = null;
 
   constructor(config: InitConfig = {}) {
     this.assetBaseUrl = config.assetBaseUrl ?? DEFAULT_ASSET_BASE;
@@ -133,6 +140,7 @@ export class NgSpiceInteractive {
   init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
 
+    this.end = null;
     this.worker = new Worker(this.workerUrl);
     this.worker.addEventListener('message', this.handleMessage);
     this.worker.addEventListener('error', this.handleError);
@@ -292,14 +300,15 @@ export class NgSpiceInteractive {
     await this.request('reset', {}, 'reset-done');
   }
 
-  /** Terminate the worker. */
-  dispose(): void {
+  /** Terminate the worker. What it was still asked, or was about to be, fails with `reason`. */
+  dispose(reason = new Error('NgSpiceInteractive disposed')): void {
+    this.end = reason;
     if (this.worker) {
       try { this.worker.terminate(); } catch { /* ignore */ }
       this.worker = null;
     }
     for (const [, req] of this.pending) {
-      try { req.reject(new Error('NgSpiceInteractive disposed')); } catch { /* ignore */ }
+      try { req.reject(reason); } catch { /* ignore */ }
     }
     this.pending.clear();
     this.initPromise = null;
@@ -312,7 +321,7 @@ export class NgSpiceInteractive {
     body: Record<string, unknown>,
     expectedType: string,
   ): Promise<T> {
-    if (!this.worker) throw new Error('Worker not initialised. Call init() first.');
+    if (!this.worker) throw this.end ?? new Error('Worker not initialised. Call init() first.');
     const id = ++this.requestId;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
@@ -352,7 +361,8 @@ export class NgSpiceInteractive {
 
     if (data.type === 'error') {
       this.pending.delete(id);
-      pending.reject(new Error(String(data.message ?? 'worker error')));
+      const message = String(data.message ?? 'worker error');
+      pending.reject(data.dead ? new EngineDeadError(message) : new Error(message));
       return;
     }
 
