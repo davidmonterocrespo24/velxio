@@ -56,6 +56,7 @@ export interface GpioOverVoltage {
 const CHIP_LABEL: Record<string, string> = {
   esp32: 'ESP32',
   'esp32-s3': 'ESP32-S3',
+  'esp32-s31': 'ESP32-S31',
   'esp32-c3': 'ESP32-C3',
   'esp32-c6': 'ESP32-C6',
   'esp32-c5': 'ESP32-C5',

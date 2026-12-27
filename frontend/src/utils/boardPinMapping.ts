@@ -245,13 +245,17 @@ const ESP32_PIN_MAP: Record<string, number> = {
 const ESP32_UART0_PADS: Record<string, { TX: number; RX: number }> = {
   esp32: { TX: 1, RX: 3 },
   'esp32-s3': { TX: 43, RX: 44 },
+  'esp32-s31': { TX: 58, RX: 59 },
   'esp32-c3': { TX: 21, RX: 20 },
 };
+
+/** An S3 board of our own, or a copy of one, by its id: 'esp32-s31' begins like it and is another chip. */
+const isEsp32S3Id = (boardId: string): boolean => /^esp32-s3(?!\d)/.test(boardId);
 
 function esp32Uart0Pad(boardId: string, pad: 'TX' | 'RX'): number | null {
   const family =
     getProBoard(boardId)?.esp32Family ??
-    (boardId.startsWith('esp32-s3')
+    (isEsp32S3Id(boardId)
       ? 'esp32-s3'
       : boardId.startsWith('esp32-c3') || boardId === 'aitewinrobot-esp32c3-supermini'
         ? 'esp32-c3'
@@ -490,7 +494,7 @@ export function boardPinToNumber(boardId: string, pinName: string): number | nul
     // classic ESP32 tops out at GPIO39, the S3 at GPIO48. A shared 39
     // rejected the S3 DevKitC's 40/41/42/45/46/47/48 pads, so seven pads
     // on that board resolved to null and a wire to them did nothing.
-    const maxGpio = boardId.startsWith('esp32-s3') ? 48 : 39;
+    const maxGpio = isEsp32S3Id(boardId) ? 48 : 39;
     const num = parseInt(pinName, 10);
     if (!isNaN(num) && num >= 0 && num <= maxGpio) return num;
     if (pinName === 'TX' || pinName === 'RX') return esp32Uart0Pad(boardId, pinName);

@@ -48,7 +48,8 @@ export function bluetoothNote(
   files: ReadonlyArray<{ name: string; content: string }>,
 ): string | null {
   const chip = esp32ChipOf(kind);
-  if (!chip || !usesBluetooth(files)) return null;
+  // An S31 goes on without the radio, and its engine says so when the program turns it on.
+  if (!chip || chip === 'esp32-s31' || !usesBluetooth(files)) return null;
   return chip === 'esp32-p4'
     ? i18next.t('editor.console.bluetoothNoRadio')
     : i18next.t('editor.console.bluetooth');
