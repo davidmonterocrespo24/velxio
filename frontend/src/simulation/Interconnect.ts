@@ -105,6 +105,8 @@ interface BoardEntry {
 /** Two pads that are one line: what either board does to it reaches the other. */
 interface Route {
   readonly ends: readonly [BoardPad, BoardPad];
+  /** Of a wire from a board to itself: the bridge that the board had, which was asked to take it. */
+  readonly bridge?: unknown;
   readonly teardown: () => void;
 }
 
@@ -653,6 +655,9 @@ function handEdge(pad: string, dst: TimedSim, hz: number, cycles: number, atCycl
  * at the next instruction, as over a jumper, unless this tab only replays the
  * guest (TimedSim.deferred).
  *
+ * An engine that can have two of its pads on one line has such a wire itself
+ * (buildRoute), and no edge of it comes by here.
+ *
  * Boards without a cycle clock get the immediate write they always had (the
  * QEMU bridges). A sender behind a bridge (an ESP32 whose engine runs in the
  * tab or in a worker) times its edges the same way, from the clock its shim
@@ -1051,6 +1056,13 @@ function buildRoute(a: BoardPad, b: BoardPad): Route | null {
   const bEntry = boards.get(b.boardId);
   if (!aEntry || !bEntry) return null;
 
+  // A wire from a board to itself may be its engine's: what the chip puts on one
+  // pad is on the other at its time then, a PWM too, of which no edge comes by
+  // here. The bridge returns what takes the wire off again.
+  const bridge = a.boardId === b.boardId ? runtime?.getEsp32Bridge(a.boardId) : undefined;
+  const undo: unknown = bridge?.joinPads?.(a.pin, b.pin);
+  if (typeof undo === 'function') return { ends: [a, b], bridge, teardown: () => undo() };
+
   // ─ Digital pin propagation, both ways ────────────────────────────────────
   const teardowns = [linkPads(aEntry, a, b), linkPads(bEntry, b, a)];
 
@@ -1075,6 +1087,7 @@ function buildRoute(a: BoardPad, b: BoardPad): Route | null {
 
   return {
     ends: [a, b],
+    bridge,
     teardown: () => {
       for (const t of teardowns) t();
     },
@@ -1139,6 +1152,12 @@ export function updateWires(wires: readonly Wire[]): void {
   for (const entry of boards.values()) {
     if (entry.pinChangeFanout.size > 0) ensureBridgePinHook(entry);
     if (entry.serialFanout.size > 0) ensureSerialHook(entry);
+  }
+  for (const [key, { ends, bridge }] of routes) {
+    const [a, b] = ends;
+    if (a.boardId !== b.boardId || runtime?.getEsp32Bridge(a.boardId) === bridge) continue;
+    dropRoute(key, routes.get(key)!);
+    drawn = null;
   }
   ensureChipNetHooks();
 

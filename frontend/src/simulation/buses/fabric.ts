@@ -244,6 +244,7 @@ export class BoardBusFabric {
             name: port.name,
             remote: port.remote === true,
             echoesOwnTx: port.echoesOwnTx === true,
+            hasOwnWires: port.hasOwnWires === true,
             config: () => port.config(),
             receive: (byte, errors) => {
               if (!errors?.framing && !errors?.parity) port.receive(byte);
@@ -623,7 +624,9 @@ export class BoardBusFabric {
       for (const p of net.peers) {
         for (const m of p.listeners.values()) if (m.baud !== undefined) read(m);
         const ctl = p.controllerRx;
-        if (ctl) wanted.set(ctl, () => uartLine(ctl.config()));
+        // One that has the wire in its engine reads the bits there itself.
+        if (!ctl || (ctl.hasOwnWires && p.boardId === net.boardId)) continue;
+        wanted.set(ctl, () => uartLine(ctl.config()));
       }
     }
     let decoders = this.uartDecoders.get(pin);

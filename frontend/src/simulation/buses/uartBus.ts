@@ -68,6 +68,8 @@ export interface UartControllerRef {
   readonly remote: boolean;
   /** UartControllerPort.echoesOwnTx. */
   readonly echoesOwnTx: boolean;
+  /** UartControllerPort.hasOwnWires. */
+  readonly hasOwnWires: boolean;
   config(): UartConfig;
   /**
    * A byte into the controller's RX (only used through `controllerRx`), and what
@@ -171,22 +173,31 @@ export class UartNet {
     const spec = cfg.frame ? parseUartFrame(cfg.frame) : undefined;
     for (const m of this.sortedListeners()) this.deliver(m, byte, baud, spec, ctl.name);
     // TX and RX on one pin: a loopback, as on the bench.
-    const rx = this.controllerRx;
+    const rx = ctl.hasOwnWires ? null : this.controllerRx;
     if (rx && !(rx === ctl && ctl.echoesOwnTx)) this.toController(rx, byte, baud, spec, ctl.name);
-    for (const p of this.peers) p.fromPeer(byte, baud, spec, ctl.name);
+    for (const p of this.peers) p.fromPeer(byte, baud, spec, ctl.name, this.engineWires(ctl, p));
+  }
+
+  /** What `ctl`, a controller of this board, sends is on that pin already: its engine has the wire there. */
+  private engineWires(ctl: UartControllerRef, to: UartNet): boolean {
+    return ctl.hasOwnWires && to.boardId === this.boardId;
   }
 
   /** The controller routed to this pin held its line low for `seconds` and let it go: a break. */
   breakFromController(ctl: UartControllerRef, seconds: number): void {
-    this.lineWasLow(seconds, ctl);
-    for (const p of this.peers) p.lineWasLow(seconds, null);
+    this.lineWasLow(seconds, ctl, ctl.hasOwnWires);
+    for (const p of this.peers) p.lineWasLow(seconds, null, this.engineWires(ctl, p));
   }
 
-  /** What is on this pin makes of a break `own`, the controller here, sent (null: one on a peer), each at its own rate. */
-  private lineWasLow(seconds: number, own: UartControllerRef | null): void {
+  /**
+   * What is on this pin makes of a break `own`, the controller here, sent (null: one on a peer), each at its own
+   * rate. `inEngine`: the board's receivers have heard it.
+   */
+  private lineWasLow(seconds: number, own: UartControllerRef | null, inEngine: boolean): void {
     for (const { baud, spec, endpoint } of this.sortedListeners()) {
       if (baud !== undefined) hearUartBreak(seconds, { baud, spec }, driverOf((b) => endpoint.receive(b)));
     }
+    if (inEngine) return;
     const rx = this.controllerRx;
     const line = rx && uartLine(rx.config());
     if (line && !(rx === own && rx.echoesOwnTx)) hearUartBreak(seconds, line, rx);
@@ -211,15 +222,18 @@ export class UartNet {
    * A byte a driver on a PEER net put on the wire: this pin's end of it. Its
    * listeners, its controller's RX, or (a plain GPIO the guest samples) its
    * emitter, at the sender's rate. Never forwarded further: the peers are a
-   * clique, so the sender's net already reached every pin.
+   * clique, so the sender's net already reached every pin. `inEngine`: the board
+   * itself has heard it, and only the parts on this pin have not.
    */
   private fromPeer(
     byte: number,
     baud: number | undefined,
     spec: UartFrameSpec | undefined,
     srcName: string,
+    inEngine = false,
   ): void {
     for (const l of this.sortedListeners()) this.deliver(l, byte, baud, spec, srcName);
+    if (inEngine) return;
     if (this.controllerRx) {
       this.toController(this.controllerRx, byte, baud, spec, srcName);
       return;

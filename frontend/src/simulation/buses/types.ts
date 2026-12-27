@@ -604,6 +604,13 @@ export interface UartControllerPort {
    * half-duplex UART): that byte is not handed back to it by the wire.
    */
   readonly echoesOwnTx?: boolean;
+  /**
+   * The engine has the pads that a wire of the board joins on one line, and each
+   * of its receivers hears its pad: what a transmitter of the board sends is on
+   * all of them at its time. The wire hands it to the parts and to other boards
+   * then, and to nothing on this one (Interconnect, joinPads).
+   */
+  readonly hasOwnWires?: boolean;
   /** Live routing, or 'static' when the pins are fixed by the board table. */
   routing(): UartRouting | 'static';
   /** Routing changed (the sketch moved the pins): the fabric recomputes. */
