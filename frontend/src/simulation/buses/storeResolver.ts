@@ -8,17 +8,10 @@ import { boardPadsAcrossResistors, traceBoardGpio, traceDetailed, type TraceStat
 import { SYNTHETIC_CHIP_PIN_BASE } from '../customChips/syntheticPins';
 import { boardDisplayName } from '../../types/board';
 import { boardPinToNumber } from '../../utils/boardPinMapping';
+import { pinLine } from '../pinLines';
 import { padsJoined } from './padsJoined';
-import type { NetResolver, PinRef, ResolvedPin } from './types';
-
-/** Ground or supply, from a board pad name. Anything else (RESET, EN) is neither. */
-export function railOf(padName: string | undefined): 'gnd' | 'vcc' | null {
-  if (!padName) return null;
-  const n = padName.toUpperCase().replace(/[\s_.-]/g, '');
-  if (/^(GND|VSS|AGND|DGND|PGND|G)\d*$/.test(n) || n.includes('GND')) return 'gnd';
-  if (/(VCC|VDD|3V3|33V|5V|VIN|VBUS|VUSB|VSYS|VBAT|IOREF|VREF|AREF|3V|VDDIO)/.test(n)) return 'vcc';
-  return null;
-}
+import { railOf } from './railOf';
+import type { BoardSeat, NetResolver, PinRef, ResolvedPin } from './types';
 
 /** The far endpoint of every wire that lands on board pad `pin` of `boardId`. */
 function padEndpoints(
@@ -41,7 +34,11 @@ function padEndpoints(
   return out;
 }
 
-export function createStoreNetResolver(readState: () => TraceState): NetResolver {
+/** `seat` finds a board's PinManager and simulator, which the store keeps beside its state. */
+export function createStoreNetResolver(
+  readState: () => TraceState,
+  seat?: (boardId: string) => BoardSeat | null,
+): NetResolver {
   // A store that does not list its parts or wires yet (a canvas still
   // loading) is an empty circuit, not a crash: since boards can link SPI and
   // I2C to each other, every netlist change walks the circuit, and the walk
@@ -148,5 +145,7 @@ export function createStoreNetResolver(readState: () => TraceState): NetResolver
       return getState().boards.find((b) => b.id === boardId)?.running === true;
     },
     joined: (boardId, a, b) => padsJoined(getState(), boardId, a, b),
+    line: (ref) => pinLine(getState(), ref.componentId, ref.pinName),
+    ...(seat && { seat }),
   };
 }

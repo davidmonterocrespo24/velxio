@@ -47,8 +47,9 @@ import type { Wire } from '../types/wire';
 import { getProBoard } from '../lib/proBoardRegistry';
 import { isUartWire } from '../utils/boardProtocols';
 import { busRegistry } from './buses/registry';
-import { railOf } from './buses/storeResolver';
+import { railOf } from './buses/railOf';
 import { joinedBoardPads, type BoardPad, type TraceState } from './PinTrace';
+import { onChipPadsNoted } from './customChips/chipHome';
 import { isPullSeed } from './pullSeeds';
 import { boardInputSwitch } from './LogicFamilies';
 import { isFromSolve } from './solvedLevels';
@@ -152,7 +153,8 @@ function propagateChipNet(net: string, fromBoardId: string, level: boolean, ts: 
 }
 
 /** Rebuild the cross-board chip-net links from the diagram. Called with every
- *  wire update; idempotent. */
+ *  wire update, and when the code of a chip says it lives on another board;
+ *  idempotent. */
 function updateChipNetLinks(): void {
   for (const u of chipNetUnsubs) u();
   chipNetUnsubs = [];
@@ -172,6 +174,8 @@ function updateChipNetLinks(): void {
     }
   }
 }
+
+onChipPadsNoted(updateChipNetLinks);
 
 function nowNs(): number {
   return Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6);
@@ -657,6 +661,11 @@ function handEdge(pad: string, dst: TimedSim, hz: number, cycles: number, atCycl
  * QEMU bridges). A sender behind a bridge (an ESP32 whose engine runs in the
  * tab or in a worker) times its edges the same way, from the clock its shim
  * offers (linkClock), and so does such a receiver.
+ *
+ * A wire with the pin of a chip on it is a line of the bus fabric
+ * (buses/boardLines): the chip drives and releases it, and a level alone does
+ * not say which. The fabric carries what each pad of it does to the others, and
+ * this link stays out.
  */
 function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, toPin: number) {
   const fromPad = `${fromBoardId}:${fromPin}`;
@@ -674,6 +683,8 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
   return (state: boolean, pulled = false) => {
     if (busRegistry.padDriver(toBoardId, toPin) !== null) return;
     if (busRegistry.padDriver(fromBoardId, fromPin) === toBoardId) return;
+    // The two are on a line of the bus fabric, with what drives it and how hard.
+    if (busRegistry.sharesLine(fromBoardId, fromPin, toBoardId, toPin)) return;
     const receiver = runtime?.getBoardSimulator(toBoardId);
     if (receiver?.spiceDrivenInputs) {
       // It has the level of a solve from there, as every pad of the line does.

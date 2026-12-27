@@ -1057,7 +1057,7 @@ describe('multi-board: the board a chip attaches to', () => {
 // Two Unos in the real store and the real Interconnect. Buffer chips:
 //   board A: srcA (IN on A.D7, OUT on net N), fwdA (IN on N, OUT on net L),
 //            sinkA (IN on L)
-//   board B: fwdB (IN on N, OUT on net M), sinkB (IN on M)
+//   board B: fwdB (IN on N, OUT on net M), sinkB (IN on M, OUT on B.D4)
 // N is a cross-board chip net (resolveCrossBoardChipNets); L and M are local
 // chip-to-chip buses. A.D7 going high must reach sinkA through L on board A
 // and sinkB through M on board B, like a real wire.
@@ -1092,7 +1092,11 @@ describe('multi-board: chip-bus settle kernel', () => {
       wire(i++, 'srcA', 'OUT', 'fwdA', 'IN'),
       wire(i++, 'fwdA', 'OUT', 'sinkA', 'IN'),
       ...(withBoardB
-        ? [wire(i++, 'fwdA', 'IN', 'fwdB', 'IN'), wire(i++, 'fwdB', 'OUT', 'sinkB', 'IN')]
+        ? [
+            wire(i++, 'fwdA', 'IN', 'fwdB', 'IN'),
+            wire(i++, 'fwdB', 'OUT', 'sinkB', 'IN'),
+            wire(i++, 'sinkB', 'OUT', idB, '4'),
+          ]
         : []),
     ];
     useSimulatorStore.getState().setWires(wires as never);

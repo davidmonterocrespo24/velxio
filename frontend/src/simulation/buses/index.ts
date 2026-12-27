@@ -28,6 +28,7 @@ export {
   primeBusChip,
   resetBusChipsForTest,
 } from './busChips';
+export type { BoardLines, DigitalPartDescriptor, DigitalPartHandle, LineBoards, MakeBoardLines } from './boardLines';
 export { RemoteSpiPort, type RemoteSpiPortOptions } from './remotePort';
 export { RemoteSpiLane } from './remoteLane';
 export { WORKER_I2C_MODELS } from './workerI2cModels';
@@ -56,13 +57,15 @@ export {
   type UartFrameSpec,
   type UartParity,
 } from './uartFrame';
-export { createStoreNetResolver, railOf } from './storeResolver';
+export { createStoreNetResolver } from './storeResolver';
+export { railOf } from './railOf';
 export { boardPinsFromPinManager } from './boardPins';
 
 // Every OSS board's pin function table registers on import (the overlay
 // registers its own boards when it installs them).
 import './boardPinTables';
 import { setBusChipLoadListener } from './busChips';
+import type { DigitalPartDescriptor, DigitalPartHandle } from './boardLines';
 import { busRegistry } from './registry';
 import type {
   BusHandle,
@@ -98,6 +101,17 @@ export function attachSpiDevice(desc: SpiDeviceDescriptor, device: SpiDevice): B
  */
 export function attachI2cTarget(desc: I2cTargetDescriptor, target: I2cTarget): BusHandle {
   return busRegistry.attachI2c(desc, target);
+}
+
+/**
+ * Put the pins of a part on the digital lines its wires make over several
+ * boards. A part keeps its pins on one board's PinManager, and a pin wired to
+ * another board has a key of the part's own there: what carries the lines
+ * (boardLines.ts), when it is installed, takes what either does to the other.
+ * A part with every pin on its own board is on that board's pins alone, as ever.
+ */
+export function attachDigitalPins(desc: DigitalPartDescriptor): DigitalPartHandle {
+  return busRegistry.attachDigital(desc);
 }
 
 /**

@@ -133,6 +133,8 @@ export interface TraceResult {
   /** For a supply / GND pad (arduinoPin -1): the pad's name ('GND', '3V3'...),
    *  so a caller can tell ground from a supply. */
   railName?: string;
+  /** For a synthetic key: a chip that has a pin on that net. */
+  chipId?: string;
 }
 
 /** boardPinToNumber's answer for a supply / GND / reset pad. */
@@ -435,17 +437,20 @@ function walk(
   // neighbour's key is exactly how the two chips stopped sharing one key.
   if (isRoot) {
     const netKey = resolveChipNetKey(state, fromId, fromPin);
-    if (netKey !== null) return { arduinoPin: netKey, ...flags(activeSeen, reactiveSeen) };
+    if (netKey !== null) {
+      return { arduinoPin: netKey, chipId: node.chipPin?.id ?? fromId, ...flags(activeSeen, reactiveSeen) };
+    }
   }
   if (node.chipPin) {
     return {
       arduinoPin: syntheticChipPin(node.chipPin.id, node.chipPin.pin),
+      chipId: node.chipPin.id,
       ...flags(activeSeen, reactiveSeen),
     };
   }
   if (chipHit) return chipHit;
   if (isRoot && isChipPinSource(componentById(state.components, fromId)?.metadataId, fromPin)) {
-    return { arduinoPin: syntheticChipPin(fromId, fromPin), ...flags(activeSeen, reactiveSeen) };
+    return { arduinoPin: syntheticChipPin(fromId, fromPin), chipId: fromId, ...flags(activeSeen, reactiveSeen) };
   }
   return { arduinoPin: null, ...flags(activeSeen, reactiveSeen) };
 }
@@ -699,11 +704,20 @@ export function traceBoardGpio(
   pinName: string,
   boardId?: string,
 ): number | null {
+  return traceBoardPad(state, componentId, pinName, boardId)?.arduinoPin ?? null;
+}
+
+/** The same pad with what the walk crossed on its way to it. */
+export function traceBoardPad(
+  state: TraceState,
+  componentId: string,
+  pinName: string,
+  boardId?: string,
+): TraceResult | null {
   const hit = walk(state, componentId, pinName, 0, false, new Map(), true, boardId);
-  if (hit.arduinoPin === null) return null;
-  if (hit.arduinoPin < 0 || hit.arduinoPin >= SYNTHETIC_CHIP_PIN_BASE) return null;
+  if (!isBoardPin(hit.arduinoPin)) return null;
   if (boardId !== undefined && hit.boardId !== undefined && hit.boardId !== boardId) return null;
-  return hit.arduinoPin;
+  return hit;
 }
 
 /**

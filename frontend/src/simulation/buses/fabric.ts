@@ -116,7 +116,7 @@ export class BoardBusFabric {
   /** Pin level forced by a controller's hardware chip select (true = high). */
   private readonly hwLevel = new Map<number, boolean>();
   private readonly hwWatchers = new Map<number, Set<() => void>>();
-  private readonly resetListeners = new Set<() => void>();
+  private readonly resetListeners = new Set<(runsOn: boolean) => void>();
   private readonly bindListeners = new Set<() => void>();
 
   readonly boardId: string;
@@ -1088,7 +1088,7 @@ export class BoardBusFabric {
     for (const cb of this.hwWatchers.get(pin) ?? []) cb();
   }
 
-  onReset(cb: () => void): () => void {
+  onReset(cb: (runsOn: boolean) => void): () => void {
     this.resetListeners.add(cb);
     return () => this.resetListeners.delete(cb);
   }
@@ -1112,6 +1112,6 @@ export class BoardBusFabric {
         }
       }
     }
-    for (const cb of this.resetListeners) cb();
+    for (const cb of this.resetListeners) cb(runsOn);
   }
 }

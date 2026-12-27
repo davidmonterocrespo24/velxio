@@ -32,6 +32,7 @@ import {
 } from '../simulation/PinResolver';
 import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
 import { traceDetailed } from '../simulation/PinTrace';
+import { chipHome } from '../simulation/customChips/chipHome';
 import { withPartPinOwnership, releasePartPins } from '../simulation/partPinOwnership';
 import { getMixedModeScheduler } from '../simulation/spice/MixedModeScheduler';
 import { getBoardLogicFamily } from '../simulation/LogicFamilies';
@@ -567,6 +568,8 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // included (finding multiboard-chip-owner-first-wire; a supply wire
       // is usually drawn first). A rail is a numbered pin below zero in the
       // trace; only when no signal pin reaches any board does a rail decide.
+      // A pin on the output of a chip is on the board that chip lives on
+      // (customChips/chipHome): its levels are on no other's PinManager.
       const { piBoardId, wiredBoardId } = (() => {
         const st = useSimulatorStore.getState();
         const ownPins = new Set<string>();
@@ -576,10 +579,12 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         }
         let signalBoardId: string | null = null;
         let railBoardId: string | null = null;
+        let chipBoardId: string | null = null;
         let piSignalBoardId: string | null = null;
         let piRailBoardId: string | null = null;
         for (const pinName of ownPins) {
-          const { boardId, arduinoPin } = traceDetailed(st, id, pinName, 0);
+          const { boardId, arduinoPin, chipId } = traceDetailed(st, id, pinName, 0);
+          if (chipId !== undefined && st.boards.length > 1) chipBoardId ??= chipHome(st, chipId);
           const board = boardId ? st.boards.find((b) => b.id === boardId) : undefined;
           if (!board) continue;
           const pi = isPiBoardKind(board.boardKind);
@@ -592,7 +597,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
           }
         }
         if (piSignalBoardId) return { piBoardId: piSignalBoardId, wiredBoardId: piSignalBoardId };
-        if (signalBoardId) return { piBoardId: null, wiredBoardId: signalBoardId };
+        if (signalBoardId ?? chipBoardId) return { piBoardId: null, wiredBoardId: signalBoardId ?? chipBoardId };
         if (piRailBoardId) return { piBoardId: piRailBoardId, wiredBoardId: piRailBoardId };
         return { piBoardId: null, wiredBoardId: railBoardId };
       })();
