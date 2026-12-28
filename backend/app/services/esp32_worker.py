@@ -3692,6 +3692,7 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                             # they already hold it and the BQL is not
                             # recursive — so the lock lives at the THREAD
                             # boundary, not inside _keypad_apply.
+                            _sensors_lock.release()
                             if _lock_iothread:
                                 _lock_iothread(b'esp32_worker.py:keypad', 0)
                             try:
@@ -3699,6 +3700,7 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                             finally:
                                 if _unlock_iothread:
                                     _unlock_iothread()
+                            _sensors_lock.acquire()
                     elif stype == 'mpu6050' and slave is not None:
                         # Only what this update names: a value it leaves out
                         # stays where the record or an earlier update put it.
