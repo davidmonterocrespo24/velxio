@@ -31,6 +31,7 @@ import { buildNetlist, isRailNet } from '../spice/NetlistBuilder';
 import { HC_STANDARD_OUTPUT, outputStageOhms, type LogicOutputDrive } from '../spice/outputStage';
 import type { Alteration } from '../spice/ports/SolverPort';
 import { buildInputFromStore, type StoreSnapshot } from '../spice/storeAdapter';
+import { deadPadsOf } from '../supplyCuts';
 import type { PadLevels, PadUse } from './PadReadBack';
 
 /** A pin that a chip can drive, by the chip's own name for it. */
@@ -86,7 +87,7 @@ export function planGroups({ components, wires, boards }: Canvas): GroupPlan {
   const input = buildInputFromStore({
     components,
     wires,
-    boards: boards.map((b) => ({ id: b.id, boardKind: b.boardKind, pinStates: {} })),
+    boards: boards.map((b) => ({ id: b.id, boardKind: b.boardKind, pinStates: {}, deadPads: deadPadsOf(b.id) })),
   });
   const { netlist, pinNetMap, memoryCells, nodeMemoryCells, autoPulls } = buildNetlist({
     ...input,

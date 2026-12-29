@@ -305,6 +305,8 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // 3.3 V board, the side the board takes its power in on (step 6).
   const inputRails = new Set<string>();
   const supplyPads: Array<{ key: string; net: string; supply: BoardSupply }> = [];
+  // The ones that give nothing are on no rail (BoardForSpice.deadPads).
+  const deadKeys = boards.flatMap((board) => (board.deadPads ?? []).map((pin) => pinKey(board.id, pin)));
   for (const board of boards) {
     const auxNet = board.auxVolts !== undefined ? auxRailNetName(board.auxVolts) : null;
     const auxPins = new Set(auxNet ? (board.auxPinNames ?? []) : []);
@@ -315,7 +317,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     if (logicRail !== 'vcc_rail') auxRailVolts.set(logicRail, board.vcc);
     const supplyPad = (pinName: string, net: string) => {
       const supply = boardSupplyAt(board, pinName);
-      if (supply) supplyPads.push({ key: pinKey(board.id, pinName), net, supply });
+      if (supply && !board.deadPads?.includes(pinName)) supplyPads.push({ key: pinKey(board.id, pinName), net, supply });
     };
     for (const pinName of board.vccPinNames ?? []) supplyPad(pinName, logicRail);
     if (auxNet) {
@@ -410,6 +412,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     boardless,
     padKeys,
     gpioKeys,
+    deadKeys,
     chipsOff,
   );
   hinted(VCC_PIN_RE, (key) => {
@@ -1387,7 +1390,8 @@ const ZERO_VOLTS = /^(dc\s+)?0+(\.0*)?$/i;
  *
  * A pin of a board counts on its own net as well, driven or not, and past an
  * ammeter in the wire. Not past a contact: a button from a module's VCC to a
- * pin is a button to be read, on a canvas that lacks the wire to 5V.
+ * pin is a button to be read, on a canvas that lacks the wire to 5V. A supply
+ * pad that gives nothing (`deadKeys`) counts as it does while it gives.
  *
  * The parts are emitted once with provisional net names for this. A part
  * that supplies or drives a net never conducts here (a battery would
@@ -1404,6 +1408,7 @@ function suppliedRoots(
   boardless: boolean,
   padKeys: ReadonlyArray<string>,
   gpioKeys: ReadonlyArray<string>,
+  deadKeys: ReadonlyArray<string>,
   chipsOff: boolean | undefined,
 ): Set<string> {
   // Provisional names: the rails and ground keep theirs, every other net a
@@ -1499,6 +1504,7 @@ function suppliedRoots(
 
   // Board rails supply what they reach, as a source's output does.
   for (const name of uf.nets()) if (isRailNet(name) && name !== '0') supplies.add(name);
+  for (const key of deadKeys) if (uf.has(key)) supplies.add(token(key));
   const reached = new Set<string>([...driven].filter((n) => n !== '0'));
   const queue = [...supplies];
   const spread = new Set<string>();

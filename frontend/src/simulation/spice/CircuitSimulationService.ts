@@ -28,6 +28,7 @@
  *   - No SPICE-engine knowledge — that's in the adapters.
  */
 import { buildInputFromStore, liveParts } from './storeAdapter';
+import { deadPadsOf } from '../supplyCuts';
 import { beginEdgeSolve } from './edgeSolveHold';
 import { buildNetlist, sanitizeSpiceId, type NetHold } from './NetlistBuilder';
 import { isGateLoadCard } from './gateLoad';
@@ -2037,6 +2038,7 @@ export class CircuitSimulationService {
           b.boardKind,
           state.wires as never,
         ) as never,
+        deadPads: deadPadsOf(b.id),
       })),
     };
     const input = buildInputFromStore(snap as Parameters<typeof buildInputFromStore>[0]);

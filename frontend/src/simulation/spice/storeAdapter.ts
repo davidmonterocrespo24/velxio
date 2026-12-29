@@ -15,6 +15,7 @@ import type {
   AnalysisMode,
 } from './types';
 import type { Wire } from '../../types/wire';
+import { isDark } from '../supplyCuts';
 import { analogScopeWantsTransient } from './analogScopeFeed';
 import type { BoardKind } from '../../types/board';
 import { boardPinGroupFor, dacDriveOf } from './boardPinGroups';
@@ -263,13 +264,15 @@ function switchSettleS(components: StoreSnapshot['components']): number | undefi
   return reactiveSettle(components)?.settleS;
 }
 
-/** The parts that conduct: one that burnt out is open, as if it were not there. */
+/** The parts that conduct: one that burnt out, or whose supply is cut off, is open, as if it were not there. */
 export function liveParts<Part extends { id: string }>(state: {
   components: Part[];
   burntComponents?: ReadonlySet<string>;
 }): Part[] {
   const { components, burntComponents: burnt } = state;
-  return burnt?.size ? components.filter((c) => !burnt.has(c.id)) : components;
+  return burnt?.size || components.some((c) => isDark(c.id))
+    ? components.filter((c) => !burnt?.has(c.id) && !isDark(c.id))
+    : components;
 }
 
 export interface StoreSnapshot {
@@ -283,6 +286,8 @@ export interface StoreSnapshot {
     id: string;
     boardKind: BoardKind;
     pinStates: Record<string, PinSourceState>; // caller pre-populates from PinManager + PWM
+    /** BoardForSpice.deadPads, for a circuit that runs. */
+    deadPads?: readonly string[];
   }>;
 }
 
@@ -320,6 +325,7 @@ export function buildInputFromStore(snap: StoreSnapshot): BuildNetlistInput {
       vccPinNames: group.vcc_pins,
       auxPinNames: group.aux?.pins,
       auxVolts: group.aux?.volts,
+      deadPads: b.deadPads,
       powerInputs: group.powerInputs,
       pinLoads: group.pinLoads,
       pinOutputOhms: group.pinDrive?.ohms,
