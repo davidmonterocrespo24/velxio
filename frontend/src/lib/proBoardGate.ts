@@ -76,10 +76,11 @@ export type BoardGateVerdict = { decision: 'allow' } | BoardGateBlock;
  * Static, public predicate: which board kinds are Pro emulation features.
  * Used for the PRO badge (always shown for these) and as the precondition the
  * overlay's gate checks. STM32 (libqemu-arm) + every QEMU Raspberry Pi
- * (Zero/1/2/3/4/5; excludes the Pico, which is browser emulation).
+ * (Zero/1/2/3/4/5; excludes the Pico, which is browser emulation), and a board
+ * of an overlay whose definition says so (ProBoardDef.paid).
  */
 export function isProBoardKind(kind: BoardKind | string): boolean {
-  return isStm32BoardKind(kind) || isPiBoardKind(kind);
+  return isStm32BoardKind(kind) || isPiBoardKind(kind) || getProBoard(kind)?.paid === true;
 }
 
 type BoardGateImpl = (

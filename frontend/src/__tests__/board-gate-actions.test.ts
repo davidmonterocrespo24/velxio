@@ -16,8 +16,11 @@ import {
   boardGateVerdict,
   installBoardGateImpl,
   reportBoardRunRefused,
+  isProBoardKind,
   type BoardGateAction,
 } from '../lib/proBoardGate';
+import { registerProBoards } from '../lib/proBoardRegistry';
+import type { BoardKind } from '../types/board';
 
 type Listener = (e: { detail: unknown }) => void;
 
@@ -70,6 +73,28 @@ describe('board gate actions', () => {
     installBoardGateImpl(impl);
     expect(boardGateDecision('arduino-uno', 'run')).toBe('allow');
     expect(impl).not.toHaveBeenCalled();
+  });
+
+  it("an overlay's board is asked for when its definition says that it is a paid one", () => {
+    const def = { fqbn: null, description: '', tag: 'x-board', size: { w: 10, h: 10 } };
+    registerProBoards([
+      { ...def, kind: 'gate-paid', label: 'Paid Board', paid: true },
+      { ...def, kind: 'gate-free', label: 'Free Board' },
+    ]);
+    expect(['gate-paid', 'gate-free', 'gate-unknown'].map(isProBoardKind)).toEqual([true, false, false]);
+    // Without a gate it is a badge and nothing else.
+    expect(boardGateVerdict('gate-paid' as BoardKind, 'run')).toEqual({ decision: 'allow' });
+    installBoardGateImpl((_kind, action) => (action === 'add' ? 'allow' : 'block'));
+    expect(blockedByBoardGate('gate-paid' as BoardKind, 'add')).toBe(false);
+    expect(blockedByBoardGate('gate-free' as BoardKind, 'run')).toBe(false);
+    expect(blockedByBoardGate('gate-paid' as BoardKind, 'run')).toBe(true);
+    // The prompt names the board by its own label.
+    expect(stub.dispatched).toEqual([
+      {
+        type: 'velxio-pro-upgrade-prompt',
+        detail: { componentName: 'Paid Board emulation', featureName: 'Paid Board emulation' },
+      },
+    ]);
   });
 
   it('the impl sees which action is asked and may answer them differently', () => {

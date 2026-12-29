@@ -91,6 +91,10 @@ export interface ProBoardDef {
   fqbn: string | null;
   /** One-line picker description. */
   description: string;
+  /** The board is for paying users (proBoardGate.ts isProBoardKind): it has the
+   *  PRO badge, and whoever installed the gate is asked before it is placed and
+   *  before it starts, as for this tree's own Pro boards. */
+  paid?: boolean;
   /** The board's custom-element tag. The overlay's import must have run
    *  customElements.define for it before the board is placed. */
   tag: string;
