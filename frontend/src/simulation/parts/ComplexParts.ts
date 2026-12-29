@@ -1650,7 +1650,7 @@ const ili9341Simulation: PartSimulationLogic = {
 
     // A block is 64 bytes on most boards, tens of thousands of them a second:
     // nothing here is made anew for one.
-    let block = new Uint8Array(0);
+    let block: Uint8Array = new Uint8Array(0);
     let blockFrom = 0;
     let written = 0;
     const cursor: PixelWindow = { x0: 0, x1: 0, y0: 0, y1: 0, x: 0, y: 0 };
