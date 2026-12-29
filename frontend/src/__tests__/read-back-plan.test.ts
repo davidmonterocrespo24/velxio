@@ -18,6 +18,7 @@ import type { PinSourceState } from '../simulation/spice/types';
 import '../simulation/parts/ChipParts';
 import '../simulation/parts/MotorDriverParts';
 import type { BoardKind } from '../types/board';
+import { setSupplyCuts } from '../simulation/supplyCuts';
 import { runNetlist } from './helpers/testSolver';
 
 type Part = StoreSnapshot['components'][number];
@@ -133,6 +134,7 @@ function matrix(pressed: string): Canvas {
 }
 
 afterEach(() => {
+  setSupplyCuts(null);
   clearChipDrives('sr');
   clearChipDrives('chip');
 });
@@ -140,6 +142,33 @@ afterEach(() => {
 describe('planGroups: which pins', () => {
   it('joins the pins of a matrix whatever is pressed, and leaves the rest', () => {
     for (const pressed of ['', '25', '24 35']) expect(idsOf(matrix(pressed))).toEqual(['2,3,4,5']);
+  });
+
+  it('joins two pins that a supply pad holds apart once a program has switched it off', () => {
+    const pulledUp: Canvas = {
+      components: [resistor('a', '1k'), resistor('b', '1k')],
+      ends: [
+        [
+          ['bd', '2'],
+          ['a', '1'],
+        ],
+        [
+          ['bd', '3'],
+          ['b', '1'],
+        ],
+        [
+          ['a', '2'],
+          ['bd', '5V'],
+        ],
+        [
+          ['b', '2'],
+          ['bd', '5V'],
+        ],
+      ],
+    };
+    expect(idsOf(pulledUp)).toEqual([]);
+    setSupplyCuts({ deadPads: (id) => (id === 'bd' ? ['5V'] : []), isDark: () => false });
+    expect(idsOf(pulledUp)).toEqual(['2,3']);
   });
 
   it('has nothing where no pin reaches another', () => {

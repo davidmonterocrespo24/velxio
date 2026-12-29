@@ -20,6 +20,7 @@ import {
 } from '../simulation/spice/MixedModeScheduler';
 import { FakeSolverAdapter } from '../simulation/spice/adapters/FakeSolverAdapter';
 import { startSimulation } from '../simulation/spice/start';
+import { setSupplyCuts } from '../simulation/supplyCuts';
 
 // Tracks unsubscribe handles + services so afterEach can fully shut
 // the orchestrator down. Two leaks fixed together:
@@ -148,6 +149,31 @@ describe('CircuitSimulationService — orchestration', () => {
     expect(fake.calls.solve.length).toBe(1);
     expect(elec.snapshots[0]?.analysisMode).toBe('op');
     expect(elec.snapshots[0]?.nodeVoltages.vcc_rail).toBeCloseTo(5);
+  });
+
+  it('solves the running circuit without the supply pads that a program has switched off', async () => {
+    const deckWith = async (dead: string[]): Promise<string> => {
+      const fake = new FakeSolverAdapter({ vectors: {} });
+      __setSchedulerSolverFactoryForTests(() => fake);
+      setSupplyCuts({ deadPads: (id) => (id === 'uno' ? dead : []), isDark: () => false });
+      const service = new CircuitSimulationService(
+        makeSimStore(simpleBoardWithBoard).port,
+        makeElectricalStore().port,
+        getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
+        { collectBoardPinStates: () => ({}) },
+      );
+      startTracked(service);
+      await until(() => expect(fake.calls.loadCircuit.length).toBe(1));
+      service.stop();
+      __resetMixedModeScheduler();
+      return fake.calls.loadCircuit[0]!;
+    };
+    try {
+      expect(await deckWith([])).toMatch(/^R_r1 .*\bvcc_rail\b/m);
+      expect(await deckWith(['5V'])).not.toMatch(/^R_r1 .*\bvcc_rail\b/m);
+    } finally {
+      setSupplyCuts(null);
+    }
   });
 
   it('extracts branch currents from i(v_*) vectors', async () => {
