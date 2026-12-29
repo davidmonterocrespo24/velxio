@@ -16,6 +16,7 @@ import {
   getLastSensorValues,
   replayProjectSensorValues,
 } from '../../simulation/SensorUpdateRegistry';
+import { userActs } from '../../simulation/parts/userActs';
 import './SensorControlPanel.css';
 
 interface SensorControlPanelProps {
@@ -104,7 +105,7 @@ export const SensorControlPanel: React.FC<SensorControlPanelProps> = ({
   };
 
   const handleButton = (key: string) => {
-    dispatchSensorUpdate(componentId, { [key]: true });
+    userActs.act(componentId, () => dispatchSensorUpdate(componentId, { [key]: true }));
   };
 
   // ── Render helpers ────────────────────────────────────────────────────────

@@ -1076,6 +1076,11 @@ export class CircuitSimulationService {
     if (this.trace.length > 40) this.trace.shift();
   }
 
+  /** Resolves when the work asked for so far is done and published. Never rejects. */
+  whenPublished(): Promise<void> {
+    return this.chain;
+  }
+
   /** Queue `fn` behind whatever the solver is doing. Never rejects. A step
    *  being followed holds still while it runs: the work may replace it
    *  (another press, a pad edge), and until it publishes, the curve it is

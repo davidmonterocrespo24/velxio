@@ -21,6 +21,7 @@ import {
 } from '../store/useSimulatorStore';
 import { useElectricalStore } from '../store/useElectricalStore';
 import { PartSimulationRegistry } from '../simulation/parts';
+import { userActs } from '../simulation/parts/userActs';
 import { dispatchSensorUpdate } from '../simulation/SensorUpdateRegistry';
 import { isPiBoardKind } from '../types/board';
 import { isKeyBindable, formatKeyLabel } from '../utils/keyButtonBindings';
@@ -210,6 +211,8 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         // Assigning that string clobbers the element's live ImageData and
         // crashes wokwi-elements' firstUpdated (putImageData TypeError).
         if (key === 'imageData' && !(value instanceof ImageData)) return;
+        // The user has moved the drawing on, and the circuit has yet to follow.
+        if (userActs.ahead(id, key)) return;
         let coerced: any = value;
         if (typeof value === 'string') {
           const def = metadata.defaultValues?.[key];
@@ -762,13 +765,13 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // got a blank white page, on a canvas they could no longer edit to undo
       // it. One missing identifier should cost one dead part, not the app.
       try {
-        cleanupSimulationEvents = logic.attachEvents(
+        cleanupSimulationEvents = userActs.attach(piBoardId ?? wiredBoardId, logic, [
           el,
           ownedSimulator,
           getArduinoPin,
           id,
           getPinResolver,
-        );
+        ]);
       } catch (e) {
         console.error(`[part] ${metadata.id} (${id}) failed to attach:`, e);
         cleanupSimulationEvents = undefined;

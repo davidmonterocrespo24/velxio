@@ -2,6 +2,7 @@ import { PartSimulationRegistry } from './PartSimulationRegistry';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { emitPropertyChange, firstBoardPin } from './partUtils';
+import { userActs } from './userActs';
 import { dipSwitchValues } from '../benchParts';
 import { releaseLineGap, requestLine } from '../line/requestLine';
 import { LED_VISIBLE_BRIGHTNESS, reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
@@ -764,17 +765,17 @@ PartSimulationRegistry.register('rotary-dialer', {
       const firePulse = () => {
         if (i < pulseCount) {
           simulator.setPinState(pulsePin, false); // PULSE LOW
-          setTimeout(() => {
+          userActs.after(() => {
             simulator.setPinState(pulsePin, true); // PULSE HIGH
             i++;
-            setTimeout(firePulse, 60);
+            userActs.after(firePulse, 60);
           }, 60);
         } else {
           simulator.setPinState(dialPin, true); // DIAL HIGH = done
           console.log(`[RotaryDialer] dialed ${digit}`);
         }
       };
-      setTimeout(firePulse, 100);
+      userActs.after(firePulse, 100);
     };
 
     element.addEventListener('dial-start', onDialStart);

@@ -25,6 +25,22 @@ export function requestElectricalResolve(): void {
   }
 }
 
+let settled: (() => Promise<void>) | null = null;
+
+/** `start.ts` registers the service's `whenPublished()` here, as it does its `tick()`. */
+export function setCircuitSettledHook(fn: (() => Promise<void>) | null): void {
+  settled = fn;
+}
+
+/**
+ * Resolves once every solve that has been asked for by now is published, and
+ * the pads it feeds have their levels: when a press that has just changed the
+ * circuit is on its way to the board. At once without a service.
+ */
+export function circuitSettled(): Promise<void> {
+  return settled ? settled() : Promise.resolve();
+}
+
 type PartListener = (componentId: string) => void;
 
 const partListeners = new Set<PartListener>();
