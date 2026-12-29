@@ -23,8 +23,8 @@ type AttachEvents = NonNullable<PartSimulationLogic['attachEvents']>;
 export interface UserActs {
   /** Attach a part to the board that its wires reach, or to none (null). The result detaches it. */
   attach(boardId: string | null, logic: PartSimulationLogic, part: Parameters<AttachEvents>): () => void;
-  /** Do to an attached part what the user has asked for by a button of its panel. */
-  act(componentId: string, run: () => void): void;
+  /** Do to an attached part what the user has asked for by a button of its panel, or by a slider that he drags: `slider` is its name. */
+  act(componentId: string, run: () => void, slider?: string): void;
   /** Whether the hand has moved this property of the drawing on, and the circuit has yet to follow. */
   ahead(componentId: string, property: string): boolean;
   /** Run `cb` once, `ms` after now. The result cancels it. */

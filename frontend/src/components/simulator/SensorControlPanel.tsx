@@ -101,7 +101,7 @@ export const SensorControlPanel: React.FC<SensorControlPanelProps> = ({
   const handleSlider = (key: string, raw: string) => {
     const v = parseFloat(raw);
     setValues((prev) => ({ ...prev, [key]: v }));
-    dispatchSensorUpdate(componentId, { [key]: v });
+    userActs.act(componentId, () => dispatchSensorUpdate(componentId, { [key]: v }), key);
   };
 
   const handleButton = (key: string) => {
