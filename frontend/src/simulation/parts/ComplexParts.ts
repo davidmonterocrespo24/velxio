@@ -19,6 +19,8 @@ import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
 import { LOG_SLIDER_STEPS, logSliderToValue } from '../sensorControlConfig';
 import { fontWithCgram } from './lcdCgram';
+import { PanelPaint } from '../displays/panelPaint';
+import { turnedMap, walkWindow, type PixelMap, type PixelWindow } from '../displays/pixelWindow';
 import { RGB_LED_CHANNELS, rgbLedCommon, rgbLedSenseKey } from '../rgbLed';
 import { reportLedBurnout, reportLedFault, solvedBranchAmps, solvedLedBranch } from './ledBranch';
 import { BUZZER_SOUND_A, BUZZER_TONE_HZ, buzzerSenseSource } from '../benchParts';
@@ -1486,7 +1488,7 @@ const ili9341Simulation: PartSimulationLogic = {
     el.addEventListener('canvas-ready', onCanvasReady);
 
     // ── Shared ImageData buffer ───────────────────────────────────────
-    // Accumulate pixels here; flush to canvas once per animation frame.
+    // Accumulate pixels here; PanelPaint says when they go to the canvas.
     let imageData: ImageData | null = null;
 
     const getOrCreateImageData = (): ImageData => {
@@ -1495,58 +1497,30 @@ const ili9341Simulation: PartSimulationLogic = {
       return imageData!;
     };
 
-    // Flush is debounced rather than rAF-pinned: TFT firmwares emit each
-    // frame as one long SPI burst that often takes >16 ms to drain
-    // (rp2040js is sub-realtime), so painting every rAF would snapshot
-    // the canvas mid-burst — the user would see only the pixels that
-    // happened to land before that tick. We instead wait for SPI silence
-    // (a real frame boundary), bounded by a hard cap so continuous-write
-    // sketches still update.
-    let pendingFlush = false;
-    let idleTimerId: number | null = null;
-    let firstWriteSinceFlush = 0;
-    const IDLE_FLUSH_MS = 16;
-    const MAX_FLUSH_INTERVAL_MS = 100;
-
-    const doFlush = () => {
-      if (idleTimerId !== null) {
-        clearTimeout(idleTimerId);
-        idleTimerId = null;
+    /** The same memory as whole pixels, for a block of them: red is the lowest
+     *  byte, as it is on every machine that a browser runs on. */
+    let pixels: Uint32Array | null = null;
+    const getOrCreatePixels = (): Uint32Array => {
+      const { data } = getOrCreateImageData();
+      if (pixels?.buffer !== data.buffer) {
+        pixels = new Uint32Array(data.buffer, data.byteOffset, SCREEN_W * SCREEN_H);
       }
-      if (pendingFlush && ctx && imageData) {
+      return pixels;
+    };
+
+    // Not at every animation frame: a program sends a picture as one long
+    // burst that often takes more than 16 ms to arrive (rp2040js is
+    // sub-realtime), and a canvas painted in the middle of it shows only the
+    // pixels that happened to land before. PanelPaint knows where the next
+    // picture begins, and what to do with a drawing that none follows.
+    const paint = new PanelPaint({
+      pixels: SCREEN_W * SCREEN_H,
+      paint: () => {
+        if (!ctx || !imageData) return false;
         ctx.putImageData(imageData, 0, 0);
-        pendingFlush = false;
-        firstWriteSinceFlush = 0;
-      }
-    };
-
-    // Called for every pixel: it only counts the write. One timer checks every
-    // IDLE_FLUSH_MS whether writes came in since it was armed (then the burst is
-    // still going: wait again, up to MAX_FLUSH_INTERVAL_MS) or not (flush). A
-    // clearTimeout/setTimeout pair and a clock read per pixel were a third of
-    // the tab's time on a full-screen game at 15 frames per second.
-    let writeSeq = 0;
-    let armedSeq = 0;
-    const onIdleTimer = () => {
-      idleTimerId = null;
-      if (
-        writeSeq !== armedSeq &&
-        performance.now() - firstWriteSinceFlush < MAX_FLUSH_INTERVAL_MS
-      ) {
-        armedSeq = writeSeq;
-        idleTimerId = window.setTimeout(onIdleTimer, IDLE_FLUSH_MS);
-        return;
-      }
-      doFlush();
-    };
-    const scheduleFlush = () => {
-      if (!pendingFlush) return;
-      writeSeq++;
-      if (idleTimerId !== null) return;
-      if (firstWriteSinceFlush === 0) firstWriteSinceFlush = performance.now();
-      armedSeq = writeSeq;
-      idleTimerId = window.setTimeout(onIdleTimer, IDLE_FLUSH_MS);
-    };
+        return true;
+      },
+    });
 
     // ── ILI9341 state ─────────────────────────────────────────────────
     let colStart = 0,
@@ -1637,11 +1611,7 @@ const ili9341Simulation: PartSimulationLogic = {
       }
 
       if (physX < 0 || physX >= SCREEN_W || physY < 0 || physY >= SCREEN_H) {
-        curX++;
-        if (curX > colEnd) {
-          curX = colStart;
-          curY++;
-        }
+        nextPixel();
         return;
       }
 
@@ -1657,12 +1627,62 @@ const ili9341Simulation: PartSimulationLogic = {
       id.data[idx + 2] = b;
       id.data[idx + 3] = 255;
 
-      pendingFlush = true;
+      paint.wrote(1);
+      nextPixel();
+    };
+
+    /** The cursor goes on. Once it has left the window at its end it stays out
+     *  of it until a command puts it back. */
+    const nextPixel = () => {
       curX++;
-      if (curX > colEnd) {
-        curX = colStart;
-        curY++;
+      if (curX <= colEnd) return;
+      curX = colStart;
+      curY++;
+    };
+
+    /** The mapping of writePixel as `walkWindow` takes it. */
+    const pixelMap = (): PixelMap =>
+      turnedMap(SCREEN_W, SCREEN_H, madMV ? (madMX ? 3 : 1) : madMY ? 2 : 0);
+    let map = pixelMap();
+
+    // A block is 64 bytes on most boards, tens of thousands of them a second:
+    // nothing here is made anew for one.
+    let block: Uint8Array = new Uint8Array(0);
+    let blockFrom = 0;
+    let written = 0;
+    const cursor: PixelWindow = { x0: 0, x1: 0, y0: 0, y1: 0, x: 0, y: 0 };
+    const writeRun = (first: number, count: number, at: number, step: number) => {
+      const image = getOrCreatePixels();
+      const bytes = block;
+      const start = blockFrom + first * 2;
+      for (let i = start, end = start + count * 2; i < end; i += 2, at += step) {
+        const hi = bytes[i];
+        const lo = bytes[i + 1];
+        image[at] =
+          0xff000000 | ((lo & 0x1f) << 19) | ((hi & 0x07) << 13) | ((lo & 0xe0) << 5) | (hi & 0xf8);
       }
+      written += count;
+    };
+
+    /**
+     * The whole pixels of a block, from its byte `from` on: the same memory and
+     * the same cursor as writePixel for each of them, without a call, a rotation
+     * and a paint to ask for with every two bytes.
+     */
+    const writePixels = (bytes: Uint8Array, from: number) => {
+      block = bytes;
+      blockFrom = from;
+      written = 0;
+      cursor.x0 = colStart;
+      cursor.x1 = colEnd;
+      cursor.y0 = rowStart;
+      cursor.y1 = rowEnd;
+      cursor.x = curX;
+      cursor.y = curY;
+      walkWindow(cursor, map, (bytes.length - from) >> 1, writeRun);
+      curX = cursor.x;
+      curY = cursor.y;
+      if (written > 0) paint.wrote(written);
     };
 
     // ── Command / data processing ─────────────────────────────────────
@@ -1680,6 +1700,7 @@ const ili9341Simulation: PartSimulationLogic = {
       // area, TFT_eSPI skipping an unchanged setAddrWindow) went on writing
       // past rowEnd and drew nothing at all.
       if (cmd === 0x2c) {
+        paint.begins(colStart, colEnd, rowStart, rowEnd);
         curX = colStart;
         curY = rowStart;
       }
@@ -1695,7 +1716,9 @@ const ili9341Simulation: PartSimulationLogic = {
         madMV = false;
         madMX = false;
         madMY = false;
+        map = pixelMap();
         imageData = null;
+        paint.cleared();
         if (ctx) ctx.clearRect(0, 0, SCREEN_W, SCREEN_H);
       }
     };
@@ -1708,7 +1731,6 @@ const ili9341Simulation: PartSimulationLogic = {
           pixelByteCount = 1;
         } else {
           writePixel(pixelHiByte, value);
-          scheduleFlush();
           pixelByteCount = 0;
         }
         return;
@@ -1736,6 +1758,7 @@ const ili9341Simulation: PartSimulationLogic = {
             madMY = (m & 0x80) !== 0;
             madMX = (m & 0x40) !== 0;
             madMV = (m & 0x20) !== 0;
+            map = pixelMap();
           }
           break;
         // All other commands (DISPON, COLMOD…) just buffer data
@@ -1759,6 +1782,21 @@ const ili9341Simulation: PartSimulationLogic = {
       if (!dcState) processCommand(value);
       else processData(value);
     };
+    /** D/C is a pin of its own and holds still while a block is clocked, so a
+     *  block is commands, or parameters, or pixels from end to end. */
+    const feedBlock = (bytes: Uint8Array) => {
+      if (!dcState || !inRamWrite) {
+        for (let i = 0; i < bytes.length; i++) feed(bytes[i]);
+        return;
+      }
+      if (bytes.length === 0) return;
+      // The first byte may be the second half of a pixel whose first half came
+      // with the block before, and the last one the first half of a pixel.
+      const from = pixelByteCount;
+      if (from === 1) feed(bytes[0]);
+      writePixels(bytes, from);
+      if ((bytes.length - from) & 1) feed(bytes[bytes.length - 1]);
+    };
     const handle = attachSpiDevice(
       { owner, pins: { sck: 'SCK', mosi: 'MOSI', miso: 'MISO', cs: 'CS' } },
       {
@@ -1774,9 +1812,7 @@ const ili9341Simulation: PartSimulationLogic = {
           feed(value);
           return null;
         },
-        transferBlock: (bytes: Uint8Array) => {
-          for (let i = 0; i < bytes.length; i++) feed(bytes[i]);
-        },
+        transferBlock: feedBlock,
         boardReset: () => {
           // The MCU rebooted: the next byte on the wire is a fresh command,
           // so the half-read parameter list and the half-read pixel go. The
@@ -1793,7 +1829,7 @@ const ili9341Simulation: PartSimulationLogic = {
     // ── Cleanup ───────────────────────────────────────────────────────
     return () => {
       handle.dispose();
-      if (idleTimerId !== null) clearTimeout(idleTimerId);
+      paint.dispose();
       el.removeEventListener('canvas-ready', onCanvasReady);
       unsubscribers.forEach((u) => u());
     };

@@ -181,6 +181,14 @@ describe('boardPinToNumber — the pads that were dead', () => {
     expect(boardPinToNumber('esp32', '40')).toBeNull();
   });
 
+  it('a chip whose name begins like the S3 is not taken for one', () => {
+    expect(boardPinToNumber('esp32-s3-of-an-overlay', '48')).toBe(48);
+    expect(boardPinToNumber('esp32-s3-of-an-overlay', 'TX')).toBe(43);
+    // An ESP32-S31 without a definition of its own.
+    expect(boardPinToNumber('esp32-s31-of-an-overlay', '48')).toBeNull();
+    expect(boardPinToNumber('esp32-s31-of-an-overlay', 'TX')).not.toBe(43);
+  });
+
   it('the Nano ESP32 reaches GPIO44/43 through the pads it actually draws', () => {
     expect(boardPinToNumber('arduino-nano-esp32', 'RX0')).toBe(44);
     expect(boardPinToNumber('arduino-nano-esp32', 'TX1')).toBe(43);

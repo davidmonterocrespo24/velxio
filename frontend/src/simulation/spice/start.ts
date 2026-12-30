@@ -36,7 +36,7 @@ import { connectDigitalInputsToMcu } from './connectDigitalInputsToMcu';
 import { connectResetPinsToMcu } from './connectResetPinsToMcu';
 import { connectChipInputsToSolve } from './connectChipInputsToSolve';
 import { connectMcuEdgesToService } from './connectMcuEdgesToService';
-import { setElectricalResolveHook } from './electricalResolveHook';
+import { setCircuitSettledHook, setElectricalResolveHook } from './electricalResolveHook';
 import { startAnalogScopeFeed } from './analogScopeFeed';
 import { pickSolverError, startSolverFaultReporter } from './solverFaultReporter';
 import { collectPinStates } from './collectPinStates';
@@ -150,6 +150,8 @@ export function startSimulation(): () => void {
     }, RESOLVE_THROTTLE_MS - (now - lastResolveAt));
   });
 
+  setCircuitSettledHook(() => service.whenPublished());
+
   // Phase 1d #16 — debug helper. Call `__spiceDebug()` from DevTools
   // to get a snapshot of the simulation state (analysis mode, voltage
   // count, pin map, last solve time, etc.).  Useful for diagnosing
@@ -215,6 +217,7 @@ export function startSimulation(): () => void {
 
   return () => {
     setElectricalResolveHook(null);
+    setCircuitSettledHook(null);
     unsubAnalogScope();
     unsubFault();
     if (trailingResolve !== null) {

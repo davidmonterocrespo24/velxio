@@ -33,6 +33,7 @@ import {
   type DigitalPartHandle,
   type MakeBoardLines,
 } from './boardLines';
+import { isDark } from '../supplyCuts';
 import { BoardBusFabric, type HardwareBusSignal } from './fabric';
 import type { I2cBus, I2cMember } from './i2cBus';
 import { nameOf } from './nameOf';
@@ -831,6 +832,7 @@ export class BusRegistry {
   /** Compute where a device belongs and move it there if that changed. */
   private place(e: SpiEntry): void {
     const { desc } = e;
+    if (isDark(desc.componentId ?? desc.owner)) return void (e.key !== '' && this.unplace(e));
     const sck = this.resolve(desc, desc.pins.sck);
     if (sck.kind !== 'board') {
       if (e.key !== '') this.unplace(e);
@@ -1010,6 +1012,7 @@ export class BusRegistry {
 
   private placeI2c(e: I2cEntry): void {
     const { desc } = e;
+    if (isDark(desc.componentId ?? desc.owner)) return this.unplaceI2c(e);
     const ref = (pin: DevicePin): PinRef =>
       typeof pin === 'string'
         ? { kind: 'component', componentId: desc.componentId ?? desc.owner, pinName: pin }
@@ -1137,6 +1140,7 @@ export class BusRegistry {
 
   private placeUart(e: UartEntry): void {
     const { desc } = e;
+    if (isDark(desc.componentId ?? desc.owner)) return this.unplaceUart(e);
     const land = (pin: DevicePin | undefined): { boardId: string; pin: number } | null => {
       if (pin === undefined) return null;
       const ref: PinRef =

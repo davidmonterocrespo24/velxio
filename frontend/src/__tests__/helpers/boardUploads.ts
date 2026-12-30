@@ -65,6 +65,7 @@ const ESP_FAMILIES = {
   'ESP32-C6': 0x540ddf62,
   'ESP32-C5': 0xf71c0343,
   'ESP32-P4': 0x3d308e94,
+  'ESP32-S31': 0x3101f7c1,
 };
 const esp = (chip: keyof typeof ESP_FAMILIES): Sample => ({
   address: 0,

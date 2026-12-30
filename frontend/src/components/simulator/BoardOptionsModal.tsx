@@ -137,7 +137,8 @@ export const BoardOptionsModal = ({
 
   const showPsram = boardSupportsPsram(boardKind);
   const showOpi = boardSupportsOpiPsram(boardKind);
-  // Per chip, as in the Arduino IDE: a C3 or C6 has no 240 MHz and one core.
+  // Per chip, as in the Arduino IDE: a C3 or C6 has no 240 MHz and one core,
+  // and a chip with a clock of its own has nothing to choose.
   const cpuFreqOptions = cpuFreqOptionsFor(boardKind);
   const showCores = boardHasCoreSelection(boardKind);
 
@@ -285,26 +286,28 @@ export const BoardOptionsModal = ({
 
               <section className="bom-section">
                 <h4 className="bom-section-title">{t('editor.boardOptions.speed')}</h4>
-                <div className="bom-row">
-                  <label className="bom-label">{t('editor.boardOptions.cpuFrequency')}</label>
-                  <div className="bom-control">
-                    <DropdownSelect
-                      className="bom-select"
-                      value={draft.cpuFreqMHz}
-                      onValueChange={(value) =>
-                        update({
-                          cpuFreqMHz: Number(value) as ESP32BoardOptions['cpuFreqMHz'],
-                        })
-                      }
-                    >
-                      {cpuFreqOptions.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </DropdownSelect>
+                {cpuFreqOptions.length > 0 && (
+                  <div className="bom-row">
+                    <label className="bom-label">{t('editor.boardOptions.cpuFrequency')}</label>
+                    <div className="bom-control">
+                      <DropdownSelect
+                        className="bom-select"
+                        value={draft.cpuFreqMHz}
+                        onValueChange={(value) =>
+                          update({
+                            cpuFreqMHz: Number(value) as ESP32BoardOptions['cpuFreqMHz'],
+                          })
+                        }
+                      >
+                        {cpuFreqOptions.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </DropdownSelect>
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className="bom-row">
                   <label className="bom-label">{t('editor.boardOptions.flashFrequency')}</label>
                   <div className="bom-control">

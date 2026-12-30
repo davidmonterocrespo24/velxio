@@ -5187,6 +5187,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
               ...(s.activeBoardId === boardId ? { running: true } : {}),
             }));
           }, 500);
+        } else if ((esp32Bridge as unknown as { asksToStart?: boolean } | undefined)?.asksToStart) {
+          // One of an overlay's that asks a server first: it starts with the answer.
+          runsOn = board.running;
         }
       } else if (!isPiBoardKind(board.boardKind)) {
         const sim = getBoardSimulator(boardId);

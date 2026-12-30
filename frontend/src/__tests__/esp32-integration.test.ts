@@ -435,6 +435,23 @@ describe('useSimulatorStore — ESP32 boards', () => {
     }
   });
 
+  it('resetBoard leaves an esp32 running whose overlay still asks whether it may start', () => {
+    const { addBoard, startBoard, resetBoard, stopBoard } = useSimulatorStore.getState();
+    const id = addBoard('esp32', 300, 100);
+    const bridge = getEsp32Bridge(id)!;
+    const running = () => useSimulatorStore.getState().boards.find((b) => b.id === id)?.running;
+    vi.spyOn(bridge, 'connected', 'get').mockReturnValue(false);
+    const connect = vi.spyOn(bridge, 'connect').mockImplementation(() => {});
+    startBoard(id);
+    (bridge as unknown as { asksToStart: boolean }).asksToStart = true;
+    resetBoard(id);
+    expect(running()).toBe(true);
+    expect(connect).toHaveBeenCalledOnce();
+    stopBoard(id);
+    resetBoard(id);
+    expect(running()).toBe(false);
+  });
+
   it('stopBoard hard-resets the pins BEFORE it disconnects the bridge', () => {
     // The disconnect flips running:false and the circuit service rebuilds the
     // deck from the pins as they are at that instant. Reset after, and the

@@ -62,6 +62,8 @@ export interface BoardForSpice {
   auxPinNames?: string[];
   /** Voltage of the aux rail (V). Required for `auxPinNames` to take effect. */
   auxVolts?: number;
+  /** Supply pads that give nothing at the moment (simulation/supplyCuts.ts): no rail is on them, by their name or by a part's. */
+  deadPads?: readonly string[];
   /**
    * Supply pins where the board or a bare chip takes its power in, with the
    * voltages it runs from (BoardPinGroup.powerInputs). The netlist holds one

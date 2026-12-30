@@ -124,6 +124,7 @@ export const ESP_IMAGES = {
   'ESP32-C6': { id: 13, bootloader: 0 },
   'ESP32-C5': { id: 23, bootloader: 0x2000 },
   'ESP32-P4': { id: 18, bootloader: 0x2000 },
+  'ESP32-S31': { id: 32, bootloader: 0x2000 },
 } as const;
 
 /** An image's header with nothing behind it. An application has its description there. */

@@ -91,6 +91,10 @@ export interface ProBoardDef {
   fqbn: string | null;
   /** One-line picker description. */
   description: string;
+  /** The board is for paying users (proBoardGate.ts isProBoardKind): it has the
+   *  PRO badge, and whoever installed the gate is asked before it is placed and
+   *  before it starts, as for this tree's own Pro boards. */
+  paid?: boolean;
   /** The board's custom-element tag. The overlay's import must have run
    *  customElements.define for it before the board is placed. */
   tag: string;
@@ -120,7 +124,7 @@ export interface ProBoardDef {
   /** ESP32 run-path routing: the base chip the board carries. Routes the run
    *  through the ESP32 bridge path and picks the machine/engine type. Omit for
    *  boards that provide createSimulator (RP2350 class) or AVR/RP2040. */
-  esp32Family?: 'esp32' | 'esp32-s3' | 'esp32-c3' | 'esp32-c6' | 'esp32-p4' | 'esp32-c5';
+  esp32Family?: 'esp32' | 'esp32-s3' | 'esp32-s31' | 'esp32-c3' | 'esp32-c6' | 'esp32-p4' | 'esp32-c5';
   /** QEMU-Linux run-path routing: route this kind through the Raspberry Pi
    *  bridge (backend qemu WebSocket, VFS panel, boot terminal). The overlay
    *  must also register a matching backend profile for the kind. */

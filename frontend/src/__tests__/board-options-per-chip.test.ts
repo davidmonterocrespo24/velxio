@@ -9,6 +9,7 @@
  *
  * - the CPU frequency list per chip: 240 only where the chip reaches it;
  * - the core selectors only on a chip with two cores;
+ * - neither for an ESP32-S31, whose clock and cores the Arduino core sets;
  * - the options a C3 or C6 starts from never hold 240, so the select always
  *   has the value it shows;
  * - the dialog itself renders those lists.
@@ -27,6 +28,8 @@ import type { BoardKind } from '../types/board';
 import {
   CPU_FREQ_OPTIONS,
   boardHasCoreSelection,
+  boardSupportsOpiPsram,
+  boardSupportsPsram,
   cpuFreqOptionsFor,
   effectiveBoardOptions,
   getDefaultOptionsForKind,
@@ -39,6 +42,7 @@ import {
 const C6_KIND = 'test-chip-list-c6';
 const C5_KIND = 'test-chip-list-c5';
 const P4_KIND = 'test-chip-list-p4';
+const S31_KIND = 'test-chip-list-s31';
 
 const overlay = (kind: string, esp32Family: ProBoardDef['esp32Family']) =>
   ({
@@ -74,6 +78,7 @@ beforeEach(() => {
     overlay(C6_KIND, 'esp32-c6'),
     overlay(C5_KIND, 'esp32-c5'),
     overlay(P4_KIND, 'esp32-p4'),
+    overlay(S31_KIND, 'esp32-s31'),
   ]);
 });
 
@@ -98,6 +103,18 @@ describe('the option lists per chip', () => {
     for (const kind of SINGLE_CORE_160) expect(boardHasCoreSelection(kind), kind).toBe(false);
     expect(boardHasCoreSelection(C5_KIND as BoardKind)).toBe(false);
     expect(boardHasCoreSelection('arduino-uno' as BoardKind)).toBe(false);
+  });
+
+  it('an ESP32-S31 has neither list, and octal PSRAM as an S3', () => {
+    const kind = S31_KIND as BoardKind;
+    expect(freqs(kind)).toEqual([]);
+    expect(boardHasCoreSelection(kind)).toBe(false);
+    for (const [k, octal] of [[kind, true], ['esp32-s3', true], [P4_KIND, false], ['esp32', false]] as const) {
+      expect(boardSupportsPsram(k as BoardKind), k).toBe(true);
+      expect(boardSupportsOpiPsram(k as BoardKind), k).toBe(octal);
+      const { psram } = effectiveBoardOptions(k as BoardKind, { psram: 'opi' } as ESP32BoardOptions);
+      expect(psram, k).toBe(octal ? 'opi' : 'enabled');
+    }
   });
 
   it('the options a chip starts from are always on its own list', () => {
@@ -163,6 +180,13 @@ describe('the Board Options dialog', () => {
     expect(rowOf('editor.boardOptions.eventsCore')).toBeUndefined();
     expect(rowOf('editor.boardOptions.arduinoCore')).toBeUndefined();
     expect(document.body.textContent).not.toContain('editor.boardOptions.concurrency');
+  });
+
+  it('shows an ESP32-S31 no clock to choose, and the rest of its settings', () => {
+    open(S31_KIND as BoardKind);
+    expect(rowOf('editor.boardOptions.cpuFrequency')).toBeUndefined();
+    expect(rowOf('editor.boardOptions.eventsCore')).toBeUndefined();
+    expect(valuesOf('editor.boardOptions.flashFrequency').length).toBeGreaterThan(0);
   });
 
   it('shows a classic ESP32 all of them', () => {
