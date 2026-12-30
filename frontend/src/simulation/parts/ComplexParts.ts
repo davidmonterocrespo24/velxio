@@ -1511,8 +1511,8 @@ const ili9341Simulation: PartSimulationLogic = {
     // Not at every animation frame: a program sends a picture as one long
     // burst that often takes more than 16 ms to arrive (rp2040js is
     // sub-realtime), and a canvas painted in the middle of it shows only the
-    // pixels that happened to land before. PanelPaint knows where a picture
-    // ends, and what to do with a drawing that has no such end.
+    // pixels that happened to land before. PanelPaint knows where the next
+    // picture begins, and what to do with a drawing that none follows.
     const paint = new PanelPaint({
       pixels: SCREEN_W * SCREEN_H,
       paint: () => {
@@ -1638,10 +1638,7 @@ const ili9341Simulation: PartSimulationLogic = {
       if (curX <= colEnd) return;
       curX = colStart;
       curY++;
-      if (curY > rowEnd) windowFilled();
     };
-    const windowFilled = () =>
-      paint.filled((colEnd - colStart + 1) * (rowEnd - rowStart + 1));
 
     /** The mapping of writePixel as `walkWindow` takes it. */
     const pixelMap = (): PixelMap =>
@@ -1682,11 +1679,10 @@ const ili9341Simulation: PartSimulationLogic = {
       cursor.y1 = rowEnd;
       cursor.x = curX;
       cursor.y = curY;
-      const passed = walkWindow(cursor, map, (bytes.length - from) >> 1, writeRun);
+      walkWindow(cursor, map, (bytes.length - from) >> 1, writeRun);
       curX = cursor.x;
       curY = cursor.y;
       if (written > 0) paint.wrote(written);
-      if (passed > 0 && curY > rowEnd) windowFilled();
     };
 
     // ── Command / data processing ─────────────────────────────────────

@@ -8,20 +8,24 @@
  * its panel tens of thousands of transfers a second. So the part says what it
  * wrote, and this decides when that is painted:
  *
- *  - A picture that is complete is painted at once, before the first pixel of
- *    the next one is written over it: what is seen is one picture, and not the
- *    top of one above the bottom of another. A picture is complete when the
- *    cursor leaves a window that is the whole glass, or when the program begins
- *    a window again (a game that sends a part of the glass or draws column by
- *    column, a toolkit that sends its picture in strips). The second counts
- *    only once a good part of the glass was written since the window was begun
- *    the last time (PICTURE_SHARE): a sprite that is wiped and drawn again is
- *    no picture in between. On the bench that moment is over long before the
- *    scan comes by, and painting it would show it for a whole frame of the
- *    browser.
+ *  - A picture that is complete is painted before the first pixel of the next
+ *    one is written over it: what is seen is one picture, and not the top of
+ *    one above the bottom of another. Only the next one says that it is
+ *    complete. A window that is written to its end does not, not even when it
+ *    is the whole glass: most programs wipe the glass and then draw on it, and
+ *    a wipe that is taken for a picture is all that would be seen of them.
+ *    The next one begins with a window that is the whole glass, or with a
+ *    window that is begun again (a game that sends a part of the glass or draws
+ *    column by column, a toolkit that sends its picture in strips). The second
+ *    counts only once a good part of the glass was written since the window was
+ *    begun the last time (PICTURE_SHARE): a sprite that is wiped and drawn
+ *    again is no picture in between. On the bench that moment is over long
+ *    before the scan comes by, and painting it would show it for a whole frame
+ *    of the browser.
  *  - Never two of them between two animation frames of the browser, since
- *    nobody could see the first.
- *  - Whatever does not make a picture is painted when nothing more has come
+ *    nobody could see the first. What was painted in the middle of a picture
+ *    does not count: the picture goes over it in the same frame.
+ *  - Whatever no other picture follows is painted when nothing more has come
  *    for IDLE_MS, and at the latest MAX_WAIT_MS after its first pixel, so a
  *    program that draws slowly, point by point, is seen drawing.
  *
@@ -76,8 +80,10 @@ export class PanelPaint {
    *  each window was begun. */
   private fresh = 0;
   private readonly begun = new Map<number, number>();
-  /** A picture was painted since the browser's last animation frame. */
+  /** Something was painted since the browser's last animation frame, and
+   *  whether that was a complete picture. */
   private shown = false;
+  private shownWhole = false;
   private shownAt = 0;
   private frame: number | null = null;
 
@@ -109,14 +115,14 @@ export class PanelPaint {
     const window =
       ((x0 & 0x3ff) * 1024 + (x1 & 0x3ff)) * 1048576 + (y0 & 0x3ff) * 1024 + (y1 & 0x3ff);
     const last = this.begun.get(window);
-    if (last !== undefined && this.fresh - last >= this.glass * PICTURE_SHARE) this.complete();
+    if (
+      (x1 - x0 + 1) * (y1 - y0 + 1) >= this.glass ||
+      (last !== undefined && this.fresh - last >= this.glass * PICTURE_SHARE)
+    ) {
+      this.complete();
+    }
     if (last === undefined && this.begun.size >= MAX_WINDOWS) this.begun.clear();
     this.begun.set(window, this.fresh);
-  }
-
-  /** The cursor has left a window of this many pixels at its end. */
-  filled(pixels: number): void {
-    if (pixels >= this.glass) this.complete();
   }
 
   /** The panel and the canvas were cleared together: nothing waits any more. */
@@ -137,23 +143,25 @@ export class PanelPaint {
   private complete(): void {
     this.fresh = 0;
     this.begun.clear();
-    // One was painted for this frame of the browser: this one is painted with
-    // the next, or when it goes quiet.
-    if (this.waiting && !this.shown) this.show();
+    // When one was painted for this frame of the browser already, nobody
+    // would see this one.
+    if (this.waiting && !this.shownWhole && this.show()) this.shownWhole = this.shown;
   }
 
-  private show(): void {
-    if (!this.paint()) return;
+  private show(): boolean {
+    if (!this.paint()) return false;
     this.waiting = false;
-    if (typeof requestAnimationFrame !== 'function') return;
+    if (typeof requestAnimationFrame !== 'function') return true;
     this.shown = true;
     this.shownAt = performance.now();
     this.frame ??= requestAnimationFrame(this.nextFrame);
+    return true;
   }
 
   private readonly nextFrame = (): void => {
     this.frame = null;
     this.shown = false;
+    this.shownWhole = false;
   };
 
   private readonly look = (): void => {

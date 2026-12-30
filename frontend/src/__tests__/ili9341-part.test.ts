@@ -484,6 +484,8 @@ describe('ILI9341: what the canvas shows', () => {
     const r = rig();
     r.write(CS, false);
     for (const colour of [RED, BLUE, RED]) fillBlocks(r, colour, FULL);
+    expect(r.painted, 'the third is not over before the next begins').toHaveLength(2);
+    command(r, RAMWR);
     expect(r.painted.map(colours)).toEqual([
       { '248,0,0': FULL },
       { '0,0,248': FULL },
@@ -505,7 +507,24 @@ describe('ILI9341: what the canvas shows', () => {
     };
     fill(RED);
     fill(BLUE);
+    r.write(DC, false);
+    r.port.xfer(RAMWR);
     expect(r.painted.map(colours)).toEqual([{ '248,0,0': FULL }, { '0,0,248': FULL }]);
+  });
+
+  it('is what is drawn on a glass that is wiped for it, and never the empty glass', () => {
+    // loop() { fillScreen(BLUE); fillRect(100, 140, 40, 40, RED); }
+    const r = rig();
+    r.write(CS, false);
+    for (let k = 0; k < 4; k++) {
+      command(r, CASET, ...span(0, 239));
+      command(r, PASET, ...span(0, 319));
+      fillBlocks(r, BLUE, FULL);
+      command(r, CASET, ...span(100, 139));
+      command(r, PASET, ...span(140, 179));
+      fillBlocks(r, RED, 1600);
+    }
+    expect(r.painted.map(colours)).toEqual(Array(3).fill({ '0,0,248': FULL - 1600, '248,0,0': 1600 }));
   });
 
   it('is the picture of a window that goes past the glass, too: its last pixel is on none', () => {
@@ -517,6 +536,7 @@ describe('ILI9341: what the canvas shows', () => {
       command(r, RAMWR);
       r.write(DC, true);
       for (let i = 0; i < 256 * 320; i++) send([RED >> 8, RED & 0xff]);
+      command(r, RAMWR);
       return r.painted.map(colours);
     };
     const bytewise = rig();
@@ -584,8 +604,8 @@ describe('ILI9341: what the canvas shows', () => {
       fillBlocks(r, BLUE, 1000);
       vi.advanceTimersByTime(8);
       expect(r.painted).toHaveLength(0);
-      fillBlocks(r, BLUE, FULL);
-      expect(r.painted.map(colours)).toEqual([{ '0,0,248': FULL }]);
+      vi.advanceTimersByTime(12);
+      expect(r.painted.map(colours)).toEqual([{ '0,0,248': 1000, '0,0,0': FULL - 1000 }]);
     } finally {
       vi.useRealTimers();
     }

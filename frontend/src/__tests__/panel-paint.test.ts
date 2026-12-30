@@ -64,27 +64,40 @@ const now = () => performance.now();
 const aFrameLater = () => vi.advanceTimersByTime(17);
 /** A window of the glass, written from its start to its end. */
 function picture(x0 = 0, x1 = 239, y0 = 0, y1 = 319): void {
-  const pixels = (x1 - x0 + 1) * (y1 - y0 + 1);
   paint.begins(x0, x1, y0, y1);
-  paint.wrote(pixels);
-  paint.filled(pixels);
+  paint.wrote((x1 - x0 + 1) * (y1 - y0 + 1));
 }
 
 describe('a picture that is complete', () => {
-  it('is painted at once, and not again when nothing follows', () => {
-    vi.advanceTimersByTime(5);
-    const at = now();
+  it('is painted where the next one begins, and not again', () => {
     picture();
-    expect(paints).toEqual([at]);
+    vi.advanceTimersByTime(12);
+    expect(paints, 'its own end says nothing: more may be drawn on it').toEqual([]);
+    const next = now();
+    picture();
+    expect(paints).toEqual([next]);
+    // The last one of all: when it is quiet.
     vi.advanceTimersByTime(500);
-    expect(paints).toEqual([at]);
+    expect(paints).toHaveLength(2);
+    expect(paints[1] - next).toBeGreaterThanOrEqual(16);
+    expect(paints[1] - next).toBeLessThanOrEqual(20);
+  });
+
+  it('is painted over what a timer painted of it in the same frame of the browser', () => {
+    vi.advanceTimersByTime(nextFrame() - now());
+    const first = frameOf(now()) + 6; // 100 ms are six frames
+    paint.begins(0, 239, 0, 319);
+    for (let k = 0; k < 51; k++, vi.advanceTimersByTime(2)) paint.wrote(1500);
+    expect(paints.map(frameOf), 'a tenth of a second: what there is of it').toEqual([first]);
+    paint.wrote(300); // the end of it, 2 ms later
+    paint.begins(0, 239, 0, 319);
+    expect(paints.map(frameOf)).toEqual([first, first]);
   });
 
   it('is painted before the next one is written over it, if it is only a part of the glass', () => {
     const part = () => {
       paint.begins(0, 239, 40, 239);
       paint.wrote(240 * 200);
-      paint.filled(240 * 200);
     };
     part();
     expect(paints).toHaveLength(0);
@@ -108,7 +121,6 @@ describe('a picture that is complete', () => {
         // The lower half is written over a picture that the glass never showed whole.
         if (y0 === 160) expect(paints.length).toBe(before);
         paint.wrote(240 * 160);
-        paint.filled(240 * 160);
         expect(paints.length - before).toBeLessThanOrEqual(y0 === 0 && k > 0 ? 1 : 0);
         vi.advanceTimersByTime(12);
       }
@@ -124,7 +136,6 @@ describe('a picture that is complete', () => {
         paint.begins(x, x, 0, 199);
         if (paints.length > before) at.push(x);
         paint.wrote(200);
-        paint.filled(200);
         if (x % 32 === 31) vi.advanceTimersByTime(4); // 40 ms for a picture
       }
     }
@@ -140,14 +151,12 @@ describe('a picture that is complete', () => {
       for (let y = 0; y < 320; y += 40) {
         paint.begins(0, 239, y, y + 39);
         paint.wrote(240 * 40);
-        paint.filled(240 * 40);
       }
       // A counter wiped and written again in the same window: too little since
       // the picture ended to be one.
       for (let k = 0; k < 2; k++) {
         paint.begins(4, 27, 4, 11);
         paint.wrote(24 * 8);
-        paint.filled(24 * 8);
       }
     };
     strips();
@@ -181,7 +190,6 @@ describe('a picture that is complete', () => {
     for (let k = 0; k < 3000; k++) {
       paint.begins(k % 240, k % 240, Math.floor(k / 240), Math.floor(k / 240));
       paint.wrote(1);
-      paint.filled(1);
     }
     vi.advanceTimersByTime(30);
     expect(paints).toHaveLength(1);
@@ -204,11 +212,9 @@ describe('what is no picture', () => {
       drawn.sprite = false; // the background over the place where it was
       p.begins(step, step + 31, 50, 81);
       p.wrote(1024);
-      p.filled(1024);
       drawn.sprite = true;
       p.begins(step, step + 31, 50, 81);
       p.wrote(1024);
-      p.filled(1024);
       vi.advanceTimersByTime(25);
     }
     p.dispose();
@@ -233,7 +239,6 @@ describe('what is no picture', () => {
     for (let k = 0; k < 400; k++) {
       paint.begins(k % 240, k % 240, 7, 7);
       paint.wrote(1);
-      paint.filled(1);
       waiting.push(now());
       vi.advanceTimersByTime(3);
       if (paints.length > shown) {
@@ -253,6 +258,87 @@ describe('what is no picture', () => {
     paint.wrote(5000); // and the program stops there
     vi.advanceTimersByTime(30);
     expect(paints).toHaveLength(2);
+  });
+});
+
+/**
+ * loop() { fillScreen(BLACK); draw something; delay(rest); }: by far the most
+ * usual way to move a thing on a display. The wipe goes over the glass in
+ * `wipe` ms and over what was drawn, which is in the middle, after half of it.
+ */
+function wipeAndDraw(wipe: number, rest: number, area: [number, number, number, number] = [0, 239, 0, 319]) {
+  let drawn = false;
+  let canvasHas = false;
+  let onCanvas = 0;
+  let inMemory = 0;
+  let total = 0;
+  const p = new PanelPaint({ pixels: GLASS, paint: () => ((canvasHas = drawn), true) });
+  const step = () => {
+    vi.advanceTimersByTime(1);
+    total++;
+    if (canvasHas) onCanvas++;
+    if (drawn) inMemory++;
+  };
+  const [x0, x1, y0, y1] = area;
+  for (let t = 0; t < 6000; ) {
+    p.begins(x0, x1, y0, y1);
+    for (let k = 0; k < wipe; k++, t++) {
+      if (k * 2 >= wipe) drawn = false;
+      p.wrote(((x1 - x0 + 1) * (y1 - y0 + 1)) / wipe);
+      step();
+    }
+    drawn = true;
+    p.begins(100, 139, 140, 179);
+    p.wrote(1600);
+    for (let k = 0; k < 2 + rest; k++, t++) step();
+  }
+  p.dispose();
+  return { onCanvas: onCanvas / total, inMemory: inMemory / total };
+}
+
+describe('what is drawn on a glass that was wiped for it', () => {
+  // The memory of the panel is what a real one shows. A wipe and a drawing of
+  // a hundred milliseconds and a little more is the case in which the tenth of
+  // a second runs out just before the picture is complete.
+  const wipes = [8, 14, 16, 31, 60, 90, 97, 99, 103, 110, 160, 360];
+  it.each(wipes)('is seen as much as on a real panel: a wipe of %i ms, without a pause', (wipe) => {
+    const { onCanvas, inMemory } = wipeAndDraw(wipe, 0);
+    expect(onCanvas).toBeGreaterThan(inMemory - 0.05);
+  });
+
+  it.each([5, 15, 50, 100])('and with a pause of %i ms after it', (rest) => {
+    const { onCanvas, inMemory } = wipeAndDraw(31, rest);
+    expect(onCanvas).toBeGreaterThan(inMemory - 0.05);
+  });
+
+  it('is seen on a part of the glass that is wiped for it, too', () => {
+    const { onCanvas, inMemory } = wipeAndDraw(31, 0, [0, 239, 40, 319]);
+    expect(onCanvas).toBeGreaterThan(inMemory - 0.05);
+  });
+
+  it('does not flash with the empty glass when the program waits after it', () => {
+    // From the first picture on: the first wipe of all is 33 ms of nothing.
+    expect(wipeAndDraw(31, 100).onCanvas).toBeGreaterThan(0.98);
+  });
+
+  it('is seen too when it is thousands of points', () => {
+    let drawn = false;
+    const seen: boolean[] = [];
+    const p = new PanelPaint({ pixels: GLASS, paint: () => (seen.push(drawn), true) });
+    for (let loop = 0; loop < 20; loop++) {
+      p.begins(0, 239, 0, 319);
+      drawn = false;
+      for (let k = 0; k < 31; k++, vi.advanceTimersByTime(1)) p.wrote(GLASS / 31);
+      drawn = true;
+      for (let k = 0; k < 3000; k++) {
+        p.begins(k % 240, k % 240, Math.floor(k / 240), Math.floor(k / 240));
+        p.wrote(1);
+      }
+      vi.advanceTimersByTime(9);
+    }
+    p.dispose();
+    expect(seen).toHaveLength(19);
+    expect(seen.every((points) => points), 'the empty glass was shown').toBe(true);
   });
 });
 
@@ -280,7 +366,7 @@ describe('a paint', () => {
       picture();
       vi.advanceTimersByTime(20);
     }
-    // 800 ms: the first at once, then ten a second.
+    // 800 ms: the first where the second begins, then ten a second.
     expect(paints.length).toBeGreaterThanOrEqual(7);
     expect(paints.length).toBeLessThanOrEqual(9);
     picture();
@@ -291,6 +377,8 @@ describe('a paint', () => {
   it('needs no animation frames at all: without them every picture is painted', () => {
     vi.stubGlobal('requestAnimationFrame', undefined);
     for (let k = 0; k < 5; k++) picture();
+    expect(paints, 'the fifth is not over yet').toHaveLength(4);
+    vi.advanceTimersByTime(24);
     expect(paints).toHaveLength(5);
   });
 
@@ -313,8 +401,12 @@ describe('a paint', () => {
     vi.advanceTimersByTime(500);
     expect(paints).toHaveLength(0);
     // Nor do the windows from before the reset end a picture after it.
-    picture();
-    expect(paints).toHaveLength(1);
+    paint.begins(0, 239, 40, 239);
+    paint.wrote(30000);
+    paint.cleared();
+    paint.wrote(30000);
+    paint.begins(0, 239, 40, 239);
+    expect(paints).toHaveLength(0);
   });
 
   it('costs a pixel no clock and no timer of its own', () => {
