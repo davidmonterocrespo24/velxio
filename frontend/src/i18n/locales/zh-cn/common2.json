@@ -4,8 +4,8 @@
       "languageMode": "语言模式",
       "languageChange": {
         "title": "切换到 {{to}}？",
-        "body": "你的 {{from}} 文件会随项目保存。{{to}} 从一个示例开始。随时切回 {{from}} 即可取回它们。",
-        "bodyBack": "你的 {{from}} 文件会随项目保存，你的 {{to}} 文件会回来。",
+        "body": "你的 {{from}} 文件会保留在这块开发板上。{{to}} 从一个示例开始。随时切回 {{from}} 即可取回它们。",
+        "bodyBack": "你的 {{from}} 文件会保留在这块开发板上，你的 {{to}} 文件会回来。",
         "confirm": "切换到 {{to}}",
         "withFiles": "{{language}}（你的文件）"
       },

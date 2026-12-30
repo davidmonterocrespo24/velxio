@@ -1958,7 +1958,6 @@ export interface BoardClipboard {
   spiffsFiles?: BoardInstance['spiffsFiles'];
   sdFiles?: BoardInstance['sdFiles'];
   libraries?: string[];
-  otherLanguages?: BoardInstance['otherLanguages'];
   files: Array<{ name: string; content: string }>;
   folders: string[];
 }

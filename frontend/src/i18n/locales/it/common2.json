@@ -4,8 +4,8 @@
       "languageMode": "Modalità linguaggio",
       "languageChange": {
         "title": "Passare a {{to}}?",
-        "body": "I tuoi file {{from}} vengono salvati con il progetto. {{to}} parte da un esempio. Torna a {{from}} quando vuoi per riaverli.",
-        "bodyBack": "I tuoi file {{from}} vengono salvati con il progetto, e tornano i tuoi file {{to}}.",
+        "body": "I tuoi file {{from}} restano su questa scheda. {{to}} parte da un esempio. Torna a {{from}} quando vuoi per riaverli.",
+        "bodyBack": "I tuoi file {{from}} restano su questa scheda, e tornano i tuoi file {{to}}.",
         "confirm": "Passa a {{to}}",
         "withFiles": "{{language}} (i tuoi file)"
       },

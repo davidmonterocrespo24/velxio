@@ -29,7 +29,7 @@
  * OSS (and vice-versa) without surprises.
  */
 
-import type { BoardInstance } from '../types/board';
+import type { BoardInstance, WaitingFiles } from '../types/board';
 import type { Component } from '../types/component';
 import type { Wire } from '../types/wire';
 import { useEditorStore, chipFileGroupId } from '../store/useEditorStore';
@@ -62,6 +62,8 @@ export interface VlxPayload {
     sdFiles?: Array<{ name: string; contentB64: string }>;
     /** Declared library manifest (compile scope). Absent in old files. */
     libraries?: string[];
+    /** Its files in the languages it left. Absent unless it has any. */
+    otherLanguages?: WaitingFiles;
   }>;
   fileGroups: Record<string, Array<{ name: string; content: string }>>;
   /** EMPTY folders per group (folders holding files exist via name prefixes).
@@ -101,6 +103,12 @@ function serialisableBoard(b: BoardInstance) {
     // silently reverted re-imported projects to scan-all resolution
     // (2026-08 library-contamination investigation).
     libraries: b.libraries,
+    // Its files in the languages it left, only when it has any (as
+    // projectPayload): the sign-in stash, the unsaved-work copy and an
+    // exported file all pass through here.
+    ...(b.otherLanguages && Object.keys(b.otherLanguages).length > 0
+      ? { otherLanguages: b.otherLanguages }
+      : {}),
   };
 }
 

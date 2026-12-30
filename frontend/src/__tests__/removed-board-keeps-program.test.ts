@@ -27,6 +27,7 @@ import type { BoardKind } from '../types/board';
 import { fateOfProgram, groupHoldsWork, hasWaitingFiles, putProgramAside } from '../utils/boardlessSketch';
 import { buildLoadPayload } from '../pages/ProjectByIdPage';
 import { buildSavePayload } from '../utils/projectPayload';
+import { buildVlxPayload } from '../utils/vlxFile';
 
 const sim = () => useSimulatorStore.getState();
 const ed = () => useEditorStore.getState();
@@ -364,6 +365,23 @@ describe('another language (#664)', () => {
     expect(saved('group-esp32')).toEqual([INO, LIB]);
     sim().setBoardLanguageMode('esp32', 'micropython');
     expect(saved('group-esp32')).toEqual([PY]);
+  });
+
+  it('and with the copy the page keeps of unsaved work, a sign-in and an exported file', () => {
+    // All three are buildVlxPayload, which wrote a board without them: a
+    // visitor who signed in came back to a board with nothing waiting.
+    add('esp32');
+    write(INO, LIB);
+    expect('otherLanguages' in buildVlxPayload().boards[0]).toBe(false);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    write(PY);
+    const copy = JSON.parse(JSON.stringify(buildVlxPayload()));
+    expect(copy.boards[0].otherLanguages).toEqual({ arduino: { files: [INO, LIB] } });
+
+    clearWorkspaceForStarter();
+    sim().loadProjectState({ ...copy });
+    sim().setBoardLanguageMode('esp32', 'arduino');
+    expect(saved('group-esp32')).toEqual([INO, LIB]);
   });
 
   it('a saved project that says something else there is read as nothing waiting', () => {

@@ -4,8 +4,8 @@
       "languageMode": "Language mode",
       "languageChange": {
         "title": "Switch to {{to}}?",
-        "body": "Your {{from}} files are saved with the project. {{to}} starts from an example. Switch back to {{from}} any time to get them.",
-        "bodyBack": "Your {{from}} files are saved with the project, and your {{to}} files come back.",
+        "body": "Your {{from}} files are kept on this board. {{to}} starts from an example. Switch back to {{from}} any time to get them.",
+        "bodyBack": "Your {{from}} files are kept on this board, and your {{to}} files come back.",
         "confirm": "Switch to {{to}}",
         "withFiles": "{{language}} (your files)"
       },

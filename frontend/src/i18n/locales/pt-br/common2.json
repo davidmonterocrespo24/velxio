@@ -4,8 +4,8 @@
       "languageMode": "Modo de linguagem",
       "languageChange": {
         "title": "Mudar para {{to}}?",
-        "body": "Seus arquivos de {{from}} ficam salvos com o projeto. {{to}} começa com um exemplo. Volte para {{from}} quando quiser para recuperá-los.",
-        "bodyBack": "Seus arquivos de {{from}} ficam salvos com o projeto, e seus arquivos de {{to}} voltam.",
+        "body": "Seus arquivos de {{from}} ficam guardados nesta placa. {{to}} começa com um exemplo. Volte para {{from}} quando quiser para recuperá-los.",
+        "bodyBack": "Seus arquivos de {{from}} ficam guardados nesta placa, e seus arquivos de {{to}} voltam.",
         "confirm": "Mudar para {{to}}",
         "withFiles": "{{language}} (seus arquivos)"
       },

@@ -4,8 +4,8 @@
       "languageMode": "Sprachmodus",
       "languageChange": {
         "title": "Zu {{to}} wechseln?",
-        "body": "Deine {{from}}-Dateien werden mit dem Projekt gespeichert. {{to}} beginnt mit einem Beispiel. Wechsle jederzeit zurück zu {{from}}, um sie wiederzubekommen.",
-        "bodyBack": "Deine {{from}}-Dateien werden mit dem Projekt gespeichert, und deine {{to}}-Dateien kommen zurück.",
+        "body": "Deine {{from}}-Dateien bleiben auf diesem Board erhalten. {{to}} beginnt mit einem Beispiel. Wechsle jederzeit zurück zu {{from}}, um sie wiederzubekommen.",
+        "bodyBack": "Deine {{from}}-Dateien bleiben auf diesem Board erhalten, und deine {{to}}-Dateien kommen zurück.",
         "confirm": "Zu {{to}} wechseln",
         "withFiles": "{{language}} (deine Dateien)"
       },

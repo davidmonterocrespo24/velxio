@@ -4,8 +4,8 @@
       "languageMode": "Mode de langage",
       "languageChange": {
         "title": "Passer à {{to}} ?",
-        "body": "Vos fichiers {{from}} sont enregistrés avec le projet. {{to}} démarre avec un exemple. Revenez à {{from}} quand vous voulez pour les retrouver.",
-        "bodyBack": "Vos fichiers {{from}} sont enregistrés avec le projet, et vos fichiers {{to}} reviennent.",
+        "body": "Vos fichiers {{from}} restent sur cette carte. {{to}} démarre avec un exemple. Revenez à {{from}} quand vous voulez pour les retrouver.",
+        "bodyBack": "Vos fichiers {{from}} restent sur cette carte, et vos fichiers {{to}} reviennent.",
         "confirm": "Passer à {{to}}",
         "withFiles": "{{language}} (vos fichiers)"
       },
