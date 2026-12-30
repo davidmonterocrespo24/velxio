@@ -1045,13 +1045,13 @@ export class Esp32BridgeShim {
     }
   }
 
-  /** A rebuilt board gets a fresh shim; the parts on the canvas do NOT
-   *  re-attach (their closures hold the old shim), so the new shim re-plays
-   *  what the old one had. */
+  /** A rebuilt board gets a fresh shim. The parts on the canvas attach to it
+   *  when the canvas renders next (DynamicComponent: the simulator of their
+   *  board was built anew); until then their closures hold the old shim, so
+   *  the new one starts with what the old one had. */
   adoptPartsFrom(prev: Esp32BridgeShim): void {
-    // A NeoPixel part subscribed to the OLD shim and will not re-attach for a
-    // bridge rebuild, so without this the pixel goes black on the first
-    // recompile and never comes back.
+    // A NeoPixel part subscribed to the OLD shim: without this its pixel is
+    // black from a bridge rebuild until the part is attached again.
     for (const [pin, sink] of prev.ws2812Sinks) this.ws2812Sinks.set(pin, sink);
     // SPI and I2C need nothing here: a device is on the board's bus because
     // its pins are on a controller's nets, and the fabric holds that binding
@@ -3028,7 +3028,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // A shim may already exist for this id (tests recreate the same kind
     // after reset, or the pro overlay rebuilds the bridge). The parts on the
     // canvas subscribed to the OLD shim (their attach closures hold it) and
-    // will not re-attach for a bridge rebuild: carry over what they gave it.
+    // attach to this one only when the canvas renders next: carry over what
+    // they gave it.
     const existingShim = simulatorMap.get(id) as any;
     if (existingShim instanceof Esp32BridgeShim) {
       try {
@@ -3385,9 +3386,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // the flat `simulator` field — if it still holds that placeholder, the
       // whole part layer (I2C devices included) is talking to a simulator
       // nobody will ever run: the C6 gesture example booted with an empty
-      // engine I2C bus and every Wire transaction died. Re-sync the flat
-      // field so DynamicComponent's [simulator] effect re-attaches every
-      // part against the rebuilt shim.
+      // engine I2C bus and every Wire transaction died. DynamicComponent
+      // attaches the parts of a board again when its simulator is built anew,
+      // and hands the flat field to a part that reaches no board: keep that
+      // one in step for the selected board.
       if (get().activeBoardId === boardId) {
         set({
           simulator: (simulatorMap.get(boardId) ?? null) as never,

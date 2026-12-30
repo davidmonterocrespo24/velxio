@@ -23,7 +23,14 @@ import { useElectricalStore } from '../../store/useElectricalStore';
 import { normalizeChipPinNames, normalizeChipPulls } from '../customChips/chipJson';
 import { clearChipDrives } from '../customChips/chipPinDrives';
 import { isSyntheticChipPin, syntheticChipPin } from '../customChips/syntheticPins';
-import { chipHome, chipOnSeveralBoards, chipPinKey, noteChipPads, rankChipHomes } from '../customChips/chipHome';
+import {
+  chipHome,
+  chipOnSeveralBoards,
+  chipPinKey,
+  noteChipHost,
+  noteChipPads,
+  rankChipHomes,
+} from '../customChips/chipHome';
 import { resolveChipNetMembers } from '../customChips/chipNets';
 import { readChipPads } from '../customChips/chipPads';
 import { requestElectricalResolve } from '../spice/electricalResolveHook';
@@ -579,6 +586,7 @@ export function attachChipHost(
     if (pads) noteChipPads(componentId, pads);
     const home = chipHome(useSimulatorStore.getState(), componentId);
     const sim = home === null ? null : (getBoardSimulator(home) ?? null);
+    noteChipHost(componentId, sim === null ? null : home);
     detach = hostChip(
       sim === null ? simulator : withPartPinOwnership(sim, home, componentId, model.metadataId),
       (pad) => chipPinKey(useSimulatorStore.getState(), componentId, pad, home),
@@ -600,6 +608,7 @@ export function attachChipHost(
   }
   return () => {
     gone = true;
+    noteChipHost(componentId, null);
     detach();
   };
 }
