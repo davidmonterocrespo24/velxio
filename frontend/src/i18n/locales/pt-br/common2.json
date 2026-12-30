@@ -2,6 +2,12 @@
   "editor": {
     "toolbar": {
       "languageMode": "Modo de linguagem",
+      "languageChange": {
+        "title": "Mudar a linguagem?",
+        "body": "Os arquivos desta placa têm o seu trabalho. Eles são postos de lado e {{to}} começa com o exemplo. Voltam quando você retornar a {{from}} enquanto esta página estiver aberta. Não são salvos com o projeto.",
+        "bodyBack": "Os arquivos desta placa têm o seu trabalho. Eles são postos de lado e os seus arquivos de {{to}} voltam. Retornam quando você voltar a {{from}} enquanto esta página estiver aberta. Não são salvos com o projeto.",
+        "confirm": "Mudar linguagem"
+      },
       "compile": {
         "addBoard": "Adicionar uma placa para compilar",
         "loading": "Carregando…",
@@ -192,7 +198,10 @@
         "bodyWithWires_one": "Isso removerá a placa do workspace e {{count}} fio conectado. Esta ação não pode ser desfeita.",
         "bodyWithWires_other": "Isso removerá a placa do workspace e {{count}} fios conectados. Esta ação não pode ser desfeita.",
         "cancel": "Cancelar",
-        "remove": "Remover"
+        "remove": "Remover",
+        "programStays": "O programa dela fica na área de trabalho: a próxima placa que você adicionar abre com ele.",
+        "programMoves": "O programa dela passa para {{board}}, que só tem o exemplo.",
+        "programGoes": "O programa dela é removido junto: nenhuma outra placa pode recebê-lo."
       },
       "boardOptions": "Opções da placa...",
       "flashToBoard": "Gravar na placa real",

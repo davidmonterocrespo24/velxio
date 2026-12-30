@@ -2,6 +2,12 @@
   "editor": {
     "toolbar": {
       "languageMode": "Sprachmodus",
+      "languageChange": {
+        "title": "Sprache wechseln?",
+        "body": "Die Dateien dieses Boards enthalten deine Arbeit. Sie werden beiseitegelegt und {{to}} beginnt mit seinem Beispiel. Sie kommen zurück, wenn du zu {{from}} zurückkehrst, solange diese Seite geöffnet ist. Sie werden nicht mit dem Projekt gespeichert.",
+        "bodyBack": "Die Dateien dieses Boards enthalten deine Arbeit. Sie werden beiseitegelegt und deine {{to}}-Dateien kommen zurück. Sie kommen wieder, wenn du zu {{from}} zurückkehrst, solange diese Seite geöffnet ist. Sie werden nicht mit dem Projekt gespeichert.",
+        "confirm": "Sprache wechseln"
+      },
       "compile": {
         "addBoard": "Board zum Kompilieren hinzufügen",
         "loading": "Laden…",
@@ -192,7 +198,10 @@
         "bodyWithWires_one": "Dadurch wird das Board aus dem Arbeitsbereich und {{count}} verbundene Leitung entfernt. Diese Aktion kann nicht rückgängig gemacht werden.",
         "bodyWithWires_other": "Dadurch wird das Board aus dem Arbeitsbereich und {{count}} verbundene Leitungen entfernt. Diese Aktion kann nicht rückgängig gemacht werden.",
         "cancel": "Abbrechen",
-        "remove": "Entfernen"
+        "remove": "Entfernen",
+        "programStays": "Sein Programm bleibt auf der Arbeitsfläche: Das nächste Board, das du hinzufügst, öffnet sich damit.",
+        "programMoves": "Sein Programm geht an {{board}}, das nur sein Beispiel hat.",
+        "programGoes": "Sein Programm wird mit entfernt: Kein anderes Board kann es übernehmen."
       },
       "boardOptions": "Board-Optionen...",
       "flashToBoard": "Auf echtes Board flashen",

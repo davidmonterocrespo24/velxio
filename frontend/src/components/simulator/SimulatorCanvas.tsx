@@ -28,6 +28,7 @@ import { isLibraryChip, libraryChipDefaults } from '../../utils/savedPartDefault
 import { CustomChipDialog } from '../customChips/CustomChipDialog';
 import { seedChipFileGroups, isChipSourceFile } from '../../services/chipFiles';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
+import { fateOfProgram } from '../../utils/boardlessSketch';
 import { SensorControlPanel } from './SensorControlPanel';
 import { getSensorControlForComponent } from '../../simulation/sensorControlConfig';
 import { DynamicComponent, createComponentFromMetadata } from '../DynamicComponent';
@@ -4624,6 +4625,24 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
               !(isSeatWire(w) && board?.seatedOn) &&
               (w.start.componentId === boardToRemove || w.end.componentId === boardToRemove),
           ).length;
+          // What becomes of the program on it, by the rule removeBoard goes by.
+          const fate = board
+            ? fateOfProgram(
+                board.activeFileGroupId,
+                boards
+                  .filter((b) => b.id !== board.id)
+                  .map((b) => ({ id: b.id, kind: b.boardKind, groupId: b.activeFileGroupId, running: b.running })),
+              )
+            : null;
+          const heir = fate?.kind === 'moves' ? boards.find((b) => b.id === fate.to.id) : undefined;
+          const programLine =
+            fate?.kind === 'stays'
+              ? t('editor.canvas.removeConfirm.programStays')
+              : fate?.kind === 'goes'
+                ? t('editor.canvas.removeConfirm.programGoes')
+                : heir
+                  ? t('editor.canvas.removeConfirm.programMoves', { board: boardDisplayName(heir) })
+                  : null;
           return (
             <div
               style={{
@@ -4654,6 +4673,14 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                     ? t('editor.canvas.removeConfirm.bodyWithWires', { count: connectedWires })
                     : t('editor.canvas.removeConfirm.body')}
                 </p>
+                {programLine && (
+                  <p
+                    data-testid="remove-board-program"
+                    style={{ margin: '-6px 0 16px', color: 'var(--wb-12)', fontSize: 13, lineHeight: 1.5 }}
+                  >
+                    {programLine}
+                  </p>
+                )}
                 <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                   <button
                     onClick={() => setBoardToRemove(null)}
@@ -4671,7 +4698,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   </button>
                   <button
                     onClick={() => {
-                      removeBoard(boardToRemove);
+                      removeBoard(boardToRemove, { keepProgram: true });
                       setBoardToRemove(null);
                     }}
                     style={{

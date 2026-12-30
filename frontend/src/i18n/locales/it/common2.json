@@ -2,6 +2,12 @@
   "editor": {
     "toolbar": {
       "languageMode": "Modalità linguaggio",
+      "languageChange": {
+        "title": "Cambiare linguaggio?",
+        "body": "I file di questa scheda contengono il tuo lavoro. Vengono messi da parte e {{to}} parte dal suo esempio. Tornano quando ripassi a {{from}} finché questa pagina resta aperta. Non vengono salvati con il progetto.",
+        "bodyBack": "I file di questa scheda contengono il tuo lavoro. Vengono messi da parte e tornano i tuoi file {{to}}. Ritornano quando ripassi a {{from}} finché questa pagina resta aperta. Non vengono salvati con il progetto.",
+        "confirm": "Cambia linguaggio"
+      },
       "compile": {
         "addBoard": "Aggiungi una scheda da compilare",
         "loading": "Caricamento…",
@@ -192,7 +198,10 @@
         "bodyWithWires_one": "Questo rimuoverà la scheda dal workspace e {{count}} cavo collegato. Questa azione non può essere annullata.",
         "bodyWithWires_other": "Questo rimuoverà la scheda dal workspace e {{count}} cavi collegati. Questa azione non può essere annullata.",
         "cancel": "Annulla",
-        "remove": "Rimuovi"
+        "remove": "Rimuovi",
+        "programStays": "Il suo programma resta sull'area di lavoro: la prossima scheda che aggiungi si apre con quello.",
+        "programMoves": "Il suo programma passa a {{board}}, che ha solo il suo esempio.",
+        "programGoes": "Il suo programma viene rimosso con lei: nessun'altra scheda può prenderlo."
       },
       "boardOptions": "Opzioni scheda...",
       "flashToBoard": "Flash su scheda reale",

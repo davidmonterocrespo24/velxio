@@ -56,13 +56,18 @@ import type { PinDac, Ws2812Pixel } from '../simulation/Esp32Bridge';
 import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
 import { Stm32Bridge } from '../simulation/Stm32Bridge';
 import { createStm32Engine } from '../simulation/Stm32EngineFactory';
-import { useEditorStore } from './useEditorStore';
+import { CHIP_GROUP_PREFIX, useEditorStore } from './useEditorStore';
 import { useProjectStore } from './useProjectStore';
 import {
   boardlessProgram,
+  changeLanguageFiles,
   dropIdleGroup,
+  fateOfProgram,
+  forgetOtherLanguages,
   giveProgramBack,
+  languageOn,
   giveProgramToBoard,
+  handProgramOn,
   isProgramFile,
   programAfter,
   programLanguage,
@@ -2000,7 +2005,9 @@ interface SimulatorState {
    *  bridge (a board's built-ins: its buttons, keyboard, speaker) keys on it
    *  to re-attach against the new one. */
   esp32BridgeEpoch: number;
-  removeBoard: (boardId: string) => void;
+  /** `keepProgram`: a person removes it, and the program it holds stays in
+   *  the project (utils/boardlessSketch.ts, fateOfProgram). */
+  removeBoard: (boardId: string, options?: { keepProgram?: boolean }) => void;
   /** Reload the entire workspace from a saved project payload. Tears down
    *  all current boards, recreates them with their saved IDs (so wire
    *  endpoints remain valid), restores file groups, components, wires. */
@@ -3495,10 +3502,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       if (program) giveProgramToBoard(program, `group-${id}`);
       // The seed sketch includes the board's vendor library, so declare it in
       // the board's manifest (= the compile resolution scope) right away.
-      const seedLibs = opensOnExample ? getProBoard(boardKind)?.defaultLibraries : undefined;
-      if (seedLibs?.length) {
+      // A program that a removed board left comes with the libraries that
+      // board had declared for it.
+      const seedLibs = [
+        ...((opensOnExample ? getProBoard(boardKind)?.defaultLibraries : undefined) ?? []),
+        ...(program?.libraries ?? []),
+      ];
+      if (seedLibs.length) {
         set((s) => ({
-          boards: s.boards.map((b) => (b.id === id ? { ...b, libraries: [...seedLibs] } : b)),
+          boards: s.boards.map((b) => (b.id === id ? { ...b, libraries: [...new Set(seedLibs)] } : b)),
         }));
       }
       // If this board is now the active one (it's the first board, or the
@@ -3526,8 +3538,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return id;
     },
 
-    removeBoard: (boardId: string) => {
+    removeBoard: (boardId: string, options?: { keepProgram?: boolean }) => {
       const board = get().boards.find((b) => b.id === boardId);
+      const removedWasActive = get().activeBoardId === boardId;
       pendingBoardKinds.delete(boardId);
       getBoardSimulator(boardId)?.stop();
       simulatorMap.delete(boardId);
@@ -3576,11 +3589,52 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         return { boards, activeBoardId, wires, running };
       });
       // The last board of a canvas that had a program before its first one
-      // leaves its files there.
-      const left = board && get().boards.length === 0 ? programAfter(board.activeFileGroupId) : null;
+      // leaves its files there. A board that a person removes leaves the
+      // program it holds whoever brought it: on the canvas when it is the
+      // last, on a board that has only its example when there is one
+      // (boardlessSketch.ts, fateOfProgram; velxio/velxio-prod#657).
+      const others = get().boards.map((b) => ({
+        id: b.id,
+        kind: b.boardKind,
+        groupId: b.activeFileGroupId,
+        running: b.running,
+      }));
+      const fate = board && options?.keepProgram ? fateOfProgram(board.activeFileGroupId, others) : null;
+      const kept = fate?.kind === 'stays' ? { ...fate.program, libraries: board?.libraries } : null;
+      const left = fate
+        ? kept
+        : board && others.length === 0
+          ? programAfter(board.activeFileGroupId)
+          : null;
       // Clean up file group in editor store
       if (board) {
         useEditorStore.getState().deleteFileGroup(board.activeFileGroupId);
+        forgetOtherLanguages(board.activeFileGroupId);
+      }
+      if (fate?.kind === 'moves') {
+        const { program, to } = fate;
+        handProgramOn(program, to.groupId);
+        // The board runs the program in its language (fateOfProgram picked
+        // one that can), and builds it with the libraries it was written
+        // against. What it had compiled was its example.
+        const language = languageOn(to.kind, program.files);
+        const taken = program.files.some((f) => isProgramFile(f.name));
+        set((s) => ({
+          boards: s.boards.map((b) =>
+            b.id !== to.id || !taken
+              ? b
+              : {
+                  ...b,
+                  languageMode: language ?? b.languageMode,
+                  libraries: board?.libraries ? [...board.libraries] : b.libraries,
+                  compiledProgram: null,
+                  hasWifi: undefined,
+                  wifiRewritten: undefined,
+                },
+          ),
+        }));
+        // The editor goes where the program went, not to the first board.
+        if (removedWasActive && get().activeBoardId !== to.id) get().setActiveBoardId(to.id);
       }
       // The removed board may have been the active one; activeBoardId was just
       // reassigned (above) to a remaining board, or null. Re-point the editor's
@@ -3592,6 +3646,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         if (nb) useEditorStore.getState().setActiveGroup(nb.activeFileGroupId);
       }
       giveProgramBack(left);
+      // With no board and no program the editor is on no group: the section
+      // of a programmable chip took its place, and the next file created went
+      // into the chip's program.
+      if (fate && get().boards.length === 0 && !left) {
+        const editor = useEditorStore.getState();
+        if (editor.activeGroupId.startsWith(CHIP_GROUP_PREFIX)) editor.setActiveGroup('');
+      }
       // ── Interconnect: drop board and rebuild routes ──────────────────
       icUnbindBoard(boardId);
       icUpdateWires(get().wires);
@@ -4726,13 +4787,20 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // A board's own seed for the target mode wins over the family default:
       // the MicroPython fallback is a Pico `Pin(25)` blink, which is a dead
       // pin on an M5Stack.
+      // The files that hold work wait under the language they are in, and the
+      // ones that waited under this one come back in place of the starter
+      // (boardlessSketch.ts, changeLanguageFiles; velxio/velxio-prod#664).
+      // Asked for the language it is in, a board gets the starter as before:
+      // the assistant resets a board whose files do not fit its mode that way.
       const editorStore = useEditorStore.getState();
-      editorStore.deleteFileGroup(board.activeFileGroupId);
-      const modeSeed = getBoardSeedFiles(
-        board.boardKind,
-        mode === 'micropython' || mode === 'espidf' ? mode : 'arduino',
-      );
-      editorStore.createFileGroup(board.activeFileGroupId, modeSeed ?? mode, board.boardKind);
+      const back = changeLanguageFiles(board.activeFileGroupId, board.languageMode ?? 'arduino', mode);
+      if (!back) {
+        const modeSeed = getBoardSeedFiles(
+          board.boardKind,
+          mode === 'micropython' || mode === 'espidf' ? mode : 'arduino',
+        );
+        editorStore.createFileGroup(board.activeFileGroupId, modeSeed ?? mode, board.boardKind);
+      }
       editorStore.setActiveGroup(board.activeFileGroupId);
     },
 

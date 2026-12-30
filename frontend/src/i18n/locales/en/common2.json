@@ -2,6 +2,12 @@
   "editor": {
     "toolbar": {
       "languageMode": "Language mode",
+      "languageChange": {
+        "title": "Change the language?",
+        "body": "The files of this board hold your work. They are put aside and {{to}} starts from its example. They come back when you return to {{from}} while this page is open. They are not saved with the project.",
+        "bodyBack": "The files of this board hold your work. They are put aside and your {{to}} files come back. They return when you go back to {{from}} while this page is open. They are not saved with the project.",
+        "confirm": "Change language"
+      },
       "compile": {
         "addBoard": "Add a board to compile",
         "loading": "Loading…",
@@ -192,7 +198,10 @@
         "bodyWithWires_one": "This will remove the board from the workspace and {{count}} connected wire. This action cannot be undone.",
         "bodyWithWires_other": "This will remove the board from the workspace and {{count}} connected wires. This action cannot be undone.",
         "cancel": "Cancel",
-        "remove": "Remove"
+        "remove": "Remove",
+        "programStays": "Its program stays on the canvas: the next board you add opens with it.",
+        "programMoves": "Its program moves to {{board}}, which has only its example.",
+        "programGoes": "Its program is removed with it: no other board here can take it."
       },
       "boardOptions": "Board Options...",
       "flashToBoard": "Flash to real board",

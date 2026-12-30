@@ -1,0 +1,359 @@
+// @vitest-environment jsdom
+/**
+ * A board that a person removes leaves its program in the project, and a
+ * change of language puts the files aside (velxio/velxio-prod#657, #664).
+ *
+ * Until 2026-12-30 somebody who took the Uno off to put an ESP32 in its place
+ * got the ESP32's blink where the program was, and the autosave wrote the
+ * blink over the project. In the other order (the ESP32 first) the program
+ * went with the Uno. And the language menu replaced the files with the
+ * starter of the new language without a word. utils/boardlessSketch.ts.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The registry fetches its catalogue as its module is imported: an empty one is enough.
+vi.hoisted(() => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: unknown) =>
+    String(url).endsWith('/components-metadata.json')
+      ? ({ ok: true, json: async () => ({ components: [] }) } as Response)
+      : realFetch(url as never, init as never)) as typeof fetch;
+});
+
+import { clearWorkspaceForStarter } from '../components/editor/NewProjectDialog';
+import { chipFileGroupId, useEditorStore } from '../store/useEditorStore';
+import { useSimulatorStore } from '../store/useSimulatorStore';
+import type { BoardKind } from '../types/board';
+import { fateOfProgram, groupHoldsWork, putProgramAside, waitsIn } from '../utils/boardlessSketch';
+import { buildSavePayload } from '../utils/projectPayload';
+
+const sim = () => useSimulatorStore.getState();
+const ed = () => useEditorStore.getState();
+const f = (name: string, content: string) => ({ name, content });
+
+const INO = f('sketch.ino', '#include "src/lamp.h"\nvoid setup() { lamp(); }\nvoid loop() {}\n');
+const LIB = f('src/lamp.h', '#pragma once\nvoid lamp();\n');
+const PY = f('main.py', 'from machine import Pin\nPin(4, Pin.OUT).on()\n');
+
+/** What the picker does. */
+const add = (kind: string) => sim().addBoard(kind as BoardKind, 50, 50, undefined, { keepProgram: true });
+/** What the window that confirms a removal does. */
+const remove = (id: string) => sim().removeBoard(id, { keepProgram: true });
+const board = (id: string) => sim().boards.find((b) => b.id === id)!;
+const filesOf = (gid: string) => (ed().fileGroups[gid] ?? []).map(({ name, content }) => f(name, content));
+const shown = () => ed().files.find((x) => x.id === ed().activeFileId)?.content;
+const saved = (gid: string) => buildSavePayload().file_groups?.find((g) => g.groupId === gid)?.files;
+/** Everything the next save sends. */
+const project = () => JSON.stringify(buildSavePayload());
+/** The person writes their program on the board that is open. */
+function write(...files: Array<{ name: string; content: string }>): void {
+  ed().setFileContent(ed().activeFileId, files[0].content);
+  for (const extra of files.slice(1)) ed().setFileContent(ed().createFile(extra.name), extra.content);
+}
+const others = (id: string) =>
+  sim()
+    .boards.filter((b) => b.id !== id)
+    .map((b) => ({ id: b.id, kind: b.boardKind, groupId: b.activeFileGroupId, running: b.running }));
+
+beforeEach(() => clearWorkspaceForStarter());
+
+describe('the only board, taken off to put another in its place (#657)', () => {
+  it('leaves its program on the canvas, and the next board opens with it', () => {
+    add('arduino-uno');
+    write(INO, LIB);
+    sim().updateBoard('arduino-uno', { libraries: ['Lamps'] });
+    expect(fateOfProgram('group-arduino-uno', []).kind).toBe('stays');
+
+    remove('arduino-uno');
+    expect(sim().boards).toEqual([]);
+    expect(filesOf('group-arduino-uno')).toEqual([INO, LIB]);
+    expect(shown()).toBe(LIB.content);
+    // A save with no board keeps it.
+    expect(project()).toContain('lamp()');
+
+    add('esp32');
+    expect(saved('group-esp32')).toEqual([INO, LIB]);
+    expect(project()).not.toContain('Blink');
+    expect(board('esp32').libraries).toEqual(['Lamps']);
+  });
+
+  it('whatever its kind, under a name no board of that kind has', () => {
+    add('esp32');
+    write(INO);
+    remove('esp32');
+    expect(Object.keys(ed().fileGroups)).toEqual(['group-arduino-uno']);
+    add('esp32');
+    expect(saved('group-esp32')).toEqual([INO]);
+    expect(Object.keys(ed().fileGroups)).toEqual(['group-esp32']);
+  });
+
+  it('in its language, on a board that runs it', () => {
+    add('raspberry-pi-pico');
+    sim().setBoardLanguageMode('raspberry-pi-pico', 'micropython');
+    write(PY);
+    remove('raspberry-pi-pico');
+    add('esp32');
+    expect(board('esp32').languageMode).toBe('micropython');
+    expect(saved('group-esp32')).toEqual([PY]);
+  });
+
+  it('nothing when all it had was its example', () => {
+    add('arduino-uno');
+    expect(fateOfProgram('group-arduino-uno', []).kind).toBe('none');
+    remove('arduino-uno');
+    expect(ed().fileGroups).toEqual({});
+    add('esp32');
+    expect(shown()).toContain('Blink');
+  });
+
+  it('with the starter it never touched, when the work is in a file next to it', () => {
+    add('arduino-uno');
+    const starter = filesOf('group-arduino-uno');
+    const motor = f('motor.cpp', 'void motor() {}\n');
+    ed().setFileContent(ed().createFile(motor.name), motor.content);
+    remove('arduino-uno');
+    expect(filesOf('group-arduino-uno')).toEqual([...starter, motor]);
+  });
+
+  it('the work on it, and not an older program that a circuit placed on the canvas had put aside', () => {
+    sim().loadProjectState({
+      boards: [],
+      fileGroups: { 'group-arduino-uno': [f('sketch.ino', 'void setup() { older(); }\n')] },
+      components: [],
+      wires: [],
+      activeBoardId: null,
+    } as never);
+    putProgramAside();
+    sim().addBoard('esp32' as BoardKind, 0, 0);
+    write(INO);
+    expect(fateOfProgram('group-esp32', []).kind).toBe('stays');
+    remove('esp32');
+    expect(filesOf('group-arduino-uno')).toEqual([INO]);
+    expect(project()).not.toContain('older()');
+  });
+
+  it('its libraries do not reach the program of another project', () => {
+    add('arduino-uno');
+    write(INO);
+    sim().updateBoard('arduino-uno', { libraries: ['Lamps'] });
+    remove('arduino-uno');
+    expect(ed().programLibraries).toEqual({ groupId: 'group-arduino-uno', libraries: ['Lamps'] });
+    clearWorkspaceForStarter();
+    expect(ed().programLibraries).toBeNull();
+    sim().loadProjectState({
+      boards: [],
+      fileGroups: { 'group-arduino-uno': [f('sketch.ino', 'void setup() { another(); }\n')] },
+      components: [],
+      wires: [],
+      activeBoardId: null,
+    } as never);
+    add('esp32');
+    expect(board('esp32').libraries).toBeUndefined();
+  });
+
+  it('a loader that tears the canvas down takes the files with the boards', () => {
+    add('arduino-uno');
+    write(INO);
+    sim().removeBoard('arduino-uno');
+    expect(JSON.stringify(ed().fileGroups)).not.toContain('lamp()');
+  });
+
+  it('with a programmable chip on the canvas the editor does not land on the chip', () => {
+    add('arduino-uno');
+    ed().createFileGroup(chipFileGroupId('chip1'), [f('chip.c', '// the chip\n')]);
+    remove('arduino-uno');
+    expect(ed().activeGroupId).toBe('');
+    expect(ed().files).toEqual([]);
+    // And with a program, on the program.
+    add('arduino-uno');
+    write(INO);
+    remove('arduino-uno');
+    expect(ed().activeGroupId).toBe('group-arduino-uno');
+    expect(filesOf(chipFileGroupId('chip1'))).toEqual([f('chip.c', '// the chip\n')]);
+  });
+});
+
+describe('the new board first, then the old one off (#657)', () => {
+  it('the program goes to the board that has only its example', () => {
+    add('arduino-uno');
+    write(INO, LIB);
+    sim().updateBoard('arduino-uno', { libraries: ['Lamps'] });
+    add('esp32');
+    sim().updateBoard('esp32', { compiledProgram: 'blink' });
+    const fate = fateOfProgram('group-arduino-uno', others('arduino-uno'));
+    expect(fate.kind === 'moves' && fate.to.id).toBe('esp32');
+
+    remove('arduino-uno');
+    expect(sim().boards.map((b) => b.id)).toEqual(['esp32']);
+    expect(saved('group-esp32')).toEqual([INO, LIB]);
+    expect(ed().activeGroupId).toBe('group-esp32');
+    expect(ed().files.map((x) => x.name)).toEqual(['sketch.ino', 'src/lamp.h']);
+    expect(project()).not.toContain('Blink');
+    expect(board('esp32')).toMatchObject({ libraries: ['Lamps'], compiledProgram: null, languageMode: 'arduino' });
+  });
+
+  it('to the newest of them, and never to one that has work of its own', () => {
+    add('arduino-uno');
+    write(INO);
+    add('arduino-nano');
+    ed().setActiveGroup('group-arduino-nano');
+    write(f('sketch.ino', 'void setup() { nano(); }\n'));
+    add('esp32');
+    add('esp32-s3');
+    remove('arduino-uno');
+    expect(saved('group-esp32-s3')).toEqual([INO]);
+    expect(saved('group-esp32')?.[0].content).toContain('Blink');
+    expect(saved('group-arduino-nano')?.[0].content).toContain('nano()');
+  });
+
+  it('when every board that stays has its own, the program goes and the window says so', () => {
+    add('arduino-uno');
+    write(INO);
+    add('esp32');
+    ed().setActiveGroup('group-esp32');
+    write(f('sketch.ino', 'void setup() { other(); }\n'));
+    expect(fateOfProgram('group-arduino-uno', others('arduino-uno')).kind).toBe('goes');
+    remove('arduino-uno');
+    expect(project()).not.toContain('lamp()');
+    expect(saved('group-esp32')?.[0].content).toContain('other()');
+  });
+
+  it('not to a board that is running its example', () => {
+    add('arduino-uno');
+    write(INO);
+    add('esp32');
+    sim().updateBoard('esp32', { running: true });
+    expect(fateOfProgram('group-arduino-uno', others('arduino-uno')).kind).toBe('goes');
+  });
+
+  it('a Python program puts the board that takes it in Python', () => {
+    add('raspberry-pi-pico');
+    sim().setBoardLanguageMode('raspberry-pi-pico', 'micropython');
+    write(PY);
+    add('esp32');
+    remove('raspberry-pi-pico');
+    expect(board('esp32').languageMode).toBe('micropython');
+    expect(saved('group-esp32')).toEqual([PY]);
+  });
+
+  it('never to a board that cannot run it', () => {
+    // A sketch, and the only other board runs Linux.
+    add('arduino-uno');
+    write(INO);
+    add('raspberry-pi-3');
+    expect(fateOfProgram('group-arduino-uno', others('arduino-uno')).kind).toBe('goes');
+    const script = saved('group-raspberry-pi-3');
+    remove('arduino-uno');
+    expect(saved('group-raspberry-pi-3')).toEqual(script);
+    clearWorkspaceForStarter();
+    // MicroPython, and the only other board has no port of it.
+    add('raspberry-pi-pico');
+    sim().setBoardLanguageMode('raspberry-pi-pico', 'micropython');
+    write(PY);
+    add('arduino-uno');
+    expect(fateOfProgram('group-raspberry-pi-pico', others('raspberry-pi-pico')).kind).toBe('goes');
+  });
+
+  it('nor to one whose own work waits in another language', () => {
+    add('arduino-uno');
+    write(INO);
+    add('esp32');
+    ed().setActiveGroup('group-esp32');
+    write(f('sketch.ino', 'void setup() { waiting(); }\n'));
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    expect(fateOfProgram('group-arduino-uno', others('arduino-uno')).kind).toBe('goes');
+  });
+
+  it('the editor goes where the program went, not to the first board', () => {
+    add('arduino-nano');
+    ed().setActiveGroup('group-arduino-nano');
+    write(f('sketch.ino', 'void setup() { nano(); }\n'));
+    add('arduino-uno');
+    sim().setActiveBoardId('arduino-uno');
+    write(INO);
+    add('esp32');
+    remove('arduino-uno');
+    expect(sim().activeBoardId).toBe('esp32');
+    expect(ed().activeGroupId).toBe('group-esp32');
+    expect(shown()).toBe(INO.content);
+  });
+
+  it('a board with only its example leaves the others as they are', () => {
+    add('arduino-uno');
+    add('esp32');
+    const before = saved('group-esp32');
+    remove('arduino-uno');
+    expect(saved('group-esp32')).toEqual(before);
+  });
+});
+
+describe('another language (#664)', () => {
+  it('the files wait, and come back with the language', () => {
+    add('esp32');
+    write(INO, LIB);
+    expect(groupHoldsWork('group-esp32')).toBe(true);
+    expect(waitsIn('group-esp32', 'micropython')).toBe(false);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    expect(saved('group-esp32')?.map((x) => x.name)).toEqual(['main.py']);
+    write(PY);
+    // The window that asks says which of the two happens.
+    expect(waitsIn('group-esp32', 'arduino')).toBe(true);
+
+    sim().setBoardLanguageMode('esp32', 'arduino');
+    expect(saved('group-esp32')).toEqual([INO, LIB]);
+    expect(shown()).toBe(LIB.content);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    expect(saved('group-esp32')).toEqual([PY]);
+  });
+
+  it('an example does not wait: the language starts from its starter again', () => {
+    add('esp32');
+    expect(groupHoldsWork('group-esp32')).toBe(false);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    sim().setBoardLanguageMode('esp32', 'arduino');
+    expect(shown()).toContain('Blink');
+    expect(ed().otherLanguages['group-esp32']).toEqual({});
+  });
+
+  it('asked for the language it is in, a board gets the starter as before', () => {
+    add('esp32');
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    write(f('main.py', 'print("mine")\n'));
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    expect(saved('group-esp32')?.[0].content).not.toContain('mine');
+  });
+
+  it('nothing waits for a board that is gone, nor in another project', () => {
+    add('esp32');
+    write(INO);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    sim().removeBoard('esp32');
+    expect(ed().otherLanguages).toEqual({});
+    add('esp32');
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    sim().setBoardLanguageMode('esp32', 'arduino');
+    expect(shown()).toContain('Blink');
+
+    write(INO);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    sim().loadProjectState({
+      boards: [{ id: 'esp32', boardKind: 'esp32', x: 0, y: 0, activeFileGroupId: 'group-esp32', languageMode: 'micropython' }],
+      fileGroups: { 'group-esp32': [PY] },
+      components: [],
+      wires: [],
+      activeBoardId: 'esp32',
+    } as never);
+    expect(ed().otherLanguages).toEqual({});
+    sim().setBoardLanguageMode('esp32', 'arduino');
+    expect(project()).not.toContain('lamp()');
+  });
+
+  it('the last board leaves the program of the language it is in', () => {
+    add('esp32');
+    write(INO);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    write(PY);
+    remove('esp32');
+    expect(filesOf('group-arduino-uno')).toEqual([PY]);
+  });
+});

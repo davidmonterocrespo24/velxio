@@ -43,7 +43,8 @@ import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
 import { bluetoothNote } from '../../utils/bluetoothNote';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
-import { showMessageDialog } from '../../store/useMessageDialogStore';
+import { showConfirmDialog, showMessageDialog } from '../../store/useMessageDialogStore';
+import { groupHoldsWork, waitsIn } from '../../utils/boardlessSketch';
 import { readFirmwareFile, refusalText } from '../../utils/firmwareLoader';
 import {
   trackCompileCode,
@@ -56,6 +57,13 @@ import './EditorToolbar.css';
 import { ThemeToggle } from '../layout/ThemeToggle';
 import { getResolvedTheme } from '../../lib/theme';
 import { isSeatWire } from '../../utils/breadboardNets';
+
+/** The languages of the toolbar's menu, as it names them. */
+const LANGUAGE_NAMES: Record<LanguageMode, string> = {
+  arduino: 'Arduino C++',
+  micropython: 'MicroPython',
+  espidf: 'ESP-IDF',
+};
 
 /**
  * Output-console group for circuit pre-flight + runtime faults. Routing these
@@ -1810,8 +1818,29 @@ export const EditorToolbar = ({
               className="tb-lang-select"
               value={activeBoard.languageMode ?? 'arduino'}
               onChange={(e) => {
-                if (activeBoardId)
-                  setBoardLanguageMode(activeBoardId, e.target.value as LanguageMode);
+                if (!activeBoardId) return;
+                const to = e.target.value as LanguageMode;
+                // The files go out of sight, and out of the project that is
+                // saved: said first when they hold somebody's work
+                // (velxio/velxio-prod#664).
+                if (!groupHoldsWork(activeBoard.activeFileGroupId)) {
+                  setBoardLanguageMode(activeBoardId, to);
+                  return;
+                }
+                const back = waitsIn(activeBoard.activeFileGroupId, to);
+                void showConfirmDialog(
+                  t(back ? 'editor.toolbar.languageChange.bodyBack' : 'editor.toolbar.languageChange.body', {
+                    from: LANGUAGE_NAMES[activeBoard.languageMode ?? 'arduino'],
+                    to: LANGUAGE_NAMES[to],
+                  }),
+                  {
+                    title: t('editor.toolbar.languageChange.title'),
+                    confirmLabel: t('editor.toolbar.languageChange.confirm'),
+                    cancelLabel: t('editor.canvas.removeConfirm.cancel'),
+                  },
+                ).then((ok) => {
+                  if (ok) setBoardLanguageMode(activeBoardId, to);
+                });
               }}
               title={t('editor.toolbar.languageMode')}
               style={{

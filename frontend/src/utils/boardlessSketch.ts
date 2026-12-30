@@ -52,6 +52,24 @@
  * (useEditorStore.programBeforeBoard), and comes back when nobody's work is on
  * the last board. Not over work: after an hour on the board it looks like the
  * same program, and the next save stores it.
+ *
+ * A BOARD A PERSON REMOVES LEAVES ITS PROGRAM TOO (2026-12-30,
+ * velxio/velxio-prod#657). Until then only a canvas that had a program before
+ * its first board kept it: somebody who took the Uno off to put an ESP32 in
+ * its place got the ESP32's blink, and the autosave wrote the blink over the
+ * project. Now the last board a person removes leaves the files that hold
+ * work on the canvas, whoever brought them, and in the other order (the ESP32
+ * first, then the Uno off) the program goes to a board that has only its
+ * example (fateOfProgram). Who removes the board decides, as with addBoard: a
+ * loader tearing a canvas down removes boards with their files, and so does
+ * the assistant, whose server keeps its own account of the files
+ * (removeBoard's `keepProgram`).
+ *
+ * ANOTHER LANGUAGE PUTS THE FILES ASIDE (2026-12-30, velxio/velxio-prod#664).
+ * Changing a board's language replaced its files with the starter of the new
+ * one. The files that hold work now wait under the language they are in
+ * (useEditorStore.otherLanguages) and come back when the board returns to it,
+ * for as long as the page is open: they are not saved with the project.
  */
 
 import {
@@ -65,8 +83,10 @@ import { useProjectStore } from '../store/useProjectStore';
 import { OWN_SEED_FILES } from '../lib/ownBoardSeeds';
 import { listProBoards } from '../lib/proBoardRegistry';
 import {
+  BOARD_KIND_FQBN,
   BOARD_SUPPORTS_ESPIDF,
   BOARD_SUPPORTS_MICROPYTHON,
+  isPiBoardKind,
   type BoardKind,
   type LanguageMode,
 } from '../types/board';
@@ -103,6 +123,8 @@ function watchExamples(): void {
     for (const files of Object.values(fileGroups)) for (const f of files) leftBehind.add(f);
     for (const folders of Object.values(folderGroups)) leftBehind.add(folders);
     for (const f of programBeforeBoard?.files ?? []) leftBehind.add(f);
+    // Nor are the libraries declared for the program of the canvas before.
+    useEditorStore.setState({ programLibraries: null });
   });
 }
 watchExamples();
@@ -258,11 +280,165 @@ export function programAfter(boardGroupId: string): KeptGroup | null {
   return keep(files, boardGroupId, before.groupId);
 }
 
+/** A board that stays on the canvas, as fateOfProgram needs it. */
+export interface BoardLeft {
+  id: string;
+  kind: BoardKind;
+  groupId: string;
+  running: boolean;
+}
+
+/**
+ * The language a board of `kind` runs `files` in, or null when it cannot: a
+ * sketch on a board with no Arduino build, MicroPython on one with no port of
+ * it, anything but a script on a board that runs Linux. A program with no
+ * file a board starts from (a World, notes) asks nothing of the board:
+ * undefined.
+ */
+export function languageOn(
+  kind: BoardKind,
+  files: ReadonlyArray<{ name: string }>,
+): LanguageMode | null | undefined {
+  if (!files.some((f) => isProgramFile(f.name))) return undefined;
+  const pi = isPiBoardKind(kind);
+  if (files.some((f) => f.name.endsWith('.ino'))) return !pi && BOARD_KIND_FQBN[kind] ? 'arduino' : null;
+  const language = programLanguage(files);
+  if (language) return !pi && language.kinds.has(kind) ? language.mode : null;
+  // A script of a board that runs Linux, or loose sources with no entry file.
+  return pi && files.some((f) => f.name.endsWith('.py')) ? undefined : null;
+}
+
+/** What becomes of the program of a board that a person removes. */
+export type ProgramFate =
+  /** The board has no work on it. */
+  | { kind: 'none' }
+  /** The last board: `program` stays on the canvas, for the next one. */
+  | { kind: 'stays'; program: KeptGroup }
+  /** Another board has only its example: it takes `program`. */
+  | { kind: 'moves'; program: KeptGroup; to: BoardLeft }
+  /** No board that stays can take it (each has work of its own, is running,
+   *  or cannot run it): the program goes. */
+  | { kind: 'goes' };
+
+/**
+ * What becomes of the program in `boardGroupId` when a person removes its
+ * board and `others` stay. Asked twice with the same answer: by the window
+ * that confirms the removal, which says it, and by removeBoard, which does it.
+ * Call it before the board's group is deleted.
+ */
+export function fateOfProgram(boardGroupId: string, others: ReadonlyArray<BoardLeft>): ProgramFate {
+  const s = useEditorStore.getState();
+  const before = s.programBeforeBoard;
+  const now = ofThisCanvas(s.fileGroups[boardGroupId]) as WorkspaceFile[];
+  const work = holdWork(now);
+  // The canvas had a program before its first board: the rule it always had.
+  // But for a board that came with its own (`aside`) and has work on it now:
+  // that rule brings the older program back and the work goes, and the
+  // person removing the board is looking at the work.
+  if (others.length === 0 && before && !(before.aside && work)) {
+    const program = programAfter(boardGroupId);
+    return program ? { kind: 'stays', program } : { kind: 'none' };
+  }
+  if (!work) return { kind: 'none' };
+  // Whole when the work is in a file a board starts from: an untouched
+  // sketch.ino next to a motor.cpp somebody wrote is that program's entry.
+  // Work in other files only (a World, notes) goes without the example, to a
+  // board that has one of its own kind.
+  const examples = exampleTexts();
+  const written = now.filter((f) => !examples.has(plain(f.content)));
+  const files = written.some((f) => isProgramFile(f.name)) ? now : written;
+  if (others.length === 0) return { kind: 'stays', program: keep(files, boardGroupId, BOARDLESS_SKETCH_GROUP_ID) };
+  // The newest board with nothing of anybody's on it that can run the
+  // program: the one just added to take this one's place. Never one that is
+  // running its example, nor one with work waiting in another language.
+  const to = [...others]
+    .reverse()
+    .find(
+      (b) =>
+        !b.running &&
+        languageOn(b.kind, files) !== null &&
+        Object.keys(s.otherLanguages[b.groupId] ?? {}).length === 0 &&
+        !holdWork(ofThisCanvas(s.fileGroups[b.groupId])),
+    );
+  return to ? { kind: 'moves', program: keep(files, boardGroupId), to } : { kind: 'goes' };
+}
+
+/** Whether files wait for the board of `groupId` in `language`
+ *  (changeLanguageFiles): the window that asks before a change says so. */
+export function waitsIn(groupId: string, language: string): boolean {
+  return Boolean(useEditorStore.getState().otherLanguages[groupId]?.[language]);
+}
+
+/** Put `program` in the group of a board that had only its example, in place
+ *  of it. Under ids of their own, as giveProgramToBoard: the board they came
+ *  from can come back. A program with no file a board starts from (a World,
+ *  notes) goes next to the example. */
+export function handProgramOn(program: KeptGroup, groupId: string): void {
+  const ids = new Map(program.files.map((f) => [f.id, generateUUID()]));
+  const files = program.files.map((f) => ({ ...f, id: ids.get(f.id)! }));
+  const runs = files.some((f) => isProgramFile(f.name));
+  useEditorStore.setState((s) => {
+    const there = runs ? [] : (s.fileGroups[groupId] ?? []);
+    return {
+      fileGroups: { ...s.fileGroups, [groupId]: [...there, ...files] },
+      folderGroups: { ...s.folderGroups, [groupId]: program.folders },
+      openGroupFileIds: {
+        ...s.openGroupFileIds,
+        [groupId]: [...there.map((f) => f.id), ...program.openFileIds.map((id) => ids.get(id)!)],
+      },
+      activeGroupFileId: { ...s.activeGroupFileId, [groupId]: ids.get(program.activeFileId)! },
+    };
+  });
+  // The editor shows a copy of the active group's files.
+  if (useEditorStore.getState().activeGroupId === groupId) useEditorStore.getState().setActiveGroup(groupId);
+}
+
+// ── another language ────────────────────────────────────────────────────────
+
+/** Whether the files of `groupId` hold somebody's work: what a change of
+ *  language would take out of sight. */
+export function groupHoldsWork(groupId: string): boolean {
+  return holdWork(ofThisCanvas(useEditorStore.getState().fileGroups[groupId]));
+}
+
+/**
+ * The board of `groupId` leaves the language `from` for `to`: its files wait
+ * under `from` when they hold work, and the ones that waited under `to` come
+ * back. True when they did: the caller seeds the starter otherwise. The group
+ * is deleted either way, as a change of language always did.
+ */
+export function changeLanguageFiles(groupId: string, from: string, to: string): boolean {
+  const editor = useEditorStore.getState();
+  const now = ofThisCanvas(editor.fileGroups[groupId]) as WorkspaceFile[];
+  const aside = from !== to && holdWork(now) ? keep(now, groupId) : null;
+  const { [from]: _old, [to]: back, ...rest } = editor.otherLanguages[groupId] ?? {};
+  editor.deleteFileGroup(groupId);
+  useEditorStore.setState((s) => ({
+    otherLanguages: { ...s.otherLanguages, [groupId]: aside ? { ...rest, [from]: aside } : rest },
+  }));
+  if (!back || from === to) return false;
+  placeGroup(back, useEditorStore.getState().programBeforeBoard);
+  return true;
+}
+
+/** The board of `groupId` is gone: nothing waits for it any more. */
+export function forgetOtherLanguages(groupId: string): void {
+  useEditorStore.setState((s) => {
+    if (!s.otherLanguages[groupId]) return s;
+    const { [groupId]: _gone, ...otherLanguages } = s.otherLanguages;
+    return { otherLanguages };
+  });
+}
+
 /** Take the program out of its group, for the board being added. */
 export function takeBoardlessProgram(): KeptGroup | null {
   const program = boardlessProgram();
-  if (program) useEditorStore.getState().deleteFileGroup(program.groupId);
-  return program;
+  if (!program) return null;
+  // Read first: they go with the group (useEditorStore.deleteFileGroup).
+  const declared = useEditorStore.getState().programLibraries;
+  const libraries = declared?.groupId === program.groupId ? declared.libraries : [];
+  useEditorStore.getState().deleteFileGroup(program.groupId);
+  return libraries.length ? { ...program, libraries } : program;
 }
 
 /** The first board is coming with a program of its own (a circuit of the
@@ -279,7 +455,7 @@ export function putProgramAside(): void {
  *  of, or a board added later would open with it. The files that come go where
  *  the active group is, and with no board that is not a chip's. */
 export function forgetProgram(boards: number): void {
-  useEditorStore.setState({ programBeforeBoard: null });
+  useEditorStore.setState({ programBeforeBoard: null, programLibraries: null });
   if (boards === 0 && takeBoardlessProgram()) useEditorStore.getState().setActiveGroup('');
 }
 
@@ -340,5 +516,10 @@ export function giveProgramBack(program: KeptGroup | null): void {
     return;
   }
   placeGroup(program, null);
+  useEditorStore.setState({
+    programLibraries: program.libraries?.length
+      ? { groupId: program.groupId, libraries: [...program.libraries] }
+      : null,
+  });
   useEditorStore.getState().setActiveGroup(program.groupId);
 }
