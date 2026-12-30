@@ -3658,6 +3658,13 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
             # the block below would deadlock the command thread on the first
             # button press.
             _ir_pending: list = []
+            # Held keys to put on a keypad once the lock is back off. The
+            # QEMU thread asks for `_sensors_lock` from inside
+            # `_on_pin_change`, where it already holds the IO-thread lock, so
+            # taking the IO-thread lock here with `_sensors_lock` held is the
+            # two locks in the opposite order: a key that changed in the
+            # middle of a scan froze the board for good (issue #513).
+            _keypad_pending = None
             with _sensors_lock:
                 sensor = _sensors.get(gpio)
                 if sensor:
@@ -3685,22 +3692,7 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                     elif stype == 'matrix-keypad':
                         kp = sensor.get('keypad')
                         if kp is not None and 'pressed' in cmd:
-                            # Same rule as set_pin above: this runs on the
-                            # command thread and drives pins a sketch may have
-                            # interrupts on. The calls from QEMU callbacks
-                            # (pin write/dir sync) must NOT take the lock —
-                            # they already hold it and the BQL is not
-                            # recursive — so the lock lives at the THREAD
-                            # boundary, not inside _keypad_apply.
-                            _sensors_lock.release()
-                            if _lock_iothread:
-                                _lock_iothread(b'esp32_worker.py:keypad', 0)
-                            try:
-                                _keypad_apply(kp.set_held(cmd.get('pressed')))
-                            finally:
-                                if _unlock_iothread:
-                                    _unlock_iothread()
-                            _sensors_lock.acquire()
+                            _keypad_pending = (kp, cmd.get('pressed'))
                     elif stype == 'mpu6050' and slave is not None:
                         # Only what this update names: a value it leaves out
                         # stays where the record or an earlier update put it.
@@ -3734,6 +3726,22 @@ def main() -> None:  # noqa: C901  (complexity OK for inline worker)
                                 rt.update_pad_volts(new_volts)
                             except Exception as e:
                                 _log(f'[custom-chip] pad_volts update failed: {e!r}')
+
+            if _keypad_pending is not None:
+                # Same rule as set_pin above: this runs on the command thread
+                # and drives pins a sketch may have interrupts on. The calls
+                # from QEMU callbacks (pin write/dir sync) must NOT take the
+                # lock — they already hold it and the BQL is not recursive —
+                # so the lock lives at the THREAD boundary, not inside
+                # _keypad_apply.
+                _kp, _held = _keypad_pending
+                if _lock_iothread:
+                    _lock_iothread(b'esp32_worker.py:keypad', 0)
+                try:
+                    _keypad_apply(_kp.set_held(_held))
+                finally:
+                    if _unlock_iothread:
+                        _unlock_iothread()
 
             for _g, _p in _ir_pending:
                 with _sensors_lock:
