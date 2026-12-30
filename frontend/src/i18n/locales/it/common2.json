@@ -3,10 +3,11 @@
     "toolbar": {
       "languageMode": "Modalità linguaggio",
       "languageChange": {
-        "title": "Cambiare linguaggio?",
-        "body": "I file di questa scheda contengono il tuo lavoro. Vengono messi da parte e {{to}} parte dal suo esempio. Tornano quando ripassi a {{from}} finché questa pagina resta aperta. Non vengono salvati con il progetto.",
-        "bodyBack": "I file di questa scheda contengono il tuo lavoro. Vengono messi da parte e tornano i tuoi file {{to}}. Ritornano quando ripassi a {{from}} finché questa pagina resta aperta. Non vengono salvati con il progetto.",
-        "confirm": "Cambia linguaggio"
+        "title": "Passare a {{to}}?",
+        "body": "I tuoi file {{from}} vengono salvati con il progetto. {{to}} parte da un esempio. Torna a {{from}} quando vuoi per riaverli.",
+        "bodyBack": "I tuoi file {{from}} vengono salvati con il progetto, e tornano i tuoi file {{to}}.",
+        "confirm": "Passa a {{to}}",
+        "withFiles": "{{language}} (i tuoi file)"
       },
       "compile": {
         "addBoard": "Aggiungi una scheda da compilare",
@@ -93,6 +94,7 @@
       "unsavedChanges": "Modifiche non salvate",
       "unsavedSuffix": "non salvato",
       "emptyState": "Aggiungi una scheda al canvas per iniziare a modificare il codice.",
+      "emptyStateProgram": "Il tuo programma viene conservato. Aggiungi una scheda e si apre con lui.",
       "confirmDelete": "Eliminare questo file?",
       "status": {
         "running": "In esecuzione",
@@ -199,9 +201,10 @@
         "bodyWithWires_other": "Questo rimuoverà la scheda dal workspace e {{count}} cavi collegati. Questa azione non può essere annullata.",
         "cancel": "Annulla",
         "remove": "Rimuovi",
-        "programStays": "Il suo programma resta sull'area di lavoro: la prossima scheda che aggiungi si apre con quello.",
-        "programMoves": "Il suo programma passa a {{board}}, che ha solo il suo esempio.",
-        "programGoes": "Il suo programma viene rimosso con lei: nessun'altra scheda può prenderlo."
+        "programStays": "Il tuo programma viene conservato. La prossima scheda che aggiungi si apre con lui.",
+        "programMoves": "Il tuo programma passa a {{board}}.",
+        "programGoes": "Il tuo programma viene rimosso con questa scheda: nessun'altra scheda può prenderlo.",
+        "otherLanguagesGo": "I suoi file {{languages}} vengono rimossi con lei."
       },
       "boardOptions": "Opzioni scheda...",
       "flashToBoard": "Flash su scheda reale",

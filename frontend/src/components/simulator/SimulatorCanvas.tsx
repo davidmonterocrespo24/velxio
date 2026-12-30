@@ -28,7 +28,7 @@ import { isLibraryChip, libraryChipDefaults } from '../../utils/savedPartDefault
 import { CustomChipDialog } from '../customChips/CustomChipDialog';
 import { seedChipFileGroups, isChipSourceFile } from '../../services/chipFiles';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
-import { fateOfProgram } from '../../utils/boardlessSketch';
+import { fateOfProgram, hasWaitingFiles } from '../../utils/boardlessSketch';
 import { SensorControlPanel } from './SensorControlPanel';
 import { getSensorControlForComponent } from '../../simulation/sensorControlConfig';
 import { DynamicComponent, createComponentFromMetadata } from '../DynamicComponent';
@@ -4631,10 +4631,21 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                 board.activeFileGroupId,
                 boards
                   .filter((b) => b.id !== board.id)
-                  .map((b) => ({ id: b.id, kind: b.boardKind, groupId: b.activeFileGroupId, running: b.running })),
+                  .map((b) => ({
+                    id: b.id,
+                    kind: b.boardKind,
+                    groupId: b.activeFileGroupId,
+                    running: b.running,
+                    waiting: hasWaitingFiles(b),
+                  })),
               )
             : null;
           const heir = fate?.kind === 'moves' ? boards.find((b) => b.id === fate.to.id) : undefined;
+          const lost = fate?.kind === 'goes';
+          // The files it has waiting in other languages go with it (#664).
+          const waitingNames = Object.keys(board?.otherLanguages ?? {})
+            .map((mode) => ({ arduino: 'Arduino C++', micropython: 'MicroPython', espidf: 'ESP-IDF' })[mode] ?? mode)
+            .join(', ');
           const programLine =
             fate?.kind === 'stays'
               ? t('editor.canvas.removeConfirm.programStays')
@@ -4661,7 +4672,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                   border: '1px solid var(--wb-7)',
                   borderRadius: 8,
                   padding: '20px 24px',
-                  maxWidth: 380,
+                  maxWidth: 400,
                   boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
                 }}
               >
@@ -4674,11 +4685,48 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
                     : t('editor.canvas.removeConfirm.body')}
                 </p>
                 {programLine && (
-                  <p
+                  <div
                     data-testid="remove-board-program"
-                    style={{ margin: '-6px 0 16px', color: 'var(--wb-12)', fontSize: 13, lineHeight: 1.5 }}
+                    data-fate={fate?.kind}
+                    style={{
+                      display: 'flex',
+                      gap: 10,
+                      alignItems: 'flex-start',
+                      margin: '0 0 16px',
+                      padding: '10px 12px',
+                      borderRadius: 6,
+                      fontSize: 13,
+                      lineHeight: 1.5,
+                      color: 'var(--wb-13)',
+                      background: lost ? 'var(--color-feedback-warning-soft)' : 'var(--color-feedback-success-soft)',
+                      border: `1px solid ${lost ? 'var(--color-feedback-warning-border)' : 'var(--color-feedback-success-border)'}`,
+                    }}
                   >
-                    {programLine}
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke={lost ? 'var(--color-feedback-warning)' : 'var(--color-feedback-success)'}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                      style={{ flex: 'none', marginTop: 2 }}
+                    >
+                      <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+                      <path d="M14 3v6h6" />
+                      {lost ? <path d="M9.5 13l5 5m0-5l-5 5" /> : <path d="M9 15.5l2 2 4-4.5" />}
+                    </svg>
+                    <span>{programLine}</span>
+                  </div>
+                )}
+                {waitingNames && (
+                  <p
+                    data-testid="remove-board-other-languages"
+                    style={{ margin: '-6px 0 16px', color: 'var(--color-feedback-warning)', fontSize: 13, lineHeight: 1.5 }}
+                  >
+                    {t('editor.canvas.removeConfirm.otherLanguagesGo', { languages: waitingNames })}
                   </p>
                 )}
                 <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>

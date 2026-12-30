@@ -24,7 +24,8 @@ import { clearWorkspaceForStarter } from '../components/editor/NewProjectDialog'
 import { chipFileGroupId, useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import type { BoardKind } from '../types/board';
-import { fateOfProgram, groupHoldsWork, putProgramAside, waitsIn } from '../utils/boardlessSketch';
+import { fateOfProgram, groupHoldsWork, hasWaitingFiles, putProgramAside } from '../utils/boardlessSketch';
+import { buildLoadPayload } from '../pages/ProjectByIdPage';
 import { buildSavePayload } from '../utils/projectPayload';
 
 const sim = () => useSimulatorStore.getState();
@@ -53,7 +54,13 @@ function write(...files: Array<{ name: string; content: string }>): void {
 const others = (id: string) =>
   sim()
     .boards.filter((b) => b.id !== id)
-    .map((b) => ({ id: b.id, kind: b.boardKind, groupId: b.activeFileGroupId, running: b.running }));
+    .map((b) => ({
+      id: b.id,
+      kind: b.boardKind,
+      groupId: b.activeFileGroupId,
+      running: b.running,
+      waiting: hasWaitingFiles(b),
+    }));
 
 beforeEach(() => clearWorkspaceForStarter());
 
@@ -292,16 +299,18 @@ describe('another language (#664)', () => {
     add('esp32');
     write(INO, LIB);
     expect(groupHoldsWork('group-esp32')).toBe(true);
-    expect(waitsIn('group-esp32', 'micropython')).toBe(false);
+    expect(board('esp32').otherLanguages).toBeUndefined();
     sim().setBoardLanguageMode('esp32', 'micropython');
     expect(saved('group-esp32')?.map((x) => x.name)).toEqual(['main.py']);
     write(PY);
     // The window that asks says which of the two happens.
-    expect(waitsIn('group-esp32', 'arduino')).toBe(true);
+    expect(Object.keys(board('esp32').otherLanguages ?? {})).toEqual(['arduino']);
 
     sim().setBoardLanguageMode('esp32', 'arduino');
     expect(saved('group-esp32')).toEqual([INO, LIB]);
-    expect(shown()).toBe(LIB.content);
+    // The program's own file is the one in front.
+    expect(shown()).toBe(INO.content);
+    expect(Object.keys(board('esp32').otherLanguages ?? {})).toEqual(['micropython']);
     sim().setBoardLanguageMode('esp32', 'micropython');
     expect(saved('group-esp32')).toEqual([PY]);
   });
@@ -312,7 +321,7 @@ describe('another language (#664)', () => {
     sim().setBoardLanguageMode('esp32', 'micropython');
     sim().setBoardLanguageMode('esp32', 'arduino');
     expect(shown()).toContain('Blink');
-    expect(ed().otherLanguages['group-esp32']).toEqual({});
+    expect(board('esp32').otherLanguages).toBeUndefined();
   });
 
   it('asked for the language it is in, a board gets the starter as before', () => {
@@ -323,29 +332,55 @@ describe('another language (#664)', () => {
     expect(saved('group-esp32')?.[0].content).not.toContain('mine');
   });
 
-  it('nothing waits for a board that is gone, nor in another project', () => {
+  it('nothing waits for a board that is gone: another board of its name starts clean', () => {
     add('esp32');
     write(INO);
     sim().setBoardLanguageMode('esp32', 'micropython');
     sim().removeBoard('esp32');
-    expect(ed().otherLanguages).toEqual({});
     add('esp32');
+    expect(board('esp32').otherLanguages).toBeUndefined();
     sim().setBoardLanguageMode('esp32', 'micropython');
     sim().setBoardLanguageMode('esp32', 'arduino');
     expect(shown()).toContain('Blink');
+  });
 
-    write(INO);
+  it('they are saved with the project and come back in another session', () => {
+    add('esp32');
+    write(INO, LIB);
+    const before = JSON.parse(buildSavePayload().boards_json)[0];
+    expect('otherLanguages' in before).toBe(false);
     sim().setBoardLanguageMode('esp32', 'micropython');
-    sim().loadProjectState({
-      boards: [{ id: 'esp32', boardKind: 'esp32', x: 0, y: 0, activeFileGroupId: 'group-esp32', languageMode: 'micropython' }],
-      fileGroups: { 'group-esp32': [PY] },
-      components: [],
-      wires: [],
-      activeBoardId: 'esp32',
-    } as never);
-    expect(ed().otherLanguages).toEqual({});
+    write(PY);
+    const payload = buildSavePayload();
+    expect(JSON.parse(payload.boards_json)[0].otherLanguages).toEqual({
+      arduino: { files: [INO, LIB] },
+    });
+
+    // Another session: the project as the server gives it back.
+    clearWorkspaceForStarter();
+    sim().loadProjectState(buildLoadPayload({ ...payload, id: 'p', board_type: 'esp32' } as never) as never);
+    expect(saved('group-esp32')).toEqual([PY]);
     sim().setBoardLanguageMode('esp32', 'arduino');
-    expect(project()).not.toContain('lamp()');
+    expect(saved('group-esp32')).toEqual([INO, LIB]);
+    sim().setBoardLanguageMode('esp32', 'micropython');
+    expect(saved('group-esp32')).toEqual([PY]);
+  });
+
+  it('a saved project that says something else there is read as nothing waiting', () => {
+    for (const otherLanguages of ['x', { arduino: 3 }, { arduino: { files: [] } }, { cobol: { files: [INO] } }, null]) {
+      sim().loadProjectState({
+        boards: [
+          { id: 'esp32', boardKind: 'esp32', x: 0, y: 0, activeFileGroupId: 'group-esp32', languageMode: 'micropython', otherLanguages },
+        ],
+        fileGroups: { 'group-esp32': [PY] },
+        components: [],
+        wires: [],
+        activeBoardId: 'esp32',
+      } as never);
+      expect(board('esp32').otherLanguages).toBeUndefined();
+      sim().setBoardLanguageMode('esp32', 'arduino');
+      expect(shown()).toContain('Blink');
+    }
   });
 
   it('the last board leaves the program of the language it is in', () => {

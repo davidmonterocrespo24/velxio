@@ -3,10 +3,11 @@
     "toolbar": {
       "languageMode": "Modo de linguagem",
       "languageChange": {
-        "title": "Mudar a linguagem?",
-        "body": "Os arquivos desta placa têm o seu trabalho. Eles são postos de lado e {{to}} começa com o exemplo. Voltam quando você retornar a {{from}} enquanto esta página estiver aberta. Não são salvos com o projeto.",
-        "bodyBack": "Os arquivos desta placa têm o seu trabalho. Eles são postos de lado e os seus arquivos de {{to}} voltam. Retornam quando você voltar a {{from}} enquanto esta página estiver aberta. Não são salvos com o projeto.",
-        "confirm": "Mudar linguagem"
+        "title": "Mudar para {{to}}?",
+        "body": "Seus arquivos de {{from}} ficam salvos com o projeto. {{to}} começa com um exemplo. Volte para {{from}} quando quiser para recuperá-los.",
+        "bodyBack": "Seus arquivos de {{from}} ficam salvos com o projeto, e seus arquivos de {{to}} voltam.",
+        "confirm": "Mudar para {{to}}",
+        "withFiles": "{{language}} (seus arquivos)"
       },
       "compile": {
         "addBoard": "Adicionar uma placa para compilar",
@@ -93,6 +94,7 @@
       "unsavedChanges": "Alterações não salvas",
       "unsavedSuffix": "não salvo",
       "emptyState": "Adicione uma placa à tela para começar a editar código.",
+      "emptyStateProgram": "Seu programa é mantido. Adicione uma placa e ela abre com ele.",
       "confirmDelete": "Excluir este arquivo?",
       "status": {
         "running": "Executando",
@@ -199,9 +201,10 @@
         "bodyWithWires_other": "Isso removerá a placa do workspace e {{count}} fios conectados. Esta ação não pode ser desfeita.",
         "cancel": "Cancelar",
         "remove": "Remover",
-        "programStays": "O programa dela fica na área de trabalho: a próxima placa que você adicionar abre com ele.",
-        "programMoves": "O programa dela passa para {{board}}, que só tem o exemplo.",
-        "programGoes": "O programa dela é removido junto: nenhuma outra placa pode recebê-lo."
+        "programStays": "Seu programa é mantido. A próxima placa que você adicionar abre com ele.",
+        "programMoves": "Seu programa passa para {{board}}.",
+        "programGoes": "Seu programa é removido com esta placa: nenhuma outra placa pode recebê-lo.",
+        "otherLanguagesGo": "Os arquivos de {{languages}} dela são removidos junto."
       },
       "boardOptions": "Opções da placa...",
       "flashToBoard": "Gravar na placa real",

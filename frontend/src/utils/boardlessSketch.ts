@@ -67,9 +67,10 @@
  *
  * ANOTHER LANGUAGE PUTS THE FILES ASIDE (2026-12-30, velxio/velxio-prod#664).
  * Changing a board's language replaced its files with the starter of the new
- * one. The files that hold work now wait under the language they are in
- * (useEditorStore.otherLanguages) and come back when the board returns to it,
- * for as long as the page is open: they are not saved with the project.
+ * one. The files that hold work now wait under the language they are in, on
+ * the board (BoardInstance.otherLanguages), and come back when it returns to
+ * that language. They are saved with the project, and the language menu says
+ * which languages have files waiting.
  */
 
 import {
@@ -89,6 +90,7 @@ import {
   isPiBoardKind,
   type BoardKind,
   type LanguageMode,
+  type WaitingFiles,
 } from '../types/board';
 import { generateUUID } from './uuid';
 
@@ -286,6 +288,8 @@ export interface BoardLeft {
   kind: BoardKind;
   groupId: string;
   running: boolean;
+  /** It has files waiting in another language (BoardInstance.otherLanguages). */
+  waiting?: boolean;
 }
 
 /**
@@ -357,17 +361,15 @@ export function fateOfProgram(boardGroupId: string, others: ReadonlyArray<BoardL
       (b) =>
         !b.running &&
         languageOn(b.kind, files) !== null &&
-        Object.keys(s.otherLanguages[b.groupId] ?? {}).length === 0 &&
+        !b.waiting &&
         !holdWork(ofThisCanvas(s.fileGroups[b.groupId])),
     );
   return to ? { kind: 'moves', program: keep(files, boardGroupId), to } : { kind: 'goes' };
 }
 
-/** Whether files wait for the board of `groupId` in `language`
- *  (changeLanguageFiles): the window that asks before a change says so. */
-export function waitsIn(groupId: string, language: string): boolean {
-  return Boolean(useEditorStore.getState().otherLanguages[groupId]?.[language]);
-}
+/** Whether a board has files waiting in a language it is not in. */
+export const hasWaitingFiles = (board: { otherLanguages?: WaitingFiles }): boolean =>
+  Object.keys(board.otherLanguages ?? {}).length > 0;
 
 /** Put `program` in the group of a board that had only its example, in place
  *  of it. Under ids of their own, as giveProgramToBoard: the board they came
@@ -402,32 +404,47 @@ export function groupHoldsWork(groupId: string): boolean {
 }
 
 /**
- * The board of `groupId` leaves the language `from` for `to`: its files wait
+ * A board leaves the language `from` for `to`: the files of its group wait
  * under `from` when they hold work, and the ones that waited under `to` come
- * back. True when they did: the caller seeds the starter otherwise. The group
- * is deleted either way, as a change of language always did.
+ * back. `waiting` is what the board had waiting; the answer has what waits
+ * now, for the caller to put on the board, and whether files came back: the
+ * caller seeds the starter otherwise. The group is deleted either way, as a
+ * change of language always did.
  */
-export function changeLanguageFiles(groupId: string, from: string, to: string): boolean {
+export function changeLanguageFiles(
+  groupId: string,
+  from: LanguageMode,
+  to: LanguageMode,
+  waiting: WaitingFiles = {},
+): { back: boolean; waiting: WaitingFiles } {
   const editor = useEditorStore.getState();
   const now = ofThisCanvas(editor.fileGroups[groupId]) as WorkspaceFile[];
-  const aside = from !== to && holdWork(now) ? keep(now, groupId) : null;
-  const { [from]: _old, [to]: back, ...rest } = editor.otherLanguages[groupId] ?? {};
+  const folders = editor.folderGroups[groupId] ?? [];
+  const aside =
+    from !== to && holdWork(now)
+      ? {
+          files: now.map((f) => ({ name: f.name, content: f.content })),
+          ...(folders.length && !isLeftBehind(folders) ? { folders: [...folders] } : {}),
+        }
+      : null;
+  const { [from]: _old, [to]: back, ...rest } = waiting;
   editor.deleteFileGroup(groupId);
-  useEditorStore.setState((s) => ({
-    otherLanguages: { ...s.otherLanguages, [groupId]: aside ? { ...rest, [from]: aside } : rest },
-  }));
-  if (!back || from === to) return false;
-  placeGroup(back, useEditorStore.getState().programBeforeBoard);
-  return true;
-}
-
-/** The board of `groupId` is gone: nothing waits for it any more. */
-export function forgetOtherLanguages(groupId: string): void {
-  useEditorStore.setState((s) => {
-    if (!s.otherLanguages[groupId]) return s;
-    const { [groupId]: _gone, ...otherLanguages } = s.otherLanguages;
-    return { otherLanguages };
-  });
+  const next: WaitingFiles = aside ? { ...rest, [from]: aside } : rest;
+  if (!back?.files.length || from === to) return { back: false, waiting: next };
+  const files = back.files.map((f) => ({ id: generateUUID(), name: f.name, content: f.content, modified: false }));
+  const first = files.find((f) => isProgramFile(f.name)) ?? files[0];
+  placeGroup(
+    {
+      groupId,
+      files,
+      folders: back.folders ?? [],
+      // A few tabs, the program's own first: the rest is in the file tree.
+      openFileIds: [first.id, ...files.filter((f) => f !== first).map((f) => f.id)].slice(0, 6),
+      activeFileId: first.id,
+    },
+    useEditorStore.getState().programBeforeBoard,
+  );
+  return { back: true, waiting: next };
 }
 
 /** Take the program out of its group, for the board being added. */

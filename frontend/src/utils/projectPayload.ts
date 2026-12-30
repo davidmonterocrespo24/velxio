@@ -69,6 +69,11 @@ function serialisableBoard(b: BoardInstance) {
     // P2.4 — this board's declared library manifest (compile scope). Rides in
     // boards_json so it round-trips, dirty-checks and autosaves for free.
     libraries: b.libraries,
+    // The files it had in a language it left (#664). Only a board that has
+    // some carries it, so every other project saves unchanged.
+    ...(b.otherLanguages && Object.keys(b.otherLanguages).length
+      ? { otherLanguages: b.otherLanguages }
+      : {}),
   };
 }
 

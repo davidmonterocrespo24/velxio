@@ -205,11 +205,6 @@ interface EditorState {
    *  Removing a board deletes its files. The last one of such a canvas leaves
    *  them there, or else this (utils/boardlessSketch.ts, programAfter). */
   programBeforeBoard: KeptGroup | null;
-  /** By group and by language: the files a board had in a language it left,
-   *  when they held work. They come back when it returns to that language
-   *  (utils/boardlessSketch.ts, changeLanguageFiles). Of this page only: a
-   *  project that is loaded starts with none. */
-  otherLanguages: Record<string, Record<string, KeptGroup>>;
   /** The libraries declared for the program a removed board left on the
    *  canvas, for the board that takes it (giveProgramBack). */
   programLibraries: { groupId: string; libraries: string[] } | null;
@@ -311,7 +306,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeGroupFileId: { [DEFAULT_GROUP_ID]: MAIN_ID },
   openGroupFileIds: { [DEFAULT_GROUP_ID]: [MAIN_ID] },
   programBeforeBoard: null,
-  otherLanguages: {},
   programLibraries: null,
 
   codeChangedSinceLastCompile: true,
@@ -718,8 +712,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         openGroupFileIds,
         activeGroupId,
         folderGroups: folders ?? {},
-        // Another project: what its boards had in other languages is not here.
-        otherLanguages: {},
         programLibraries: null,
         // Mirror legacy flat fields to the active group
         files: groupFiles,

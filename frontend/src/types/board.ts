@@ -113,6 +113,32 @@ export interface BleStatus {
   status: string; // 'initialized' | 'advertising'
 }
 
+/** A board's files in a language it is not in now. */
+export interface ShelvedFiles {
+  files: Array<{ name: string; content: string }>;
+  /** Its empty folders, when it had any. */
+  folders?: string[];
+}
+export type WaitingFiles = Partial<Record<LanguageMode, ShelvedFiles>>;
+
+/** What a saved project says waits for a board, read as data nobody checked:
+ *  undefined unless it names a language and holds files. */
+export function readWaitingFiles(value: unknown): WaitingFiles | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const out: WaitingFiles = {};
+  for (const mode of ['arduino', 'micropython', 'espidf'] as const) {
+    const shelf = (value as Record<string, unknown>)[mode] as Partial<ShelvedFiles> | undefined;
+    if (!shelf || !Array.isArray(shelf.files)) continue;
+    const files = shelf.files
+      .filter((f) => f && typeof f.name === 'string' && typeof f.content === 'string')
+      .map((f) => ({ name: f.name, content: f.content }));
+    if (files.length === 0) continue;
+    const folders = Array.isArray(shelf.folders) ? shelf.folders.filter((d) => typeof d === 'string') : [];
+    out[mode] = folders.length ? { files, folders } : { files };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export interface BoardInstance {
   id: string; // unique in canvas, e.g. 'arduino-uno', 'raspberry-pi-3'
   /** Optional user-given display name. Falls back to the kind label when
@@ -185,6 +211,13 @@ export interface BoardInstance {
   serialMonitorOpen: boolean;
   activeFileGroupId: string;
   languageMode: LanguageMode; // 'arduino' (default), 'micropython' or 'espidf'
+  /**
+   * The files this board had in a language it left, when they held work, by
+   * that language. They come back when the board returns to it, and they are
+   * saved with the project (utils/boardlessSketch.ts, changeLanguageFiles;
+   * velxio/velxio-prod#664). Absent on a board that never changed language.
+   */
+  otherLanguages?: WaitingFiles;
   hasWifi?: boolean; // set by compiler — true when sketch uses WiFi
   /**
    * ESP32: `compiledProgram` had its WiFi credentials rewritten for the

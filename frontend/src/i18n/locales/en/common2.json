@@ -3,10 +3,11 @@
     "toolbar": {
       "languageMode": "Language mode",
       "languageChange": {
-        "title": "Change the language?",
-        "body": "The files of this board hold your work. They are put aside and {{to}} starts from its example. They come back when you return to {{from}} while this page is open. They are not saved with the project.",
-        "bodyBack": "The files of this board hold your work. They are put aside and your {{to}} files come back. They return when you go back to {{from}} while this page is open. They are not saved with the project.",
-        "confirm": "Change language"
+        "title": "Switch to {{to}}?",
+        "body": "Your {{from}} files are saved with the project. {{to}} starts from an example. Switch back to {{from}} any time to get them.",
+        "bodyBack": "Your {{from}} files are saved with the project, and your {{to}} files come back.",
+        "confirm": "Switch to {{to}}",
+        "withFiles": "{{language}} (your files)"
       },
       "compile": {
         "addBoard": "Add a board to compile",
@@ -93,6 +94,7 @@
       "unsavedChanges": "Unsaved changes",
       "unsavedSuffix": "unsaved",
       "emptyState": "Add a board to the canvas to start editing code.",
+      "emptyStateProgram": "Your program is kept. Add a board and it opens with it.",
       "confirmDelete": "Delete this file?",
       "status": {
         "running": "Running",
@@ -199,9 +201,10 @@
         "bodyWithWires_other": "This will remove the board from the workspace and {{count}} connected wires. This action cannot be undone.",
         "cancel": "Cancel",
         "remove": "Remove",
-        "programStays": "Its program stays on the canvas: the next board you add opens with it.",
-        "programMoves": "Its program moves to {{board}}, which has only its example.",
-        "programGoes": "Its program is removed with it: no other board here can take it."
+        "programStays": "Your program is kept. The next board you add opens with it.",
+        "programMoves": "Your program moves to {{board}}.",
+        "programGoes": "Your program is removed with this board: no other board here can take it.",
+        "otherLanguagesGo": "Its {{languages}} files are removed with it."
       },
       "boardOptions": "Board Options...",
       "flashToBoard": "Flash to real board",

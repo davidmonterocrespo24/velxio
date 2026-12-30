@@ -3,10 +3,11 @@
     "toolbar": {
       "languageMode": "Sprachmodus",
       "languageChange": {
-        "title": "Sprache wechseln?",
-        "body": "Die Dateien dieses Boards enthalten deine Arbeit. Sie werden beiseitegelegt und {{to}} beginnt mit seinem Beispiel. Sie kommen zurück, wenn du zu {{from}} zurückkehrst, solange diese Seite geöffnet ist. Sie werden nicht mit dem Projekt gespeichert.",
-        "bodyBack": "Die Dateien dieses Boards enthalten deine Arbeit. Sie werden beiseitegelegt und deine {{to}}-Dateien kommen zurück. Sie kommen wieder, wenn du zu {{from}} zurückkehrst, solange diese Seite geöffnet ist. Sie werden nicht mit dem Projekt gespeichert.",
-        "confirm": "Sprache wechseln"
+        "title": "Zu {{to}} wechseln?",
+        "body": "Deine {{from}}-Dateien werden mit dem Projekt gespeichert. {{to}} beginnt mit einem Beispiel. Wechsle jederzeit zurück zu {{from}}, um sie wiederzubekommen.",
+        "bodyBack": "Deine {{from}}-Dateien werden mit dem Projekt gespeichert, und deine {{to}}-Dateien kommen zurück.",
+        "confirm": "Zu {{to}} wechseln",
+        "withFiles": "{{language}} (deine Dateien)"
       },
       "compile": {
         "addBoard": "Board zum Kompilieren hinzufügen",
@@ -93,6 +94,7 @@
       "unsavedChanges": "Ungespeicherte Änderungen",
       "unsavedSuffix": "ungespeichert",
       "emptyState": "Fügen Sie ein Board zur Zeichenfläche hinzu, um mit der Codebearbeitung zu beginnen.",
+      "emptyStateProgram": "Dein Programm bleibt erhalten. Füge ein Board hinzu und es öffnet sich damit.",
       "confirmDelete": "Diese Datei löschen?",
       "status": {
         "running": "Läuft",
@@ -199,9 +201,10 @@
         "bodyWithWires_other": "Dadurch wird das Board aus dem Arbeitsbereich und {{count}} verbundene Leitungen entfernt. Diese Aktion kann nicht rückgängig gemacht werden.",
         "cancel": "Abbrechen",
         "remove": "Entfernen",
-        "programStays": "Sein Programm bleibt auf der Arbeitsfläche: Das nächste Board, das du hinzufügst, öffnet sich damit.",
-        "programMoves": "Sein Programm geht an {{board}}, das nur sein Beispiel hat.",
-        "programGoes": "Sein Programm wird mit entfernt: Kein anderes Board kann es übernehmen."
+        "programStays": "Dein Programm bleibt erhalten. Das nächste Board, das du hinzufügst, öffnet sich damit.",
+        "programMoves": "Dein Programm wechselt auf {{board}}.",
+        "programGoes": "Dein Programm wird mit diesem Board entfernt: Kein anderes Board kann es übernehmen.",
+        "otherLanguagesGo": "Seine {{languages}}-Dateien werden mit entfernt."
       },
       "boardOptions": "Board-Optionen...",
       "flashToBoard": "Auf echtes Board flashen",

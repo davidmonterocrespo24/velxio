@@ -5,6 +5,7 @@ import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
 import type { AutoSaveState } from '../../hooks/useAutoSaveProject';
 import type { WorkspaceFile } from '../../store/useEditorStore';
 import { useSimulatorStore, keepWireShapes } from '../../store/useSimulatorStore';
+import { boardlessProgram } from '../../utils/boardlessSketch';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { installChipFileSync, ensureChipWasm, flushChipFileSync, chipCompileLogger } from '../../services/chipFiles';
 import { getChipActions, getChipActionsVersion, subscribeChipActions } from '../../lib/chipActions';
@@ -1532,7 +1533,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
         {/* Fallback: nothing on the canvas yet */}
         {boards.length === 0 && customChipComponents.length === 0 && (
           <div style={{ color: 'var(--wb-9)', fontSize: 11, padding: '12px 12px', lineHeight: 1.5 }}>
-            {t('editor.fileExplorer.emptyState')}
+            {/* A removed board leaves its program on the canvas (#657). */}
+            {boardlessProgram() !== null
+              ? t('editor.fileExplorer.emptyStateProgram')
+              : t('editor.fileExplorer.emptyState')}
           </div>
         )}
       </div>

@@ -3,10 +3,11 @@
     "toolbar": {
       "languageMode": "语言模式",
       "languageChange": {
-        "title": "要更改语言吗？",
-        "body": "这块开发板的文件里有你的工作。它们会被暂存，{{to}} 从示例开始。只要此页面保持打开，切回 {{from}} 时它们就会回来。它们不会随项目保存。",
-        "bodyBack": "这块开发板的文件里有你的工作。它们会被暂存，你的 {{to}} 文件会回来。只要此页面保持打开，切回 {{from}} 时它们就会回来。它们不会随项目保存。",
-        "confirm": "更改语言"
+        "title": "切换到 {{to}}？",
+        "body": "你的 {{from}} 文件会随项目保存。{{to}} 从一个示例开始。随时切回 {{from}} 即可取回它们。",
+        "bodyBack": "你的 {{from}} 文件会随项目保存，你的 {{to}} 文件会回来。",
+        "confirm": "切换到 {{to}}",
+        "withFiles": "{{language}}（你的文件）"
       },
       "compile": {
         "addBoard": "添加要编译的板",
@@ -93,6 +94,7 @@
       "unsavedChanges": "未保存的更改",
       "unsavedSuffix": "未保存",
       "emptyState": "向画布添加一块板以开始编辑代码。",
+      "emptyStateProgram": "你的程序已保留。添加一块开发板，它就会用这个程序打开。",
       "confirmDelete": "删除此文件？",
       "status": {
         "running": "运行中",
@@ -199,9 +201,10 @@
         "bodyWithWires_other": "这将从工作区中移除该板以及 {{count}} 根连接的导线。此操作无法撤销。",
         "cancel": "取消",
         "remove": "移除",
-        "programStays": "它的程序会留在画布上：下一块添加的开发板会带着它打开。",
-        "programMoves": "它的程序会转到 {{board}}，该开发板目前只有示例。",
-        "programGoes": "它的程序会随它一起移除：没有其他开发板可以接收它。"
+        "programStays": "你的程序已保留。你添加的下一块开发板会用它打开。",
+        "programMoves": "你的程序会转到 {{board}}。",
+        "programGoes": "你的程序会随这块开发板一起移除：没有其他开发板可以接收它。",
+        "otherLanguagesGo": "它的 {{languages}} 文件会随它一起移除。"
       },
       "boardOptions": "开发板选项...",
       "flashToBoard": "烧录到实体板",

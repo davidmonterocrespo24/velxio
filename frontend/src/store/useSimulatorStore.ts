@@ -30,6 +30,7 @@ import type { BoardKind, BoardInstance, LanguageMode, WifiStatus } from '../type
 import {
   BOARD_KIND_FQBN,
   BOARD_SUPPORTS_ESPIDF,
+  readWaitingFiles,
   BOARD_SUPPORTS_MICROPYTHON,
   EMULATED_WIFI_SSIDS,
   isKnownBoardKind,
@@ -63,8 +64,8 @@ import {
   changeLanguageFiles,
   dropIdleGroup,
   fateOfProgram,
-  forgetOtherLanguages,
   giveProgramBack,
+  hasWaitingFiles,
   languageOn,
   giveProgramToBoard,
   handProgramOn,
@@ -1957,6 +1958,7 @@ export interface BoardClipboard {
   spiffsFiles?: BoardInstance['spiffsFiles'];
   sdFiles?: BoardInstance['sdFiles'];
   libraries?: string[];
+  otherLanguages?: BoardInstance['otherLanguages'];
   files: Array<{ name: string; content: string }>;
   folders: string[];
 }
@@ -3598,6 +3600,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         kind: b.boardKind,
         groupId: b.activeFileGroupId,
         running: b.running,
+        waiting: hasWaitingFiles(b),
       }));
       const fate = board && options?.keepProgram ? fateOfProgram(board.activeFileGroupId, others) : null;
       const kept = fate?.kind === 'stays' ? { ...fate.program, libraries: board?.libraries } : null;
@@ -3609,7 +3612,6 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // Clean up file group in editor store
       if (board) {
         useEditorStore.getState().deleteFileGroup(board.activeFileGroupId);
-        forgetOtherLanguages(board.activeFileGroupId);
       }
       if (fate?.kind === 'moves') {
         const { program, to } = fate;
@@ -4277,6 +4279,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         if (b.spiffsFiles) patch.spiffsFiles = b.spiffsFiles;
         if (b.sdFiles?.length) patch.sdFiles = b.sdFiles;
         if (b.libraries && b.libraries.length) patch.libraries = b.libraries;
+        // What the board has waiting in other languages (#664).
+        const waiting = readWaitingFiles(b.otherLanguages);
+        if (waiting) patch.otherLanguages = waiting;
         if (Object.keys(patch).length > 0) {
           set((s) => ({
             boards: s.boards.map((bb) => (bb.id === b.id ? { ...bb, ...patch } : bb)),
@@ -4769,32 +4774,40 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // MicroPython run, where the source-scanning fallback never fires
       // (it only runs when hasWifi is undefined) — so a MicroPython WiFi
       // sketch on a reused board silently got no NIC at all (#262).
+      //
+      // The files that hold work wait on the board under the language they
+      // are in, and the ones that waited under this one come back in place of
+      // the starter (boardlessSketch.ts, changeLanguageFiles;
+      // velxio/velxio-prod#664). Asked for the language it is in, a board gets
+      // the starter as before: the assistant resets a board whose files do
+      // not fit its mode that way.
+      const changed = changeLanguageFiles(
+        board.activeFileGroupId,
+        board.languageMode ?? 'arduino',
+        mode,
+        board.otherLanguages,
+      );
       set((s) => ({
-        boards: s.boards.map((b) =>
-          b.id === boardId
-            ? {
-                ...b,
-                languageMode: mode,
-                compiledProgram: null,
-                hasWifi: undefined,
-                wifiRewritten: undefined,
-              }
-            : b,
-        ),
+        boards: s.boards.map((b) => {
+          if (b.id !== boardId) return b;
+          const { otherLanguages: _was, ...rest } = b;
+          return {
+            ...rest,
+            languageMode: mode,
+            compiledProgram: null,
+            hasWifi: undefined,
+            wifiRewritten: undefined,
+            ...(Object.keys(changed.waiting).length ? { otherLanguages: changed.waiting } : {}),
+          };
+        }),
       }));
 
       // Replace file group with appropriate default files and activate it.
       // A board's own seed for the target mode wins over the family default:
       // the MicroPython fallback is a Pico `Pin(25)` blink, which is a dead
       // pin on an M5Stack.
-      // The files that hold work wait under the language they are in, and the
-      // ones that waited under this one come back in place of the starter
-      // (boardlessSketch.ts, changeLanguageFiles; velxio/velxio-prod#664).
-      // Asked for the language it is in, a board gets the starter as before:
-      // the assistant resets a board whose files do not fit its mode that way.
       const editorStore = useEditorStore.getState();
-      const back = changeLanguageFiles(board.activeFileGroupId, board.languageMode ?? 'arduino', mode);
-      if (!back) {
+      if (!changed.back) {
         const modeSeed = getBoardSeedFiles(
           board.boardKind,
           mode === 'micropython' || mode === 'espidf' ? mode : 'arduino',

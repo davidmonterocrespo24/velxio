@@ -44,7 +44,7 @@ import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
 import { bluetoothNote } from '../../utils/bluetoothNote';
 import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProject';
 import { showConfirmDialog, showMessageDialog } from '../../store/useMessageDialogStore';
-import { groupHoldsWork, waitsIn } from '../../utils/boardlessSketch';
+import { groupHoldsWork } from '../../utils/boardlessSketch';
 import { readFirmwareFile, refusalText } from '../../utils/firmwareLoader';
 import {
   trackCompileCode,
@@ -1802,6 +1802,12 @@ export const EditorToolbar = ({
     return () => offs.forEach((off) => off());
   }, []);
 
+  // A language the board has files waiting in says so in the menu (#664).
+  const languageLabel = (mode: LanguageMode): string =>
+    activeBoard?.otherLanguages?.[mode] && mode !== (activeBoard.languageMode ?? 'arduino')
+      ? t('editor.toolbar.languageChange.withFiles', { language: LANGUAGE_NAMES[mode] })
+      : LANGUAGE_NAMES[mode];
+
   return (
     <>
       <div className="editor-toolbar-wrapper">
@@ -1820,22 +1826,22 @@ export const EditorToolbar = ({
               onChange={(e) => {
                 if (!activeBoardId) return;
                 const to = e.target.value as LanguageMode;
-                // The files go out of sight, and out of the project that is
-                // saved: said first when they hold somebody's work
+                // The files go out of sight: said first when they hold
+                // somebody's work, with where they are kept
                 // (velxio/velxio-prod#664).
                 if (!groupHoldsWork(activeBoard.activeFileGroupId)) {
                   setBoardLanguageMode(activeBoardId, to);
                   return;
                 }
-                const back = waitsIn(activeBoard.activeFileGroupId, to);
+                const back = Boolean(activeBoard.otherLanguages?.[to]);
                 void showConfirmDialog(
                   t(back ? 'editor.toolbar.languageChange.bodyBack' : 'editor.toolbar.languageChange.body', {
                     from: LANGUAGE_NAMES[activeBoard.languageMode ?? 'arduino'],
                     to: LANGUAGE_NAMES[to],
                   }),
                   {
-                    title: t('editor.toolbar.languageChange.title'),
-                    confirmLabel: t('editor.toolbar.languageChange.confirm'),
+                    title: t('editor.toolbar.languageChange.title', { to: LANGUAGE_NAMES[to] }),
+                    confirmLabel: t('editor.toolbar.languageChange.confirm', { to: LANGUAGE_NAMES[to] }),
                     cancelLabel: t('editor.canvas.removeConfirm.cancel'),
                   },
                 ).then((ok) => {
@@ -1861,13 +1867,13 @@ export const EditorToolbar = ({
                   cannot compile in this mode, and offering it just lands the
                   user on "No FQBN for board kind". */}
               {!!BOARD_KIND_FQBN[activeBoard.boardKind] && (
-                <option value="arduino">Arduino C++</option>
+                <option value="arduino">{languageLabel('arduino')}</option>
               )}
               {BOARD_SUPPORTS_MICROPYTHON.has(activeBoard.boardKind) && (
-                <option value="micropython">MicroPython</option>
+                <option value="micropython">{languageLabel('micropython')}</option>
               )}
               {BOARD_SUPPORTS_ESPIDF.has(activeBoard.boardKind) && (
-                <option value="espidf">ESP-IDF</option>
+                <option value="espidf">{languageLabel('espidf')}</option>
               )}
             </select>
           )}

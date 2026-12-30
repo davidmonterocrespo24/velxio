@@ -3,10 +3,11 @@
     "toolbar": {
       "languageMode": "Mode de langage",
       "languageChange": {
-        "title": "Changer de langage ?",
-        "body": "Les fichiers de cette carte contiennent votre travail. Ils sont mis de côté et {{to}} démarre avec son exemple. Ils reviennent quand vous repassez à {{from}} tant que cette page reste ouverte. Ils ne sont pas enregistrés avec le projet.",
-        "bodyBack": "Les fichiers de cette carte contiennent votre travail. Ils sont mis de côté et vos fichiers {{to}} reviennent. Ils reviennent quand vous repassez à {{from}} tant que cette page reste ouverte. Ils ne sont pas enregistrés avec le projet.",
-        "confirm": "Changer de langage"
+        "title": "Passer à {{to}} ?",
+        "body": "Vos fichiers {{from}} sont enregistrés avec le projet. {{to}} démarre avec un exemple. Revenez à {{from}} quand vous voulez pour les retrouver.",
+        "bodyBack": "Vos fichiers {{from}} sont enregistrés avec le projet, et vos fichiers {{to}} reviennent.",
+        "confirm": "Passer à {{to}}",
+        "withFiles": "{{language}} (vos fichiers)"
       },
       "compile": {
         "addBoard": "Ajouter une carte à compiler",
@@ -93,6 +94,7 @@
       "unsavedChanges": "Modifications non enregistrées",
       "unsavedSuffix": "non enregistré",
       "emptyState": "Ajoutez une carte au canevas pour commencer à éditer du code.",
+      "emptyStateProgram": "Votre programme est conservé. Ajoutez une carte et elle s'ouvre avec lui.",
       "confirmDelete": "Supprimer ce fichier ?",
       "status": {
         "running": "En cours",
@@ -199,9 +201,10 @@
         "bodyWithWires_other": "Cela supprimera la carte de l'espace de travail ainsi que {{count}} fils connectés. Cette action est irréversible.",
         "cancel": "Annuler",
         "remove": "Supprimer",
-        "programStays": "Son programme reste sur le canevas : la prochaine carte ajoutée s'ouvre avec lui.",
-        "programMoves": "Son programme passe à {{board}}, qui n'a que son exemple.",
-        "programGoes": "Son programme est supprimé avec elle : aucune autre carte ne peut le reprendre."
+        "programStays": "Votre programme est conservé. La prochaine carte que vous ajoutez s'ouvre avec lui.",
+        "programMoves": "Votre programme passe sur {{board}}.",
+        "programGoes": "Votre programme est supprimé avec cette carte : aucune autre carte ne peut le reprendre.",
+        "otherLanguagesGo": "Ses fichiers {{languages}} sont supprimés avec elle."
       },
       "boardOptions": "Options de la carte...",
       "flashToBoard": "Flasher la carte réelle",

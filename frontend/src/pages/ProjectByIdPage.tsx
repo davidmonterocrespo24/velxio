@@ -190,6 +190,8 @@ export function buildLoadPayload(project: RawProject) {
         sdFiles: b.sdFiles,
         // P2.4 — this board's declared manifest (per-board compile scope).
         libraries: b.libraries,
+        // Its files in the languages it left (#664); the loader checks them.
+        otherLanguages: b.otherLanguages,
       }));
     }
   } catch {
