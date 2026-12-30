@@ -1,0 +1,135 @@
+#!/bin/sh
+# Deletion guard.
+#
+# Stops a commit that removes an unusual amount of code, so that a person
+# reviews it before it lands. Only the owner of the repository approves one:
+# an agent that meets this guard stops and asks, and never sets the override
+# on its own.
+#
+# Three limits, measured on the staged change with renames followed, over
+# code files only (docs, lockfiles, generated and vendored files are left out):
+#
+#   MAX_SHRINK    net lines lost by code files that still exist
+#   MAX_FILEDEL   lines in code files deleted whole
+#   MAX_TESTDEL   test lines removed (shrunk or deleted test files)
+#
+# The numbers come from the history of the repositories: over about 9,300
+# commits they stop close to 1 or 2 in 100 and cover 93% of the net code lost.
+#
+# Approved by the owner:   ALLOW_DELETIONS=1 git commit ...
+# Every approved commit is written to <git-dir>/deletion-guard.log.
+
+MAX_SHRINK=150
+MAX_FILEDEL=300
+MAX_TESTDEL=50
+
+git_dir=$(git rev-parse --git-dir) || exit 0
+common_dir=$(git rev-parse --git-common-dir) || exit 0
+
+# The commit that concludes a merge stages the other side's whole change.
+[ -f "$git_dir/MERGE_HEAD" ] && exit 0
+
+if git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  against=HEAD
+else
+  against=$(git hash-object -t tree /dev/null)
+fi
+
+tmp=$(mktemp "${TMPDIR:-/tmp}/deletion-guard.XXXXXX") || exit 0
+trap 'rm -f "$tmp" "$tmp.del"' EXIT
+
+git -c core.quotepath=off diff --cached -M --name-status --diff-filter=D "$against" \
+  | cut -f2- > "$tmp.del"
+git -c core.quotepath=off diff --cached -M --numstat "$against" > "$tmp"
+
+report=$(awk -F'\t' \
+  -v max_shrink="$MAX_SHRINK" -v max_filedel="$MAX_FILEDEL" -v max_testdel="$MAX_TESTDEL" '
+  function newpath(p,   i, j, k, pre, post, mid) {
+    # "old => new" and "dir/{old => new}/file" name a rename: keep the new path.
+    k = index(p, " => ")
+    if (k == 0) return p
+    i = index(p, "{"); j = index(p, "}")
+    if (i > 0 && j > k) {
+      pre = substr(p, 1, i - 1); post = substr(p, j + 1)
+      mid = substr(p, k + 4, j - k - 4)
+      p = pre mid post
+      gsub(/\/\//, "/", p)
+      return p
+    }
+    return substr(p, k + 4)
+  }
+  function is_code(p) {
+    return p ~ /\.(ts|tsx|js|jsx|mjs|cjs|py|c|h|cpp|hpp|ino|rs|go|sh|css|scss|html|astro|vue|sql|v|sv)$/
+  }
+  function is_noise(p) {
+    return p ~ /(^|\/)(package-lock\.json|node_modules\/|dist\/|build\/|vendor\/|third[-_]party\/)/ \
+        || p ~ /\.min\.(js|css)$/ || p ~ /generated/ || p ~ /\.gen\./ || p ~ /examples-100-days\.ts$/
+  }
+  function is_test(p) {
+    return p ~ /(^|\/)(tests?|__tests__|e2e)\// || p ~ /\.(test|spec)\./ || p ~ /(^|\/)test_/
+  }
+  FILENAME == ARGV[1] { deleted[$0] = 1; next }
+  {
+    a = $1; d = $2
+    if (a == "-") next                      # binary
+    p = $3
+    for (i = 4; i <= NF; i++) p = p "\t" $i
+    was_deleted = (p in deleted)
+    p = newpath(p)
+    if (!is_code(p) || is_noise(p)) next
+    if (was_deleted) {
+      filedel += d
+      lines_del = lines_del sprintf("    -%-6d %s\n", d, p)
+      if (is_test(p)) { testdel += d; lines_test = lines_test sprintf("    -%-6d %s (deleted)\n", d, p) }
+    } else if (d - a > 0) {
+      shrink += d - a
+      lines_shrink = lines_shrink sprintf("    -%-6d %s\n", d - a, p)
+      if (is_test(p)) { testdel += d - a; lines_test = lines_test sprintf("    -%-6d %s\n", d - a, p) }
+    }
+  }
+  END {
+    over = 0
+    if (shrink >= max_shrink) {
+      over = 1
+      printf "  Code files that still exist lose %d net lines (limit %d):\n%s", shrink, max_shrink, lines_shrink
+    }
+    if (filedel >= max_filedel) {
+      over = 1
+      printf "  Code files deleted whole hold %d lines (limit %d):\n%s", filedel, max_filedel, lines_del
+    }
+    if (testdel >= max_testdel) {
+      over = 1
+      printf "  Tests lose %d lines (limit %d):\n%s", testdel, max_testdel, lines_test
+    }
+    exit over ? 3 : 0
+  }
+' "$tmp.del" "$tmp")
+status=$?
+
+[ "$status" -eq 3 ] || exit 0
+
+if [ "${ALLOW_DELETIONS:-}" = "1" ]; then
+  {
+    printf '%s approved on %s (branch %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      "$(git rev-parse --short "$against" 2>/dev/null)" \
+      "$(git symbolic-ref -q --short HEAD || echo detached)"
+    printf '%s\n' "$report"
+  } >> "$common_dir/deletion-guard.log" 2>/dev/null
+  printf 'deletion guard: over the limit, approved with ALLOW_DELETIONS=1\n%s\n' "$report" >&2
+  exit 0
+fi
+
+cat >&2 <<MSG
+
+deletion guard: this commit removes more code than the limit allows.
+
+$report
+
+  The commit is stopped so that the owner of the repository reviews it.
+  An agent stops here and reports the list above: it does not set the
+  override, split the change to fit under the limit, or pass --no-verify.
+
+  Approved by the owner:  ALLOW_DELETIONS=1 git commit ...
+
+MSG
+exit 1

@@ -524,6 +524,22 @@ Enable verbose logging:
 - More boards (ESP32, Arduino Mega, Arduino Nano)
 - Export/Import projects as files
 
+## Deletion guard
+
+A pre-commit hook stops a commit that removes an unusual amount of code, so that
+the owner reviews it first. Install it once per clone with
+`scripts/git-hooks/install.sh` (it covers every worktree of the clone).
+
+Limits per commit, over code files, with renames followed:
+
+- code files that still exist lose 150 net lines or more
+- code files deleted whole hold 300 lines or more
+- tests lose 50 lines or more
+
+When the hook stops a commit, stop and report the list it prints. Do not set
+`ALLOW_DELETIONS=1`, split the change to fit under the limit, or pass
+`--no-verify`: only the owner approves a commit over the limit.
+
 ## Additional Resources
 
 - Main README: [README.md](README.md)
