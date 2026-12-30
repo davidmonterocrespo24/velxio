@@ -63,6 +63,36 @@ describe('PadTimeline', () => {
     expect(byKey).toEqual({ '0': 17, '5': 16 });
   });
 
+  it('a batch is one burst, however long the page took over it', () => {
+    // The pad was high for 3 ms of the board's; the page was busy for 11 of
+    // its own between the two edges (edgeBatch.ts).
+    const tl = new PadTimeline([0], 0);
+    tl.record({ ...edge(0, 5, 10, 1000), batch: 7 });
+    tl.record({ ...edge(0, 0, 21, 1003), batch: 7 });
+    const byKey = Object.fromEntries(tl.close(33).states.map((s) => [s.key, s.ms]));
+    expect(byKey).toEqual({ '0': 30, '5': 3 });
+  });
+
+  it('two batches are two bursts, unless one follows the other closely', () => {
+    const held = (second: number) => {
+      const tl = new PadTimeline([0], 0);
+      tl.record({ ...edge(0, 5, 10, 500), batch: 1 });
+      tl.record({ ...edge(0, 0, second, 502), batch: 2 });
+      return tl.close(33).states.find((s) => s.key === '5')?.ms;
+    };
+    expect(held(26)).toBe(16);
+    expect(held(14)).toBe(2);
+  });
+
+  it('a batch that another board has an edge in is three bursts', () => {
+    const tl = new PadTimeline([0, 0], 0);
+    tl.record({ ...edge(0, 5, 10, 500, 'a'), batch: 1 });
+    tl.record({ ...edge(1, 5, 18, 70, 'b'), batch: 1 });
+    tl.record({ ...edge(0, 0, 26, 502, 'a'), batch: 1 });
+    const byKey = Object.fromEntries(tl.close(33).states.map((s) => [s.key, s.ms]));
+    expect(byKey).toEqual({ '0,0': 10, '5,0': 8, '5,5': 8, '0,5': 7 });
+  });
+
   it('an edge without a guest clock is placed when it arrived', () => {
     const tl = new PadTimeline([0, 0], 0);
     tl.record(edge(0, 5, 10, null, 'qemu'));

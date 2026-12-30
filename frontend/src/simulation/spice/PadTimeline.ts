@@ -21,8 +21,9 @@
  * while spanning sixteen of guest time. An edge may therefore carry the
  * guest clock of its board as well (`guestMs`, from the engine's own
  * cycle counter), and `close` places the edges of one burst by their guest
- * distances, anchored on the burst's last edge. Engines without a guest
- * clock degrade to arrival time, which is exact to a frame.
+ * distances, anchored on the burst's last edge. The edges of one batch
+ * (edgeBatch.ts) are one burst however long the page took over them. Engines
+ * without a guest clock degrade to arrival time, which is exact to a frame.
  *
  * Bound. A pad toggled by a bit-banged bus can make tens of thousands of
  * edges per window; past MAX_EDGES_PER_WINDOW the timeline keeps only the
@@ -57,6 +58,8 @@ export interface PadEdge {
   board: string;
   /** The pad is an analog output: `volts` is any voltage, and there may be no end of them. */
   analog?: boolean;
+  /** The batch that brought it, with its board's clock (edgeBatch.ts); 0 or absent: it came by itself. */
+  batch?: number;
 }
 
 export interface WindowState {
@@ -94,6 +97,8 @@ interface PlacedEdge {
 
 /** Two edges of one board closer than this in wall time belong to one burst. */
 const BURST_GAP_MS = 6;
+
+const sameBatch = (a: PadEdge, b: PadEdge): boolean => !!b.batch && b.batch === a.batch;
 
 export function stateKey(levels: readonly number[]): string {
   return levels.join(',');
@@ -319,10 +324,11 @@ function analogBands(
 
 /**
  * Give every edge a time on the window's axis. Edges of one board that
- * arrived within BURST_GAP_MS of each other and all carry a guest clock are
- * one burst: they are placed by their guest distance from the burst's last
- * edge, which is taken to have happened when it arrived. Everything else
- * is placed when it arrived. No time is before `fromMs` or after `toMs`.
+ * arrived within BURST_GAP_MS of each other, or in one batch, and all carry a
+ * guest clock are one burst: they are placed by their guest distance from the
+ * burst's last edge, which is taken to have happened when it arrived.
+ * Everything else is placed when it arrived. No time is before `fromMs` or
+ * after `toMs`.
  */
 function placeEdges(edges: readonly PadEdge[], fromMs: number, toMs: number): PlacedEdge[] {
   const out: PlacedEdge[] = [];
@@ -334,7 +340,7 @@ function placeEdges(edges: readonly PadEdge[], fromMs: number, toMs: number): Pl
     while (
       j < edges.length &&
       edges[j]!.board === board &&
-      edges[j]!.wallMs - edges[j - 1]!.wallMs < BURST_GAP_MS
+      (sameBatch(edges[j - 1]!, edges[j]!) || edges[j]!.wallMs - edges[j - 1]!.wallMs < BURST_GAP_MS)
     ) j++;
     const burst = edges.slice(i, j);
     const guestKnown = burst.every((e) => e.guestMs !== null && Number.isFinite(e.guestMs));

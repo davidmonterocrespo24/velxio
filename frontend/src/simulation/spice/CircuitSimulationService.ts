@@ -29,12 +29,13 @@
  */
 import { buildInputFromStore, liveParts } from './storeAdapter';
 import { deadPadsOf } from '../supplyCuts';
+import { batchReplaying } from './edgeBatch';
 import { beginEdgeSolve } from './edgeSolveHold';
 import { buildNetlist, sanitizeSpiceId, type NetHold } from './NetlistBuilder';
 import { isGateLoadCard } from './gateLoad';
 import type { NodeMemoryCell, SwitchMemoryCell, TimeWaveforms } from './types';
 import { digitalGatesEnabled, isAllDigital } from '../digital/digitalGateEngine';
-import { PadTimeline, stateKey, type WindowResult, type WindowState } from './PadTimeline';
+import { PadTimeline, stateKey, type PadEdge, type WindowResult, type WindowState } from './PadTimeline';
 import { transientShortfall } from './transientShortfall';
 import { mixCaptures } from './waveformStats';
 import type { SolveAnalysis, SolveResult, SolveVector } from './ports/SolverPort';
@@ -601,6 +602,23 @@ interface Onset {
   guestMs?: number | null;
 }
 
+/** One pin of a board, as its edges tell of it. */
+interface Pad {
+  board: string;
+  /** Its source among the deck's (padSources), or -1: it has none. */
+  index: number;
+  /**
+   * The last level it reported, and when. A rebuild collects pin states before
+   * it solves; an edge that lands while it solves is in neither the deck nor
+   * the new timeline, and this is what puts it back.
+   */
+  volts: number;
+  at: number;
+}
+
+/** The answer to an edge that nobody waits for: it is on the timeline. */
+const TAKEN: Promise<void> = Promise.resolve();
+
 /** A step the circuit takes from where it was at a pad edge (see `step`). */
 interface StepRun {
   /** The pad state it was run into (stateKey). */
@@ -765,6 +783,12 @@ export class CircuitSimulationService {
 
   /** The last pad edge seen: what began the state the pads hold. */
   private lastEdge: Onset | null = null;
+  /** The last edge whose arrival was read off the page's clock (arrivedAt). */
+  private readonly arrival = { batch: 0, board: '', guestMs: 0, wallMs: 0 };
+  /** An edge of a batch that is this much later on the board's clock has its
+   *  arrival read again: the page takes the edges of so short a time in less
+   *  than a window can show. */
+  private static readonly ARRIVAL_STEP_MS = 0.25;
   /** The edge that asked for the rebuild under way, if one did. */
   private healEdge: Onset | null = null;
   /** The step published last, by pad state: a window that publishes that
@@ -824,8 +848,8 @@ export class CircuitSimulationService {
 
   /** V-source name of each pad as the deck emits it. */
   private padSources: string[] = [];
-  /** `${boardId}|${pinName}` → index into padSources. */
-  private padIndex = new Map<string, number>();
+  /** Every pad that reported a level or has a source, by board and by the pin's name (padOf). */
+  private pads = new Map<string, Map<string, Pad>>();
   /**
    * The hardware-PWM pads of the deck that drive a static load
    * (BuildNetlistResult.staticPads), with the duty and HIGH level the deck was
@@ -874,13 +898,6 @@ export class CircuitSimulationService {
    */
   private healRequests = new Map<string, number>();
   private static readonly HEAL_RETRY_MS = 250;
-  /**
-   * The last level every pad reported, keyed like padIndex, with the time.
-   * A rebuild collects pin states before it solves; an edge that lands while
-   * it solves is in neither the deck nor the new timeline, and this is what
-   * puts it back.
-   */
-  private recentLevels = new Map<string, { volts: number; at: number }>();
   private rebuildStartedAt = 0;
 
   // ── Memory: the parts that keep a state between solves ────────────────
@@ -1013,7 +1030,7 @@ export class CircuitSimulationService {
     this.deckShape = null;
     this.pwmPads = [];
     this.healRequests.clear();
-    this.recentLevels.clear();
+    this.pads.clear();
     if (this.memoryRebuildTimer !== null) {
       clearTimeout(this.memoryRebuildTimer);
       this.memoryRebuildTimer = null;
@@ -1075,6 +1092,11 @@ export class CircuitSimulationService {
   private note(entry: Record<string, unknown>): void {
     this.trace.push({ at: Math.round(nowMs()), ...entry });
     if (this.trace.length > 40) this.trace.shift();
+  }
+
+  /** Resolves when the work asked for so far is done and published. Never rejects. */
+  whenPublished(): Promise<void> {
+    return this.chain;
   }
 
   /** Queue `fn` behind whatever the solver is doing. Never rejects. A step
@@ -1163,7 +1185,7 @@ export class CircuitSimulationService {
    * That is no news here. Only a source that the deck still has on such a pad
    * has to follow it, or it would hold the net where the program left it.
    */
-  async handleMcuEdge(
+  handleMcuEdge(
     boardId: string,
     pinName: string,
     state: boolean,
@@ -1171,7 +1193,7 @@ export class CircuitSimulationService {
     guestMs: number | null = null,
     solved = false,
   ): Promise<void> {
-    if (solved && !this.padIndex.has(`${boardId}|${pinName}`)) return;
+    if (solved && this.padOf(boardId, pinName).index < 0) return TAKEN;
     return this.padMoved(boardId, pinName, state ? vcc : 0, guestMs, false);
   }
 
@@ -1180,7 +1202,7 @@ export class CircuitSimulationService {
    * edge in all, but that it may go on for ever, a wave at any rate, which the
    * timeline makes a few states of (PadTimeline).
    */
-  async handlePadVolts(
+  handlePadVolts(
     boardId: string,
     pinName: string,
     volts: number,
@@ -1189,55 +1211,109 @@ export class CircuitSimulationService {
     return this.padMoved(boardId, pinName, volts, guestMs, true);
   }
 
-  private async padMoved(
+  /**
+   * Every edge of every pad comes through here, a few hundred thousand a
+   * second from a display whose bus the sketch makes on two pins: it is a plain
+   * function that keeps the edge, and only the one that opens a window waits
+   * for anything.
+   */
+  private padMoved(
     boardId: string,
     pinName: string,
     volts: number,
     guestMs: number | null,
     analog: boolean,
   ): Promise<void> {
-    if (this.stopped) return;
-    const key = `${boardId}|${pinName}`;
-    const at = nowMs();
-    this.recentLevels.set(key, { volts, at });
-    this.lastEdge = { wallMs: at, board: boardId, guestMs };
-    const index = this.padIndex.get(key);
-    if (index === undefined || !this.timeline) {
-      if (!this.loadedContext) {
-        // The rebuild this asks for starts the new state at this edge.
-        this.healEdge ??= this.lastEdge;
-        this.tickForEdge(boardId);
-        return;
-      }
-      const asked = this.healRequests.get(key);
-      if (asked !== undefined && at - asked < CircuitSimulationService.HEAL_RETRY_MS) return;
-      this.healRequests.set(key, at);
-      this.healEdge ??= this.lastEdge;
-      this.note({ heal: key, tickQueued: this.tickQueued, busy: this.busy });
-      this.tickForEdge(boardId);
-      return;
+    if (this.stopped) return TAKEN;
+    const pad = this.padOf(boardId, pinName);
+    const timeline = pad.index < 0 ? null : this.timeline;
+    const opens = timeline !== null && this.windowTimer === null;
+    const at = this.arrivedAt(boardId, guestMs, opens);
+    pad.volts = volts;
+    pad.at = at;
+    const edge: PadEdge = {
+      index: pad.index,
+      volts,
+      wallMs: at,
+      guestMs,
+      board: boardId,
+      analog,
+      batch: this.arrival.batch,
+    };
+    this.lastEdge = edge;
+    if (!timeline) {
+      this.healPad(boardId, pinName, edge);
+      return TAKEN;
     }
     this.edgeCount++;
-    const opens = this.windowTimer === null;
     // The first edge after a settled spell starts the window it opens: from
     // the last close it was mostly the state before the edge, and the LED of
     // every Blink fell back to its old brightness for one window after each
     // toggle (see `settled`).
-    if (opens && this.settled) this.timeline.restartAt(at);
+    if (opens && this.settled) timeline.restartAt(at);
     this.settled = false;
-    this.timeline.record({ index, volts, wallMs: at, guestMs, board: boardId, analog });
-    if (opens) {
-      this.windowTimer = setTimeout(() => this.closeWindow(), CircuitSimulationService.PUBLISH_WINDOW_MS);
-      if (!this.streaming) {
-        // The board's ADC waits for this answer (edgeSolveHold.ts).
-        const done = beginEdgeSolve(boardId);
-        try {
-          await this.run(() => this.publishInstant());
-        } finally {
-          done();
-        }
-      }
+    timeline.record(edge);
+    if (!opens) return TAKEN;
+    this.windowTimer = setTimeout(() => this.closeWindow(), CircuitSimulationService.PUBLISH_WINDOW_MS);
+    return this.streaming ? TAKEN : this.answerEdge(boardId);
+  }
+
+  /**
+   * When an edge arrived, on the page's clock. That clock is read for every
+   * edge that comes by itself, but not for every one of a batch (edgeBatch.ts):
+   * those lie on their board's clock, and what the page's says of them only
+   * places the last (PadTimeline), so one that is within ARRIVAL_STEP_MS of the
+   * board's time after an edge whose arrival was read came when that one did.
+   * `opens`: a window starts at this one (restartAt), which has its own.
+   */
+  private arrivedAt(boardId: string, guestMs: number | null, opens: boolean): number {
+    const last = this.arrival;
+    const batch = guestMs === null ? 0 : batchReplaying();
+    if (batch !== 0 && batch === last.batch && boardId === last.board && !opens) {
+      const since = guestMs! - last.guestMs;
+      if (since >= 0 && since < CircuitSimulationService.ARRIVAL_STEP_MS) return last.wallMs;
     }
+    last.batch = batch;
+    last.board = boardId;
+    last.guestMs = guestMs ?? 0;
+    last.wallMs = nowMs();
+    return last.wallMs;
+  }
+
+  /** Solve the state that an edge brought, at once. The board's ADC waits for
+   *  this answer (edgeSolveHold.ts). */
+  private async answerEdge(boardId: string): Promise<void> {
+    const done = beginEdgeSolve(boardId);
+    try {
+      await this.run(() => this.publishInstant());
+    } finally {
+      done();
+    }
+  }
+
+  /** An edge of a pad that has no source in the deck, or came before there was one. */
+  private healPad(boardId: string, pinName: string, edge: Onset): void {
+    if (!this.loadedContext) {
+      // The rebuild this asks for starts the new state at this edge.
+      this.healEdge ??= edge;
+      this.tickForEdge(boardId);
+      return;
+    }
+    const key = `${boardId}|${pinName}`;
+    const asked = this.healRequests.get(key);
+    if (asked !== undefined && edge.wallMs - asked < CircuitSimulationService.HEAL_RETRY_MS) return;
+    this.healRequests.set(key, edge.wallMs);
+    this.healEdge ??= edge;
+    this.note({ heal: key, tickQueued: this.tickQueued, busy: this.busy });
+    this.tickForEdge(boardId);
+  }
+
+  private padOf(boardId: string, pinName: string): Pad {
+    let board = this.pads.get(boardId);
+    if (!board) this.pads.set(boardId, (board = new Map()));
+    let pad = board.get(pinName);
+    if (!pad) board.set(pinName, (pad = { board: boardId, index: -1, volts: 0, at: -Infinity }));
+    return pad;
   }
 
   /** A rebuild that answers an edge of `boardId`: its ADC waits for it
@@ -1959,7 +2035,7 @@ export class CircuitSimulationService {
   ): void {
     const emitted = new Map(voltageSources.map((vs) => [vs.toLowerCase(), vs] as const));
     const sources: string[] = [];
-    const index = new Map<string, number>();
+    const pads: Pad[] = [];
     const levels: number[] = [];
     const pwm: Array<{ index: number; duty: number; high: number }> = [];
     for (const board of boards) {
@@ -1970,14 +2046,15 @@ export class CircuitSimulationService {
         if (state.type === 'pwm' && staticPads.has(lower)) {
           pwm.push({ index: sources.length, duty: state.duty ?? 0, high: board.vcc });
         }
-        index.set(`${board.id}|${pinName}`, sources.length);
+        pads.push(this.padOf(board.id, pinName));
         sources.push(name);
         levels.push(state.type === 'pwm' ? (state.duty ?? 0) * board.vcc : (state.v ?? 0));
       }
     }
     const samePads = sameShape && sources.length === this.padSources.length && sources.every((s, i) => s === this.padSources[i]);
     this.padSources = sources;
-    this.padIndex = index;
+    for (const board of this.pads.values()) for (const pad of board.values()) pad.index = -1;
+    pads.forEach((pad, index) => (pad.index = index));
     this.pwmPads = pwm;
     this.solverLevels = levels.slice();
     if (!samePads) {
@@ -1986,10 +2063,9 @@ export class CircuitSimulationService {
     }
     const now = nowMs();
     this.timeline = new PadTimeline(levels, now);
-    for (const [key, i] of index) {
-      const recent = this.recentLevels.get(key);
-      if (recent && recent.at >= this.rebuildStartedAt && recent.volts !== levels[i]) {
-        this.timeline.record({ index: i, volts: recent.volts, wallMs: now, guestMs: null, board: key.slice(0, key.indexOf('|')) });
+    for (const { board, index, volts, at } of pads) {
+      if (at >= this.rebuildStartedAt && volts !== levels[index]) {
+        this.timeline.record({ index, volts, wallMs: now, guestMs: null, board });
       }
     }
     // The rebuild publishes the state the pads hold, unless an edge it put

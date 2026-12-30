@@ -54,6 +54,7 @@ import {
 } from './wasmI2cModels';
 import { HD44780Decoder } from '../HD44780Decoder';
 import { fontWithCgram } from './lcdCgram';
+import { userActs } from './userActs';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
 import { getSensorControl, sensorControlDefault } from '../sensorControlConfig';
 import {
@@ -2517,12 +2518,10 @@ PartSimulationRegistry.register('ir-remote', {
      *  element models one physical remote, so the property is on the part. */
     const address = () => numProp(el, ['irAddress', 'address'], 0x00);
 
-    let repeatTimer: ReturnType<typeof setInterval> | null = null;
+    let endRepeat: (() => void) | null = null;
     const stopRepeat = () => {
-      if (repeatTimer !== null) {
-        clearInterval(repeatTimer);
-        repeatTimer = null;
-      }
+      endRepeat?.();
+      endRepeat = null;
     };
 
     const send = (pulses: readonly IrPulse[]) => {
@@ -2544,7 +2543,7 @@ PartSimulationRegistry.register('ir-remote', {
       stopRepeat();
       send(necEncode(address(), irCode & 0xff));
       // A held key sends repeat frames, carrying no data, every 108 ms.
-      repeatTimer = setInterval(() => send(necEncodeRepeat()), NEC_REPEAT_PERIOD_MS);
+      endRepeat = userActs.every(() => send(necEncodeRepeat()), NEC_REPEAT_PERIOD_MS);
     };
     const onButtonRelease = () => stopRepeat();
 

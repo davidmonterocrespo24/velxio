@@ -21,6 +21,7 @@ import {
 import { FakeSolverAdapter } from '../simulation/spice/adapters/FakeSolverAdapter';
 import { startSimulation } from '../simulation/spice/start';
 import { setSupplyCuts } from '../simulation/supplyCuts';
+import { circuitSettled } from '../simulation/spice/electricalResolveHook';
 
 // Tracks unsubscribe handles + services so afterEach can fully shut
 // the orchestrator down. Two leaks fixed together:
@@ -285,6 +286,31 @@ describe('CircuitSimulationService — orchestration', () => {
     sim.set({ components: [{ id: 'c', metadataId: 'resistor', properties: {} }] });
     await new Promise((r) => setTimeout(r, 100));
     expect(fake.calls.solve.length).toBe(2); // initial + 1 trailing
+  });
+
+  it('says when what has been asked of it by now is published, and not before', async () => {
+    const fake = new FakeSolverAdapter({ vectors: { 'v(vcc_rail)': 5 }, solveDelayMs: 15 });
+    __setSchedulerSolverFactoryForTests(() => fake);
+    const sim = makeSimStore(simpleBoardWithBoard);
+    const elec = makeElectricalStore();
+    const service = new CircuitSimulationService(
+      sim.port,
+      elec.port,
+      getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
+      { collectBoardPinStates: () => ({}) },
+    );
+    startTracked(service);
+    await service.whenPublished();
+    expect(elec.snapshots).toHaveLength(1);
+    // The change of a part, as a press makes it: its solve counts from the moment of the change on.
+    sim.set({ components: [{ id: 'r1', metadataId: 'resistor', properties: { value: '2k' } }] });
+    const published = service.whenPublished();
+    expect(elec.snapshots).toHaveLength(1);
+    await published;
+    expect(elec.snapshots).toHaveLength(2);
+    // Nothing to wait for.
+    await service.whenPublished();
+    expect(fake.calls.solve).toHaveLength(2);
   });
 
   it('publishes .tran waveforms when analysis is transient', async () => {
@@ -891,11 +917,21 @@ describe('CircuitSimulationService — the end', () => {
     expect(fake.calls.loadCircuit.length).toBe(1);
   });
 
-  it('comes with the end of the simulation that mounted it', () => {
+  it('comes with the end of the simulation that mounted it', async () => {
     const page = {} as { __spiceDebug(): { edgePath: object } };
     vi.stubGlobal('window', page);
-    __setSchedulerSolverFactoryForTests(() => new FakeSolverAdapter());
-    startSimulation()();
+    __setSchedulerSolverFactoryForTests(() => new FakeSolverAdapter({ solveDelayMs: 15 }));
+    const asked = vi.spyOn(CircuitSimulationService.prototype, 'whenPublished');
+    // Whoever waits for the circuit asks the simulation that is mounted, and none without one.
+    await circuitSettled();
+    expect(asked).not.toHaveBeenCalled();
+    const end = startSimulation();
+    await circuitSettled();
+    expect(asked).toHaveBeenCalledTimes(1);
+    end();
+    await circuitSettled();
+    expect(asked).toHaveBeenCalledTimes(1);
+    asked.mockRestore();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(page.__spiceDebug().edgePath).toMatchObject({ stopped: true });
     log.mockRestore();
