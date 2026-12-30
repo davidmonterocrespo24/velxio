@@ -330,7 +330,11 @@ export type ProgramFate =
  * that confirms the removal, which says it, and by removeBoard, which does it.
  * Call it before the board's group is deleted.
  */
-export function fateOfProgram(boardGroupId: string, others: ReadonlyArray<BoardLeft>): ProgramFate {
+export function fateOfProgram(
+  boardGroupId: string,
+  others: ReadonlyArray<BoardLeft>,
+  only?: string | null,
+): ProgramFate {
   const s = useEditorStore.getState();
   const before = s.programBeforeBoard;
   const now = ofThisCanvas(s.fileGroups[boardGroupId]) as WorkspaceFile[];
@@ -355,8 +359,12 @@ export function fateOfProgram(boardGroupId: string, others: ReadonlyArray<BoardL
   // The newest board with nothing of anybody's on it that can run the
   // program: the one just added to take this one's place. Never one that is
   // running its example, nor one with work waiting in another language.
+  // `only`: whoever removes the board already said which board takes the
+  // program (an extension whose own account of the files has to agree), or
+  // null for none. It is still held to the same rule.
   const to = [...others]
     .reverse()
+    .filter((b) => only === undefined || b.id === only)
     .find(
       (b) =>
         !b.running &&

@@ -2009,7 +2009,7 @@ interface SimulatorState {
   esp32BridgeEpoch: number;
   /** `keepProgram`: a person removes it, and the program it holds stays in
    *  the project (utils/boardlessSketch.ts, fateOfProgram). */
-  removeBoard: (boardId: string, options?: { keepProgram?: boolean }) => void;
+  removeBoard: (boardId: string, options?: { keepProgram?: boolean; to?: string | null }) => void;
   /** Reload the entire workspace from a saved project payload. Tears down
    *  all current boards, recreates them with their saved IDs (so wire
    *  endpoints remain valid), restores file groups, components, wires. */
@@ -3540,7 +3540,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return id;
     },
 
-    removeBoard: (boardId: string, options?: { keepProgram?: boolean }) => {
+    removeBoard: (boardId: string, options?: { keepProgram?: boolean; to?: string | null }) => {
       const board = get().boards.find((b) => b.id === boardId);
       const removedWasActive = get().activeBoardId === boardId;
       pendingBoardKinds.delete(boardId);
@@ -3602,7 +3602,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         running: b.running,
         waiting: hasWaitingFiles(b),
       }));
-      const fate = board && options?.keepProgram ? fateOfProgram(board.activeFileGroupId, others) : null;
+      const fate =
+        board && options?.keepProgram ? fateOfProgram(board.activeFileGroupId, others, options.to) : null;
       const kept = fate?.kind === 'stays' ? { ...fate.program, libraries: board?.libraries } : null;
       const left = fate
         ? kept
