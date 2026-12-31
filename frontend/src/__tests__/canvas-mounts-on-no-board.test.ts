@@ -118,13 +118,22 @@ describe('a canvas that mounts on no board', () => {
     const id = store().addBoard('arduino-uno', 100, 100);
     const record = store().boards.find((b) => b.id === id)!;
     removeEveryBoard();
-    useSimulatorStore.setState({ boards: [record], activeBoardId: record.id });
+    // With the kind the store names, as a click on the board leaves it: the
+    // canvas builds for that kind, whatever the board before this one was.
+    useSimulatorStore.setState({
+      boards: [record],
+      activeBoardId: record.id,
+      boardType: record.boardKind,
+    });
     expect(getBoardSimulator(record.id) === undefined, 'the board has no simulator').toBe(true);
 
     await mountCanvas();
 
     const made = getBoardSimulator(record.id);
     expect(made === undefined, 'the board has a simulator now').toBe(false);
+    expect(getEsp32Bridge(record.id) === undefined, "an Uno's, and no bridge of an ESP32").toBe(
+      true,
+    );
     expect(store().simulator === made, "and the store's is that one").toBe(true);
   });
 });

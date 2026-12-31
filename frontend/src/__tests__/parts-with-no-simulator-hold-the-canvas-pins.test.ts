@@ -20,6 +20,7 @@
  */
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
+import { chipHostBoard } from '../simulation/customChips/chipHome';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
 import {
   getBoardPinManager,
@@ -61,16 +62,32 @@ it('each of them attaches again when the canvas has another pin manager', async 
       expect(heldBy(chip) === pins, `${chip} holds the canvas's pin manager ${when}`).toBe(true);
     }
   };
+  /** How often each chip was attached since the last look. */
+  let looked = 0;
+  const attachedSince = (): Record<string, number> => {
+    const ids = attach.mock.calls.slice(looked).map((call) => call[3]);
+    looked = attach.mock.calls.length;
+    return {
+      one: ids.filter((id) => id === 'one').length,
+      other: ids.filter((id) => id === 'other').length,
+    };
+  };
+  const ONCE_EACH = { one: 1, other: 1 };
 
-  // Two boards with no simulator, the first of them selected, and no other.
+  // A board with no simulator is selected beside the Uno: the chips, which
+  // reach no board, are handed a stand-in and run on the Uno all the same.
+  const uno = bench.board('A').id;
   let first = '';
-  let second = '';
   await act(async () => {
     first = store().addBoard(UNKNOWN_KIND, 700, 100);
-    second = store().addBoard(UNKNOWN_KIND, 1300, 100);
     store().setActiveBoardId(first);
-    store().removeBoard(bench.board('A').id);
   });
+  await vi.waitFor(() => expect(['one', 'other'].map(chipHostBoard)).toEqual([uno, uno]));
+  // The Uno leaves, and they are on the stand-in for good. Then a second
+  // board with no simulator comes: two of them, the first selected, no other.
+  await act(async () => store().removeBoard(uno));
+  let second = '';
+  await act(async () => void (second = store().addBoard(UNKNOWN_KIND, 1300, 100)));
   expect(store().boards.map((b) => b.id)).toEqual([first, second]);
   expect([getBoardSimulator(first), getBoardSimulator(second)]).toEqual([undefined, undefined]);
   expect(store().simulator).toBeNull();
@@ -82,17 +99,20 @@ it('each of them attaches again when the canvas has another pin manager', async 
     true,
   );
   bothHold(firstPins, 'with the first board selected');
+  attachedSince();
 
   // A click on the other board: no simulator before, none after.
   await act(async () => store().setActiveBoardId(second));
   expect(store().simulator).toBeNull();
   expect(store().pinManager === secondPins).toBe(true);
   bothHold(secondPins, 'once the second board is selected');
+  expect(attachedSince(), 'attached once each at the click').toEqual(ONCE_EACH);
 
   // The selected board leaves: the first is the selected one again, alone.
   await act(async () => store().removeBoard(second));
   expect(store().pinManager === firstPins).toBe(true);
   bothHold(firstPins, 'once the second board has left');
+  expect(attachedSince(), 'once each when the selected board left').toEqual(ONCE_EACH);
 
   // And the last one leaves: the canvas has the pin manager of no board.
   await act(async () => store().removeBoard(first));
@@ -100,4 +120,12 @@ it('each of them attaches again when the canvas has another pin manager', async 
   expect(store().simulator).toBeNull();
   expect(store().pinManager === firstPins).toBe(false);
   bothHold(store().pinManager, 'with no board left');
+  expect(attachedSince(), 'once each when the last board left').toEqual(ONCE_EACH);
+
+  // A change of the store that leaves its pin manager alone attaches nothing.
+  await act(async () => store().toggleSerialMonitor());
+  expect(attachedSince(), 'and not at all at another change of the store').toEqual({
+    one: 0,
+    other: 0,
+  });
 });

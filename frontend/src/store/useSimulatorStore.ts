@@ -3097,8 +3097,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
    * the same one each time: the stand-in that a part with no board is handed
    * reads it, and the parts with no board reach each other through it.
    * `boardType` and `boardPosition` are left as they were: a canvas with no
-   * board has no kind of its own, and the next board that is selected gives
-   * them its own.
+   * board has no kind of its own, and a click on a board gives them its own.
+   * The first board that is put on the canvas does not: it is selected
+   * without a click (velxio/velxio-prod#780).
    */
   const mirrorsOfNoBoard = () => ({
     simulator: null,

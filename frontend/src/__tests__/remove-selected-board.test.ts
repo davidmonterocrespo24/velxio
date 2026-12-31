@@ -14,10 +14,12 @@
  * for the board's simulator after it had forgotten it, so the radio of a
  * Pico W kept its bridge for as long as the page lived.
  *
- * The canvas that is left with no board at all is in three other files, since
+ * The canvas that is left with no board at all is in four other files, since
  * the bench here keeps its first: emptied-canvas-is-of-no-board.test.ts (what
  * the store holds then), canvas-mounts-on-no-board.test.ts (the canvas that
- * mounts on it) and canvas-without-board-keeps-time.test.ts (a chip on it).
+ * mounts on it), canvas-without-board-keeps-time.test.ts (a chip on it) and
+ * parts-with-no-simulator-hold-the-canvas-pins.test.ts (the pin manager its
+ * parts hold).
  */
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
