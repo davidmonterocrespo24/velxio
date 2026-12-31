@@ -2473,7 +2473,7 @@ class ESPIDFCompiler:
 
     # Targets that only exist in ESP-IDF v5.x — the pinned v4.4.7 tree
     # predates them, so they build against idf5_path instead of idf_path.
-    _IDF5_TARGETS: frozenset[str] = frozenset({'esp32c6', 'esp32p4', 'esp32c5'})
+    _IDF5_TARGETS: frozenset[str] = frozenset({'esp32c6', 'esp32p4', 'esp32c5', 'esp32s31'})
 
     # Flash offset where each chip's boot ROM expects the 2nd-stage
     # bootloader. ESP32 / ESP32-S2 use 0x1000; every newer chip (S3, C2,
@@ -2484,6 +2484,21 @@ class ESPIDFCompiler:
         'esp32s2': 0x1000,
         'esp32p4': 0x2000,
         'esp32c5': 0x2000,
+        'esp32s31': 0x2000,
+    }
+
+    # Chips with a RISC-V CPU: riscv32-esp-elf builds them, xtensa-esp-elf the others.
+    _RISCV_TARGETS: frozenset[str] = frozenset({'esp32c3', 'esp32c5', 'esp32c6', 'esp32p4', 'esp32s31'})
+    # CPU speeds that Kconfig offers per chip (components/esp_system/port/soc/<chip>/Kconfig.cpu),
+    # the default first. The P4 renders none: its choices (360/400) are left to ESP-IDF.
+    _CPU_MHZ: dict[str, tuple[int, ...]] = {
+        'esp32': (240, 160, 80),
+        'esp32s3': (240, 160, 80),
+        'esp32c3': (160, 80),
+        'esp32c6': (160, 120, 80),
+        'esp32c5': (240, 160, 80),
+        'esp32p4': (),
+        'esp32s31': (320, 240),
     }
 
     # The esp-hosted-mcu sync-RPC race, fixed at source.
@@ -2744,9 +2759,6 @@ class ESPIDFCompiler:
         error rather than being pattern-translated into something it
         isn't.
         """
-        if idf_target == 'esp32c5':
-            # No arduino-esp32 core supports the C5 yet — IDF-native only.
-            return False
         if idf_target in self._IDF5_TARGETS:
             return self.has_arduino5
         return self.has_arduino or self.has_arduino5
@@ -2783,6 +2795,8 @@ class ESPIDFCompiler:
         target and could not boot the esp32s3 QEMU machine.
         """
         f = board_fqbn.lower()
+        if 'esp32s31' in f or 'esp32-s31' in f:
+            return False  # another chip, whose name starts the same way
         if 'esp32s3' in f:
             return True
         if any(v in f for v in ('nano_nora', 'm5stack_cardputer', 'm5stack_stamps3', 'm5stamp_s3')):
@@ -2968,7 +2982,18 @@ class ESPIDFCompiler:
         return flags
 
     def _idf_target(self, board_fqbn: str) -> str:
-        """Map FQBN to IDF_TARGET."""
+        """Map FQBN to IDF_TARGET.
+
+        boards.txt says which chip a board carries (`<board>.build.mcu`). The
+        name is read only for a board the installed core does not define, and
+        'esp32s31' is asked before the others because it contains 'esp32s3'.
+        """
+        mcu = self._boards_txt_mcu(board_fqbn)
+        if mcu:
+            return mcu
+        f = board_fqbn.lower()
+        if 'esp32s31' in f or 'esp32-s31' in f:
+            return 'esp32s31'
         if self._is_esp32c3(board_fqbn):
             return 'esp32c3'
         if self._is_esp32c6(board_fqbn):
@@ -6066,7 +6091,7 @@ class ESPIDFCompiler:
             # resolve. The old xtensa-only glob wrongly rejected RISC-V-only
             # roots such as the v5.x install used for esp32c6.
             xtensa_glob = 'tools/xtensa-esp32-elf/*/xtensa-esp32-elf/bin'
-            if idf_target in ('esp32c3', 'esp32c6', 'esp32p4', 'esp32c5'):
+            if idf_target in self._RISCV_TARGETS:
                 required_globs: tuple[str, ...] = (
                     'tools/riscv32-esp-elf/*/riscv32-esp-elf/bin',
                 )
@@ -6479,6 +6504,10 @@ class ESPIDFCompiler:
                 'CONFIG_SPIRAM',
                 'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240',
             )
+        if idf_target == 'esp32s31' and arduino_mode:
+            # NimBLE, as the official core builds this chip: our Bluedroid
+            # lines go and _render_sdkconfig names the other stack.
+            drops += ('CONFIG_BT_BLUEDROID_ENABLED', 'CONFIG_BT_BLE_')
         if idf_target == 'esp32p4':
             # The P4's CPU-frequency kconfig choices (360/400) do not overlap
             # the classic 240/160/80/40 set the template renders — drop the
@@ -6556,7 +6585,7 @@ class ESPIDFCompiler:
         cpu_lines = [
             f'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_{f}='
             f'{"y" if f == cpu_freq else "n"}'
-            for f in (240, 160, 80, 40)
+            for f in (self._CPU_MHZ.get(idf_target) or (240, 160, 80))
         ]
         cpu_lines.append(f'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ={cpu_freq}')
         cpu_freq_lines = '\n'.join(cpu_lines)
@@ -6566,6 +6595,14 @@ class ESPIDFCompiler:
         psram_chunks: list[str] = []
         if psram_mode == 'disabled':
             psram_chunks.append('CONFIG_SPIRAM=n')
+        elif idf_target == 'esp32s31':
+            # components/esp_psram/esp32s31/Kconfig.spiram: octal only, at
+            # 250, 200, 100 or 40 MHz. The official core uses 250, goes on
+            # without the chip if there is none, and runs no memory test.
+            psram_chunks += [
+                'CONFIG_SPIRAM=y', 'CONFIG_SPIRAM_USE_MALLOC=y', 'CONFIG_SPIRAM_MODE_OCT=y',
+                'CONFIG_SPIRAM_SPEED_250M=y', 'CONFIG_SPIRAM_IGNORE_NOTFOUND=y', 'CONFIG_SPIRAM_MEMTEST=n',
+            ]
         elif idf_target == 'esp32p4':
             # The P4 has its own Kconfig.spiram: 16-line AP hex is the only
             # line mode, and the classic speed/mode symbols (80M, QUAD/OCT)
