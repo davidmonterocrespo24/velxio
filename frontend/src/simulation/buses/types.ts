@@ -280,6 +280,16 @@ export interface SpiDevice {
    */
   peekMiso?(): number | null;
   /**
+   * The clocks the chip lets go by, after the frame it has just taken, before
+   * the first bit of its answer: the dummy clock of an ST7789's or an
+   * ILI9341's RDDID (0x04), during which the chip leaves the line alone. A
+   * bit-banged master's decoder asks once after every frame and shifts
+   * nothing in or out for that many clocks. Hardware controllers clock their
+   * own dummy cycles and never ask. Leave it out for a chip whose answer
+   * starts on the next clock, which is almost all of them.
+   */
+  readDummyBits?(): number;
+  /**
    * Optional fast path for write-only sinks: a whole block clocked in one go
    * while the selection could not change (DMA, a W-buffer transaction). A
    * device that implements it must behave exactly as if every byte had gone
