@@ -263,6 +263,18 @@ def test_headers_that_left_esp_idf_bring_their_component(compiler, include, comp
     assert component in compiler._detect_managed_components(include + '\nvoid app_main(void) {}\n')
 
 
+def test_an_esp_idf_project_for_the_p4_gets_its_radio_components(compiler):
+    """The ESP32-P4 has no radio. The Arduino core brings the two components of its Wi-Fi chip; an ESP-IDF project
+    compiled without them and every Wi-Fi call answered "not supported"."""
+    code = '#include "esp_wifi.h"\nvoid app_main(void) {}\n'
+    assert compiler._detect_managed_components(code, 'esp32p4', plain_idf=True) == {
+        'espressif/esp_hosted': '==2.13.1', 'espressif/esp_wifi_remote': '==1.6.5',
+    }
+    assert compiler._detect_managed_components(code, 'esp32p4') == {}                      # an Arduino sketch: the core brings them
+    assert compiler._detect_managed_components(code, 'esp32c6', plain_idf=True) == {}      # a chip with a radio of its own
+    assert compiler._detect_managed_components('void app_main(void) {}\n', 'esp32p4', plain_idf=True) == {}
+
+
 # ── Messages ─────────────────────────────────────────────────────────────────
 
 

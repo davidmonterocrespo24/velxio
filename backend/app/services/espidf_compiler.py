@@ -3160,13 +3160,27 @@ class ESPIDFCompiler:
         code = _drop_block_comments(code)
         return self._PP_COMMENT_LINE_RE.sub(' ', code)
 
-    def _detect_managed_components(self, code: str) -> dict:
-        """Managed components the source explicitly #includes."""
+    # The ESP32-P4 has no radio: its Wi-Fi is a second chip, reached through
+    # these two components. The Arduino core brings them; a plain ESP-IDF
+    # project has to name them, as on a real board, and here nobody can. The
+    # versions are those of the official core package (the engine's second
+    # chip answers as esp_hosted 2.13).
+    _P4_RADIO_COMPONENTS: dict[str, str] = {
+        'espressif/esp_hosted': '==2.13.1',
+        'espressif/esp_wifi_remote': '==1.6.5',
+    }
+
+    def _detect_managed_components(self, code: str, idf_target: str | None = None, plain_idf: bool = False) -> dict:
+        """Managed components the source explicitly #includes. `plain_idf`: the
+        build has no Arduino core (an ESP-IDF project, or a sketch with its own
+        app_main)."""
         code = self._strip_comments(code)
         deps: dict[str, str] = {}
         for pattern, name, version in self._MANAGED_COMPONENT_INCLUDES:
             if re.search(r'#include\s*[<"]' + pattern + r'[">]', code):
                 deps[name] = version
+        if plain_idf and idf_target == 'esp32p4' and re.search(r'#include\s*[<"]esp_wifi\.h[">]', code):
+            deps.update(self._P4_RADIO_COMPONENTS)
         return deps
 
     @staticmethod
@@ -7839,7 +7853,7 @@ class ESPIDFCompiler:
                 )
             )
             manifest_changed = self._sync_managed_components(
-                project_dir, self._detect_managed_components(pure_src),
+                project_dir, self._detect_managed_components(pure_src, idf_target, plain_idf=True),
             )
         elif arduino_mode:
             # Arduino-as-component mode: copy sketch as .cpp
@@ -8011,7 +8025,7 @@ class ESPIDFCompiler:
                 )
             )
             manifest_changed = self._sync_managed_components(
-                project_dir, self._detect_managed_components(idf_src),
+                project_dir, self._detect_managed_components(idf_src, idf_target, plain_idf=True),
             )
 
             if self._contains_app_main(main_content):
