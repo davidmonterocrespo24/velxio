@@ -8121,16 +8121,6 @@ class ESPIDFCompiler:
             and (build_dir / 'build.ninja').is_file()
             and (build_dir / 'CMakeCache.txt').is_file()
         )
-        if (
-            configure_skipped and idf_target == 'esp32p4' and arduino_mode
-            and (project_dir / 'managed_components' / 'espressif__esp_hosted').is_dir()
-            and not (project_dir / 'components' / 'espressif__esp_hosted').is_dir()
-        ):
-            # The first configure fetched esp_hosted but the patched override
-            # was never adopted (an earlier attempt died in between): only the
-            # explicit path below creates and reconfigures it.
-            configure_skipped = False
-
         env = self._build_env(
             idf_target, use_idf5=use_idf5, arduino_mode=arduino_mode,
             pure_idf=pure_idf,
@@ -8262,31 +8252,11 @@ class ESPIDFCompiler:
                     'stderr': cmake_result.stderr,
                 }
 
-            # The configure above fetched managed components; give esp32p4 its
-            # patched esp_hosted override, and reconfigure once when it appears
-            # so the build system adopts the components/ dir.
-            if idf_target == 'esp32p4' and arduino_mode:
-                if self._override_esp_hosted_with_race_fix(project_dir):
-                    try:
-                        cmake_result = await asyncio.to_thread(_run_cmake)
-                    except subprocess.TimeoutExpired:
-                        return {
-                            'success': False,
-                            'error': f'ESP-IDF cmake reconfigure timed out ({cmake_timeout}s)',
-                            'stdout': '',
-                            'stderr': '',
-                        }
-                    if cmake_result.returncode != 0:
-                        logger.error(
-                            f'[espidf] reconfigure after esp_hosted override failed:\n'
-                            f'{cmake_result.stderr}'
-                        )
-                        return {
-                            'success': False,
-                            'error': 'ESP-IDF reconfigure after esp_hosted override failed',
-                            'stdout': cmake_result.stdout,
-                            'stderr': cmake_result.stderr,
-                        }
+            # The ESP32-P4 used to get a patched copy of esp_hosted here, for a
+            # race of 2.12.12. Espressif corrected it in 2.12.13 and the image
+            # pins 2.13.1, where the patch found nothing to change; but as long
+            # as the copy did not exist, every warm P4 build configured again.
+            # _override_esp_hosted_with_race_fix is no longer called.
             _timing_note(configure_ms=int((time.monotonic() - configure_t0) * 1000))
             return None
 
