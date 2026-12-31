@@ -7690,6 +7690,11 @@ class ESPIDFCompiler:
                 board_cmake_lines.append(
                     'add_compile_definitions(ARDUINO_USB_CDC_ON_BOOT=1 ARDUINO_USB_MODE=1)'
                 )
+            if board_options['psram'] != 'disabled':
+                # As the core's own boards do (build.defines=-DBOARD_HAS_PSRAM).
+                # Without it a String stops at 65,535 characters and a sketch
+                # that asks #ifdef BOARD_HAS_PSRAM takes the wrong branch.
+                board_cmake_lines.append('add_compile_definitions(BOARD_HAS_PSRAM)')
         board_cmake = '\n'.join(board_cmake_lines) + '\n'
         board_cmake_path = project_dir / 'velxio_board.cmake'
         prev_board_cmake = (
