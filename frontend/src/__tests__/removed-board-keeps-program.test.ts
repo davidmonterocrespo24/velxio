@@ -241,6 +241,27 @@ describe('the new board first, then the old one off (#657)', () => {
     expect(sim().compiledHex).toBeNull();
   });
 
+  it('and it stays built there when what goes to that board is no program', () => {
+    add('arduino-uno');
+    // The work is in a file no board starts from: it goes next to the new
+    // board's example, which is still what that board runs.
+    const notes = f('notes.md', 'the lamp goes on pin 4\n');
+    ed().setFileContent(ed().createFile(notes.name), notes.content);
+    add('esp32');
+    const example = filesOf('group-esp32');
+    sim().updateBoard('esp32', { compiledProgram: 'blink' });
+    sim().setActiveBoardId('esp32');
+    expect(sim().compiledHex).toBe('blink');
+    const fate = fateOfProgram('group-arduino-uno', others('arduino-uno'));
+    expect(fate.kind === 'moves' && fate.to.id).toBe('esp32');
+
+    remove('arduino-uno');
+    expect(filesOf('group-esp32')).toEqual([...example, notes]);
+    expect(board('esp32').compiledProgram).toBe('blink');
+    expect(sim().activeBoardId).toBe('esp32');
+    expect(sim().compiledHex).toBe('blink');
+  });
+
   it('to the newest of them, and never to one that has work of its own', () => {
     add('arduino-uno');
     write(INO);
