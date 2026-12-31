@@ -8146,7 +8146,10 @@ class ESPIDFCompiler:
             '-G', 'Ninja',
             '-Wno-dev',
             f'-DIDF_TARGET={idf_target}',
-            '-DCMAKE_BUILD_TYPE=Release',
+            # No CMAKE_BUILD_TYPE, as idf.py passes none: "Release" added
+            # -DNDEBUG to every file, so assert() and ESP_ERROR_CHECK() did
+            # nothing and a program ran on past an error that stops it, with a
+            # message, on a board.
             f'-DSDKCONFIG_DEFAULTS={project_dir / "sdkconfig.defaults"}',
             # IDF re-validates its python env on every configure (~1s of a
             # ~9s configure). The image pins that env at build time and the
