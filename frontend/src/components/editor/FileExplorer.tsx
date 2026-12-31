@@ -16,6 +16,7 @@ import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProjec
 import { retargetBoardWires } from '../../utils/wokwiZip';
 import { showMessageDialog, showConfirmDialog } from '../../store/useMessageDialogStore';
 import { registerEditorCommand } from '../../lib/editorCommands';
+import { cancelDeferredStart } from '../../lib/instantEngine';
 import './FileExplorer.css';
 
 /** Neutral chip glyph for overlay-registered boards without a bespoke icon. */
@@ -510,8 +511,15 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
       // warn in the console if the project references uninstalled libs.
       if (result.kind === 'zip') {
         const { loadFiles } = useEditorStore.getState();
-        const { setComponents, setWires, setBoardType, setBoardPosition, stopSimulation } =
+        const { setComponents, setWires, setBoardType, setBoardPosition, stopSimulation, stopBoard } =
           useSimulatorStore.getState();
+        // As in the toolbar's importer: every board that runs, not only the
+        // selected one, and every start that still waits, since the circuit
+        // under all of them is replaced.
+        for (const b of useSimulatorStore.getState().boards) {
+          if (b.running) stopBoard(b.id);
+          else cancelDeferredStart(b.id);
+        }
         stopSimulation();
         // As in the toolbar's importer: the old circuit's scope channels would
         // follow the new one's same-named pins (velxio/velxio-prod#119).

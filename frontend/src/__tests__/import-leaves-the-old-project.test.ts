@@ -17,6 +17,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import JSZip from 'jszip';
 import { EditorToolbar } from '../components/editor/EditorToolbar';
 import { FileExplorer } from '../components/editor/FileExplorer';
+import { expectInstantEngine, registerInstantEngine } from '../lib/instantEngine';
 import { useEditorStore } from '../store/useEditorStore';
 import { useMessageDialogStore } from '../store/useMessageDialogStore';
 import { useProjectStore } from '../store/useProjectStore';
@@ -177,6 +178,67 @@ describe.each(CASES)('%s, %s, and then its board changed for another', (_button,
     expect(JSON.stringify([useEditorStore.getState().files, buildSavePayload()])).not.toContain('old project');
     sim().addBoard('esp32', 0, 0, undefined, { keepProgram: true });
     expect(JSON.stringify([useEditorStore.getState().files, buildSavePayload()])).not.toContain('old project');
+  });
+});
+
+describe.each(BUTTONS)('%s, a Wokwi .zip over boards that run', (_button, part) => {
+  it('stops every board that runs, not only the selected one', async () => {
+    // The file brings another circuit under all of them. Only the selected
+    // board was stopped, and the canvas used to stop an ESP32 or a Raspberry
+    // Pi that ran, as it did whenever the selected board did not run
+    // (velxio/velxio-prod#735): any other board ran on over wires that were
+    // no longer its own.
+    const next = await zip();
+    const others = [sim().addBoard('arduino-uno', 300, 0), sim().addBoard('esp32', 600, 0)];
+    sim().setActiveBoardId('arduino-uno');
+    useSimulatorStore.setState((s) => ({
+      running: true,
+      boards: s.boards.map((b) => ({ ...b, running: true })),
+    }));
+    await act(async () => root.render(createElement(part as never)));
+    await pick(next);
+    await vi.waitFor(() => expect(sim().components.map((c) => c.id)).toEqual(['imported']));
+    expect(sim().boards.map((b) => b.id)).toEqual(['arduino-uno', ...others]);
+    expect(
+      sim()
+        .boards.filter((b) => b.running)
+        .map((b) => b.id),
+    ).toEqual([]);
+    for (const id of others) sim().removeBoard(id);
+  });
+
+  it('gives up the start of a Raspberry Pi that still waits for its engine', async () => {
+    // In the first seconds of the page the start of a Raspberry Pi waits for
+    // the engine in the tab. The board does not run yet, so stopping the
+    // boards that run left that start on its way: it landed after the import,
+    // over the circuit of the file.
+    let loaded!: () => void;
+    expectInstantEngine(new Promise<void>((done) => (loaded = done)));
+    const run = vi.fn(() => new Promise<void>(() => {}));
+    try {
+      const next = await zip();
+      const pi = sim().addBoard('raspberry-pi-4', 300, 0);
+      sim().setActiveBoardId('arduino-uno');
+      sim().startBoard(pi);
+      expect(sim().boards.find((b) => b.id === pi)!.running).toBeFalsy();
+      await act(async () => root.render(createElement(part as never)));
+      await pick(next);
+      await vi.waitFor(() => expect(sim().components.map((c) => c.id)).toEqual(['imported']));
+    } finally {
+      // The engine lands, here or not: no later case waits for it.
+      registerInstantEngine({
+        decide: () => ({ engine: 'instant', reason: '' }),
+        run,
+        stop: () => {},
+      });
+      await act(async () => {
+        loaded();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      registerInstantEngine(null);
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(sim().boards.some((b) => b.running)).toBe(false);
   });
 });
 

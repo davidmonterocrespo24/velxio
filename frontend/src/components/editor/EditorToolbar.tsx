@@ -1698,6 +1698,12 @@ export const EditorToolbar = ({
       const { loadFiles } = useEditorStore.getState();
       const { setComponents, setWires, setBoardType, setBoardPosition, stopSimulation } =
         useSimulatorStore.getState();
+      // Every board that runs, not only the selected one, and every start
+      // that still waits: the circuit under all of them is replaced.
+      for (const b of useSimulatorStore.getState().boards) {
+        if (b.running) stopBoard(b.id);
+        else cancelDeferredStart(b.id);
+      }
       stopSimulation();
       // The scope's channels belong to the circuit going away. A Wokwi diagram
       // names its parts r1, led1..., so a channel probed at r1:2 would follow
