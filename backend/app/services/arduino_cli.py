@@ -561,8 +561,13 @@ class ArduinoCLIService:
     # whose micronucleus tool is on github.com (digistump release) AND still
     # supports the FQBN options we use (clock=16pll, etc.). Compile-only —
     # micronucleus itself is never invoked here.
+    # esp32:esp32: the release that the ESP-IDF lane's own core starts from
+    # (docker/espidf/versions.env). Without a pin an install took the newest
+    # release of the day, so the same sketch behaved differently on a
+    # self-hosted or desktop install than on velxio.dev. Move it with that file.
     CORE_INSTALL_VERSIONS: dict[str, str] = {
         "ATTinyCore:avr": "1.4.1",
+        "esp32:esp32": "4.0.0",
     }
 
     # Made at the first search.
