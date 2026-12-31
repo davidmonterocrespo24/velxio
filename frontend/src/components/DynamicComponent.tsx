@@ -33,7 +33,8 @@ import {
 } from '../simulation/PinResolver';
 import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
 import { traceDetailed } from '../simulation/PinTrace';
-import { chipHome } from '../simulation/customChips/chipHome';
+import { isChipPart } from '../simulation/customChips/chipBackedParts';
+import { chipHome, chipHostBoard } from '../simulation/customChips/chipHome';
 import { withPartPinOwnership, releasePartPins } from '../simulation/partPinOwnership';
 import { getMixedModeScheduler } from '../simulation/spice/MixedModeScheduler';
 import { getBoardLogicFamily } from '../simulation/LogicFamilies';
@@ -77,6 +78,59 @@ interface DynamicComponentProps {
 }
 
 /**
+ * The simulator a part is attached to: the one of the board its pins reach.
+ * A part that reaches no board, or whose board has none yet, is handed the
+ * selected board's for want of one of its own. Null with no simulator at all.
+ */
+function simulatorOfPart(boardId: string | null, selected: unknown): unknown {
+  return (boardId === null ? undefined : getBoardSimulator(boardId)) ?? selected ?? null;
+}
+
+/**
+ * What attachEvents attached a part to: the board it found the part on (null:
+ * it reaches none) and the simulator it handed it. A chip on a canvas with
+ * several boards runs on the one its host picks (customChips/chipHome), which
+ * need not be the one found here, and has its other pins on lines to the
+ * rest: it is attached to each board that was there, with the simulator that
+ * board had.
+ */
+type AttachedTo =
+  | { boardId: string | null; simulator: unknown }
+  | { boards: Map<string, unknown> };
+
+/** Each of these boards with the simulator it has now. */
+function simulatorsOf(boards: ReadonlyArray<{ id: string }>): Map<string, unknown> {
+  return new Map<string, unknown>(boards.map((b) => [b.id, getBoardSimulator(b.id)] as const));
+}
+
+/**
+ * Whether a part is to attach again. A part: when it would be handed another
+ * simulator now, its board's built anew, or the selected board's for the part
+ * that borrows it. A chip on several boards: when a board got a new simulator,
+ * or the board the chip runs on left the canvas. A board that leaves takes its
+ * wires with it, and a part that had one of them attaches again for that; of
+ * the chips with no wire to it, only the one that ran on it has lost anything.
+ * The others forget that board: the ids of the boards are used again, and the
+ * next one to come under its id is a new board, not that one built anew.
+ */
+function attachedToAnother(
+  partId: string,
+  at: AttachedTo,
+  canvas: { simulator: unknown; boards: ReadonlyArray<{ id: string }> },
+): boolean {
+  if (!('boards' in at)) return simulatorOfPart(at.boardId, canvas.simulator) !== at.simulator;
+  for (const [boardId, simulator] of at.boards) {
+    const now = getBoardSimulator(boardId);
+    if (now === simulator) continue;
+    if (now !== undefined || chipHostBoard(partId) === boardId) return true;
+    // With no simulator and still on the canvas it is between two of them
+    // (its kind is being changed), and the next one is to be seen.
+    if (!canvas.boards.some((b) => b.id === boardId)) at.boards.delete(boardId);
+  }
+  return false;
+}
+
+/**
  * Every part asks for a full wire recalculation the moment its pinInfo is
  * readable, and a project's parts become readable together: 71 parts meant
  * 71 back-to-back passes of the wire router on load. One pass per burst is
@@ -114,7 +168,6 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
 
   const handleComponentEvent = useSimulatorStore((s) => s.handleComponentEvent);
   const running = useSimulatorStore((s) => s.running);
-  const simulator = useSimulatorStore((s) => s.simulator);
   // Board-less SPICE circuits (digital / analog gallery) have no MCU to
   // run, so `running` is always false — but interactive parts like
   // slide-switches and pushbuttons should still show a pointer cursor
@@ -154,6 +207,25 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
     const p = (c?.properties ?? {}) as Record<string, unknown>;
     return `${String(p.sourceHash ?? '')}:${String(p.sdkVersion ?? '')}:${String(p.wasmBase64 ?? '').length}`;
   });
+
+  // What attachEvents last attached this part to, and a count that makes it
+  // attach again once that is no longer what it would be attached to. The
+  // selected board says nothing to a part that is on a board of its own: every
+  // part used to attach again whenever another board was selected (a click on
+  // it, or on a file of its program), and a chip that is attached again starts
+  // over, its registers lost.
+  const attachedTo = useRef<AttachedTo | null>(null);
+  const [simulatorEpoch, simulatorChanged] = useReducer((n: number) => n + 1, 0);
+  useEffect(
+    () =>
+      useSimulatorStore.subscribe((s) => {
+        const at = attachedTo.current;
+        if (at === null || !attachedToAnother(id, at, s)) return;
+        attachedTo.current = null;
+        simulatorChanged();
+      }),
+    [id],
+  );
 
   // Check if component is interactive (has simulation logic with attachEvents)
   const logic = PartSimulationRegistry.get(metadata.id || id.split('-')[0]);
@@ -604,21 +676,25 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
         if (piRailBoardId) return { piBoardId: piRailBoardId, wiredBoardId: piRailBoardId };
         return { piBoardId: null, wiredBoardId: railBoardId };
       })();
-      const piSimulator = piBoardId ? (getBoardSimulator(piBoardId) ?? null) : null;
+      // The board this part is on: a Pi it reaches is the board it is wired to.
+      const partBoardId = piBoardId ?? wiredBoardId;
 
       // Route the part to the simulator of the board it is actually WIRED
-      // to. The legacy store `simulator` is the shared AVR instance: handing
+      // to. The legacy store `simulator` is the selected board's: handing
       // it to a part on an ESP32 board silently voided every direct analog
       // injection — setAdcVoltage() hit the AVR branch, GPIO 32-39 fell
       // outside its 14-19 window, and the part (analog-joystick was the
       // reported one) read 0 forever while pots survived only via the SPICE
       // solve. getBoardSimulator() returns the per-board shim (ESP32 bridge
       // shim, RP2040, AVR) that partUtils' dispatch understands.
-      const wiredSimulator = wiredBoardId ? getBoardSimulator(wiredBoardId) ?? null : null;
+      const canvas = useSimulatorStore.getState();
+      const ownSimulator = simulatorOfPart(partBoardId, canvas.simulator);
+      attachedTo.current =
+        canvas.boards.length > 1 && isChipPart(metadata.id)
+          ? { boards: simulatorsOf(canvas.boards) }
+          : { boardId: partBoardId, simulator: ownSimulator };
       const stubSimulator =
-        piSimulator ??
-        wiredSimulator ??
-        simulator ??
+        (ownSimulator as any) ??
         ({
           setPinState: () => {},
           isRunning: () => false,
@@ -668,9 +744,11 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // change vs the legacy path. Phase 1+ will swap in a SPICE-resolved
       // implementation that watches node voltages and threshold-converts
       // to logic states.
+      // The board whose levels the resolvers read: the part's own, and the
+      // selected one only for a part that reaches none.
       const simState = useSimulatorStore.getState();
       const ownerBoard =
-        simState.boards.find((b) => b.id === simState.activeBoardId) ?? null;
+        simState.boards.find((b) => b.id === (partBoardId ?? simState.activeBoardId)) ?? null;
       const ownerBoardVcc =
         (ownerBoard && boardPinGroupFor(ownerBoard.boardKind).vcc) ?? 5;
       const getPinResolver = (componentPinName: string): PinResolver | null => {
@@ -757,7 +835,7 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       releasePartPins(id);
       const ownedSimulator = withPartPinOwnership(
         stubSimulator,
-        piBoardId ?? wiredBoardId ?? useSimulatorStore.getState().activeBoardId ?? null,
+        partBoardId ?? useSimulatorStore.getState().activeBoardId ?? null,
         id,
         metadata.id,
       );
@@ -791,13 +869,14 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
     }
 
     return () => {
+      attachedTo.current = null;
       if (cleanupSimulationEvents) cleanupSimulationEvents();
       releasePartPins(id);
 
       el.removeEventListener('button-press', onButtonPress);
       el.removeEventListener('button-release', onButtonRelease);
     };
-  }, [id, handleComponentEvent, metadata.id, simulator, hexEpoch, wireFingerprint, chipWasmFingerprint]);
+  }, [id, handleComponentEvent, metadata.id, simulatorEpoch, hexEpoch, wireFingerprint, chipWasmFingerprint]);
 
   // The wrapper uses `onMouseDownCapture` (not `onMouseDown`) so it sees
   // the mousedown BEFORE the inner wokwi-element. Interactive wokwi parts

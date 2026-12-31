@@ -52,8 +52,8 @@ export const CONSOLE = {
 
 export interface ChipSpec {
   id: string;
-  /** Its code, from this directory's fixtures, or a catalog part that runs a chip. */
-  wasm?: string;
+  /** Its code, a file of this directory's fixtures or the module itself, or a catalog part that runs a chip. */
+  wasm?: string | Uint8Array;
   part?: string;
   pins?: string[];
   pulls?: Record<string, 'up' | 'down'>;
@@ -181,7 +181,7 @@ export function boardsBench(): (circuit: Circuit) => Promise<Bench> {
       y: 300,
       properties: chip.wasm
         ? {
-            wasmBase64: fixture(chip.wasm).toString('base64'),
+            wasmBase64: (typeof chip.wasm === 'string' ? fixture(chip.wasm) : Buffer.from(chip.wasm)).toString('base64'),
             chipJson: JSON.stringify({ name: chip.id, pins: chip.pins, pulls: chip.pulls }),
             attrs: chip.attrs ?? {},
           }

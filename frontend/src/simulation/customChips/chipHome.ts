@@ -62,6 +62,23 @@ export function onChipPadsNoted(listener: () => void): () => void {
   return () => void padsListeners.delete(listener);
 }
 
+const hostOf = new Map<string, string>();
+
+/** The host of a chip on a canvas with several boards says which one it took, and null when it lets go. */
+export function noteChipHost(chipId: string, boardId: string | null): void {
+  if (boardId === null) hostOf.delete(chipId);
+  else hostOf.set(chipId, boardId);
+}
+
+/**
+ * The board a chip runs on at this moment. It stays there until it is attached
+ * again, so this need not be the board chipHome names today. Null while no
+ * host has it on a board of a canvas with several.
+ */
+export function chipHostBoard(chipId: string): string | null {
+  return hostOf.get(chipId) ?? null;
+}
+
 const homes = new WeakMap<Walked, Map<string, string | null>>();
 const said = new WeakMap<ChipPads, string>();
 
