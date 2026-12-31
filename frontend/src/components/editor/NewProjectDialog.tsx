@@ -82,12 +82,13 @@ const STM32_BOARDS: BoardKind[] = [
 /**
  * Starter-card thumbnail: reuse the gallery's convention-based thumbs
  * (/examples-thumbs/<id>.webp, CircuitPreview SVG fallback). Kinds with a
- * Blink example use that example's thumb; the rest use a captured
+ * Blink example, or one an overlay board names as its starter, use that
+ * example's thumb; the rest use a captured
  * `starter-<kind>` shot living in the same folder.
  */
 function thumbStubFor(kind: string, label: string): ExampleProject {
   return {
-    id: PREFERRED_BLINK_EXAMPLE[kind] ?? `starter-${kind}`,
+    id: getProBoard(kind)?.starter?.exampleId ?? PREFERRED_BLINK_EXAMPLE[kind] ?? `starter-${kind}`,
     title: label,
     description: '',
     category: 'basics',
