@@ -282,8 +282,11 @@ _ESP32_MENU_OPTIONS: dict[str, tuple[str, dict[str, str]]] = {
     "flashSize": ("FlashSize", {"4MB": "4M", "8MB": "8M", "16MB": "16M"}),
     "flashFreqMHz": ("FlashFreq", {"80": "80", "40": "40"}),
     "psram": ("PSRAM", {"disabled": "disabled", "enabled": "enabled", "opi": "opi"}),
+    # "off" is the menu's None. A saved "none" is from the time the menu did
+    # nothing in the ESP-IDF builds and every build was Error: not a choice.
     "coreDebugLevel": ("DebugLevel", {
-        v: v for v in ("none", "error", "warn", "info", "debug", "verbose")
+        "off": "none", "none": "error",
+        **{v: v for v in ("error", "warn", "info", "debug", "verbose")},
     }),
     "arduinoRunsOnCore": ("LoopCore", {"0": "0", "1": "1"}),
     "eventsRunOnCore": ("EventsCore", {"0": "0", "1": "1"}),

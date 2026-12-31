@@ -460,6 +460,7 @@
       },
       "experimentalSize": "{{size}} (экспериментальный)",
       "debugOption": {
+        "off": "Нет",
         "none": "Нет",
         "error": "Ошибка",
         "warn": "Предупреждение",
