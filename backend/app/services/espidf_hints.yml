@@ -126,3 +126,7 @@
     re: "'(Serial|WiFi|Wire|SPI)' undeclared"
     hint: "'{}' is part of Arduino and this project is in ESP-IDF mode. Set the project to Arduino, or use the ESP-IDF functions (printf() for Serial)."
     match_to_output: True
+-
+    re: "'(ledcSetup|ledcAttachPin|ledcDetachPin)' was not declared in this scope"
+    hint: "Arduino core 3 and later have no {}. Write 'ledcAttach(pin, frequency, resolution)' once in place of ledcSetup and ledcAttachPin, 'ledcWrite(pin, duty)' with the pin where the channel was, and 'ledcDetach(pin)'."
+    match_to_output: True
