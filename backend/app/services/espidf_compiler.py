@@ -5950,6 +5950,15 @@ class ESPIDFCompiler:
         is_idf5 = use_idf5
         env['IDF_PATH'] = idf_path
         env['IDF_TARGET'] = idf_target
+        # Espressif's export.sh sets ESP_IDF_VERSION, and Kconfig files of
+        # registry components read it: without it no Arduino build for the
+        # ESP32-P4 configures (esp_hosted, "macro expanded to blank string").
+        # The service does not depend on who started it.
+        if tree_version := _idf_tree_version(idf_path):
+            env['ESP_IDF_VERSION'] = '.'.join(tree_version.split('.')[:2])
+        # ESP-IDF 6 prints notes about its own Kconfig files at every
+        # configure; errors still come through.
+        env.setdefault('KCONFIG_REPORT_VERBOSITY', 'quiet')
 
         if arduino_mode:
             # Pick the core matching the chosen IDF major: 3.x on v5,
@@ -6111,6 +6120,14 @@ class ESPIDFCompiler:
             tools_path = os.environ.get('IDF_TOOLS_PATH', os.path.expanduser('~/.espressif'))
             env['IDF_TOOLS_PATH'] = tools_path
             if os.path.isdir(tools_path):
+                # export.sh names the folder of the ROM ELF files, and ESP-IDF's
+                # gen_gdbinit.py stops a build without it. The folder carries
+                # the date of the release, so a fixed name in the compose file
+                # went stale with every ESP-IDF: take the one that is there.
+                if not os.path.isdir(env.get('ESP_ROM_ELF_DIR') or ''):
+                    rom_dirs = sorted(p for p in Path(tools_path).glob('tools/esp-rom-elfs/*') if p.is_dir())
+                    if rom_dirs:
+                        env['ESP_ROM_ELF_DIR'] = str(rom_dirs[-1]) + os.sep
                 # Pin the IDF Python venv. Without IDF_PYTHON_ENV_PATH, IDF's
                 # cmake derives the venv dir name from the SYSTEM python
                 # version — which in the docker image can differ from the
@@ -6119,7 +6136,8 @@ class ESPIDFCompiler:
                 # for idf5.5_py3.12_env and fail with "python doesn't
                 # exist"). Glob the env matching the chosen IDF major
                 # instead of trusting the name derivation.
-                ver_prefix = 'idf5.' if is_idf5 else 'idf4.'
+                # Named after the tree: idf6.1_py3.12_env for ESP-IDF 6.1.
+                ver_prefix = ('idf' + '.'.join(tree_version.split('.')[:2]) + '_py') if tree_version else 'idf'
                 # Newest first: when several envs exist (e.g. a stale one
                 # from an older base image beside the freshly created one),
                 # the highest python version is the one the image can run.
