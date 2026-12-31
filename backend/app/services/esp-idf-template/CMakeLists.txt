@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22)
 
 # Arduino as ESP-IDF component (optional — only if ARDUINO_ESP32_PATH is set)
 if(DEFINED ENV{ARDUINO_ESP32_PATH})
@@ -17,4 +17,16 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/velxio_board.cmake OPTIONAL)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+
+if(DEFINED ENV{ARDUINO_ESP32_PATH})
+    # ESP-IDF 6 compiles C++ as C++26. The Arduino core adds -std=gnu++2a after
+    # it and the last flag wins (platform.txt, the cpp_flags of its package), so
+    # a sketch and its libraries are C++20 in the Arduino IDE, and here.
+    # ESP-IDF projects keep ESP-IDF's standard.
+    idf_build_set_property(CXX_COMPILE_OPTIONS "-std=gnu++2a" APPEND)
+    # In the Arduino IDE a warning never stops a build, except a missing return
+    # value (platform.txt, compiler.common_werror_flags). ESP-IDF turns all of
+    # -Wall into errors, and each new compiler puts more warnings into -Wall.
+    idf_build_replace_option_from_property(COMPILE_OPTIONS "-Werror" "-Werror=return-type")
+endif()
 project(velxio-sketch)
