@@ -54,6 +54,9 @@ describe('a program that uses Bluetooth', () => {
 
   it.each([
     ['sketch.ino', '#include <BLEDevice.h>'],
+    // The library of version 4 of the core: one header.
+    ['sketch.ino', '#include <BLE.h>'],
+    ['sketch.ino', '#include "BLE.h"\nvoid setup() { BLE.begin("x"); }'],
     ['sketch.ino', '#include <NimBLEDevice.h>'],
     ['sketch.ino', '  #  include "BluetoothSerial.h"  // the HC-05 of the tutorials'],
     ['sketch.ino', '#include <BleKeyboard.h>'],
