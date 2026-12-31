@@ -51,7 +51,15 @@ def _input_hash(argv):
     (--fragments-list), so each token is split on ';' before testing.
     """
     h = hashlib.sha256()
-    h.update(b"velxio-ldgen-cache-v1\0")
+    h.update(b"velxio-ldgen-cache-v2\0")
+    # The program is an input too: another ESP-IDF writes another linker
+    # script from the same arguments and files.
+    for program in (_UPSTREAM, os.path.join(_HERE, "..", "..", "version.txt")):
+        try:
+            with open(program, "rb") as fh:
+                h.update(hashlib.sha256(fh.read()).digest())
+        except OSError:
+            h.update(b"?")
     out = _output_path(argv)
     for arg in argv[1:]:
         if arg == out:
@@ -87,6 +95,17 @@ def main():
     if not out:
         _run_upstream()
         return
+
+    # ESP-IDF 6 keeps a note of its own beside the output (<output>.fingerprint)
+    # and skips the work when the note matches its inputs. A hit of this cache
+    # replaces the output and knows nothing of that note, so after one the note
+    # may describe other content: once our entry was pruned, ESP-IDF read the
+    # old note, said "nothing changed" and kept a wrong linker script. Without
+    # the note it always writes the file again.
+    try:
+        os.unlink(out + ".fingerprint")
+    except OSError:
+        pass
 
     try:
         key = _input_hash(argv)
