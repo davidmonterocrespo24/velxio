@@ -3070,6 +3070,44 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   // ── Legacy single-board PinManager (references initial board's pm) ───────
   const legacyPinManager = initialPm;
 
+  /**
+   * The flat fields of the store as they are while `board` is the selected
+   * one: they mirror it. A click on a board sets them all, and so does the
+   * removal of the selected board, for the one that takes its place: a field
+   * left out goes on telling of the board that was selected before.
+   */
+  const mirrorsOf = (board: BoardInstance) => ({
+    boardType: (isPiBoardKind(board.boardKind) ? 'arduino-uno' : board.boardKind) as BoardType,
+    boardPosition: { x: board.x, y: board.y },
+    simulator: simulatorMap.get(board.id) ?? null,
+    pinManager: pinManagerMap.get(board.id) ?? legacyPinManager,
+    running: board.running,
+    compiledHex: board.compiledProgram,
+    serialOutput: board.serialOutput,
+    serialBaudRate: board.serialBaudRate,
+    serialMonitorOpen: board.serialMonitorOpen,
+    remoteConnected:
+      bridgeMap.get(board.id)?.connected ?? esp32BridgeMap.get(board.id)?.connected ?? false,
+    remoteSocket: null,
+  });
+
+  /**
+   * The same fields while no board is on the canvas: those of no board, and
+   * not those of the last one that was removed. `pinManager` stays an object,
+   * since the stand-in that a part with no board is handed reads it.
+   */
+  const mirrorsOfNoBoard = () => ({
+    simulator: null,
+    pinManager: legacyPinManager,
+    running: false,
+    compiledHex: null,
+    serialOutput: '',
+    serialBaudRate: 0,
+    serialMonitorOpen: false,
+    remoteConnected: false,
+    remoteSocket: null,
+  });
+
   // ── Boards on the breadboard (utils/boardSeat.ts) ────────────────────────
   /** A seat wire of `boardId`: a bb wire with the board on one end. */
   const isSeatWireOf = (w: Wire, boardId: string): boolean =>
@@ -3545,7 +3583,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const board = get().boards.find((b) => b.id === boardId);
       const removedWasActive = get().activeBoardId === boardId;
       pendingBoardKinds.delete(boardId);
-      getBoardSimulator(boardId)?.stop();
+      // Kept in hand: the map forgets it here, and its PIO peripheral is
+      // detached below.
+      const removed = getBoardSimulator(boardId);
+      removed?.stop();
       simulatorMap.delete(boardId);
       pinManagerMap.delete(boardId);
       signalRouterMap.delete(boardId);
@@ -3564,10 +3605,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         stm32Bridge.disconnect();
         stm32BridgeMap.delete(boardId);
       }
-      // Detach the PIO peripheral (it disconnects its own bridge).
-      const rpSim = getBoardSimulator(boardId);
-      if (rpSim instanceof RP2040Simulator) rpSim.detachPioPeripheral();
-      else if (isProBoardSimulator(rpSim)) rpSim.detachPioPeripheral?.();
+      // Detach the PIO peripheral (it disconnects its own bridge). The board
+      // leaves the canvas whether that goes well or not: half removed, it
+      // would be on the canvas with no simulator and no pins.
+      try {
+        if (removed instanceof RP2040Simulator) removed.detachPioPeripheral();
+        else if (isProBoardSimulator(removed)) removed.detachPioPeripheral?.();
+      } catch (error) {
+        console.warn(`[${board?.boardKind ?? 'board'}] ${boardId}: its PIO peripheral was not detached`, error);
+      }
       set((s) => {
         const boards = s.boards.filter((b) => b.id !== boardId);
         const activeBoardId =
@@ -3589,7 +3635,20 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ? (boards.find((b) => b.id === activeBoardId) ?? null)
           : null;
         const running = nextActive ? nextActive.running : false;
-        return { boards, activeBoardId, wires, running };
+        // The other flat fields mirror the selected board too. The board that
+        // takes the place of the removed one is selected without a click, and
+        // gets them here as at a click. With no board left they are those of
+        // no board: the last one's stayed, and a part that reaches no board
+        // was handed its simulator. A chip counted its timers on that clock,
+        // which runs no more, so on a canvas whose boards had been removed a
+        // chip with a timer stood still (velxio/velxio-prod#432). A canvas
+        // that mounts on no board makes no simulator either: initSimulator.
+        const mirrors = !boards.length
+          ? mirrorsOfNoBoard()
+          : s.activeBoardId === boardId && nextActive
+            ? mirrorsOf(nextActive)
+            : {};
+        return { boards, activeBoardId, wires, running, ...mirrors };
       });
       // The last board of a canvas that had a program before its first one
       // leaves its files there. A board that a person removes leaves the
@@ -3636,6 +3695,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
                   wifiRewritten: undefined,
                 },
           ),
+          // The flat field is the selected board's: when the program went to
+          // that one, what it had built is gone there too.
+          ...(taken && s.activeBoardId === to.id ? { compiledHex: null } : {}),
         }));
         // The editor goes where the program went, not to the first board.
         if (removedWasActive && get().activeBoardId !== to.id) get().setActiveBoardId(to.id);
@@ -4371,22 +4433,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     setActiveBoardId: (boardId: string) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
-      set({
-        activeBoardId: boardId,
-        // Sync legacy flat fields to this board's values
-        boardType: (isPiBoardKind(board.boardKind) ? 'arduino-uno' : board.boardKind) as BoardType,
-        boardPosition: { x: board.x, y: board.y },
-        simulator: simulatorMap.get(boardId) ?? null,
-        pinManager: pinManagerMap.get(boardId) ?? legacyPinManager,
-        running: board.running,
-        compiledHex: board.compiledProgram,
-        serialOutput: board.serialOutput,
-        serialBaudRate: board.serialBaudRate,
-        serialMonitorOpen: board.serialMonitorOpen,
-        remoteConnected:
-          bridgeMap.get(boardId)?.connected ?? esp32BridgeMap.get(boardId)?.connected ?? false,
-        remoteSocket: null,
-      });
+      // Sync legacy flat fields to this board's values
+      set({ activeBoardId: boardId, ...mirrorsOf(board) });
       // Switch the editor to this board's file group
       useEditorStore.getState().setActiveGroup(board.activeFileGroupId);
     },
@@ -5480,10 +5528,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // anything the Uno sends). Skip out early in that case.
       const existingSim = getBoardSimulator(boardId);
       if (existingSim) return;
+      // A canvas with no board gets no simulator. An example or a saved
+      // project with none is loaded before the canvas mounts, and what was
+      // made here for the first Uno, which is not there, was handed to every
+      // part that reaches no board: a chip counted its timers on the clock of
+      // a simulator that nobody runs (velxio/velxio-prod#432).
+      const activeBoard = get().boards.find((b) => b.id === boardId);
+      if (!activeBoard) return;
       // A board whose kind is not registered yet gets its simulator from the
       // registry watch, never a stand-in of the legacy boardType (#209).
-      const activeBoard = get().boards.find((b) => b.id === boardId);
-      if (activeBoard && !isKnownBoardKind(activeBoard.boardKind)) return;
+      if (!isKnownBoardKind(activeBoard.boardKind)) return;
 
       getEsp32Bridge(boardId)?.disconnect();
       esp32BridgeMap.delete(boardId);

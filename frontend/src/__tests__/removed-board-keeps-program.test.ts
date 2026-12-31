@@ -198,6 +198,28 @@ describe('the new board first, then the old one off (#657)', () => {
     expect(ed().files.map((x) => x.name)).toEqual(['sketch.ino', 'src/lamp.h']);
     expect(project()).not.toContain('Blink');
     expect(board('esp32')).toMatchObject({ libraries: ['Lamps'], compiledProgram: null, languageMode: 'arduino' });
+    // The ESP32 is the selected board now, and the store's flat field is its
+    // build: the example's went with the example.
+    expect(sim().activeBoardId).toBe('esp32');
+    expect(sim().compiledHex).toBeNull();
+  });
+
+  it('and the selected board keeps its build when the program goes to another one', () => {
+    add('arduino-uno');
+    sim().updateBoard('arduino-uno', { compiledProgram: 'the build of the Uno' });
+    // A click on the Uno: the store's flat field is its build from here on.
+    sim().setActiveBoardId('arduino-uno');
+    add('arduino-nano');
+    ed().setActiveGroup('group-arduino-nano');
+    write(INO);
+    add('esp32');
+    const fate = fateOfProgram('group-arduino-nano', others('arduino-nano'));
+    expect(fate.kind === 'moves' && fate.to.id).toBe('esp32');
+
+    remove('arduino-nano');
+    expect(saved('group-esp32')).toEqual([INO]);
+    expect(sim().activeBoardId).toBe('arduino-uno');
+    expect(sim().compiledHex).toBe('the build of the Uno');
   });
 
   it('to the newest of them, and never to one that has work of its own', () => {

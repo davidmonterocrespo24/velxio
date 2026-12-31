@@ -13,7 +13,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useEditorStore } from '../store/useEditorStore';
-import { useSimulatorStore } from '../store/useSimulatorStore';
+import { getBoardSimulator, useSimulatorStore } from '../store/useSimulatorStore';
 import { useElectricalStore } from '../store/useElectricalStore';
 import { loadExample } from '../utils/loadExample';
 import { exampleProjects, type ExampleProject } from '../data/examples';
@@ -172,6 +172,40 @@ describe('loadExample — programmable-chip program lives in its own group', () 
       'stale chip group swept on next load',
     ).toBeUndefined();
   });
+});
+
+describe('loadExample: an example with no board leaves no simulator in the store', () => {
+  beforeEach(() => {
+    resetStores();
+  });
+
+  // The gallery's computers with no board (velxio/velxio-prod#432). The load
+  // removes the boards of the canvas it finds, and the store kept the
+  // simulator of the last one: the chips of the example were handed it, and
+  // counted their timers on a clock that runs no more. The canvas mounts once
+  // the example is loaded, and asked for a simulator of the first Uno then.
+  it.each(['i8080-killbits', 'z80-larson-no-board', 'galaksija-z80-computer'])(
+    '%s, opened after an example with a board',
+    async (id) => {
+      await loadExample(findExample('blink-led'));
+      expect(
+        useSimulatorStore.getState().simulator === null,
+        'a canvas with a board has its simulator',
+      ).toBe(false);
+
+      await loadExample(findExample(id));
+      // What the canvas does when it mounts.
+      useSimulatorStore.getState().initSimulator();
+
+      const { boards, simulator } = useSimulatorStore.getState();
+      expect(boards.length).toBe(0);
+      expect(simulator === null, 'no simulator is left in the store').toBe(true);
+      expect(
+        getBoardSimulator('arduino-uno') === undefined,
+        'and none is made for the first Uno',
+      ).toBe(true);
+    },
+  );
 });
 
 describe('isProgrammableChip — detects ROM-loading CPUs by programTargets', () => {
