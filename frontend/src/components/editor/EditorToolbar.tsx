@@ -5,7 +5,7 @@ import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
 import { useSimulatorStore, piRerunScript, keepWireShapes } from '../../store/useSimulatorStore';
-import { decideEngine } from '../../lib/instantEngine';
+import { cancelDeferredStart, decideEngine } from '../../lib/instantEngine';
 import { blockedByBoardGate } from '../../lib/proBoardGate';
 import { boardFlashSupport, requestFlashDialog } from '../../lib/flashRequest';
 import { onWebFlashImplChange } from '../../lib/proWebFlash';
@@ -1104,10 +1104,16 @@ export const EditorToolbar = ({
     }
     // Stop EVERY running board — Run-All can start several, and leaving any
     // running keeps chips ticking (their gate is boards.some(running)).
-    const runningBoards = useSimulatorStore.getState().boards.filter((b) => b.running);
+    const allBoards = useSimulatorStore.getState().boards;
+    const runningBoards = allBoards.filter((b) => b.running);
     if (runningBoards.length > 0) runningBoards.forEach((b) => stopBoard(b.id));
     else if (activeBoardId) stopBoard(activeBoardId);
     else stopSimulation();
+    // A Raspberry Pi whose start waits for the engine in the tab does not run
+    // yet, so it is in no list above: Stop gives that start up too, or the
+    // board would start by itself once the engine has loaded. (With no board
+    // running the button is off; the menu's Stop gets here all the same.)
+    allBoards.forEach((b) => cancelDeferredStart(b.id));
     // A chip wired to a board drives its LEDs via its own SPICE sources, which
     // stopBoard doesn't touch — clear them so those LEDs also go dark.
     clearAllChipDrives();

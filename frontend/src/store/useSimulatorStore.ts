@@ -1,6 +1,11 @@
 import { deviceFiles } from '../utils/projectOnlyFiles';
 import { create } from 'zustand';
-import { decideEngine, deferUntilInstantEngine, getInstantEngine } from '../lib/instantEngine';
+import {
+  cancelDeferredStart,
+  decideEngine,
+  deferUntilInstantEngine,
+  getInstantEngine,
+} from '../lib/instantEngine';
 import {
   areProBoardsSettled,
   getBoardSeedFiles,
@@ -3588,6 +3593,25 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const board = get().boards.find((b) => b.id === boardId);
       const removedWasActive = get().activeBoardId === boardId;
       pendingBoardKinds.delete(boardId);
+      // A board that leaves takes its run with it. A start that still waits
+      // for the engine in the tab is given up, and the script that engine runs
+      // for a Raspberry Pi is stopped, as the bridges below are disconnected:
+      // the board that comes under this id, of the project loaded next, is
+      // another, and the script went on over its pins.
+      cancelDeferredStart(boardId);
+      if (instantRuns.has(boardId)) {
+        instantRuns.delete(boardId);
+        // As with the PIO peripheral below: the board leaves the canvas
+        // whether the engine takes the stop well or not.
+        try {
+          getInstantEngine()?.stop(boardId);
+        } catch (error) {
+          console.warn(
+            `[${board?.boardKind ?? 'board'}] ${boardId}: its script was not stopped`,
+            error,
+          );
+        }
+      }
       // Kept in hand: the map forgets it here, and its PIO peripheral is
       // detached below.
       const removed = getBoardSimulator(boardId);
@@ -5164,6 +5188,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     stopBoard: (boardId: string) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
+
+      // A start that still waits for the engine in the tab is given up.
+      cancelDeferredStart(boardId);
 
       // Hard reset FIRST, before the engine is told to stop: clear cached pin
       // states AND notify listeners so multiplexed displays (7-segment, LED
