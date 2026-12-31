@@ -6410,7 +6410,7 @@ class ESPIDFCompiler:
         'flashSize': '4MB',
         'flashFreqMHz': '40',
         'psram': 'disabled',
-        'coreDebugLevel': 'none',
+        'coreDebugLevel': 'error',
         'eraseFlashOnUpload': False,
         'eventsRunOnCore': 1,
         'arduinoRunsOnCore': 1,
@@ -6423,13 +6423,16 @@ class ESPIDFCompiler:
         'flashSize': {'4MB', '8MB', '16MB'},
         'flashFreqMHz': {'80', '40'},
         'psram': {'disabled', 'enabled', 'opi'},
-        'coreDebugLevel': {'none', 'error', 'warn', 'info', 'debug', 'verbose'},
+        'coreDebugLevel': {'off', 'none', 'error', 'warn', 'info', 'debug', 'verbose'},
         'eventsRunOnCore': {0, 1},
         'arduinoRunsOnCore': {0, 1},
     }
 
+    # 'none' is what every project saved while the menu did nothing and every
+    # build was Error: it is read as "not chosen". 'off' is the None of the menu.
     _DEBUG_LEVEL_NUMBER: dict[str, int] = {
-        'none': 0,
+        'off': 0,
+        'none': 1,
         'error': 1,
         'warn': 2,
         'info': 3,
@@ -6492,10 +6495,24 @@ class ESPIDFCompiler:
         if idf_target in ('esp32c3', 'esp32c6') and int(normalized['cpuFreqMHz']) > 160:
             normalized['cpuFreqMHz'] = 160
 
-        # OPI PSRAM (octal) is an S3-only mode. Downgrade to 'enabled' on
-        # classic Xtensa so users who switched boards mid-project don't get
-        # a stuck build.
-        if normalized['psram'] == 'opi' and idf_target != 'esp32s3':
+        # The ESP32-S31 as the core's boards have it, which show no menu for
+        # any of this: 320 MHz, flash in DIO mode at 80 MHz, and the octal
+        # PSRAM of the package on unless the request switches it off.
+        if idf_target == 'esp32s31':
+            normalized['cpuFreqMHz'] = 320
+            normalized['flashMode'] = 'dio'
+            normalized['flashFreqMHz'] = '80'
+            normalized['psram'] = 'disabled' if (opts or {}).get('psram') == 'disabled' else 'opi'
+
+        # Until now the Core Debug Level menu did nothing and every build was
+        # Error, so a saved 'none' is not a choice anybody made.
+        if normalized['coreDebugLevel'] == 'none':
+            normalized['coreDebugLevel'] = 'error'
+
+        # OPI PSRAM (octal) is a mode of the S3 and the S31. Downgrade to
+        # 'enabled' elsewhere so users who switched boards mid-project don't
+        # get a stuck build.
+        if normalized['psram'] == 'opi' and idf_target not in ('esp32s3', 'esp32s31'):
             normalized['psram'] = 'enabled'
 
         # The Arduino VARIANT this board builds against (F7.6). Without it the
@@ -6526,6 +6543,8 @@ class ESPIDFCompiler:
         'CONFIG_ARDUINO_',
         'CONFIG_BT_',
         'CONFIG_BTDM_',
+        # An ESP-IDF project uses ESP-IDF's own C library, picolibc.
+        'CONFIG_LIBC_NEWLIB',
     )
 
     def _idf5_drop_prefixes_for(
@@ -6582,18 +6601,6 @@ class ESPIDFCompiler:
         lines: list[str] = []
         for line in rendered.splitlines():
             if line.startswith(drops):
-                continue
-            # IDF 5.0 split ESP_TASK_WDT into ESP_TASK_WDT_EN (compile the
-            # implementation) and ESP_TASK_WDT_INIT (auto-start at boot).
-            # The v4.4 template's `=n` used to become `EN=n`, which compiles
-            # the API out entirely — every sketch calling esp_task_wdt_add/
-            # reset (Firebase's ESP32 client does internally) died at link
-            # with "undefined reference to esp_task_wdt_*". Keep the intent
-            # (no watchdog running under emulation) while linking the API:
-            # compile it in, never auto-start it.
-            if line.startswith('CONFIG_ESP_TASK_WDT='):
-                lines.append('CONFIG_ESP_TASK_WDT_EN=y')
-                lines.append('CONFIG_ESP_TASK_WDT_INIT=n')
                 continue
             lines.append(line)
         return '\n'.join(lines) + '\n'
@@ -6676,6 +6683,12 @@ class ESPIDFCompiler:
             psram_chunks.append('CONFIG_SPIRAM_USE_MALLOC=y')
             psram_chunks.append('CONFIG_SPIRAM_SPEED_80M=y')
             psram_chunks.append('CONFIG_SPIRAM_MEMTEST=n')  # see the P4 note
+            if arduino_mode:
+                # As in the official core: the core starts the PSRAM itself,
+                # and a board without the chip runs on with psramFound()
+                # false. ESP-IDF's own start-up aborts there, so a sketch for
+                # a classic ESP32 with the option on restarted for ever.
+                psram_chunks.append('CONFIG_SPIRAM_BOOT_HW_INIT=n')
             if psram_mode == 'opi':
                 psram_chunks.append('CONFIG_SPIRAM_MODE_OCT=y')
             else:
@@ -6688,8 +6701,9 @@ class ESPIDFCompiler:
             'FLASH_SIZE_LINES': flash_size_lines,
             'CPU_FREQ_LINES': cpu_freq_lines,
             'PSRAM_LINES': psram_lines,
-            'ARDUHAL_LOG_LEVEL': str(
-                self._DEBUG_LEVEL_NUMBER[normalized['coreDebugLevel']]
+            # The name of the Kconfig choice: NONE, ERROR, WARN, INFO, DEBUG, VERBOSE.
+            'ARDUHAL_LOG_LEVEL': {'off': 'NONE', 'none': 'ERROR'}.get(
+                normalized['coreDebugLevel'], str(normalized['coreDebugLevel']).upper()
             ),
             'ARDUINO_VARIANT': normalized.get('arduinoVariant') or idf_target,
             'ARDUINO_RUNNING_CORE': str(normalized['arduinoRunsOnCore']),
@@ -6703,6 +6717,11 @@ class ESPIDFCompiler:
             rendered = self._fixup_sdkconfig_for_idf5(
                 rendered, idf_target, arduino_mode
             )
+        if idf_target == 'esp32s31' and arduino_mode:
+            rendered += 'CONFIG_BT_NIMBLE_ENABLED=y\n'
+        if arduino_mode:
+            # The official core's level. ESP-IDF projects keep ESP-IDF's (INFO).
+            rendered += 'CONFIG_LOG_DEFAULT_LEVEL_ERROR=y\n'
         if idf_target == 'esp32p4':
             # The in-browser esp32p4js engine runs the ONLY published P4 mask
             # ROM (rev0), and from silicon v3.0 IDF switches ROM symbol tables

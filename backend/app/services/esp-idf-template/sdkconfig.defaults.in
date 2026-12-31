@@ -21,23 +21,33 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
 
 # ── Logging ──────────────────────────────────────────────────────────────
-# Default log level — WARN so users see only their Serial.print + real warnings.
-# Internal ESP-IDF info-level chatter (gpio:, wifi:, phy:) is suppressed.
-# Override per-tag with esp_log_level_set() at runtime if needed.
-CONFIG_LOG_DEFAULT_LEVEL_WARN=y
-CONFIG_LOG_DEFAULT_LEVEL=2
+# The level is that of the tool the user knows. An ESP-IDF project gets
+# ESP-IDF's own default (INFO), so ESP_LOGI prints as it does with idf.py. An
+# Arduino sketch gets ERROR, the level the official core is built with, so it
+# shows no warning that a board programmed from the Arduino IDE does not
+# show. _render_sdkconfig writes the Arduino line; nothing is set here.
 
 # Arduino core debug level (ARDUHAL_LOG_*). Driven by the user's
-# Core Debug Level dropdown.
-CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL=${ARDUHAL_LOG_LEVEL}
+# Core Debug Level dropdown. It is a Kconfig choice: the number is derived
+# from it, and setting the number alone was ignored (always Error).
+CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL_${ARDUHAL_LOG_LEVEL}=y
 
 # ── Watchdogs ────────────────────────────────────────────────────────────
 # Disabled for QEMU (timing is not real-time).
-CONFIG_ESP_TASK_WDT=n
+# The task watchdog is compiled in and never started by itself: sketches call
+# esp_task_wdt_add() and esp_task_wdt_reset(), and must link.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=n
 CONFIG_ESP_INT_WDT=n
 
 # ── Compiler ─────────────────────────────────────────────────────────────
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# ESP-IDF 6 turns every default warning into an error and moves to picolibc.
+# The official Arduino core is built with both of these lines, so a sketch
+# builds here as in the Arduino IDE. _render_sdkconfig drops the second one
+# for an ESP-IDF project, which gets picolibc as with idf.py.
+CONFIG_COMPILER_DISABLE_DEFAULT_ERRORS=y
+CONFIG_LIBC_NEWLIB=y
 
 # ── CPU frequency ────────────────────────────────────────────────────────
 ${CPU_FREQ_LINES}
@@ -100,7 +110,6 @@ CONFIG_COMPILER_CXX_EXCEPTIONS=y
 # compile under this config; flip stacks if needed.
 CONFIG_BT_ENABLED=y
 CONFIG_BT_BLUEDROID_ENABLED=y
-CONFIG_BTDM_CTRL_MODE_BR_EDR_BLE=y
 CONFIG_BT_BLE_ENABLED=y
 # BLE 4.2 legacy APIs (esp_ble_gap_config_adv_data_raw / esp_ble_gap_
 # start_advertising): arduino-esp32's Bluedroid BLE library is written
@@ -138,7 +147,6 @@ CONFIG_FATFS_USE_LABEL=y
 # sdkconfig turns them ON. Match arduino-esp32 so TLS/HTTPS sketches link.
 CONFIG_MBEDTLS_PSK_MODES=y
 CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y
-CONFIG_MBEDTLS_KEY_EXCHANGE_DHE_PSK=y
 CONFIG_MBEDTLS_KEY_EXCHANGE_ECDHE_PSK=y
 CONFIG_MBEDTLS_KEY_EXCHANGE_RSA_PSK=y
 
@@ -148,8 +156,6 @@ CONFIG_MBEDTLS_KEY_EXCHANGE_RSA_PSK=y
 # space while compiling the feature out is the worst of both: the flash is
 # spent and esp_core_dump_image_get() answers "nothing stored" forever. With
 # it enabled a sketch can read back the crash it just had, the way it does on
-# the silicon (issue #342). ELF format is what esp-coredump decodes.
+# the silicon (issue #342). ELF is the only format since ESP-IDF 6.
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
-CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
-CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
 CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=64
