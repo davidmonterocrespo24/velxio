@@ -39,6 +39,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
 from app.core.hooks import materialize_library_scope, scope_retry_allowed
+from app.services import espidf_messages
 from app.services.partition_table import (
     USER_PARTITIONS_NAME,
     find_user_partition_csv,
@@ -7291,6 +7292,25 @@ class ESPIDFCompiler:
             f'idf={"v5 (" + self.idf5_path + ")" if use_idf5 else "v4.4 (" + self.idf_path + ")"}'
         )
 
+        core_version = _core_tree_version(self._arduino_path_for(use_idf5)) if arduino_mode else ''
+        if arduino_mode and int((core_version or '0').split('.')[0]) >= 4:
+            # A sketch for the Bluetooth library of core 3 is answered here,
+            # before any build and before the search for missing libraries:
+            # ArduinoBLE has a BLEDevice.h too, so that search would build the
+            # sketch against a library its author never named and show him
+            # that library's errors, after minutes of build.
+            old_bluetooth = espidf_messages.old_bluetooth_headers(_sketch_text, _own_names)
+            if old_bluetooth:
+                message = espidf_messages.old_bluetooth_message(old_bluetooth, core_version)
+                return {'success': False, 'error': message, 'stdout': '', 'stderr': message}
+            if espidf_messages.https_without_trust(_sketch_text):
+                logger.info('[espidf] note: https with HTTPClient and no certificate settings')
+                if progress_callback is not None:
+                    try:
+                        progress_callback(f'[velxio] Note: {espidf_messages.HTTPS_NOTE}\n')
+                    except Exception:
+                        pass
+
         async def _attempt(
             allowed: set[str] | None,
             denied: set[str] | None = None,
@@ -8416,6 +8436,14 @@ class ESPIDFCompiler:
                     if l.strip() and not l.strip().startswith('FAILED:'):
                         summary = l.strip()
                         break
+
+            # What idf.py prints under an error and this service, which calls
+            # cmake and ninja itself, never showed: ESP-IDF's own hints ("the
+            # legacy ADC driver is removed, use ..."), and a few of ours.
+            hint_mode = 'arduino' if arduino_mode else ('espidf' if pure_idf else 'app_main')
+            hints = espidf_messages.build_hints(extracted or all_stderr, env.get('IDF_PATH', ''), hint_mode)
+            if hints:
+                extracted = (extracted + '\n' + '\n'.join(hints)).strip()
 
             # Put extracted errors in stderr so the console highlights them
             combined_stderr = (extracted + '\n\n' + all_stderr).strip() if extracted else all_stderr

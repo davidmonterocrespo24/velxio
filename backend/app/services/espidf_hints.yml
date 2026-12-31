@@ -1,0 +1,128 @@
+# Velxio's own hints, in the format of ESP-IDF's tools/idf_py_actions/hints.yml. One line per change of ESP-IDF 6 that ESP-IDF itself does not explain.
+-
+    re: "but argument is of type '[^']*\\(\\*\\)\\(void\\)'"
+    hint: "ESP-IDF 6 compiles C as C23, where empty parentheses mean 'no arguments'. Give the function its argument: write 'void task(void *arg)' instead of 'void task()'."
+-
+    re: "too many arguments to function '(?!esp_)(\\w+)'; expected 0, have \\d+"
+    hint: "ESP-IDF 6 compiles C as C23, where empty parentheses mean 'no arguments'. If '{}' is declared with empty parentheses, write its arguments there too."
+    match_to_output: True
+-
+    re: "'(GPIO_NUM_\\w+)' undeclared"
+    hint: "Add '#include \"driver/gpio.h\"' for {}. If it is there already, this chip has no such pin."
+    match_to_output: True
+-
+    re: "(?:implicit declaration of function|undeclared|unknown type name) ?'?(vTaskDelay|vTaskDelete|xTaskCreate|xTaskCreatePinnedToCore|xTaskGetTickCount)'|'(portTICK_PERIOD_MS|portMAX_DELAY|pdPASS|pdTRUE|TickType_t|TaskHandle_t)' undeclared|unknown type name '(TaskHandle_t|TickType_t)'"
+    hint: "Add '#include \"freertos/FreeRTOS.h\"' and '#include \"freertos/task.h\"'. The driver headers of ESP-IDF 6 no longer bring FreeRTOS with them."
+-
+    re: "implicit declaration of function '(xQueue\\w+)'|unknown type name '(QueueHandle_t)'"
+    hint: "Add '#include \"freertos/FreeRTOS.h\"' and '#include \"freertos/queue.h\"'. The driver headers of ESP-IDF 6 no longer bring FreeRTOS with them."
+-
+    re: "implicit declaration of function '(xSemaphore\\w+)'|unknown type name '(SemaphoreHandle_t)'"
+    hint: "Add '#include \"freertos/FreeRTOS.h\"' and '#include \"freertos/semphr.h\"'. The driver headers of ESP-IDF 6 no longer bring FreeRTOS with them."
+-
+    re: "invalid conversion from '(?:int|uint8_t|unsigned char|unsigned int|uint32_t)[^>]*' to 'gpio_num_t'"
+    hint: "In C++ a pin of an ESP-IDF structure is a 'gpio_num_t', not a number. Write 'GPIO_NUM_21' or '(gpio_num_t)21'."
+-
+    re: "fatal error: {}: No such file or directory"
+    hint: "'{}' was removed in ESP-IDF 6. Include '{}'."
+    variables:
+        -
+            re_variables: ['esp_spi_flash\.h']
+            hint_variables: ['esp_spi_flash.h', 'spi_flash_mmap.h']
+        -
+            re_variables: ['soc_memory_types\.h']
+            hint_variables: ['soc_memory_types.h', 'esp_memory_utils.h']
+        -
+            re_variables: ['(?:soc/)?intr_types\.h']
+            hint_variables: ['intr_types.h', 'esp_intr_types.h']
+        -
+            re_variables: ['sntp\.h']
+            hint_variables: ['sntp.h', 'esp_sntp.h']
+        -
+            re_variables: ['esp32\w*/rtc\.h']
+            hint_variables: ['esp32/rtc.h', 'esp_rtc_time.h']
+-
+    re: "fatal error: wifi_provisioning/"
+    hint: "In ESP-IDF 6 Wi-Fi provisioning is the component 'espressif/network_provisioning'. Include 'network_provisioning/manager.h' and its 'scheme_softap.h' or 'scheme_ble.h'; the names start with 'network_prov_' instead of 'wifi_prov_'."
+-
+    re: "fatal error: mbedtls/(sha1|sha256|sha512|md5|aes|gcm|ccm|cipher|cmac|entropy|ctr_drbg|hmac_drbg|rsa|ecp|ecdsa|ecdh|bignum|des|sha3|chacha20|chachapoly|poly1305|dhm|hkdf|pkcs5)\\.h"
+    hint: "ESP-IDF 6 has Mbed TLS 4, where 'mbedtls/{}.h' is no longer a public header. Use the PSA functions of 'psa/crypto.h', for example psa_hash_compute() for a hash and psa_generate_random() for random bytes."
+    match_to_output: True
+-
+    re: "implicit declaration of function '(mbedtls_md_hmac\\w*)'"
+    hint: "ESP-IDF 6 has Mbed TLS 4, which has no {}(). Use psa_mac_compute() of 'psa/crypto.h'."
+    match_to_output: True
+-
+    re: "implicit declaration of function '{}'"
+    hint: "'{}' was removed in ESP-IDF 6. Use {}."
+    variables:
+        -
+            re_variables: ['xTaskGetAffinity']
+            hint_variables: ['xTaskGetAffinity', "xTaskGetCoreID()"]
+        -
+            re_variables: ['ledc_timer_set']
+            hint_variables: ['ledc_timer_set', "ledc_timer_config() or ledc_set_freq()"]
+        -
+            re_variables: ['esp_ota_get_app_description']
+            hint_variables: ['esp_ota_get_app_description', "esp_app_get_description() of 'esp_app_desc.h'"]
+        -
+            re_variables: ['esp_log_buffer_(?:hex|char)']
+            hint_variables: ['esp_log_buffer_hex', "the macro ESP_LOG_BUFFER_HEX()"]
+        -
+            re_variables: ['esp_netif_next']
+            hint_variables: ['esp_netif_next', "esp_netif_find_if(). esp_netif_next_unsafe() is for code where nothing else changes the list"]
+        -
+            re_variables: ['esp_vfs_dev_uart_use_driver']
+            hint_variables: ['esp_vfs_dev_uart_use_driver', "uart_vfs_dev_use_driver() of 'driver/uart_vfs.h'"]
+        -
+            re_variables: ['esp_vfs_fat_sdmmc_unmount']
+            hint_variables: ['esp_vfs_fat_sdmmc_unmount', "esp_vfs_fat_sdcard_unmount()"]
+        -
+            re_variables: ['esp_tls_conn_http_new']
+            hint_variables: ['esp_tls_conn_http_new', "esp_tls_conn_http_new_sync()"]
+        -
+            re_variables: ['i2c_slave_receive']
+            hint_variables: ['i2c_slave_receive', "the on_receive callback of i2c_slave_register_event_callbacks()"]
+        -
+            re_variables: ['gpio_iomux_(?:in|out)']
+            hint_variables: ['gpio_iomux_in', "gpio_iomux_input() / gpio_iomux_output() of 'esp_private/gpio.h'"]
+-
+    re: "'{}' undeclared"
+    hint: "'{}' was removed in ESP-IDF 6. Use {}."
+    variables:
+        -
+            re_variables: ['ADC_ATTEN_DB_11']
+            hint_variables: ['ADC_ATTEN_DB_11', 'ADC_ATTEN_DB_12']
+        -
+            re_variables: ['LEDC_USE_RTC8M_CLK']
+            hint_variables: ['LEDC_USE_RTC8M_CLK', 'LEDC_USE_RC_FAST_CLK']
+        -
+            re_variables: ['UART_FIFO_LEN']
+            hint_variables: ['UART_FIFO_LEN', 'UART_HW_FIFO_LEN(uart_num)']
+        -
+            re_variables: ['LCD_COLOR_PIXEL_FORMAT_RGB(?:565|666|888)']
+            hint_variables: ['LCD_COLOR_PIXEL_FORMAT_RGB565', 'LCD_COLOR_FMT_RGB565']
+-
+    re: "has no member named '(rgb_endian|color_space)'"
+    hint: "'{}' was removed in ESP-IDF 6. Use '.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB' (or _BGR)."
+    match_to_output: True
+-
+    re: "has no member named 'use_dma2d'"
+    hint: "The flag 'use_dma2d' was removed in ESP-IDF 6. Delete the line; to use DMA2D call esp_lcd_dpi_panel_enable_dma2d(panel)."
+-
+    re: "'esp_lcd_i2c_bus_handle_t' undeclared|unknown type name 'esp_lcd_i2c_bus_handle_t'"
+    hint: "In ESP-IDF 6 an I2C display needs the new I2C driver: create the bus with i2c_new_master_bus() of 'driver/i2c_master.h' and give its handle to esp_lcd_new_panel_io_i2c()."
+-
+    re: "EXT_RAM_ATTR|expected '.' before 'static'[^|]*EXT_RAM_ATTR"
+    hint: "'EXT_RAM_ATTR' was removed in ESP-IDF 6. Use 'EXT_RAM_BSS_ATTR'."
+-
+    re: "'bool' cannot be defined via 'typedef'|expected identifier or '\\(' before '(true|false|bool|nullptr)'"
+    hint: "ESP-IDF 6 compiles C as C23, where bool, true, false and nullptr are part of the language. Delete your own definition of them."
+-
+    re: "fatal error: (Arduino|WiFi|Wire|SPI|DHT|DHT_U|LiquidCrystal\\w*|Servo|ESP32Servo|TFT_eSPI|Adafruit_\\w+|U8g2lib|OneWire|DallasTemperature|WebServer|HTTPClient|PubSubClient|FS|SD|Preferences)\\.h: No such file"
+    hint: "'{}.h' is an Arduino library and this project is in ESP-IDF mode. Set the project to Arduino, or use the ESP-IDF driver for this part."
+    match_to_output: True
+-
+    re: "'(Serial|WiFi|Wire|SPI)' undeclared"
+    hint: "'{}' is part of Arduino and this project is in ESP-IDF mode. Set the project to Arduino, or use the ESP-IDF functions (printf() for Serial)."
+    match_to_output: True
