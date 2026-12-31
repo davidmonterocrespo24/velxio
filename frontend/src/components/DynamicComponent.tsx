@@ -93,10 +93,14 @@ function simulatorOfPart(boardId: string | null, selected: unknown): unknown {
  * need not be the one found here, and has its other pins on lines to the
  * rest: it is attached to each board that was there, with the simulator that
  * board had.
+ *
+ * `pins` is there for a part that was handed no simulator: the stand-in it
+ * got in place of one carries the canvas's pin manager, and the parts that
+ * run on a stand-in reach each other through that object.
  */
-type AttachedTo =
-  | { boardId: string | null; simulator: unknown }
-  | { boards: Map<string, unknown> };
+type AttachedTo = (
+  { boardId: string | null; simulator: unknown } | { boards: Map<string, unknown> }
+) & { pins?: unknown };
 
 /** Each of these boards with the simulator it has now. */
 function simulatorsOf(boards: ReadonlyArray<{ id: string }>): Map<string, unknown> {
@@ -112,12 +116,22 @@ function simulatorsOf(boards: ReadonlyArray<{ id: string }>): Map<string, unknow
  * the chips with no wire to it, only the one that ran on it has lost anything.
  * The others forget that board: the ids of the boards are used again, and the
  * next one to come under its id is a new board, not that one built anew.
+ *
+ * A part that runs on the stand-in: also when the canvas has another pin
+ * manager than the one that came with it. Nothing else would tell it: no
+ * simulator before, none after, and the parts that attach from then on are
+ * handed the new one. A chip on several boards was handed the stand-in too
+ * when the selected board has no simulator, and runs on the board its host
+ * picked all the same: that one is on no stand-in, and a click on another
+ * board is nothing to it.
  */
 function attachedToAnother(
   partId: string,
   at: AttachedTo,
-  canvas: { simulator: unknown; boards: ReadonlyArray<{ id: string }> },
+  canvas: { simulator: unknown; pinManager: unknown; boards: ReadonlyArray<{ id: string }> },
 ): boolean {
+  const onTheStandIn = 'pins' in at && (!('boards' in at) || chipHostBoard(partId) === null);
+  if (onTheStandIn && canvas.pinManager !== at.pins) return true;
   if (!('boards' in at)) return simulatorOfPart(at.boardId, canvas.simulator) !== at.simulator;
   for (const [boardId, simulator] of at.boards) {
     const now = getBoardSimulator(boardId);
@@ -689,10 +703,12 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
       // shim, RP2040, AVR) that partUtils' dispatch understands.
       const canvas = useSimulatorStore.getState();
       const ownSimulator = simulatorOfPart(partBoardId, canvas.simulator);
-      attachedTo.current =
-        canvas.boards.length > 1 && isChipPart(metadata.id)
+      attachedTo.current = {
+        ...(canvas.boards.length > 1 && isChipPart(metadata.id)
           ? { boards: simulatorsOf(canvas.boards) }
-          : { boardId: partBoardId, simulator: ownSimulator };
+          : { boardId: partBoardId, simulator: ownSimulator }),
+        ...(ownSimulator === null ? { pins: canvas.pinManager } : {}),
+      };
       const stubSimulator =
         (ownSimulator as any) ??
         ({
@@ -704,11 +720,10 @@ export const DynamicComponent: React.FC<DynamicComponentProps> = ({
           // shared flat PinManager that SimulatorCanvas subscribes LEDs to, so
           // both sides talk on the same numeric/synthetic pin ids. Falls back
           // to a no-op only if even that isn't ready yet.
-          pinManager:
-            (useSimulatorStore.getState().pinManager as any) ?? {
-              onPinChange: () => () => {},
-              triggerPinChange: () => {},
-            },
+          pinManager: (canvas.pinManager as any) ?? {
+            onPinChange: () => () => {},
+            triggerPinChange: () => {},
+          },
         } as any);
       // Helper to find Arduino pin connected to a component pin.
       // Traces through electrically-transparent passive components so that a
