@@ -2986,6 +2986,9 @@ class ESPIDFCompiler:
                     flags['board'] = line.split('=', 1)[1].strip() or None
                 elif line.startswith(f'{board_id}.build.cdc_on_boot='):
                     flags['cdc_on_boot'] = line.split('=', 1)[1].strip() == '1'
+                elif line.startswith(f'{board_id}.menu.CDCOnBoot.') and '.build.cdc_on_boot=' in line:
+                    choice, value = line.split('.menu.CDCOnBoot.', 1)[1].split('.build.cdc_on_boot=', 1)
+                    flags.setdefault('cdc_menu', {})[choice] = value.strip() == '1'
             if flags['board'] is not None:
                 break
         self._board_flags_cache[board_id] = flags
@@ -2995,11 +2998,22 @@ class ESPIDFCompiler:
     def _apply_menu_overrides(flags: dict, menu_opts: dict) -> dict:
         """Overlay FQBN menu options on the boards.txt base flags.
 
-        Only ``CDCOnBoot`` is understood today (``cdc`` -> 1, ``default`` ->
-        the boards.txt value). Returns a copy so the per-board cache never
-        holds an override.
+        Only ``CDCOnBoot`` is understood today. What a choice means is the
+        board's own menu in boards.txt: on most boards ``cdc`` turns the USB
+        port on and ``default`` leaves it off, but on the boards whose
+        ``Serial`` is the USB port by default (the ESP32-P4 and the
+        ESP-Mosaico of core 4) ``default`` is the choice that turns it off,
+        and reading ``cdc`` alone could never ask for that. A choice the menu
+        does not have keeps the old reading: ``cdc`` is on, anything else is
+        the board's value. Returns a copy so the per-board cache never holds
+        an override.
         """
         cdc = menu_opts.get('CDCOnBoot')
+        if cdc is None:
+            return flags
+        known = flags.get('cdc_menu') or {}
+        if cdc in known:
+            return {**flags, 'cdc_on_boot': known[cdc]}
         if cdc == 'cdc':
             return {**flags, 'cdc_on_boot': True}
         return flags
