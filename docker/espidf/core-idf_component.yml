@@ -1,0 +1,214 @@
+description: "Arduino core for ESP32, ESP32-C, ESP32-H, ESP32-P, ESP32-S series of SoCs"
+url: "https://github.com/espressif/arduino-esp32"
+license: "LGPL-2.1"
+targets:
+  - esp32
+  - esp32c2
+  - esp32c3
+  - esp32c5
+  - esp32c6
+  - esp32c61
+  - esp32h2
+  - esp32p4
+  - esp32s2
+  - esp32s3
+  - esp32s31
+tags:
+  - arduino
+files:
+  include:
+    - "variants/esp32/**/*"
+    - "variants/esp32c2/**/*"
+    - "variants/esp32c3/**/*"
+    - "variants/esp32c5/**/*"
+    - "variants/esp32c6/**/*"
+    - "variants/esp32c61/**/*"
+    - "variants/esp32h2/**/*"
+    - "variants/esp32p4/**/*"
+    - "variants/esp32s2/**/*"
+    - "variants/esp32s3/**/*"
+    - "variants/esp32s31/**/*"
+  exclude:
+    - ".*" # All files in the root directory that start with a dot.
+    - ".gitlab/"
+    - ".gitlab/**/*"
+    - "docs/"
+    - "docs/**/*"
+    - "idf_component_examples/"
+    - "idf_component_examples/**/*"
+    - "package/"
+    - "package/**/*"
+    - "tests/"
+    - "tests/**/*"
+    - "tools/"
+    - "tools/**/*"
+    - "variants/**/*"
+    - "boards.txt"
+    - "CODE_OF_CONDUCT.md"
+    - "LICENSE.md"
+    - "package.json"
+    - "platform.txt"
+    - "programmers.txt"
+# Written by pin_components.py: the versions of the official package, exact. Do not edit by hand.
+# Made from the manifest with sha256 64b6ce91fbdede1c53f320fcfb0b927931dbd758d3b2cd1aa5cc981cbff693b0
+dependencies:
+  idf: ">=5.3,<6.3"
+  espressif/mdns:
+    version: "==1.16.1"
+    require: public
+  espressif/esp_modem:
+    version: "==2.1.0"
+  espressif/esp-zigbee-lib:
+    version: "==2.1.1"
+    require: public
+    rules:
+      - if: "target not in [esp32c2, esp32c61, esp32p4]"
+  espressif/esp-dsp:
+    version: "==1.8.2"
+    rules:
+      - if: "target not in [esp32c2, esp32c61]"
+  espressif/esp_rainmaker:
+    version: "==2.3.2"
+    rules:
+      - if: "target not in [esp32c2, esp32p4]"
+  espressif/esp_insights:
+    version: "==1.4.0"
+    rules:
+      - if: "target not in [esp32c2, esp32p4]"
+  espressif/qrcode:
+    version: "==0.2.0"
+    rules:
+      - if: "target not in [esp32c2, esp32p4]"
+  espressif/esp_hosted:
+    version: "==2.13.1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_wifi_remote:
+    version: "==1.6.5"
+    rules:
+      - if: "target == esp32p4"
+  espressif/libsodium:
+    version: "==1.0.22~1"
+    require: public
+  espressif/esp-modbus:
+    version: "==2.1.4"
+    require: public
+  joltwallet/littlefs:
+    version: "==1.23.4"
+  chmorgan/esp-libhelix-mp3:
+    version: "==1.0.3"
+    require: public
+  espressif/lan867x:
+    version: "==2.1.0"
+    rules:
+      - if: "target in [esp32, esp32p4]"
+  espressif/cjson:
+    version: "==1.7.19~2"
+    rules:
+      - if: "idf_version >= 6.0"
+  espressif/w5500:
+    version: "==1.0.1"
+    rules:
+      - if: "idf_version >= 6.0 && target != esp32c2"
+  espressif/dm9051:
+    version: "==1.1.1"
+    rules:
+      - if: "idf_version >= 6.0 && target != esp32c2"
+  espressif/ksz8851snl:
+    version: "==1.2.0"
+    rules:
+      - if: "idf_version >= 6.0 && target != esp32c2"
+  espressif/usb:
+    version: "==1.7.0"
+    require: public
+    rules:
+      - if: "idf_version >= 6.0 && target in [esp32s2, esp32s3, esp32p4, esp32s31, esp32h4]"
+  # Brought along by the ones above. Named here so that their versions are exact too.
+  espressif/cbor:
+    version: "==0.6.1~4"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/eppp_link:
+    version: "==1.1.7"
+    rules:
+      - if: "target in [esp32p4]"
+  espressif/esp_daylight:
+    version: "==1.0.1"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/esp_diag_data_store:
+    version: "==1.2.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/esp_diagnostics:
+    version: "==1.4.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/esp_schedule:
+    version: "==1.3.3"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/esp_secure_cert_mgr:
+    version: "==2.9.4"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/esp_serial_slave_link:
+    version: "==1.1.2"
+    rules:
+      - if: "target in [esp32p4]"
+  espressif/jsmn:
+    version: "==1.2.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/json_generator:
+    version: "==2.1.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/json_parser:
+    version: "==2.2.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/lan86xx_common:
+    version: "==1.0.1"
+    rules:
+      - if: "target in [esp32, esp32p4]"
+  espressif/mqtt:
+    version: "==1.2.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/network_provisioning:
+    version: "==1.5.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/rmaker_cmd_resp:
+    version: "==1.0.1"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/rmaker_common:
+    version: "==1.13.1"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/rmaker_common_events:
+    version: "==1.2.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/rmaker_console:
+    version: "==1.2.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/rmaker_system_ctrl:
+    version: "==1.0.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/rmaker_time_sync:
+    version: "==1.0.2"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/rmaker_work_queue:
+    version: "==1.1.0"
+    rules:
+      - if: "target in [esp32, esp32c3, esp32c5, esp32c6, esp32h2, esp32s2, esp32s3, esp32s31]"
+  espressif/wifi_remote_over_eppp:
+    version: "==0.3.3"
+    rules:
+      - if: "target in [esp32p4]"

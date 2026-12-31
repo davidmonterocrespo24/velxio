@@ -64,8 +64,9 @@ if [ -d /opt/arduino15-seed ]; then
 fi
 
 # Install missing cores.
-# ESP32 builds use ESP-IDF 5.5.4 + arduino-esp32 3.3.10 (the velxio.dev pair);
-# the arduino-cli 3.x core below is only the fallback when ESP-IDF is absent.
+# ESP32 builds use ESP-IDF and the Arduino core of docker/espidf/versions.env
+# (the velxio.dev pair); the arduino-cli core below is only the fallback when
+# ESP-IDF is absent.
 arduino-cli core update-index 2>/dev/null || true
 arduino-cli core install arduino:avr 2>/dev/null || true
 arduino-cli core install rp2040:rp2040 2>/dev/null || true
@@ -93,15 +94,17 @@ fi
 # arduino-cli ESP32 core is no longer needed for QEMU-compatible builds.
 # If ESP-IDF is not available, fall back to arduino-cli ESP32 core.
 if [ -f /opt/esp-idf/export.sh ]; then
-    echo "🔧 Sourcing ESP-IDF environment..."
-    . /opt/esp-idf/export.sh || true
-    echo "✅ ESP-IDF $(cat /opt/esp-idf/version.txt 2>/dev/null || echo 'unknown') ready"
+    # The compile service sets up each build's environment itself (tools on
+    # PATH, the Python environment, ESP_IDF_VERSION), so nothing here depends
+    # on export.sh: it used to be sourced with its failures hidden, and a tool
+    # it missed took the ESP32-P4's builds with it.
+    echo "ESP-IDF $(cat /opt/esp-idf/version.txt 2>/dev/null || echo 'unknown'), Arduino core $(cat /opt/arduino-esp32/version.txt 2>/dev/null || echo 'unknown')"
 else
     echo "⚠️  ESP-IDF not found — falling back to arduino-cli for ESP32"
-    # 3.x core (IDF 5.5 based), matching the arduino-esp32 3.3.10 the image
-    # builds with under ESP-IDF; 3.3.9 is the newest 3.3.x the board manager
-    # index carries. Sketches written on velxio.dev use 3.x-only APIs.
-    ESP32_CORE_VERSION=3.3.9
+    # The release of the board manager index that the image's own core starts
+    # from (docker/espidf/versions.env). One version, compared at every start:
+    # an install that names none takes the newest release that day.
+    ESP32_CORE_VERSION=4.0.0
     ESP32_VER=$(arduino-cli core list 2>/dev/null | grep esp32:esp32 | awk '{print $2}')
     if [ -z "$ESP32_VER" ]; then
         echo "Installing ESP32 core ${ESP32_CORE_VERSION}..."
