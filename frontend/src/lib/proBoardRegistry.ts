@@ -91,6 +91,11 @@ export interface ProBoardDef {
   fqbn: string | null;
   /** One-line picker description. */
   description: string;
+  /** Where the new-project dialog has the board's card: the title of one of
+   *  its sections (a title it does not have yet makes a section), and the
+   *  gallery example that the card opens. Without it the dialog shows the
+   *  board only where it names the kind itself. */
+  starter?: { section: string; exampleId?: string };
   /** The board is for paying users (proBoardGate.ts isProBoardKind): it has the
    *  PRO badge, and whoever installed the gate is asked before it is placed and
    *  before it starts, as for this tree's own Pro boards. */
