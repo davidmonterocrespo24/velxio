@@ -2,7 +2,7 @@
  * Online-only boards — the public "shop window".
  *
  * These boards are implemented by the hosted editor (velxio.dev), where they
- * are free to use; their emulation engines and board wiring are not part of
+ * are free to use unless their card says otherwise; their emulation engines and board wiring are not part of
  * the OSS tree. The OSS build knows only this list — name, art, a badge —
  * and renders advertisement cards in the picker that link to the online
  * editor.
@@ -179,6 +179,47 @@ export const ONLINE_ONLY_BOARD_ADS: OnlineOnlyBoardAd[] = [
       '<g fill="#d8b44a"><rect x="9" y="20" width="2.4" height="2.4"/><rect x="9" y="26" width="2.4" height="2.4"/>' +
       '<rect x="9" y="32" width="2.4" height="2.4"/><rect x="9" y="38" width="2.4" height="2.4"/>' +
       '<rect x="9" y="44" width="2.4" height="2.4"/></g>' +
+      '</svg>',
+  },
+  {
+    id: 'esp32-s31-coreboard-1',
+    label: 'ESP32-S31-Function-CoreBoard-1',
+    description:
+      'Espressif dev board for the ESP32-S31: dual-core RISC-V at 320 MHz, WiFi 6, 16 MB flash, 16 MB PSRAM, RGB LED — in-browser emulation',
+    thumbnailSvg:
+      '<svg width="72" height="72" viewBox="0 0 72 72" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect x="6" y="14" width="60" height="46" rx="3" fill="#17181c" stroke="#3a3d42"/>' +
+      '<g fill="#d8b44a">' +
+      '<rect x="14" y="17" width="2.4" height="2.4"/><rect x="19" y="17" width="2.4" height="2.4"/>' +
+      '<rect x="24" y="17" width="2.4" height="2.4"/><rect x="29" y="17" width="2.4" height="2.4"/>' +
+      '<rect x="34" y="17" width="2.4" height="2.4"/><rect x="39" y="17" width="2.4" height="2.4"/>' +
+      '<rect x="44" y="17" width="2.4" height="2.4"/><rect x="49" y="17" width="2.4" height="2.4"/>' +
+      '<rect x="54" y="17" width="2.4" height="2.4"/></g>' +
+      '<rect x="12" y="28" width="22" height="20" rx="1.5" fill="#d9dde2"/>' +
+      '<text x="23" y="40" text-anchor="middle" font-size="5.5" font-family="monospace" fill="#2d3138">S31</text>' +
+      '<circle cx="44" cy="30" r="2.6" fill="#38c172"/>' +
+      '<rect x="50" y="26" width="12" height="12" rx="1" fill="#b8bec6"/>' +
+      '<rect x="16" y="54" width="10" height="5" rx="1" fill="#8a8f96"/>' +
+      '<rect x="30" y="54" width="10" height="5" rx="1" fill="#8a8f96"/>' +
+      '</svg>',
+  },
+  {
+    id: 'esp-mosaico',
+    label: 'ESP-Mosaico V1.2',
+    description:
+      'Espressif smart interaction kit: ESP32-S31, 480 x 480 AMOLED touch display, mic + speaker, IMU, battery, plug-in modules — in-browser emulation (paid, with trial sessions)',
+    thumbnailSvg:
+      '<svg width="72" height="72" viewBox="0 0 72 72" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect x="12" y="8" width="48" height="56" rx="6" fill="#eceef0" stroke="#b9bec5"/>' +
+      '<rect x="17" y="15" width="38" height="38" rx="5" fill="#0b0b0d"/>' +
+      '<g>' +
+      '<rect x="21" y="19" width="9" height="9" fill="#e74c3c"/><rect x="31.5" y="19" width="9" height="9" fill="#f1c40f"/>' +
+      '<rect x="42" y="19" width="9" height="9" fill="#2ecc71"/><rect x="21" y="29.5" width="9" height="9" fill="#3498db"/>' +
+      '<rect x="31.5" y="29.5" width="9" height="9" fill="#9b59b6"/><rect x="42" y="29.5" width="9" height="9" fill="#e67e22"/>' +
+      '<rect x="21" y="40" width="9" height="9" fill="#1abc9c"/><rect x="31.5" y="40" width="9" height="9" fill="#ecf0f1"/>' +
+      '<rect x="42" y="40" width="9" height="9" fill="#e74c3c"/></g>' +
+      '<rect x="30" y="57" width="12" height="3.5" rx="1.5" fill="#8a8f96"/>' +
+      '<rect x="42" y="5" width="8" height="4" rx="1.5" fill="#f2711c"/>' +
       '</svg>',
   },
   {

@@ -9820,74 +9820,68 @@ void loop() {
     id: 'esp32c3-ble-advertise',
     title: 'ESP32-C3 BLE Advertise',
     description:
-      'Initialize BLE 5.0 and start advertising on the ESP32-C3. Note: The ESP32-C3 only supports BLE (no Classic Bluetooth). BLE initialization is detected but actual communication is not emulated.',
+      "A Bluetooth Low Energy server with the core's BLE library (BLE.h): one characteristic that a phone can read and subscribe to. Bluetooth is not simulated: the sketch is for a real ESP32-C3, which has BLE only (no Classic Bluetooth).",
     category: 'communication',
     difficulty: 'intermediate',
     boardType: 'esp32-c3',
     boardFilter: 'esp32-c3',
-    code: `#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+    code: `// ESP32-C3: Bluetooth Low Energy with the core's BLE library (BLE.h)
+// A GATT server with one characteristic that a phone can read and subscribe
+// to: while somebody is subscribed, it is told a new count every two seconds.
+// Bluetooth is not simulated: in the simulator the sketch stops where it turns
+// the radio on. It is here to be flashed to a real board.
 
-#define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+#include <BLE.h>
 
-BLEServer* pServer = nullptr;
-BLECharacteristic* pCharacteristic = nullptr;
-bool deviceConnected = false;
-int counter = 0;
+static const BLEUUID SERVICE_UUID("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
+static const BLEUUID CHARACTERISTIC_UUID("beb5483e-36e1-4688-b7f5-ea07361b26a8");
 
-class MyServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* pServer) {
-    deviceConnected = true;
-    Serial.println("BLE client connected!");
-  }
-  void onDisconnect(BLEServer* pServer) {
-    deviceConnected = false;
-    Serial.println("BLE client disconnected");
-    pServer->startAdvertising();
-  }
-};
+BLECharacteristic counterValue;
+uint32_t counter = 0;
+
+void stop(const char *what) {
+  Serial.printf("%s failed\\n", what);
+  while (true) delay(1000);
+}
 
 void setup() {
   Serial.begin(115200);
   delay(1000);
-  Serial.println("ESP32-C3 BLE Advertise Demo");
-  Serial.println("===========================");
-  Serial.println("Note: ESP32-C3 supports BLE 5.0 only (no Classic BT).");
-  Serial.println("BLE init is detected but communication is not emulated.");
-  Serial.println();
+  Serial.println("ESP32-C3 BLE advertise");
 
-  BLEDevice::init("Velxio-ESP32C3");
-  pServer = BLEDevice::createServer();
-  pServer->setCallbacks(new MyServerCallbacks());
+  if (!BLE.begin("Velxio-C3")) stop("BLE.begin");
+  BLEServer server = BLE.createServer();
+  if (!server) stop("createServer");
 
-  BLEService* pService = pServer->createService(SERVICE_UUID);
-  pCharacteristic = pService->createCharacteristic(
-    CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
-  pCharacteristic->addDescriptor(new BLE2902());
-  pCharacteristic->setValue("Hello from Velxio C3!");
+  server.onConnect([](BLEServer, const BLEConnInfo &conn) {
+    Serial.printf("client connected: %s\\n", conn.getAddress().toString().c_str());
+  });
+  server.onDisconnect([](BLEServer, const BLEConnInfo &, uint8_t) {
+    Serial.println("client disconnected, advertising again");
+    BLE.startAdvertising();
+  });
 
-  pService->start();
-  BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
-  pAdvertising->addServiceUUID(SERVICE_UUID);
-  pAdvertising->setScanResponse(true);
-  pAdvertising->start();
+  BLEService service = server.createService(SERVICE_UUID);
+  if (!service) stop("createService");
+  counterValue = service.createCharacteristic(CHARACTERISTIC_UUID, BLEProperty::Read | BLEProperty::Notify,
+                                              BLEPermission::ReadOpen);
+  if (!counterValue) stop("createCharacteristic");
+  counterValue.setValue(counter);
+  if (!server.start()) stop("server.start");
 
-  Serial.println("BLE advertising started!");
-  Serial.println("Device name: Velxio-ESP32C3");
-  Serial.printf("Service UUID: %s\\n", SERVICE_UUID);
+  BLEAdvertising advertising = BLE.getAdvertising();
+  advertising.addServiceUUID(SERVICE_UUID);
+  if (!advertising.start()) stop("advertising");
+
+  Serial.printf("advertising as %s\\n", BLE.getDeviceName().c_str());
 }
 
 void loop() {
-  if (deviceConnected) {
+  if (counterValue.getSubscribedCount() > 0) {
     counter++;
-    String value = "Count: " + String(counter);
-    pCharacteristic->setValue(value.c_str());
-    pCharacteristic->notify();
-    Serial.printf("Notified: %s\\n", value.c_str());
+    counterValue.setValue(counter);
+    counterValue.notify();
+    Serial.printf("notified: %lu\\n", (unsigned long)counter);
   }
   delay(2000);
 }
@@ -10063,75 +10057,68 @@ void loop() {
     id: 'esp32-ble-advertise',
     title: 'ESP32 BLE Advertise',
     description:
-      'Initialize BLE and start advertising. Note: BLE initialization is detected but actual BLE communication is not emulated in the current simulator.',
+      "A Bluetooth Low Energy server with the core's BLE library (BLE.h): one characteristic that a phone can read and subscribe to. Bluetooth is not simulated: the sketch is for a real board.",
     category: 'communication',
     difficulty: 'intermediate',
     boardType: 'esp32',
     boardFilter: 'esp32',
-    code: `#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+    code: `// ESP32: Bluetooth Low Energy with the core's BLE library (BLE.h)
+// A GATT server with one characteristic that a phone can read and subscribe
+// to: while somebody is subscribed, it is told a new count every two seconds.
+// Bluetooth is not simulated: in the simulator the sketch stops where it turns
+// the radio on. It is here to be flashed to a real board.
 
-#define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+#include <BLE.h>
 
-BLEServer* pServer = nullptr;
-BLECharacteristic* pCharacteristic = nullptr;
-bool deviceConnected = false;
-int counter = 0;
+static const BLEUUID SERVICE_UUID("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
+static const BLEUUID CHARACTERISTIC_UUID("beb5483e-36e1-4688-b7f5-ea07361b26a8");
 
-class MyServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* pServer) {
-    deviceConnected = true;
-    Serial.println("BLE client connected!");
-  }
-  void onDisconnect(BLEServer* pServer) {
-    deviceConnected = false;
-    Serial.println("BLE client disconnected");
-    // Restart advertising
-    pServer->startAdvertising();
-  }
-};
+BLECharacteristic counterValue;
+uint32_t counter = 0;
+
+void stop(const char *what) {
+  Serial.printf("%s failed\\n", what);
+  while (true) delay(1000);
+}
 
 void setup() {
   Serial.begin(115200);
   delay(1000);
-  Serial.println("ESP32 BLE Advertise Demo");
-  Serial.println("========================");
-  Serial.println("Note: BLE init is detected but communication");
-  Serial.println("is not emulated in the simulator.");
-  Serial.println();
+  Serial.println("ESP32 BLE advertise");
 
-  BLEDevice::init("Velxio-ESP32");
-  pServer = BLEDevice::createServer();
-  pServer->setCallbacks(new MyServerCallbacks());
+  if (!BLE.begin("Velxio-ESP32")) stop("BLE.begin");
+  BLEServer server = BLE.createServer();
+  if (!server) stop("createServer");
 
-  BLEService* pService = pServer->createService(SERVICE_UUID);
-  pCharacteristic = pService->createCharacteristic(
-    CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
-  pCharacteristic->addDescriptor(new BLE2902());
-  pCharacteristic->setValue("Hello from Velxio!");
+  server.onConnect([](BLEServer, const BLEConnInfo &conn) {
+    Serial.printf("client connected: %s\\n", conn.getAddress().toString().c_str());
+  });
+  server.onDisconnect([](BLEServer, const BLEConnInfo &, uint8_t) {
+    Serial.println("client disconnected, advertising again");
+    BLE.startAdvertising();
+  });
 
-  pService->start();
-  BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
-  pAdvertising->addServiceUUID(SERVICE_UUID);
-  pAdvertising->setScanResponse(true);
-  pAdvertising->start();
+  BLEService service = server.createService(SERVICE_UUID);
+  if (!service) stop("createService");
+  counterValue = service.createCharacteristic(CHARACTERISTIC_UUID, BLEProperty::Read | BLEProperty::Notify,
+                                              BLEPermission::ReadOpen);
+  if (!counterValue) stop("createCharacteristic");
+  counterValue.setValue(counter);
+  if (!server.start()) stop("server.start");
 
-  Serial.println("BLE advertising started!");
-  Serial.println("Device name: Velxio-ESP32");
-  Serial.printf("Service UUID: %s\\n", SERVICE_UUID);
+  BLEAdvertising advertising = BLE.getAdvertising();
+  advertising.addServiceUUID(SERVICE_UUID);
+  if (!advertising.start()) stop("advertising");
+
+  Serial.printf("advertising as %s\\n", BLE.getDeviceName().c_str());
 }
 
 void loop() {
-  if (deviceConnected) {
+  if (counterValue.getSubscribedCount() > 0) {
     counter++;
-    String value = "Count: " + String(counter);
-    pCharacteristic->setValue(value.c_str());
-    pCharacteristic->notify();
-    Serial.printf("Notified: %s\\n", value.c_str());
+    counterValue.setValue(counter);
+    counterValue.notify();
+    Serial.printf("notified: %lu\\n", (unsigned long)counter);
   }
   delay(2000);
 }

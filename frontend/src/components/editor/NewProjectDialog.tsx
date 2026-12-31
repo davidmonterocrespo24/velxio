@@ -22,6 +22,7 @@ import type { BoardKind } from '../../types/board';
 import { BOARD_KIND_LABELS, isStm32BoardKind } from '../../types/board';
 import { blockedByBoardGate, isProBoardKind } from '../../lib/proBoardGate';
 import {
+  getProBoard,
   listProBoards,
   subscribeProBoards,
   getProBoardsVersion,
@@ -177,7 +178,8 @@ const PREFERRED_BLINK_EXAMPLE: Record<string, string> = {
  *  until a starter is actually picked. */
 async function findBlinkExample(kind: string): Promise<ExampleProject | undefined> {
   const { exampleProjects } = await import('../../data/examples');
-  const preferredId = PREFERRED_BLINK_EXAMPLE[kind];
+  // An overlay board names its own first example (ProBoardDef.starter).
+  const preferredId = getProBoard(kind)?.starter?.exampleId ?? PREFERRED_BLINK_EXAMPLE[kind];
   if (preferredId) {
     const preferred = exampleProjects.find((e) => e.id === preferredId);
     if (preferred) return preferred;
@@ -241,7 +243,7 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
     const d = defs.find((x) => x.kind === k);
     return d ? [{ kind: d.kind, blurb: d.description }] : [];
   };
-  return [
+  const sections: StarterSection[] = [
     {
       title: 'Arduino',
       entries: [
@@ -316,6 +318,16 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
       ],
     },
   ];
+  // The boards that say themselves where their card goes (ProBoardDef.starter),
+  // after those the sections name.
+  const listed = new Set(sections.flatMap((s) => s.entries.map((e) => e.kind)));
+  for (const d of defs) {
+    if (!d.starter || listed.has(d.kind)) continue;
+    let section = sections.find((s) => s.title === d.starter!.section);
+    if (!section) sections.push((section = { title: d.starter.section, entries: [] }));
+    section.entries.push({ kind: d.kind, blurb: d.description });
+  }
+  return sections;
 }
 
 const ProPill: React.FC = () => (

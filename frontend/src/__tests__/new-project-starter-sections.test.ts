@@ -101,4 +101,22 @@ describe('NewProjectDialog starter sections', () => {
     )!;
     expect(m5.entries.map((e) => e.kind)).toEqual(['m5stack-core']);
   });
+
+  it('a board that names its section gets its card there, after the boards the section names', () => {
+    const defs = [
+      { ...def('some-new-kit', 'Some New Kit', 'a kit'), starter: { section: 'Espressif', exampleId: 'some-new-kit-hello' } },
+      def('esp32-p4', 'ESP32-P4-Function-EV', 'RISC-V flagship'),
+      { ...def('other-maker-board', 'Other', 'a board'), starter: { section: 'Other Maker' } },
+      // Named by a section already: its own word puts no second card there.
+      { ...def('m5stack-core', 'M5Stack Core', 'ESP32 all-in-one'), starter: { section: 'M5Stack' } },
+    ];
+    const sections = buildStarterSections(defs);
+    const kinds = (title: string) => sections.find((s) => s.title === title)?.entries.map((e) => e.kind);
+    expect(kinds('Espressif')).toEqual(['esp32-p4', 'some-new-kit']);
+    expect(kinds('M5Stack')).toEqual(['m5stack-core']);
+    // A section that the dialog does not have comes last.
+    expect(sections.at(-1)).toEqual({ title: 'Other Maker', entries: [{ kind: 'other-maker-board', blurb: 'a board' }] });
+    // Without such boards nothing changes.
+    expect(titles([])).toEqual(['Arduino', 'ESP32', 'STM32', 'Raspberry Pi']);
+  });
 });
