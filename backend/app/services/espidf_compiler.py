@@ -3106,30 +3106,46 @@ class ESPIDFCompiler:
     # with "No such file or directory" unless the dependency is declared
     # (the esp_camera.h lesson, generalized for the Espressif devkit
     # boards' display/touch stacks).
+    # Every row names one exact version. A range ("*", "^2.0.4") took whatever
+    # was newest on the day a build folder was first configured, so the same
+    # sketch could give another program after a deploy, and one bad release
+    # of a component stopped every build that used it.
     _MANAGED_COMPONENT_INCLUDES: tuple[tuple[str, str, str], ...] = (
-        (r'esp_camera\.h', 'espressif/esp32-camera', '^2.0.4'),
-        (r'esp_lcd_st77916\.h', 'espressif/esp_lcd_st77916', '*'),
-        (r'esp_lcd_touch_cst816s\.h', 'espressif/esp_lcd_touch_cst816s', '*'),
-        (r'esp_lcd_gc9a01\.h', 'espressif/esp_lcd_gc9a01', '*'),
-        (r'esp_lcd_ek79007\.h', 'espressif/esp_lcd_ek79007', '*'),
+        (r'esp_camera\.h', 'espressif/esp32-camera', '==2.2.0'),
+        (r'esp_lcd_st77916\.h', 'espressif/esp_lcd_st77916', '==2.0.2'),
+        (r'esp_lcd_touch_cst816s\.h', 'espressif/esp_lcd_touch_cst816s', '==1.1.2'),
+        (r'esp_lcd_gc9a01\.h', 'espressif/esp_lcd_gc9a01', '==2.0.4'),
+        (r'esp_lcd_ek79007\.h', 'espressif/esp_lcd_ek79007', '==2.0.2~1'),
         # The building blocks Espressif's OWN board demos are made of — the
         # C3-LCDkit knob_panel drives its WS2812 through led_strip and its
         # EC11 through knob+button, the P4 devkit's panel is a GT911, and
         # every audio demo on the VoCat/P4 goes through esp_codec_dev. A
         # visitor pasting official example code hit "No such file or
         # directory" on all four.
-        (r'led_strip\.h', 'espressif/led_strip', '*'),
-        (r'iot_button\.h', 'espressif/button', '*'),
-        (r'iot_knob\.h', 'espressif/knob', '*'),
-        (r'esp_lcd_touch_gt911\.h', 'espressif/esp_lcd_touch_gt911', '*'),
-        (r'esp_codec_dev\.h', 'espressif/esp_codec_dev', '*'),
+        (r'led_strip\.h', 'espressif/led_strip', '==3.1.1'),
+        (r'iot_button\.h', 'espressif/button', '==4.2.3'),
+        (r'iot_knob\.h', 'espressif/knob', '==1.1.0'),
+        (r'esp_lcd_touch_gt911\.h', 'espressif/esp_lcd_touch_gt911', '==1.2.2'),
+        (r'esp_codec_dev\.h', 'espressif/esp_codec_dev', '==1.6.2'),
         # LVGL and its BSP glue: every official board demo's UI is built on
         # them, so without these a visitor cannot paste a single screen of
         # esp-dev-kits code. The dependency is only declared when the source
         # includes the header, so nothing else pays for the bigger build.
-        (r'lvgl\.h', 'lvgl/lvgl', '*'),
-        (r'esp_lvgl_port\.h', 'espressif/esp_lvgl_port', '*'),
+        (r'lvgl\.h', 'lvgl/lvgl', '==9.6.1'),
+        (r'esp_lvgl_port\.h', 'espressif/esp_lvgl_port', '==2.9.3'),
+        # What ESP-IDF 6 moved out of its tree into the registry. A user of
+        # idf.py adds the dependency by hand; here nobody can, so the header
+        # asks for it. In an Arduino build the core brings cJSON itself, and
+        # MQTT only through RainMaker, which it leaves out on the ESP32-P4.
+        # The versions are those of the official core package.
+        (r'cJSON\.h', 'espressif/cjson', '==1.7.19~2'),
+        (r'cJSON_Utils\.h', 'espressif/cjson', '==1.7.19~2'),
+        (r'mqtt_client\.h', 'espressif/mqtt', '==1.2.0'),
+        (r'mqtt5_client\.h', 'espressif/mqtt', '==1.2.0'),
+        (r'network_provisioning/[a-z_]+\.h', 'espressif/network_provisioning', '==1.5.0'),
+        (r'usb/usb_host\.h', 'espressif/usb', '==1.7.0'),
     )
+
 
     def _strip_comments(self, code: str) -> str:
         """A commented-out #include is not an include (same rule the library
