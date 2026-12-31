@@ -1039,13 +1039,22 @@ class ArduinoCLIService:
                         esp32_flash_bytes = _ESP32_FLASH_BYTES.get(
                             applied.get("FlashSize", ""), esp32_flash_bytes,
                         )
+                    # Our definitions go into the properties the core leaves
+                    # empty for the user (compiler.*.extra_flags). They used to
+                    # replace build.extra_flags, which is the core's own: it
+                    # carries -DESP32=ESP32, the Core Debug Level, the cores of
+                    # the loop and event tasks, the board's definitions
+                    # (BOARD_HAS_PSRAM) and the USB mode, so `#ifdef ESP32` was
+                    # false in every sketch built here.
                     cmd = [self.cli_path, "compile", "--fqbn", esp32_fqbn,
                            "--build-property",
-                           "build.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1",
+                           "compiler.c.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1",
+                           "--build-property",
+                           "compiler.S.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1",
                            # Adafruit_BusIO 1.17.x dropped BitOrder on ESP32 3.x;
                            # this define restores it as uint8_t (the type it was).
                            "--build-property",
-                           "compiler.cpp.extra_flags=-DBitOrder=uint8_t"]
+                           "compiler.cpp.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1 -DBitOrder=uint8_t"]
                     # A partitions.csv beside the sketch: the core builds with
                     # it instead of the scheme's table, but checks the program
                     # against the scheme's size. A usable table is rewritten
