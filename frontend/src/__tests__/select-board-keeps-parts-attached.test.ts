@@ -268,6 +268,40 @@ describe('the chips of a canvas with several boards', () => {
     expect(seen()).toEqual([]);
   });
 
+  it('stay attached at a click when the board that was selected has no simulator, on a board that has one', async () => {
+    const seen = attaches();
+    const bench = await build({
+      boards: [UNO],
+      chips: [
+        { id: 'wired', ...COUNTER },
+        { id: 'loose', ...COUNTER },
+      ],
+      wires: [['A.7', 'wired.PULSE']],
+    });
+    const store = () => useSimulatorStore.getState();
+    const uno = bench.board('A').id;
+
+    // A board of a kind this build does not know has no simulator. With it
+    // selected, the chip that reaches no board is handed a stand-in for a
+    // simulator, and runs on the Uno all the same.
+    let other = '';
+    await act(async () => {
+      other = store().addBoard('a-board-this-build-does-not-know' as never, 600, 100);
+      store().setActiveBoardId(other);
+    });
+    await bench.frames(2);
+    expect(getBoardSimulator(other)).toBeUndefined();
+    expect(store().simulator).toBeNull();
+    await vi.waitFor(() => expect(chipHostBoard('loose')).toBe(uno));
+    seen();
+
+    for (const clicked of [uno, other, uno]) {
+      await act(async () => store().setActiveBoardId(clicked));
+      await bench.frames(2);
+    }
+    expect(seen()).toEqual([]);
+  });
+
   it('stay attached when a board they do not run on leaves the canvas, selected or not', async () => {
     const seen = attaches();
     const bench = await build({
