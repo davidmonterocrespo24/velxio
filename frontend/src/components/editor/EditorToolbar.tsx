@@ -1402,24 +1402,45 @@ export const EditorToolbar = ({
     }
 
     // Start every board (compiledProgram may have changed during compile).
-    const refreshed = useSimulatorStore.getState().boards;
-    for (const board of refreshed) {
-      if (board.running) continue;
-      if (isQemuBoardKind(board.boardKind) || board.compiledProgram || board.languageMode === 'micropython') {
-        // MicroPython boards get their firmware + project (re)loaded before
-        // every start, exactly like single Run does: the pending-program slot
-        // is consumed by each boot, so a re-run that skipped compileAllBoards
-        // (nothing changed) would otherwise boot into a bare REPL. The load
-        // is a setter, so doing it again right after compile-all is harmless.
-        if (board.languageMode === 'micropython') {
-          const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
-          const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
-          await loadMicroPythonProgram(board.id, pyFiles);
-        }
-        trackRunSimulation(board.boardKind);
-        reportRun(board.boardKind);
-        startBoard(board.id);
+    const toStart = useSimulatorStore
+      .getState()
+      .boards.filter(
+        (board) =>
+          !board.running &&
+          (isQemuBoardKind(board.boardKind) ||
+            board.compiledProgram ||
+            board.languageMode === 'micropython'),
+      );
+    // MicroPython boards get their firmware + project (re)loaded before
+    // every start, exactly like single Run does: the pending-program slot
+    // is consumed by each boot, so a re-run that skipped compileAllBoards
+    // (nothing changed) would otherwise boot into a bare REPL. The load
+    // is a setter, so doing it again right after compile-all is harmless.
+    //
+    // All of them before the first board starts. The load is awaited, and
+    // with a board already running the canvas took that wait to bring the
+    // remote boards along: an ESP32 further down the list was started before
+    // its program was in, started once more by the loop below, and counted as
+    // a board the canvas had started (velxio/velxio-prod#735).
+    for (const board of toStart) {
+      if (board.languageMode !== 'micropython') continue;
+      const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
+      const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
+      try {
+        await loadMicroPythonProgram(board.id, pyFiles);
+      } catch (err) {
+        // As when a board fails to build: nothing starts.
+        setMessage({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Failed to load MicroPython',
+        });
+        return;
       }
+    }
+    for (const board of toStart) {
+      trackRunSimulation(board.boardKind);
+      reportRun(board.boardKind);
+      startBoard(board.id);
     }
 
     // Run the chips: re-attach so they pick up the freshly compiled WASM/ROM.
