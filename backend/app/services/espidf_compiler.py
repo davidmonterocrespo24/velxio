@@ -4896,26 +4896,16 @@ class ESPIDFCompiler:
                     + ')\n'
                 )
 
-        # The -Werror relaxations the main component gets, for the same reason
-        # but stronger: these are LIBRARY sources the user cannot even edit.
-        # M5Stack's own MahonyAHRS.cpp (the fast inverse square root reading a
-        # float through a long*) fails under -Werror=uninitialized, which made
-        # installing the vendor's library kill every build that used it. Same
+        # What the main component gets, for LIBRARY sources the user cannot even
+        # edit: no warning stops an Arduino build (the template leaves only
+        # -Werror=return-type), and the narrowing of a constant inside braces,
+        # an error of the language itself, is let through as a warning. Same
         # INTERFACE-library caveat as defs_block: no sources, no options.
         warns_block = ''
         if cpp_files:
             warns_block = (
                 '# User libraries must compile as they do in the Arduino IDE.\n'
-                'target_compile_options(${COMPONENT_LIB} PRIVATE\n'
-                '    -Wno-error=comment -Wno-error=parentheses -Wno-error=sign-compare\n'
-                '    -Wno-error=narrowing -Wno-error=write-strings\n'
-                '    -Wno-error=missing-field-initializers -Wno-error=reorder\n'
-                '    -Wno-error=unused-variable -Wno-error=unused-but-set-variable\n'
-                '    -Wno-error=format -Wno-error=format-overflow\n'
-                '    -Wno-error=format-truncation -Wno-error=maybe-uninitialized\n'
-                '    -Wno-error=misleading-indentation -Wno-error=unused-function\n'
-                '    -Wno-error=char-subscripts -Wno-error=array-bounds\n'
-                '    -Wno-error=uninitialized)\n'
+                'target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error=narrowing)\n'
             )
 
         # The sketch's own folder, PRIVATE to these sources.
