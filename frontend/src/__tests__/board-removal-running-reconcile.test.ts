@@ -12,8 +12,8 @@
  * board's run state. `removeBoard` reassigned `activeBoardId` but never
  * re-derived `running`, so deleting the running/active board left it stale
  * at `true`. The UI then looked "running" and SimulatorCanvas's auto-start
- * effect (which treats `running` as a master switch for remote boards) span
- * a sibling board up. New Project hits the same path — it removes every
+ * effect (which then took `running` for a master switch of the remote boards)
+ * span a sibling board up. New Project hits the same path — it removes every
  * board in a loop. The fix re-derives `running` from the new active board
  * inside removeBoard.
  *

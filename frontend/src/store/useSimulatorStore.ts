@@ -6,6 +6,7 @@ import {
   deferUntilInstantEngine,
   getInstantEngine,
 } from '../lib/instantEngine';
+import { boardStartAsked } from '../simulation/remoteBoardAutostart';
 import {
   areProBoardsSettled,
   getBoardSeedFiles,
@@ -3657,7 +3658,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         // `activeBoardId` above, but used to leave `running` stale — so
         // deleting the running/active board left the UI stuck in a fake
         // "running" state, and SimulatorCanvas's auto-start effect (which
-        // treats `running` as a master switch for remote boards) then spun
+        // then took `running` for a master switch of the remote boards) spun
         // a sibling board up. Re-derive it from whatever board is active
         // now (false if none remain).
         const nextActive = activeBoardId
@@ -4900,6 +4901,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const boardKindOfBoard = (b: { boardKind: string }): string => b.boardKind;
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
+
+      // Somebody asks for this board: a run the canvas had started for it is
+      // not the canvas's to stop from here on (remoteBoardAutostart.ts). Said
+      // before the gates below, whether or not this start goes through.
+      boardStartAsked(boardId);
 
       // A kind this build does not know has no simulation behind it (addBoard,
       // velxio/velxio-prod#209): say why nothing starts, before any gate.

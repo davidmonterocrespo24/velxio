@@ -18,7 +18,11 @@ import {
 } from '../../lib/proBoardRegistry';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { openDeviceGateway } from '../../lib/openDeviceGateway';
-import { remoteBoardActions } from '../../simulation/remoteBoardAutostart';
+import {
+  cameAlong,
+  canvasRemoteBoards,
+  remoteBoardsFollow,
+} from '../../simulation/remoteBoardAutostart';
 import React, { useEffect, useState, useRef, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -928,24 +932,27 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   // a no-op with ?digitalgates=off.
   useEffect(() => mountDigitalGateEngine(), []);
 
-  // Auto-start/stop Pi bridges when simulation state changes: each remote
-  // board starts once per session, so a script that finished is not re-run
-  // (see remoteBoardAutostart.ts for the restart loop this prevents).
+  // The remote boards (Raspberry Pi 3, 4 and 5, and the ESP32, ESP32-S3 and
+  // ESP32-C3 DevKits) come along with the simulation and leave with it: each
+  // starts once per session, so a script that finished is not re-run, and
+  // only a run that was started from here is stopped from here
+  // (remoteBoardAutostart.ts has the rule and what it prevents).
   const startBoard = useSimulatorStore((s) => s.startBoard);
   const stopBoard = useSimulatorStore((s) => s.stopBoard);
-  const autoStartedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    const remoteBoards = boards.filter(
-      (b) =>
-        b.boardKind === 'raspberry-pi-3' ||
-        b.boardKind === 'raspberry-pi-4' ||
-        b.boardKind === 'raspberry-pi-5' ||
-        b.boardKind === 'esp32' ||
-        b.boardKind === 'esp32-s3' ||
-        b.boardKind === 'esp32-c3',
-    );
-    const { start, stop } = remoteBoardActions(running, remoteBoards, autoStartedRef.current);
-    start.forEach((id) => startBoard(id));
+    // Asked of the store, not of this render: `running` and `boards` say
+    // when to look, and the boards of a render can be behind the starts and
+    // stops of this very effect.
+    const now = () => useSimulatorStore.getState();
+    const { start, stop } = remoteBoardsFollow(now().running, now().boards, canvasRemoteBoards);
+    for (const id of start) {
+      startBoard(id);
+      cameAlong(
+        canvasRemoteBoards,
+        id,
+        now().boards.some((b) => b.id === id && b.running),
+      );
+    }
     stop.forEach((id) => stopBoard(id));
   }, [running, boards, startBoard, stopBoard]);
 
