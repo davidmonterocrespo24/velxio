@@ -292,6 +292,17 @@ export class SpiBus {
     return miso;
   }
 
+  /** The clocks a software master must let go by before the selected chip's
+   *  answer starts (see SpiDevice.readDummyBits): 0 for almost every chip. */
+  readDummyBits(): number {
+    let bits = 0;
+    for (const m of this.selectedList) {
+      const n = drives(m) ? (m.device.readDummyBits?.() ?? 0) : 0;
+      if (n > bits) bits = n;
+    }
+    return bits;
+  }
+
   /** The members currently selected, for the soft decoder and diagnostics. */
   selected(): readonly SpiMember[] {
     return this.selectedList;
