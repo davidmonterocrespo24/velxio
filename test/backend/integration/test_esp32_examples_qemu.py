@@ -153,7 +153,7 @@ void loop() {
 }
 """
 
-# Bug #3: uses arduino-esp32 3.x ledcAttach() — fails without velxio_compat.h shim.
+# Bug #3: uses arduino-esp32 3.x ledcAttach(), which the core has since 3.0.
 SKETCH_LEDC_RGB = r"""// ESP32 LEDC PWM - RGB LED color cycling
 #define R_PIN 16
 #define G_PIN 17
@@ -490,7 +490,7 @@ class TestEsp32CompileSuccess(unittest.TestCase):
                            f"BLE Advertise firmware looks suspiciously small: {len(fw)} bytes")
 
     def test_ledc_rgb_compiles(self):
-        # Bug #3 — velxio_compat.h shim provides ledcAttach() on 2.0.17.
+        # Bug #3 — ledcAttach() is the core's own since 3.0.
         fw = _compile_via_espidf(SKETCH_LEDC_RGB)
         self.assertGreater(len(fw), 100_000,
                            f"LEDC RGB firmware looks suspiciously small: {len(fw)} bytes")

@@ -84,7 +84,7 @@ class TheFirmwareLogsFromWarnUp(unittest.TestCase):
         compiler = ESPIDFCompiler()
         defaults = compiler._render_sdkconfig(
             compiler._normalize_options(None, 'esp32'), _TEMPLATE_DIR,
-            idf_target='esp32', use_idf5=True, arduino_mode=True,
+            idf_target='esp32', arduino_mode=True,
         )
         self.assertRegex(defaults, r'(?m)^CONFIG_LOG_DEFAULT_LEVEL_ERROR=y$')
         self.assertNotRegex(defaults, r'(?m)^CONFIG_LOG_DEFAULT_LEVEL_(INFO|DEBUG|VERBOSE)=y$')

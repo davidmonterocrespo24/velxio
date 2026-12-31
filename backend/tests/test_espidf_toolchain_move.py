@@ -102,9 +102,9 @@ def test_signature_prefers_version_txt(tmp_path, monkeypatch):
 
 def test_build_env_sets_esp_idf_version(tmp_path, monkeypatch, compiler):
     idf_root, _ = _tree(tmp_path)
-    compiler.idf_path = compiler.idf5_path = str(idf_root)
+    compiler.idf_path = str(idf_root)
     monkeypatch.delenv('ESP_IDF_VERSION', raising=False)
-    env = compiler._build_env('esp32p4', use_idf5=True, arduino_mode=False)
+    env = compiler._build_env('esp32p4', arduino_mode=False)
     assert env['ESP_IDF_VERSION'] == '6.1'
 
 
@@ -137,7 +137,7 @@ def test_s31_options_are_the_boards(compiler):
     opts = compiler._normalize_options({'flashSize': '16MB', 'cpuFreqMHz': 240, 'flashFreqMHz': '40'}, 'esp32s31')
     assert (opts['cpuFreqMHz'], opts['flashMode'], opts['flashFreqMHz'], opts['psram']) == (320, 'dio', '80', 'opi')
     assert compiler._normalize_options({'psram': 'disabled'}, 'esp32s31')['psram'] == 'disabled'
-    text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR, idf_target='esp32s31', use_idf5=True, arduino_mode=True)
+    text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR, idf_target='esp32s31', arduino_mode=True)
     for line in (
         'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_320=y', 'CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y', 'CONFIG_ESPTOOLPY_FLASHFREQ_80M=y',
         'CONFIG_SPIRAM_MODE_OCT=y', 'CONFIG_SPIRAM_SPEED_250M=y', 'CONFIG_SPIRAM_IGNORE_NOTFOUND=y',
@@ -150,7 +150,7 @@ def test_s31_options_are_the_boards(compiler):
 
 def test_cpu_speeds_are_the_chips_own(compiler):
     text = compiler._render_sdkconfig(
-        compiler._normalize_options(None, 'esp32c6'), _TEMPLATE_DIR, idf_target='esp32c6', use_idf5=True, arduino_mode=True
+        compiler._normalize_options(None, 'esp32c6'), _TEMPLATE_DIR, idf_target='esp32c6', arduino_mode=True
     )
     assert 'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y' in text
     assert 'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_120=n' in text
@@ -211,10 +211,10 @@ def test_tinyusb_goes_into_the_builds_of_the_chip_that_has_the_port(compiler, tm
     component.mkdir()
     (component / 'CMakeLists.txt').write_text('')
     monkeypatch.setenv('ARDUINO_TINYUSB_PATH', str(component))
-    compiler.arduino_path = compiler.arduino5_path = str(tmp_path / 'core')
-    assert compiler._build_env('esp32s31', use_idf5=True, arduino_mode=True)['ARDUINO_TINYUSB_PATH'] == str(component)
-    assert 'ARDUINO_TINYUSB_PATH' not in compiler._build_env('esp32s3', use_idf5=True, arduino_mode=True)
-    assert 'ARDUINO_TINYUSB_PATH' not in compiler._build_env('esp32s31', use_idf5=True, arduino_mode=False)
+    compiler.arduino_path = str(tmp_path / 'core')
+    assert compiler._build_env('esp32s31', arduino_mode=True)['ARDUINO_TINYUSB_PATH'] == str(component)
+    assert 'ARDUINO_TINYUSB_PATH' not in compiler._build_env('esp32s3', arduino_mode=True)
+    assert 'ARDUINO_TINYUSB_PATH' not in compiler._build_env('esp32s31', arduino_mode=False)
 
 
 # ── Log levels ───────────────────────────────────────────────────────────────
@@ -222,7 +222,7 @@ def test_tinyusb_goes_into_the_builds_of_the_chip_that_has_the_port(compiler, tm
 
 def _render(compiler, opts=None, target='esp32', arduino=True):
     return compiler._render_sdkconfig(
-        compiler._normalize_options(opts, target), _TEMPLATE_DIR, idf_target=target, use_idf5=True, arduino_mode=arduino
+        compiler._normalize_options(opts, target), _TEMPLATE_DIR, idf_target=target, arduino_mode=arduino
     )
 
 

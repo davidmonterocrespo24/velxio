@@ -140,7 +140,7 @@ class _Build:
         self.lines.clear()
         self.result = asyncio.run(ec.ESPIDFCompiler()._compile_in_dir(
             project, files, "esp32", progress_callback=self.lines.append,
-            arduino_mode=not pure_idf, use_idf5=True, pure_idf=pure_idf,
+            arduino_mode=not pure_idf, pure_idf=pure_idf,
             libraries_dir=self.root / "libs", **kw,
         ))
         self.main = project / "main"

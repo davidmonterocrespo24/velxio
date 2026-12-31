@@ -16,8 +16,8 @@ if(DEFINED ENV{VELXIO_PURE_SKETCH})
         INCLUDE_DIRS "."
     )
 
-    # Same -Werror relaxations as the Arduino branch: IDF's defaults are
-    # ruthless for user code pasted from tutorials.
+    # An ESP-IDF project keeps ESP-IDF's -Werror. These warnings are let
+    # through: IDF's defaults are ruthless for user code pasted from tutorials.
     target_compile_options(${COMPONENT_LIB} PRIVATE
         -Wno-error=comment
         -Wno-error=parentheses
@@ -167,55 +167,12 @@ elseif(DEFINED ENV{ARDUINO_ESP32_PATH})
             "LED_BUILTIN=2")
     endif()
 
-    # Relax `-Werror=` for user sketches. ESP-IDF defaults treat several
-    # warning categories as errors (-Werror=comment, -Werror=missing-field-
-    # initializers, etc.) which is great for IDF itself but ruthless for
-    # user Arduino code that often has nested /* */ comments,
-    # parenthesized macros, or other idioms that compile fine under
-    # arduino-cli's permissive defaults. Demoting these to plain warnings
-    # gives users the same "it just compiles" experience they expect from
-    # the Arduino IDE without disabling -Wall entirely.
-    target_compile_options(${COMPONENT_LIB} PRIVATE
-        -Wno-error=comment
-        -Wno-error=parentheses
-        -Wno-error=sign-compare
-        -Wno-error=narrowing
-        -Wno-error=write-strings
-        -Wno-error=missing-field-initializers
-        -Wno-error=reorder
-        # format and maybe-uninitialized earn their place the same way: two of
-        # M5Stack's OWN published Cardputer examples fail to build without
-        # them (SSHClient on a %lu given an int, mic_wav_record on a
-        # may-be-uninitialized local). Code that ships as a vendor example
-        # must compile here, or the emulator looks broken for a sketch that
-        # is not.
-        -Wno-error=format
-        # format-overflow/truncation are NOT covered by -Wno-error=format:
-        # GCC treats them as their own options. They fire on textbook Arduino
-        # code that arduino-cli accepts, e.g. `char buf[9]` for a "HH:MM:SS"
-        # sprintf — the compiler cannot prove a uint8_t promoted to int stays
-        # under three digits, though the values are a clock's. A round-clock
-        # sketch died on exactly that (2026-09).
-        -Wno-error=format-overflow
-        -Wno-error=format-truncation
-        # Style warnings that fire inside vendor library code the user cannot
-        # edit. TFT_eSPI's own Processors/TFT_eSPI_ESP32_S3.h trips
-        # misleading-indentation, which stopped the most popular display
-        # library on the site from building at all.
-        -Wno-error=misleading-indentation
-        -Wno-error=unused-function
-        -Wno-error=char-subscripts
-        # TFT_eSPI's ESP32-S3 processor header indexes a volatile register
-        # struct in a way GCC 14 reads as out of bounds. Vendor code, and it
-        # runs correctly on the silicon.
-        -Wno-error=array-bounds
-        -Wno-error=maybe-uninitialized
-        # uninitialized (the non-maybe flavour) fires inside the M5Stack
-        # library itself: MahonyAHRS.cpp's fast inverse square root reads the
-        # float through a long* — deliberate, thirty years old, and fatal
-        # under -Werror. Library code the user cannot edit must not stop
-        # their build.
-        -Wno-error=uninitialized)
+    # A warning does not stop a sketch's build: the project's CMakeLists.txt
+    # leaves -Werror=return-type as the only one that does, as in the Arduino
+    # IDE. One error of the language itself is still let through as a warning:
+    # a constant that does not fit its type inside braces (`char c[] = { 300 };`),
+    # which GCC refuses unless told otherwise, and which sketches have.
+    target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error=narrowing)
 else()
     # Pure ESP-IDF mode: main.c #includes sketch_translated.c
     idf_component_register(
