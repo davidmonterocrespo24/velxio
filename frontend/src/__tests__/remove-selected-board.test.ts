@@ -14,8 +14,10 @@
  * for the board's simulator after it had forgotten it, so the radio of a
  * Pico W kept its bridge for as long as the page lived.
  *
- * The canvas that is left with no board at all is in
- * canvas-without-board-keeps-time.test.ts: the bench here keeps its first.
+ * The canvas that is left with no board at all is in three other files, since
+ * the bench here keeps its first: emptied-canvas-is-of-no-board.test.ts (what
+ * the store holds then), canvas-mounts-on-no-board.test.ts (the canvas that
+ * mounts on it) and canvas-without-board-keeps-time.test.ts (a chip on it).
  */
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -248,7 +250,7 @@ describe('a board that is removed lets go of what is on its PIO', () => {
     expect(getBoardSimulator(id) === undefined, 'the board has no simulator left').toBe(true);
     // And it is said, with the board it was.
     expect(warned.mock.calls.map((call) => String(call[0]))).toContainEqual(
-      expect.stringContaining(id),
+      expect.stringContaining(`${id}: its PIO peripheral was not detached`),
     );
   });
 });

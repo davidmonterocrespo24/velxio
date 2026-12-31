@@ -83,4 +83,15 @@ it('the flat fields of a canvas whose boards were all removed are those of no bo
   // there is one, and it is not the Pico's.
   expect(typeof s.pinManager.onPinChange).toBe('function');
   expect(s.pinManager === picoPins, "the store's pin manager is still the Pico's").toBe(false);
+
+  // It is one object, whichever board went last: the parts with no board reach
+  // each other through it, and the canvas listens on it for them.
+  const ofNoBoard = s.pinManager;
+  await act(async () => store().setActiveBoardId(store().addBoard('raspberry-pi-pico', 100, 100)));
+  expect(store().pinManager === ofNoBoard, 'a board has a pin manager of its own').toBe(false);
+  await act(async () => store().removeBoard(store().boards[0].id));
+  expect(store().boards).toEqual([]);
+  expect(store().pinManager === ofNoBoard, 'the canvas with no board has the one it had').toBe(
+    true,
+  );
 });

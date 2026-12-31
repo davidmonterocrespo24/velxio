@@ -3092,9 +3092,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   });
 
   /**
-   * The same fields while no board is on the canvas: those of no board, and
-   * not those of the last one that was removed. `pinManager` stays an object,
-   * since the stand-in that a part with no board is handed reads it.
+   * Those fields while no board is on the canvas: those of no board, and not
+   * those of the last one that was removed. `pinManager` stays an object, and
+   * the same one each time: the stand-in that a part with no board is handed
+   * reads it, and the parts with no board reach each other through it.
+   * `boardType` and `boardPosition` are left as they were: a canvas with no
+   * board has no kind of its own, and the next board that is selected gives
+   * them its own.
    */
   const mirrorsOfNoBoard = () => ({
     simulator: null,

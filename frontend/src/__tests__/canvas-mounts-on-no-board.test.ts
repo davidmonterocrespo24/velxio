@@ -67,7 +67,6 @@ afterEach(async () => {
 describe('a canvas that mounts on no board', () => {
   it('makes no simulator for the first Uno, which is not there', async () => {
     // The page begins with its Uno, and an example with no board takes it off.
-    expect(store().boards.map((b) => b.id)).toEqual([FIRST_UNO]);
     removeEveryBoard();
 
     await mountCanvas();
@@ -84,8 +83,9 @@ describe('a canvas that mounts on no board', () => {
     removeEveryBoard();
     const esp32 = store().addBoard('esp32', 100, 100);
     store().setActiveBoardId(esp32);
-    expect(store().boardType).toBe('esp32');
     removeEveryBoard();
+    // The kind the store goes on naming is the one the bridge was made of.
+    expect(store().boardType).toBe('esp32');
 
     await mountCanvas();
 
@@ -108,5 +108,23 @@ describe('a canvas that mounts on no board', () => {
 
     expect(getBoardSimulator(uno) === its, 'the Uno has the simulator it had').toBe(true);
     expect(store().simulator === its, "and the store's is that one").toBe(true);
+  });
+
+  // Nor is this one new: a board that is there with no simulator gets one.
+  it('and gives one to a board that is there and has none', async () => {
+    removeEveryBoard();
+    // The record of a board with nothing behind it: what is left of one in a
+    // store whose boards were written back as they had been.
+    const id = store().addBoard('arduino-uno', 100, 100);
+    const record = store().boards.find((b) => b.id === id)!;
+    removeEveryBoard();
+    useSimulatorStore.setState({ boards: [record], activeBoardId: record.id });
+    expect(getBoardSimulator(record.id) === undefined, 'the board has no simulator').toBe(true);
+
+    await mountCanvas();
+
+    const made = getBoardSimulator(record.id);
+    expect(made === undefined, 'the board has a simulator now').toBe(false);
+    expect(store().simulator === made, "and the store's is that one").toBe(true);
   });
 });

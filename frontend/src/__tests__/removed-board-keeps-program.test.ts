@@ -222,6 +222,25 @@ describe('the new board first, then the old one off (#657)', () => {
     expect(sim().compiledHex).toBe('the build of the Uno');
   });
 
+  it('nor does the example stay built in the store when the new board was selected first', () => {
+    add('arduino-uno');
+    write(INO);
+    add('esp32');
+    sim().updateBoard('esp32', { compiledProgram: 'blink' });
+    // A click on the new board before the old one is taken off, which is the
+    // order the assistant works in too: the flat field is the example's build.
+    sim().setActiveBoardId('esp32');
+    expect(sim().compiledHex).toBe('blink');
+    const fate = fateOfProgram('group-arduino-uno', others('arduino-uno'));
+    expect(fate.kind === 'moves' && fate.to.id).toBe('esp32');
+
+    remove('arduino-uno');
+    expect(saved('group-esp32')).toEqual([INO]);
+    expect(board('esp32').compiledProgram).toBeNull();
+    expect(sim().activeBoardId).toBe('esp32');
+    expect(sim().compiledHex).toBeNull();
+  });
+
   it('to the newest of them, and never to one that has work of its own', () => {
     add('arduino-uno');
     write(INO);
