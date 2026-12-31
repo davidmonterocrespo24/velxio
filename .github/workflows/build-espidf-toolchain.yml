@@ -6,7 +6,6 @@ on:
     branches: [master]
     paths:
       - 'Dockerfile.espidf-toolchain'
-      - 'docker/espidf/**'
   workflow_dispatch:
 
 env:
