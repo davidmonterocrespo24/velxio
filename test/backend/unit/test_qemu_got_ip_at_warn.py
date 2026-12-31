@@ -77,11 +77,17 @@ def wifi_status_events(uart0: bytes, hostfwd_port: int = 18080) -> list[dict]:
 class TheFirmwareLogsFromWarnUp(unittest.TestCase):
 
     def test_the_idf_got_ip_line_is_below_the_builds_level(self):
-        """The premise: the template builds at WARN, and the IDF prints its
-        got-IP line at INFO, so a QEMU board never prints it."""
-        defaults = (REPO / 'backend/app/services/esp-idf-template/sdkconfig.defaults.in').read_text()
-        self.assertRegex(defaults, r'(?m)^CONFIG_LOG_DEFAULT_LEVEL_WARN=y$')
-        self.assertNotRegex(defaults, r'(?m)^CONFIG_LOG_DEFAULT_LEVEL_INFO=y$')
+        """The premise: a sketch is built at the official core's level, ERROR
+        (WARN until the move to Arduino core 4), and the IDF prints its got-IP
+        line at INFO, so a QEMU board never prints it."""
+        from app.services.espidf_compiler import ESPIDFCompiler, _TEMPLATE_DIR
+        compiler = ESPIDFCompiler()
+        defaults = compiler._render_sdkconfig(
+            compiler._normalize_options(None, 'esp32'), _TEMPLATE_DIR,
+            idf_target='esp32', use_idf5=True, arduino_mode=True,
+        )
+        self.assertRegex(defaults, r'(?m)^CONFIG_LOG_DEFAULT_LEVEL_ERROR=y$')
+        self.assertNotRegex(defaults, r'(?m)^CONFIG_LOG_DEFAULT_LEVEL_(INFO|DEBUG|VERBOSE)=y$')
         for uart0 in (WIFI_CONNECT, HTTP_SERVER):
             self.assertNotIn(b'sta ip:', uart0)
 
