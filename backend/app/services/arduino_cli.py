@@ -282,8 +282,11 @@ _ESP32_MENU_OPTIONS: dict[str, tuple[str, dict[str, str]]] = {
     "flashSize": ("FlashSize", {"4MB": "4M", "8MB": "8M", "16MB": "16M"}),
     "flashFreqMHz": ("FlashFreq", {"80": "80", "40": "40"}),
     "psram": ("PSRAM", {"disabled": "disabled", "enabled": "enabled", "opi": "opi"}),
+    # "off" is the menu's None. A saved "none" is from the time the menu did
+    # nothing in the ESP-IDF builds and every build was Error: not a choice.
     "coreDebugLevel": ("DebugLevel", {
-        v: v for v in ("none", "error", "warn", "info", "debug", "verbose")
+        "off": "none", "none": "error",
+        **{v: v for v in ("error", "warn", "info", "debug", "verbose")},
     }),
     "arduinoRunsOnCore": ("LoopCore", {"0": "0", "1": "1"}),
     "eventsRunOnCore": ("EventsCore", {"0": "0", "1": "1"}),
@@ -558,8 +561,13 @@ class ArduinoCLIService:
     # whose micronucleus tool is on github.com (digistump release) AND still
     # supports the FQBN options we use (clock=16pll, etc.). Compile-only —
     # micronucleus itself is never invoked here.
+    # esp32:esp32: the release that the ESP-IDF lane's own core starts from
+    # (docker/espidf/versions.env). Without a pin an install took the newest
+    # release of the day, so the same sketch behaved differently on a
+    # self-hosted or desktop install than on velxio.dev. Move it with that file.
     CORE_INSTALL_VERSIONS: dict[str, str] = {
         "ATTinyCore:avr": "1.4.1",
+        "esp32:esp32": "4.0.0",
     }
 
     # Made at the first search.
@@ -1031,13 +1039,22 @@ class ArduinoCLIService:
                         esp32_flash_bytes = _ESP32_FLASH_BYTES.get(
                             applied.get("FlashSize", ""), esp32_flash_bytes,
                         )
+                    # Our definitions go into the properties the core leaves
+                    # empty for the user (compiler.*.extra_flags). They used to
+                    # replace build.extra_flags, which is the core's own: it
+                    # carries -DESP32=ESP32, the Core Debug Level, the cores of
+                    # the loop and event tasks, the board's definitions
+                    # (BOARD_HAS_PSRAM) and the USB mode, so `#ifdef ESP32` was
+                    # false in every sketch built here.
                     cmd = [self.cli_path, "compile", "--fqbn", esp32_fqbn,
                            "--build-property",
-                           "build.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1",
+                           "compiler.c.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1",
+                           "--build-property",
+                           "compiler.S.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1",
                            # Adafruit_BusIO 1.17.x dropped BitOrder on ESP32 3.x;
                            # this define restores it as uint8_t (the type it was).
                            "--build-property",
-                           "compiler.cpp.extra_flags=-DBitOrder=uint8_t"]
+                           "compiler.cpp.extra_flags=-DARDUINO_ESP32_LCGAMBOA=1 -DBitOrder=uint8_t"]
                     # A partitions.csv beside the sketch: the core builds with
                     # it instead of the scheme's table, but checks the program
                     # against the scheme's size. A usable table is rewritten

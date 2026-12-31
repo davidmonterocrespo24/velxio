@@ -446,6 +446,7 @@
       },
       "experimentalSize": "{{size}}（試験的）",
       "debugOption": {
+        "off": "なし",
         "none": "なし",
         "error": "エラー",
         "warn": "警告",

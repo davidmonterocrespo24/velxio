@@ -446,6 +446,7 @@
       },
       "experimentalSize": "{{size}}（实验性）",
       "debugOption": {
+        "off": "无",
         "none": "无",
         "error": "错误",
         "warn": "警告",

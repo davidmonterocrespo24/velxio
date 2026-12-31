@@ -446,6 +446,7 @@
       },
       "experimentalSize": "{{size}} (experimentell)",
       "debugOption": {
+        "off": "Keine",
         "none": "Keine",
         "error": "Fehler",
         "warn": "Warnung",

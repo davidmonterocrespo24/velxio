@@ -26,7 +26,7 @@ def test_normalize_options_fills_defaults(compiler: ESPIDFCompiler) -> None:
     assert opts['flashMode'] == 'dio'
     assert opts['flashSize'] == '4MB'
     assert opts['psram'] == 'disabled'
-    assert opts['coreDebugLevel'] == 'none'
+    assert opts['coreDebugLevel'] == 'error'
     assert opts['arduinoRunsOnCore'] == 1
     assert opts['eventsRunOnCore'] == 1
 
@@ -220,7 +220,9 @@ def test_render_sdkconfig_debug_level_verbose(compiler: ESPIDFCompiler) -> None:
         {'coreDebugLevel': 'verbose'}, idf_target='esp32',
     )
     text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR)
-    assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL=5' in text
+    # The Kconfig choice, not the number that is derived from it.
+    assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL_VERBOSE=y' in text
+    assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL=' not in text
 
 
 def test_render_sdkconfig_arduino_running_core(compiler: ESPIDFCompiler) -> None:
@@ -535,8 +537,9 @@ def test_render_sdkconfig_c6_adapts_to_idf5(compiler: ESPIDFCompiler) -> None:
     # Non-C6 rendering is unchanged (regression guard).
     esp32_opts = compiler._normalize_options(None, idf_target='esp32')
     esp32_text = compiler._render_sdkconfig(esp32_opts, _TEMPLATE_DIR)
-    assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL=0' in esp32_text
-    assert 'CONFIG_ESP_TASK_WDT=n' in esp32_text
+    assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL_ERROR=y' in esp32_text
+    assert 'CONFIG_ESP_TASK_WDT_EN=y' in esp32_text
+    assert 'CONFIG_ESP_TASK_WDT_INIT=n' in esp32_text
 
 
 def test_bootloader_offsets_per_target(compiler: ESPIDFCompiler) -> None:
@@ -642,7 +645,7 @@ def test_render_sdkconfig_idf5_arduino_keeps_component_symbols(
         opts, _TEMPLATE_DIR, idf_target='esp32', use_idf5=True, arduino_mode=True
     )
     assert 'CONFIG_AUTOSTART_ARDUINO=n' in ard
-    assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL=0' in ard
+    assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL_ERROR=y' in ard
     assert 'CONFIG_BT_ENABLED=y' in ard
     assert 'CONFIG_ESP_TASK_WDT_EN=y' in ard  # WDT split still applies
     assert 'CONFIG_ESP_TASK_WDT_INIT=n' in ard
@@ -782,7 +785,7 @@ def test_sync_managed_components_forces_configure_when_manifest_is_new(
     compiler: ESPIDFCompiler, tmp_path, monkeypatch,
 ) -> None:
     camera = compiler._detect_managed_components(CAMERA_SKETCH)
-    assert camera == {'espressif/esp32-camera': '^2.0.4'}
+    assert camera == {'espressif/esp32-camera': '==2.2.0'}
 
     # Build 1: a bare sketch configures the dir; no manifest anywhere.
     project_dir = _prepare(tmp_path, monkeypatch)
@@ -794,7 +797,7 @@ def test_sync_managed_components_forces_configure_when_manifest_is_new(
     # the configure must run explicitly - ninja does not know the file.
     project_dir = _prepare(tmp_path, monkeypatch)
     assert compiler._sync_managed_components(project_dir, camera) is True
-    assert 'espressif/esp32-camera: "^2.0.4"' in manifest.read_text(encoding='utf-8')
+    assert 'espressif/esp32-camera: "==2.2.0"' in manifest.read_text(encoding='utf-8')
     os.utime(manifest, (_OLD_MTIME, _OLD_MTIME))  # "the configure ran after this"
 
     # Build 3: same camera sketch. Same bytes -> previous mtime handed back so
