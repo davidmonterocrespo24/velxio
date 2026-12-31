@@ -17,6 +17,7 @@ Two compilation modes:
 import asyncio
 import base64
 import contextlib
+import functools
 import hashlib
 import json
 import logging
@@ -411,25 +412,46 @@ def _cmake_unsafe_name_part(rel_path: Path) -> str | None:
     return None
 
 
+def _idf_tree_version(root: str) -> str:
+    """'6.1.1' from an ESP-IDF tree (tools/cmake/version.cmake), '' when it cannot be read."""
+    try:
+        text = Path(root, 'tools', 'cmake', 'version.cmake').read_text(encoding='utf-8')
+    except OSError:
+        return ''
+    found = dict(re.findall(r'IDF_VERSION_(MAJOR|MINOR|PATCH)\s+(\d+)', text))
+    return '.'.join(found[k] for k in ('MAJOR', 'MINOR', 'PATCH')) if len(found) == 3 else ''
+
+
+def _core_tree_version(root: str) -> str:
+    """'4.0.0' from an arduino-esp32 tree (package.json), '' when it cannot be read."""
+    try:
+        return str(json.loads(Path(root, 'package.json').read_text(encoding='utf-8')).get('version') or '')
+    except (OSError, ValueError):
+        return ''
+
+
+def _tree_id(root: str, number: str) -> str:
+    """version.txt when the image wrote one (`git describe`, so a commit after a
+    release has a name of its own), else the release number the tree carries."""
+    try:
+        text = Path(root, 'version.txt').read_text(encoding='utf-8').strip()
+    except OSError:
+        text = ''
+    return text or number
+
+
+@functools.lru_cache(maxsize=None)
 def _idf_version_signature() -> str:
-    """Snapshot of the ESP-IDF + arduino-esp32 toolchain version. Used to
-    invalidate persistent build dirs after an upstream submodule bump (the
-    cached object files on disk are no longer ABI-compatible)."""
-    parts = []
-    idf_version_file = Path('/opt/esp-idf/version.txt')
-    if idf_version_file.exists():
-        parts.append(idf_version_file.read_text(encoding='utf-8').strip())
-    arduino_version_file = Path('/opt/arduino-esp32/version.txt')
-    if arduino_version_file.exists():
-        parts.append(arduino_version_file.read_text(encoding='utf-8').strip())
-    if not parts:
-        # Fall back to mtime of the IDF tree root — coarse but stable per
-        # image build.
-        try:
-            parts.append(str(int(Path('/opt/esp-idf').stat().st_mtime)))
-        except OSError:
-            parts.append('unknown')
-    return '|'.join(parts)
+    """What the installed toolchain says it is: 'idf-v6.1.1|core-4.0.1'.
+
+    A build dir (its objects, its cmake cache) and a stored firmware belong to
+    exactly one of these, so it is part of the key of both, and a chip's build
+    dirs are wiped when it changes."""
+    idf_root = os.environ.get('IDF_PATH') or '/opt/esp-idf'
+    core_root = os.environ.get('ARDUINO_ESP32_PATH') or '/opt/arduino-esp32'
+    idf = _tree_id(idf_root, _idf_tree_version(idf_root))
+    core = _tree_id(core_root, _core_tree_version(core_root))
+    return f"idf-{idf or 'unknown'}|core-{core or 'none'}"
 
 
 # Type for live progress callback. Called from a worker thread for every
@@ -7157,7 +7179,7 @@ class ESPIDFCompiler:
                     # A v4.4 and a v5 build (or arduino vs pure-IDF) must
                     # never share a configured build/ — the cmake cache and
                     # every object file are tied to the IDF tree.
-                    + f'|idf:{5 if use_idf5 else 4}|ard:{int(arduino_mode)}'
+                    + f'|idf:{_idf_version_signature()}|ard:{int(arduino_mode)}'
                     # The user-libs layout changes every object path and the
                     # component's include list, so the two modes must never
                     # share a configured build/ (stale objects + cmake cache).

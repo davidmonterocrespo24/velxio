@@ -117,6 +117,11 @@ def _toolchain_epoch() -> str:
             h.update(path.read_bytes())
     except OSError:
         h.update(b"?")
+    # The installed toolchain itself: an image with another ESP-IDF or another
+    # core must not serve the firmware that this one built.
+    from app.services.espidf_compiler import _idf_version_signature
+
+    h.update(_idf_version_signature().encode())
     return h.hexdigest()[:16]
 
 
