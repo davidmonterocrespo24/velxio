@@ -2836,6 +2836,29 @@ class ESPIDFCompiler:
                 return self._mcu_cache[key]
         return None
 
+    def _unknown_board(self, board_fqbn: str) -> str | None:
+        """The board id of an `esp32:esp32:<id>` name that the installed core
+        does not define and whose name tells no chip either; None otherwise.
+
+        Such a name used to be built as a classic ESP32, whatever chip the
+        board has. Without a readable boards.txt nothing is refused."""
+        parts = board_fqbn.split(':')
+        if len(parts) < 3 or parts[0] != 'esp32' or parts[1] != 'esp32':
+            return None
+        board_id = parts[2]
+        if not board_id or self._boards_txt_mcu(board_fqbn):
+            return None
+        f = board_id.lower()
+        if re.search(r'esp32-?(s31|s3|s2|c3|c5|c6|p4)', f) or f in ('esp32', 'esp32dev', 'esp32cam'):
+            return None
+        roots = (
+            os.environ.get('ARDUINO_ESP32_V3_PATH', '/opt/arduino-esp32-3'),
+            os.environ.get('ARDUINO_ESP32_PATH', '/opt/arduino-esp32'),
+        )
+        if not any(r and (Path(r) / 'boards.txt').is_file() for r in roots):
+            return None
+        return board_id
+
     # Cache: boards.txt is a few hundred KB and never changes at runtime.
     _variant_cache: dict = {}
 
@@ -7118,6 +7141,18 @@ class ESPIDFCompiler:
                 'stderr': '',
             }
 
+        unknown_board = self._unknown_board(board_fqbn)
+        if unknown_board:
+            return {
+                'success': False,
+                'error': (
+                    f"The board '{unknown_board}' is not a board of the installed Arduino core "
+                    f"(arduino-esp32 {self._arduino_core_version(self.arduino5_path or self.arduino_path) or '?'}), "
+                    'so the chip it carries is not known.'
+                ),
+                'stdout': '',
+                'stderr': '',
+            }
         idf_target = self._idf_target(board_fqbn)
 
         # IDF5-only targets (esp32c6) need their own toolchain install —
