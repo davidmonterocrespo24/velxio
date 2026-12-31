@@ -3145,6 +3145,10 @@ class ESPIDFCompiler:
         (r'mqtt5_client\.h', 'espressif/mqtt', '==1.2.0'),
         (r'network_provisioning/[a-z_]+\.h', 'espressif/network_provisioning', '==1.5.0'),
         (r'usb/usb_host\.h', 'espressif/usb', '==1.7.0'),
+        # The ESP-Mosaico's panel (CO5300, QSPI) and its touch controller: the
+        # core has the board's pins and no driver for either.
+        (r'esp_lcd_co5300\.h', 'espressif/esp_lcd_co5300', '==2.2.0'),
+        (r'esp_lcd_touch_cst9220\.h', 'espressif/esp_lcd_touch_cst9220', '==0.1.2'),
     )
 
 
