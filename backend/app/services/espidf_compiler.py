@@ -97,7 +97,7 @@ _TEMPLATE_DIR = Path(__file__).parent / 'esp-idf-template'
 
 # Files this pipeline owns inside main/ in Arduino mode: the app_main() wrapper
 # that calls setup()/loop() (main.cpp), the pure-C twin the template ships,
-# the translated sketch, the compat header and the two configure inputs. A
+# the translated sketch and the two configure inputs. A
 # user file with one of these names used to be written straight over them.
 # Measured 2026-09-15: a project carrying its own `main.cpp` (a helper, no
 # app_main) shadowed the wrapper, left a main.cpp.obj without the symbol in
@@ -110,7 +110,6 @@ _MAIN_RESERVED_NAMES = frozenset(n.casefold() for n in (
     'main.c',
     'sketch.ino.cpp',
     'sketch_translated.c',
-    'velxio_compat.h',
     'CMakeLists.txt',
     'idf_component.yml',
 ))
@@ -7590,7 +7589,7 @@ class ESPIDFCompiler:
             # Pure ESP-IDF mode (issue #139): the user's files ARE the main
             # component sources — app_main() entry point, IDF APIs, compiled
             # by the template CMake's VELXIO_PURE_SKETCH glob branch. No
-            # Arduino wrap, no velxio_compat.h, no Arduino libraries.
+            # Arduino wrap, no Arduino libraries.
             main_dir = project_dir / 'main'
             # Template / other-mode leftovers must not reach the pure glob
             # (main.cpp would drag in setup()/loop() references; a stale
