@@ -815,11 +815,8 @@ class TheScopedRetry(_Spec):
         idf.mkdir()
         c = _compiler()
         c.idf_path = str(idf)
-        c.idf5_path = ''
         c.arduino_path = str(idf)
         c.has_arduino = True
-        c.arduino5_path = ''
-        c.has_arduino5 = False
         c._core_headers_cache = frozenset(c._CORE_ESP32_HEADERS)
         c._find_arduino_libraries_dir = lambda: libs
 

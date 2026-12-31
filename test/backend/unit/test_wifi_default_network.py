@@ -57,7 +57,7 @@ def _build(files: list[dict], *, pure_idf: bool = False) -> tuple[Path, list[str
         asyncio.run(ec.ESPIDFCompiler()._compile_in_dir(
             project, files, 'esp32',
             progress_callback=lines.append,
-            arduino_mode=not pure_idf, use_idf5=True, pure_idf=pure_idf,
+            arduino_mode=not pure_idf, pure_idf=pure_idf,
             libraries_dir=root / 'libs',
         ))
     return project / 'main', lines, td

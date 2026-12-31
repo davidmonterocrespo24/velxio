@@ -46,9 +46,6 @@ def make_compiler() -> ESPIDFCompiler:
     comp.idf_path = ''
     comp.arduino_path = ''
     comp.has_arduino = False
-    comp.idf5_path = ''
-    comp.arduino5_path = ''
-    comp.has_arduino5 = False
     return comp
 
 

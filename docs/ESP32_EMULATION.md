@@ -100,11 +100,12 @@ git clone --branch 3.3.10 --depth=1 --recursive --shallow-submodules \
     https://github.com/espressif/arduino-esp32.git /opt/arduino-esp32-3
 ```
 
-`espidf_compiler` discovers both at those paths. Elsewhere, point it there
-with `IDF5_PATH` and `ARDUINO_ESP32_5_PATH` (and set `IDF_PATH` /
-`ARDUINO_ESP32_PATH` to the same trees for the code paths that read the
-legacy names). `VELXIO_ARDUINO_IDF5=0` forces a 4.4-era tree when one is
-installed alongside; `=1` forces v5.
+`espidf_compiler` builds every chip with one pair of trees: set `IDF_PATH`
+and `ARDUINO_ESP32_PATH` to them (the ESP-IDF lane is on only when `IDF_PATH`
+names a tree). The older names `IDF5_PATH` and `ARDUINO_ESP32_5_PATH`, and the
+two folders above, are still read: where one is there, it is the tree, or the
+core, that builds. There is no second toolchain to choose any more
+(`VELXIO_ARDUINO_IDF5` is gone).
 
 Without ESP-IDF the backend falls back to arduino-cli. Use the 3.x core
 there too, or velxio.dev sketches will not compile:

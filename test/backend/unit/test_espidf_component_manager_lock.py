@@ -189,7 +189,7 @@ def _new_project(root: Path, name: str) -> Path:
 
 async def _compile(compiler, project: Path) -> dict:
     return await compiler._compile_in_dir(
-        project, _FILES, 'esp32', pure_idf=True, arduino_mode=False, use_idf5=True,
+        project, _FILES, 'esp32', pure_idf=True, arduino_mode=False,
     )
 
 

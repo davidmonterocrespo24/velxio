@@ -57,7 +57,7 @@ class _Build(unittest.TestCase):
         with mock.patch.object(ec, '_run_with_streaming', side_effect=_fake_toolchain):
             asyncio.run(ec.ESPIDFCompiler()._compile_in_dir(
                 project, files, 'esp32', progress_callback=self.lines.append,
-                arduino_mode=True, use_idf5=True, libraries_dir=root / 'libs',
+                arduino_mode=True, libraries_dir=root / 'libs',
                 custom_wifi_ssids=custom_wifi_ssids,
             ))
         self.main = project / 'main'

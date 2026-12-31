@@ -101,9 +101,6 @@ def make_compiler() -> ESPIDFCompiler:
     comp.idf_path = ''
     comp.arduino_path = ''
     comp.has_arduino = False
-    comp.idf5_path = ''
-    comp.arduino5_path = ''
-    comp.has_arduino5 = False
     return comp
 
 
@@ -134,12 +131,10 @@ class PrecompiledAbiBase(unittest.TestCase):
         archive.write_bytes(ar_archive(members))
         return lib
 
-    def resolve(self, idf5: bool = True):
-        # ESP-IDF 5 is what every build uses unless told otherwise.
-        kwargs = {} if idf5 else {'idf5': False}
+    def resolve(self):
         return self.comp._resolve_library_components(
             ['RosLike.h'], self.arduino_libs, self.esp32_libs,
-            'arduino-esp32', self.user_libs, idf_target='esp32', **kwargs,
+            'arduino-esp32', self.user_libs, idf_target='esp32',
         )
 
     def linked(self) -> bool:
@@ -194,19 +189,6 @@ class TestArchivesThatLink(PrecompiledAbiBase):
         self.resolve()
         self.assertTrue(self.linked())
 
-    def test_an_esp_idf_4_build_takes_an_esp_idf_4_archive(self):
-        self.library([('core.c.obj', elf_object({'roslike_init': GLOBAL}, IDF4_GCC))])
-        self.resolve(idf5=False)
-        self.assertTrue(self.linked())
-
-    def test_an_esp_idf_4_build_takes_an_esp_idf_5_archive_as_before(self):
-        """Only with VELXIO_ARDUINO_IDF5=0 or no ESP-IDF 5 installed. No failure
-        of it is known, and refusing it by toolchain alone blocked bsec2's S3
-        and C3 archives, which linked before #214."""
-        self.library([('core.c.obj', elf_object({'roslike_init': GLOBAL}, IDF5_GCC))])
-        self.resolve(idf5=False)
-        self.assertTrue(self.linked())
-
     def test_an_archive_without_a_build_record_links_as_before(self):
         """No .comment (a stripped archive) and no runtime helpers: nothing to
         judge by, so the link decides, as before #214."""
@@ -227,8 +209,8 @@ class TestTheCompileSaysSo(PrecompiledAbiBase):
             ('rcutils.c.obj', elf_object({'rcutils_init': GLOBAL, '__atomic_load_8': GLOBAL}, IDF4_GCC)),
         ])
         comp = make_compiler()
-        comp.arduino5_path = str(self.tmp / 'arduino-esp32')
-        comp.has_arduino5 = True
+        comp.arduino_path = str(self.tmp / 'arduino-esp32')
+        comp.has_arduino = True
         (self.tmp / 'arduino-esp32' / 'libraries').mkdir(parents=True)
         project = self.tmp / 'project'
         shutil.copytree(espidf_mod._TEMPLATE_DIR, project)
@@ -242,7 +224,7 @@ class TestTheCompileSaysSo(PrecompiledAbiBase):
                   'content': '#include <RosLike.h>\nvoid setup(){ roslike_init(); }\nvoid loop(){}\n'}]
         with mock.patch.object(espidf_mod, '_run_with_streaming', side_effect=fake_run):
             result = asyncio.run(comp._compile_in_dir(
-                project, files, 'esp32', arduino_mode=True, use_idf5=True,
+                project, files, 'esp32', arduino_mode=True,
                 libraries_dir=self.arduino_libs, allowed_libraries={'RosLike'},
             ))
         self.assertFalse(result.get('success'))

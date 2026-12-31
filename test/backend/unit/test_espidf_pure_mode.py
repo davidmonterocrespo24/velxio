@@ -30,9 +30,6 @@ def make_compiler(has_arduino: bool = True) -> ESPIDFCompiler:
     # half of that pair too. Only a v4.4 + 2.x core is declared here, which
     # keeps these tests on the legacy path and leaves the choice itself to
     # the tests that actually cover it.
-    comp.idf5_path = ''
-    comp.arduino5_path = ''
-    comp.has_arduino5 = False
     return comp
 
 

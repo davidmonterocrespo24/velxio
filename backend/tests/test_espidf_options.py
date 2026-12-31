@@ -219,7 +219,7 @@ def test_render_sdkconfig_debug_level_verbose(compiler: ESPIDFCompiler) -> None:
     opts = compiler._normalize_options(
         {'coreDebugLevel': 'verbose'}, idf_target='esp32',
     )
-    text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR)
+    text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR, arduino_mode=True)
     # The Kconfig choice, not the number that is derived from it.
     assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL_VERBOSE=y' in text
     assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL=' not in text
@@ -230,7 +230,7 @@ def test_render_sdkconfig_arduino_running_core(compiler: ESPIDFCompiler) -> None
     opts = compiler._normalize_options(
         {'arduinoRunsOnCore': 0, 'eventsRunOnCore': 0}, idf_target='esp32',
     )
-    text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR)
+    text = compiler._render_sdkconfig(opts, _TEMPLATE_DIR, arduino_mode=True)
     assert 'CONFIG_ARDUINO_RUNNING_CORE=0' in text
     assert 'CONFIG_ARDUINO_EVENT_RUNNING_CORE=0' in text
     # The integers above are derived (no prompt): Kconfig ignores them. The
@@ -243,7 +243,7 @@ def test_render_sdkconfig_arduino_running_core(compiler: ESPIDFCompiler) -> None
 def test_render_sdkconfig_arduino_running_core_default_is_core_1(compiler: ESPIDFCompiler) -> None:
     from app.services.espidf_compiler import _TEMPLATE_DIR
     text = compiler._render_sdkconfig(compiler._normalize_options(None, idf_target='esp32s3'), _TEMPLATE_DIR,
-                                      idf_target='esp32s3', use_idf5=True, arduino_mode=True)
+                                      idf_target='esp32s3', arduino_mode=True)
     assert 'CONFIG_ARDUINO_RUN_CORE1=y' in text
     assert 'CONFIG_ARDUINO_EVENT_RUN_CORE1=y' in text
 
@@ -534,9 +534,9 @@ def test_render_sdkconfig_c6_adapts_to_idf5(compiler: ESPIDFCompiler) -> None:
     assert 'CONFIG_ESP_TASK_WDT=n' not in text
     # The clamped CPU frequency is rendered.
     assert 'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y' in text
-    # Non-C6 rendering is unchanged (regression guard).
+    # An Arduino build keeps the core's own settings.
     esp32_opts = compiler._normalize_options(None, idf_target='esp32')
-    esp32_text = compiler._render_sdkconfig(esp32_opts, _TEMPLATE_DIR)
+    esp32_text = compiler._render_sdkconfig(esp32_opts, _TEMPLATE_DIR, arduino_mode=True)
     assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL_ERROR=y' in esp32_text
     assert 'CONFIG_ESP_TASK_WDT_EN=y' in esp32_text
     assert 'CONFIG_ESP_TASK_WDT_INIT=n' in esp32_text
@@ -551,40 +551,81 @@ def test_bootloader_offsets_per_target(compiler: ESPIDFCompiler) -> None:
         assert offsets.get(target, 0x0) == 0x0
 
 
-def test_arduino_supports_target_requires_3x_core_for_c6(
-    compiler: ESPIDFCompiler,
-) -> None:
-    # esp32c6 needs the 3.x core (IDF 5.x based); the 2.x core can never
-    # build it. Classic targets build with either core.
-    compiler.has_arduino = True       # 2.x core present
-    compiler.has_arduino5 = False     # no 3.x core
-    assert compiler._arduino_supports_target('esp32') is True
-    assert compiler._arduino_supports_target('esp32c3') is True
-    assert compiler._arduino_supports_target('esp32c6') is False
-
-    compiler.has_arduino5 = True      # 3.x core present -> C6 buildable
-    assert compiler._arduino_supports_target('esp32c6') is True
-
-    # No core at all -> nothing Arduino-buildable.
+def test_one_core_builds_every_chip(compiler: ESPIDFCompiler) -> None:
+    # One toolchain: where a core is installed, a sketch for any chip is an
+    # Arduino build; the environment of the build names that one core.
+    compiler.arduino_path = r'C:\core\arduino-esp32'
+    compiler.has_arduino = True
+    for target in ('esp32', 'esp32c3', 'esp32c6', 'esp32s31'):
+        env = compiler._build_env(target)
+        assert env['ARDUINO_ESP32_PATH'] == r'C:\core\arduino-esp32'
+    assert 'ARDUINO_ESP32_PATH' not in compiler._build_env('esp32', pure_idf=True)
     compiler.has_arduino = False
-    compiler.has_arduino5 = False
-    assert compiler._arduino_supports_target('esp32') is False
-    assert compiler._arduino_supports_target('esp32c6') is False
+    assert 'ARDUINO_ESP32_PATH' not in compiler._build_env('esp32')
 
 
-def test_arduino_path_for_picks_core_by_idf_major(
-    compiler: ESPIDFCompiler,
-) -> None:
-    compiler.arduino_path = r'C:\v2\arduino-esp32'
-    compiler.arduino5_path = r'C:\v5\arduino-esp32'
-    assert compiler._arduino_path_for(use_idf5=True) == r'C:\v5\arduino-esp32'
-    assert compiler._arduino_path_for(use_idf5=False) == r'C:\v2\arduino-esp32'
-    # Falls back to whichever exists when the preferred one is absent.
-    compiler.arduino5_path = ''
-    assert compiler._arduino_path_for(use_idf5=True) == r'C:\v2\arduino-esp32'
-    compiler.arduino5_path = r'C:\v5\arduino-esp32'
-    compiler.arduino_path = ''
-    assert compiler._arduino_path_for(use_idf5=False) == r'C:\v5\arduino-esp32'
+def _fake_idf(root, major: int, minor: int = 0):
+    (root / 'tools' / 'cmake').mkdir(parents=True)
+    (root / 'tools' / 'cmake' / 'version.cmake').write_text(
+        f'set(IDF_VERSION_MAJOR {major})\nset(IDF_VERSION_MINOR {minor})\nset(IDF_VERSION_PATCH 0)\n'
+    )
+    return root
+
+
+def test_a_tree_under_the_old_names_is_the_tree(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server set up when there were two toolchains named the newer tree
+    IDF5_PATH and its core ARDUINO_ESP32_5_PATH. Its builds ran on that pair,
+    and they still do."""
+    old = _fake_idf(tmp_path / 'idf4', 4, 4)
+    new = _fake_idf(tmp_path / 'idf6', 6, 1)
+    core_old = tmp_path / 'core2'; core_old.mkdir()
+    core_new = tmp_path / 'core4'; core_new.mkdir()
+    monkeypatch.setenv('IDF_PATH', str(old))
+    monkeypatch.setenv('ARDUINO_ESP32_PATH', str(core_old))
+    monkeypatch.setenv('IDF5_PATH', str(new))
+    monkeypatch.setenv('ARDUINO_ESP32_5_PATH', str(core_new))
+    compiler = ESPIDFCompiler()
+    assert compiler.idf_path == str(new)
+    assert compiler.arduino_path == str(core_new)
+    assert compiler.has_arduino and not compiler._idf4()
+    assert compiler._build_env('esp32', arduino_mode=True)['IDF_PATH'] == str(new)
+
+    # Without them, IDF_PATH and ARDUINO_ESP32_PATH name the one pair.
+    monkeypatch.delenv('IDF5_PATH')
+    monkeypatch.delenv('ARDUINO_ESP32_5_PATH')
+    monkeypatch.setenv('IDF_PATH', str(new))
+    compiler = ESPIDFCompiler()
+    assert compiler.idf_path == str(new)
+    assert compiler.arduino_path == str(core_old)
+
+    # The old name alone never made the service available, and does not now.
+    monkeypatch.delenv('IDF_PATH')
+    monkeypatch.setenv('IDF5_PATH', str(new))
+    compiler = ESPIDFCompiler()
+    if not compiler.available:           # no tree at a default place on this machine
+        assert compiler.idf_path == ''
+
+
+def test_a_server_with_esp_idf_4_keeps_its_settings(tmp_path, compiler: ESPIDFCompiler) -> None:
+    """Only an ESP-IDF project can build on a 4.x tree (the template's Arduino
+    part needs ESP-IDF 5's build functions). It gets the settings under the
+    names 4.x knows, and the chips that 4.x does not have are refused."""
+    import asyncio
+    from app.services.espidf_compiler import _TEMPLATE_DIR
+    opts = compiler._normalize_options(None, idf_target='esp32')
+    current = compiler._render_sdkconfig(opts, _TEMPLATE_DIR)
+    compiler.idf_path = str(_fake_idf(tmp_path / 'idf4', 4, 4))
+    assert compiler._idf4()
+    legacy = compiler._render_sdkconfig(opts, _TEMPLATE_DIR)
+    assert legacy != current
+    assert set(current.splitlines()) < set(legacy.splitlines())   # 5 and later: the same lines, less the old names
+    result = asyncio.run(compiler.compile(
+        [{'name': 'main.c', 'content': 'void app_main(void) {}'}], 'esp32:esp32:esp32c6', pure_idf=True,
+    ))
+    assert result['success'] is False and 'requires ESP-IDF v5.x' in result['error']
+    compiler.idf_path = str(_fake_idf(tmp_path / 'idf6', 6, 1))
+    assert not compiler._idf4()
+    assert compiler._render_sdkconfig(opts, _TEMPLATE_DIR) == current
 
 
 def test_contains_app_main_detection(compiler: ESPIDFCompiler) -> None:
@@ -595,45 +636,6 @@ def test_contains_app_main_detection(compiler: ESPIDFCompiler) -> None:
     assert not compiler._contains_app_main('// call app_main() later')
 
 
-def test_use_idf5_policy(
-    compiler: ESPIDFCompiler, tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """IDF v5 is the default toolchain for the family; v4.4 remains only
-    where the arduino-esp32 2.x core forces it (and as the no-v5 fallback).
-    """
-    monkeypatch.delenv('VELXIO_ARDUINO_IDF5', raising=False)
-    compiler.idf5_path = str(tmp_path)  # pretend a v5 install exists
-
-    # esp32c6 requires v5 regardless of mode.
-    assert compiler._use_idf5('esp32c6', arduino_mode=False) is True
-    # Pure-IDF builds default to v5 for the whole family.
-    for target in ('esp32', 'esp32s3', 'esp32c3'):
-        assert compiler._use_idf5(target, arduino_mode=False) is True
-
-    # Arduino sketches without a 3.x core fall back to v4.4 (2.x core).
-    compiler.has_arduino5 = False
-    for target in ('esp32', 'esp32s3', 'esp32c3'):
-        assert compiler._use_idf5(target, arduino_mode=True) is False
-    # With a 3.x core present, Arduino builds move to v5 by default.
-    compiler.has_arduino5 = True
-    for target in ('esp32', 'esp32s3', 'esp32c3'):
-        assert compiler._use_idf5(target, arduino_mode=True) is True
-    # Escape hatch: force v4.4 even with a 3.x core present.
-    monkeypatch.setenv('VELXIO_ARDUINO_IDF5', '0')
-    assert compiler._use_idf5('esp32', arduino_mode=True) is False
-    # ... or force v5 explicitly.
-    monkeypatch.setenv('VELXIO_ARDUINO_IDF5', '1')
-    assert compiler._use_idf5('esp32', arduino_mode=True) is True
-    monkeypatch.delenv('VELXIO_ARDUINO_IDF5')
-
-    # Without a v5 install, pure-IDF builds fall back to v4.4 (OSS
-    # self-host) — except esp32c6, which has no v4.4 to fall back to
-    # (compile() returns a structured error for it in that case).
-    compiler.idf5_path = ''
-    assert compiler._use_idf5('esp32', arduino_mode=False) is False
-    assert compiler._use_idf5('esp32c6', arduino_mode=False) is True
-
-
 def test_render_sdkconfig_idf5_arduino_keeps_component_symbols(
     compiler: ESPIDFCompiler,
 ) -> None:
@@ -642,7 +644,7 @@ def test_render_sdkconfig_idf5_arduino_keeps_component_symbols(
     from app.services.espidf_compiler import _TEMPLATE_DIR
     opts = compiler._normalize_options(None, idf_target='esp32')
     ard = compiler._render_sdkconfig(
-        opts, _TEMPLATE_DIR, idf_target='esp32', use_idf5=True, arduino_mode=True
+        opts, _TEMPLATE_DIR, idf_target='esp32', arduino_mode=True
     )
     assert 'CONFIG_AUTOSTART_ARDUINO=n' in ard
     assert 'CONFIG_ARDUHAL_LOG_DEFAULT_LEVEL_ERROR=y' in ard
@@ -651,7 +653,7 @@ def test_render_sdkconfig_idf5_arduino_keeps_component_symbols(
     assert 'CONFIG_ESP_TASK_WDT_INIT=n' in ard
 
     pure = compiler._render_sdkconfig(
-        opts, _TEMPLATE_DIR, idf_target='esp32', use_idf5=True, arduino_mode=False
+        opts, _TEMPLATE_DIR, idf_target='esp32', arduino_mode=False
     )
     assert 'CONFIG_AUTOSTART_ARDUINO' not in pure
     assert 'CONFIG_BT_ENABLED' not in pure
@@ -660,7 +662,7 @@ def test_render_sdkconfig_idf5_arduino_keeps_component_symbols(
     # dropped (hidden by FREERTOS_UNICORE) but the rest of Arduino stays.
     c6 = compiler._render_sdkconfig(
         compiler._normalize_options(None, idf_target='esp32c6'),
-        _TEMPLATE_DIR, idf_target='esp32c6', use_idf5=True, arduino_mode=True,
+        _TEMPLATE_DIR, idf_target='esp32c6', arduino_mode=True,
     )
     assert 'CONFIG_ARDUINO_RUNNING_CORE' not in c6
     assert 'CONFIG_ARDUINO_RUN_CORE' not in c6  # CORE1 depends on !FREERTOS_UNICORE
@@ -675,7 +677,7 @@ def test_render_sdkconfig_idf5_per_target_drops(compiler: ESPIDFCompiler) -> Non
     from app.services.espidf_compiler import _TEMPLATE_DIR
     opts = compiler._normalize_options({'psram': 'enabled'}, idf_target='esp32')
     text = compiler._render_sdkconfig(
-        opts, _TEMPLATE_DIR, idf_target='esp32', use_idf5=True
+        opts, _TEMPLATE_DIR, idf_target='esp32'
     )
     assert 'CONFIG_SPIRAM=y' in text                      # kept on esp32
     assert 'CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y' in text  # kept on esp32
@@ -687,7 +689,7 @@ def test_render_sdkconfig_idf5_per_target_drops(compiler: ESPIDFCompiler) -> Non
 
     s3_text = compiler._render_sdkconfig(
         compiler._normalize_options(None, idf_target='esp32s3'),
-        _TEMPLATE_DIR, idf_target='esp32s3', use_idf5=True,
+        _TEMPLATE_DIR, idf_target='esp32s3',
     )
     assert 'CONFIG_ESPTOOLPY_FLASHFREQ_26M' not in s3_text  # S3 has no 26M
 

@@ -1121,9 +1121,9 @@ def _archive_facts(path: Path) -> _ArchiveFacts | None:
     return result
 
 
-def _precompiled_archive_problem(facts: _ArchiveFacts | None, idf5: bool) -> tuple[str, list[str]] | None:
-    """Why an archive with these facts cannot be linked into a build on ESP-IDF
-    5 (`idf5`) or 4.x: (clause for the summary, lines of explanation), or None."""
+def _precompiled_archive_problem(facts: _ArchiveFacts | None) -> tuple[str, list[str]] | None:
+    """Why an archive with these facts cannot be linked into a build: (clause
+    for the summary, lines of explanation), or None."""
     if facts is None:
         return None
     built_idf4 = any(m < _IDF5_FIRST_GCC_MAJOR for m in facts.esp_gcc_majors)
@@ -1131,7 +1131,7 @@ def _precompiled_archive_problem(facts: _ArchiveFacts | None, idf5: bool) -> tup
     clause = ''
     if facts.compilers:
         lines.append(f'Compiled by: {", ".join(facts.compilers)}')
-    if idf5 and built_idf4:
+    if built_idf4:
         clause = (
             'was built for ESP-IDF 4.x (arduino-esp32 2.x), and Velxio builds ESP32 '
             'sketches with arduino-esp32 3.x on ESP-IDF 5'
@@ -1142,11 +1142,7 @@ def _precompiled_archive_problem(facts: _ArchiveFacts | None, idf5: bool) -> tup
             'code built for 4.x reads and writes those structures with the old layout: '
             'even linked, it would not run correctly.'
         )
-    # The other direction, an ESP-IDF 5 archive in a build on ESP-IDF 4.x (only
-    # with VELXIO_ARDUINO_IDF5=0 or no ESP-IDF 5 installed), links as it did
-    # before #214: no failure of it is known, and refusing it by toolchain alone
-    # blocked real libraries (bsec2's ESP32-S3 and C3 archives).
-    if idf5 and facts.runtime_defs:
+    if facts.runtime_defs:
         lines.append(
             f'It {"also " if clause else ""}defines {", ".join(facts.runtime_defs)}, '
             'which the toolchain runtime provides (on ESP-IDF 5, its C library), so '
@@ -2364,12 +2360,9 @@ class ESPIDFCompiler:
 
     # Instance attributes resolved in __init__ (declared here so type
     # checkers see them without inferring through the discovery logic).
-    idf_path: str          # pinned ESP-IDF v4.4.7 tree (Arduino fallback)
-    idf5_path: str         # ESP-IDF v5.x tree (family default + only C6)
-    arduino_path: str      # arduino-esp32 2.x core (IDF 4.4-based)
-    arduino5_path: str     # arduino-esp32 3.x core (IDF 5.x-based)
-    has_arduino: bool      # a usable 2.x core was found
-    has_arduino5: bool     # a usable 3.x core was found
+    idf_path: str          # the ESP-IDF tree every build uses
+    arduino_path: str      # the arduino-esp32 core, built as a component of it
+    has_arduino: bool      # a core was found
 
     def __init__(self):
         self.idf_path = os.environ.get('IDF_PATH', '')
@@ -2387,9 +2380,7 @@ class ESPIDFCompiler:
                     self.idf_path = candidate
                     break
 
-        # Auto-detect the 2.x Arduino core (IDF 4.4-based) if not explicitly
-        # set. This is the core used for Arduino sketches on the v4.4.7
-        # fallback path (esp32/s2/s3/c3).
+        # Auto-detect the Arduino core if not explicitly set.
         if self.idf_path and not self.has_arduino:
             for candidate in [
                 r'C:\Espressif\components\arduino-esp32',
@@ -2401,29 +2392,40 @@ class ESPIDFCompiler:
                     self.has_arduino = True
                     break
 
-        # ── ESP-IDF v5.x root (IDF5-only targets: ESP32-C6) ─────────────
-        # The pinned v4.4.7 tree has no esp32c6 target, so C6 builds resolve
-        # a separate IDF v5.x install. Kept independent of self.idf_path so
-        # the classic targets keep building against the known-good 4.4 tree.
-        self.idf5_path = os.environ.get('IDF5_PATH', '')
-        if not self.idf5_path:
+        # One toolchain: one ESP-IDF tree and one core build every chip. A
+        # server set up when there were two named the newer tree IDF5_PATH (or
+        # kept it in /opt/esp-idf-v5) and its core ARDUINO_ESP32_5_PATH (or
+        # /opt/arduino-esp32-3). Those builds always ran on that pair, so where
+        # one of them is there, it is the tree, or the core.
+        newer_idf = os.environ.get('IDF5_PATH', '')
+        if not newer_idf:
             candidates5: list[str] = []
             win55 = Path(r'C:\Espressif5.5\frameworks')
             if win55.is_dir():
-                # Newest first when several v5 frameworks are installed.
+                # Newest first when several frameworks are installed.
                 candidates5 += sorted(
                     (str(p) for p in win55.glob('esp-idf-v5*')), reverse=True
                 )
             candidates5.append('/opt/esp-idf-v5')
-            for candidate in candidates5:
-                if os.path.isdir(candidate):
-                    self.idf5_path = candidate
-                    break
+            newer_idf = next((c for c in candidates5 if os.path.isdir(c)), '')
+        if self.available and newer_idf and os.path.isdir(newer_idf):
+            self.idf_path = newer_idf
 
-        # One toolchain: an image carries one ESP-IDF, in /opt/esp-idf. When no
-        # second tree is named, that one builds every chip.
-        if not self.idf5_path and self.idf_path and int((_idf_tree_version(self.idf_path) or '0').split('.')[0]) >= 5:
-            self.idf5_path = self.idf_path
+        newer_core = os.environ.get('ARDUINO_ESP32_5_PATH', '')
+        if not newer_core:
+            for candidate in [
+                r'C:\Espressif5.5\components\arduino-esp32',
+                (os.path.join(os.path.dirname(newer_idf), '..',
+                              'components', 'arduino-esp32')
+                 if newer_idf else ''),
+                '/opt/arduino-esp32-3',
+            ]:
+                if candidate and os.path.isdir(candidate):
+                    newer_core = os.path.abspath(candidate)
+                    break
+        if newer_core and os.path.isdir(newer_core):
+            self.arduino_path = newer_core
+            self.has_arduino = True
 
         if self.idf_path:
             logger.info(f'[espidf] IDF_PATH={self.idf_path}')
@@ -2433,47 +2435,14 @@ class ESPIDFCompiler:
                 logger.info('[espidf] Arduino component: no (pure ESP-IDF fallback)')
         else:
             logger.warning('[espidf] IDF_PATH not set — ESP-IDF compilation unavailable')
-        if self.idf5_path:
-            logger.info(f'[espidf] IDF v5.x (esp32c6): {self.idf5_path}')
-        else:
-            logger.info('[espidf] IDF v5.x not found — esp32c6 compilation unavailable')
-
-        # ── arduino-esp32 3.x core (IDF 5.x-based) ──────────────────────
-        # A separate install used for Arduino sketches on the v5.x path —
-        # the ONLY core that can build esp32c6 .ino sketches. Discovered
-        # under the v5 install's components/ (or ARDUINO_ESP32_5_PATH).
-        # Kept independent of the 2.x core so both remain available and the
-        # pipeline picks per build.
-        self.arduino5_path = os.environ.get('ARDUINO_ESP32_5_PATH', '')
-        if not self.arduino5_path:
-            for candidate in [
-                r'C:\Espressif5.5\components\arduino-esp32',
-                (os.path.join(os.path.dirname(self.idf5_path), '..',
-                              'components', 'arduino-esp32')
-                 if self.idf5_path else ''),
-                '/opt/arduino-esp32-3',
-            ]:
-                if candidate and os.path.isdir(candidate):
-                    self.arduino5_path = os.path.abspath(candidate)
-                    break
-        # The same for the core: one tree, in /opt/arduino-esp32.
-        if not self.arduino5_path and self.has_arduino and int((_core_tree_version(self.arduino_path) or '0').split('.')[0]) >= 3:
-            self.arduino5_path = self.arduino_path
-        self.has_arduino5 = (
-            bool(self.arduino5_path) and os.path.isdir(self.arduino5_path)
-        )
-        if self.has_arduino5:
-            logger.info(f'[espidf] arduino-esp32 3.x core (IDF5): {self.arduino5_path}')
-        else:
-            logger.info('[espidf] arduino-esp32 3.x core: no (C6 .ino unavailable)')
 
     @property
     def available(self) -> bool:
         """Whether ESP-IDF toolchain is available."""
         return bool(self.idf_path) and os.path.isdir(self.idf_path)
 
-    # Targets that only exist in ESP-IDF v5.x — the pinned v4.4.7 tree
-    # predates them, so they build against idf5_path instead of idf_path.
+    # Targets that only exist from ESP-IDF v5 on: a server whose own tree is
+    # 4.x is told so (see _idf4).
     _IDF5_TARGETS: frozenset[str] = frozenset({'esp32c6', 'esp32p4', 'esp32c5', 'esp32s31'})
 
     # Flash offset where each chip's boot ROM expects the 2nd-stage
@@ -2543,67 +2512,18 @@ class ESPIDFCompiler:
         path = os.environ.get('ARDUINO_TINYUSB_PATH') or '/opt/arduino-tinyusb/arduino_tinyusb'
         return path if os.path.isfile(os.path.join(path, 'CMakeLists.txt')) else ''
 
-    def _idf_root(self, use_idf5: bool) -> str:
-        """The ESP-IDF tree a compile builds against."""
-        return self.idf5_path if use_idf5 else self.idf_path
+    def _idf4(self) -> bool:
+        """True on a server whose own ESP-IDF tree is 4.x. No image carries one
+        and no Arduino build configures there (the template needs ESP-IDF 5's
+        build functions), but an ESP-IDF project still gets what it got: the
+        settings as 4.x names them, and the tools where that install has them."""
+        version = _idf_tree_version(getattr(self, 'idf_path', '') or '')
+        return bool(version) and int(version.split('.')[0]) < 5
 
-    def _use_idf5(self, idf_target: str, arduino_mode: bool) -> bool:
-        """Decide which IDF major this compile builds against.
-
-        Policy: IDF v5.x is THE toolchain for the whole ESP32 family
-        (esp32 / s2 / s3 / c3 / c6); the pinned v4.4.7 tree is legacy.
-
-        - esp32c6 only exists in v5.x → always v5.
-        - Arduino-as-component builds are tied to the core's IDF. When an
-          arduino-esp32 3.x core (IDF 5.x based — 3.3.x pairs with IDF
-          5.5) is installed, Arduino sketches build on v5 with it. Without
-          a 3.x core they FALL BACK to v4.4.7 + the 2.x core (which is IDF
-          4.4-based). Escape hatches: VELXIO_ARDUINO_IDF5=0 forces the
-          v4.4 path even when a 3.x core exists; =1 forces v5.
-        - Pure-IDF builds (user code defines app_main) use v5 whenever the
-          v5 install exists, and fall back to v4.4 when it doesn't (OSS
-          self-host without the v5 install).
-        """
-        if idf_target in self._IDF5_TARGETS:
-            return True
-        has_idf5 = bool(self.idf5_path) and os.path.isdir(self.idf5_path)
-        if arduino_mode:
-            override = os.environ.get('VELXIO_ARDUINO_IDF5', '')
-            if override in ('1', 'true', 'True'):
-                return has_idf5
-            if override in ('0', 'false', 'False'):
-                return False
-            # Auto: prefer v5 + the 3.x core when both are present.
-            return has_idf5 and self.has_arduino5
-        return has_idf5
-
-    def _arduino_path_for(self, use_idf5: bool) -> str:
-        """The arduino-esp32 core a build uses: the 3.x core on v5, the
-        2.x core on v4.4 — falling back to whichever exists if the
-        preferred one is absent."""
-        if use_idf5:
-            return self.arduino5_path or self.arduino_path
-        return self.arduino_path or self.arduino5_path
-
-    def _arduino_supports_target(self, idf_target: str) -> bool:
-        """True when SOME installed arduino-esp32 core can build this IDF
-        target as Arduino-as-component.
-
-        IDF5-only targets (esp32c6) need an arduino-esp32 3.x core (IDF
-        5.x based) — the 2.x core has no such target. Classic targets
-        (esp32/s2/s3/c3) build with either core. When no usable core
-        exists for the target the sketch is refused with a structured
-        error rather than being pattern-translated into something it
-        isn't.
-        """
-        if idf_target in self._IDF5_TARGETS:
-            return self.has_arduino5
-        return self.has_arduino or self.has_arduino5
-
-    def _arduino_core_version(self, arduino_path: Optional[str] = None) -> Optional[str]:
-        """Best-effort version of an arduino-esp32 core (package.json
-        ``version``), for user-facing messages. Defaults to the 2.x core."""
-        path = arduino_path or self.arduino_path
+    def _arduino_core_version(self) -> Optional[str]:
+        """Best-effort version of the arduino-esp32 core (package.json
+        ``version``), for user-facing messages."""
+        path = self.arduino_path
         if not path:
             return None
         try:
@@ -3747,9 +3667,7 @@ class ESPIDFCompiler:
         if cached is not None:
             return cached
         headers: set[str] = set(self._CORE_ESP32_HEADERS)
-        # Union both installed cores (2.x and 3.x) so the guard holds
-        # whichever one a given build selects.
-        for core_path in {self.arduino_path, getattr(self, 'arduino5_path', '')}:
+        for core_path in (self.arduino_path,):
             root = Path(core_path) if core_path else None
             if not (root and root.is_dir()):
                 continue
@@ -3797,7 +3715,6 @@ class ESPIDFCompiler:
 
     def _precompiled_link(
         self, lib_root: Path, has_src_layout: bool, idf_target: str | None,
-        idf5: bool = True,
     ) -> dict | None:
         """What arduino-cli links for a precompiled library on this chip.
 
@@ -3821,10 +3738,9 @@ class ESPIDFCompiler:
         would any library's), else a dict with `archives` (Paths, sorted),
         `ldflags` (tokens) and `skip_sources`.
 
-        Raises PrecompiledLibraryError for an archive built for the other
-        generation of the core than this build's (`idf5`: ESP-IDF 5 with
-        arduino-esp32 3.x, else 4.x with 2.x), or one carrying its own copies
-        of the toolchain runtime's atomics: see _precompiled_archive_problem.
+        Raises PrecompiledLibraryError for an archive built for ESP-IDF 4.x
+        (arduino-esp32 2.x), or one carrying its own copies of the toolchain
+        runtime's atomics: see _precompiled_archive_problem.
         """
         if not idf_target:
             return None
@@ -3882,7 +3798,7 @@ class ESPIDFCompiler:
             archives.append(entry)
 
         for archive in archives:
-            problem = _precompiled_archive_problem(_archive_facts(archive), idf5)
+            problem = _precompiled_archive_problem(_archive_facts(archive))
             if problem is None:
                 continue
             clause, why = problem
@@ -3973,10 +3889,8 @@ class ESPIDFCompiler:
         if key in self._foreign_include_cache:
             return self._foreign_include_cache[key]
         found: str | None = None
-        cores = [r for r in (getattr(self, 'arduino_path', ''),
-                             getattr(self, 'arduino5_path', '')) if r]
-        idfs = [r for r in (getattr(self, 'idf_path', ''),
-                            getattr(self, 'idf5_path', '')) if r]
+        cores = [r for r in (getattr(self, 'arduino_path', ''),) if r]
+        idfs = [r for r in (getattr(self, 'idf_path', ''),) if r]
 
         def provided(header: str) -> bool:
             # Where an Arduino sketch's <...> can land: the core itself, and
@@ -4305,7 +4219,6 @@ class ESPIDFCompiler:
         denied: set[str] | None = None,
         speculative_out: set[str] | None = None,
         idf_target: str | None = None,
-        idf5: bool = True,
     ) -> tuple[list[str], dict[str, str]]:
         """
         BFS over ext_headers (and transitive includes) to discover all external
@@ -4313,9 +4226,8 @@ class ESPIDFCompiler:
 
         `idf_target` (the chip this build is for) lets a precompiled library
         link the archive it ships for that chip, as arduino-cli does (see
-        _precompiled_link). None links no archive. `idf5` says which core the
-        build uses (ESP-IDF 5 + arduino-esp32 3.x, else 4.x + 2.x): an archive
-        built for the other one raises PrecompiledLibraryError.
+        _precompiled_link). None links no archive. An archive built for
+        ESP-IDF 4.x raises PrecompiledLibraryError.
 
         `allowed_libraries` (P2 — project library manifest / scope): when not
         None, a USER-installed library (from arduino_libs) is merged only if its
@@ -4614,7 +4526,7 @@ class ESPIDFCompiler:
                 first_copy = lib_dir_name not in lib_prefix_by_name
                 if lib_dir_name not in precompiled_by_lib:
                     precompiled_by_lib[lib_dir_name] = self._precompiled_link(
-                        lib_root, has_src_layout, idf_target, idf5=idf5,
+                        lib_root, has_src_layout, idf_target,
                     )
                 precompiled = precompiled_by_lib[lib_dir_name]
                 # precompiled=full with an archive for this chip: arduino-cli
@@ -4935,10 +4847,8 @@ class ESPIDFCompiler:
                       # driver/mcpwm_prelude.h, driver/sdmmc_host.h, ...).
                       'esp_driver_pcnt', 'esp_driver_mcpwm', 'esp_driver_sdmmc',
                       'esp_driver_sdspi', 'esp_driver_twai', 'esp_driver_ana_cmpr'):
-            for _root in filter(None, (self.idf5_path, self.idf_path)):
-                if os.path.isdir(os.path.join(_root, 'components', _comp)):
-                    extra_requires += f' {_comp}'
-                    break
+            if self.idf_path and os.path.isdir(os.path.join(self.idf_path, 'components', _comp)):
+                extra_requires += f' {_comp}'
 
         # LovyanGFX (the engine inside M5GFX) uses alloca()/memcpy_P/memcmp_P
         # without a prior declaration — its C utility files (lgfx_pngle.c, qoi …)
@@ -5891,17 +5801,13 @@ class ESPIDFCompiler:
     def _build_env(
         self,
         idf_target: str,
-        use_idf5: Optional[bool] = None,
         arduino_mode: Optional[bool] = None,
         pure_idf: bool = False,
     ) -> dict:
         """Build environment dict for ESP-IDF subprocess.
 
-        Per-compile IDF selection (see _use_idf5): pure-IDF builds default
-        to the v5.x install for the whole family; Arduino-as-component
-        builds fall back to the pinned v4.4.7 install their 2.x core is
-        built for. Everything derived from the IDF root — tools root,
-        python venv, toolchain PATH — follows that choice.
+        Everything derived from the IDF root — tools root, python venv,
+        toolchain PATH — follows the one tree of this server.
 
         ``pure_idf`` is the user's LANGUAGE mode (issue #139), a different
         axis from ``arduino_mode``: it raises VELXIO_PURE_SKETCH so
@@ -5918,12 +5824,10 @@ class ESPIDFCompiler:
         if pure_idf:
             arduino_mode = False
         if arduino_mode is None:
-            arduino_mode = self._arduino_supports_target(idf_target)
-        if use_idf5 is None:
-            use_idf5 = self._use_idf5(idf_target, arduino_mode)
+            arduino_mode = self.has_arduino
         env = os.environ.copy()
-        idf_path = self._idf_root(use_idf5) or self.idf_path
-        is_idf5 = use_idf5
+        idf_path = self.idf_path
+        is_idf5 = not self._idf4()
         env['IDF_PATH'] = idf_path
         env['IDF_TARGET'] = idf_target
         # Espressif's export.sh sets ESP_IDF_VERSION, and Kconfig files of
@@ -5937,9 +5841,7 @@ class ESPIDFCompiler:
         env.setdefault('KCONFIG_REPORT_VERBOSITY', 'quiet')
 
         if arduino_mode:
-            # Pick the core matching the chosen IDF major: 3.x on v5,
-            # 2.x on v4.4.
-            env['ARDUINO_ESP32_PATH'] = self._arduino_path_for(use_idf5)
+            env['ARDUINO_ESP32_PATH'] = self.arduino_path
             # arduino-esp32 3.x refuses to configure unless the IDF version
             # is within its supported window; the 3.3.x/IDF-5.5.4 pair is,
             # but keep this defensive so a future minor bump doesn't hard-
@@ -6499,7 +6401,6 @@ class ESPIDFCompiler:
         normalized: dict,
         template_dir: Path,
         idf_target: str = 'esp32',
-        use_idf5: Optional[bool] = None,
         arduino_mode: bool = False,
     ) -> str:
         """Render sdkconfig.defaults from the .in template + normalised opts."""
@@ -6600,9 +6501,7 @@ class ESPIDFCompiler:
         }
 
         rendered = string.Template(template_text).safe_substitute(substitutions)
-        if use_idf5 is None:
-            use_idf5 = idf_target in self._IDF5_TARGETS
-        if use_idf5:
+        if not self._idf4():
             rendered = self._fixup_sdkconfig_for_idf5(
                 rendered, idf_target, arduino_mode
             )
@@ -7089,7 +6988,7 @@ class ESPIDFCompiler:
                 'success': False,
                 'error': (
                     f"The board '{unknown_board}' is not a board of the installed Arduino core "
-                    f"(arduino-esp32 {self._arduino_core_version(self.arduino5_path or self.arduino_path) or '?'}), "
+                    f"(arduino-esp32 {self._arduino_core_version() or '?'}), "
                     'so the chip it carries is not known.'
                 ),
                 'stdout': '',
@@ -7097,24 +6996,19 @@ class ESPIDFCompiler:
             }
         idf_target = self._idf_target(board_fqbn)
 
-        # IDF5-only targets (esp32c6) need their own toolchain install —
-        # the pinned v4.4.7 tree that `available` checks has no such target.
-        # (Other targets merely PREFER v5 and quietly fall back to v4.4 when
-        # the v5 install is absent — see _use_idf5.)
-        if idf_target in self._IDF5_TARGETS:
-            idf5 = self.idf5_path
-            if not idf5 or not os.path.isdir(idf5):
-                return {
-                    'success': False,
-                    'error': (
-                        f'{idf_target} requires ESP-IDF v5.x, which is not '
-                        f'installed on this server (the pinned v4.4.7 '
-                        f'toolchain has no {idf_target} target). Install an '
-                        f'ESP-IDF v5.x and point IDF5_PATH at its root.'
-                    ),
-                    'stdout': '',
-                    'stderr': '',
-                }
+        # A server whose own ESP-IDF tree is 4.x has no such target.
+        if idf_target in self._IDF5_TARGETS and self._idf4():
+            return {
+                'success': False,
+                'error': (
+                    f'{idf_target} requires ESP-IDF v5.x, which is not '
+                    f'installed on this server (the pinned v4.4.7 '
+                    f'toolchain has no {idf_target} target). Install an '
+                    f'ESP-IDF v5.x and point IDF5_PATH at its root.'
+                ),
+                'stdout': '',
+                'stderr': '',
+            }
 
         logger.info(f'[espidf] Compiling for {idf_target} (FQBN: {board_fqbn})')
         logger.info(f'[espidf] Files: {[f["name"] for f in files]}')
@@ -7162,29 +7056,27 @@ class ESPIDFCompiler:
         # variant (see _user_partition_token). Empty for every other build.
         _partition_token = self._user_partition_token(files, normalized_opts)
 
-        # Per-compile mode decision (see _use_idf5). Decided HERE — not in
-        # _compile_in_dir — because it picks the IDF major, which everything
-        # downstream depends on: build env, sdkconfig rendering, and the
-        # build-dir identity (a v4.4 and a v5 build must never share a
-        # configured build/).
+        # Per-compile mode decision. Decided HERE — not in _compile_in_dir —
+        # because everything downstream depends on it: build env, sdkconfig
+        # rendering, and the build-dir identity (an Arduino and an ESP-IDF
+        # build must never share a configured build/).
         _primary_src = next(
             (f['content'] for f in files if f['name'].endswith('.ino')),
             files[0]['content'] if files else '',
         )
         arduino_mode = (
-            self._arduino_supports_target(idf_target)
+            self.has_arduino
             and not self._contains_app_main(_primary_src)
             # The explicit ESP-IDF language mode (#139) is the user SAYING
             # their code is a pure IDF app; it outranks the app_main sniff.
             and not pure_idf
         )
-        use_idf5 = self._use_idf5(idf_target, arduino_mode)
         logger.info(
             f'[espidf] mode={"arduino" if arduino_mode else "pure-idf"} '
-            f'idf={"v5 (" + self.idf5_path + ")" if use_idf5 else "v4.4 (" + self.idf_path + ")"}'
+            f'idf={self.idf_path}'
         )
 
-        core_version = _core_tree_version(self._arduino_path_for(use_idf5)) if arduino_mode else ''
+        core_version = _core_tree_version(self.arduino_path) if arduino_mode else ''
         if arduino_mode and int((core_version or '0').split('.')[0]) >= 4:
             # A sketch for the Bluetooth library of core 3 is answered here,
             # before any build and before the search for missing libraries:
@@ -7305,7 +7197,7 @@ class ESPIDFCompiler:
                                 project_dir, files, idf_target,
                                 progress_callback, normalized_opts, spiffs_files,
                                 allowed_libraries=effective_allowed, libraries_dir=scope_dir,
-                                arduino_mode=arduino_mode, use_idf5=use_idf5,
+                                arduino_mode=arduino_mode,
                                 pure_idf=pure_idf, board_fqbn=board_fqbn,
                                 custom_wifi_ssids=custom_wifi_ssids,
                                 denied_libraries=denied, speculative_out=speculative,
@@ -7331,7 +7223,7 @@ class ESPIDFCompiler:
                         project_dir, files, idf_target,
                         progress_callback, normalized_opts, spiffs_files,
                         allowed_libraries=effective_allowed, libraries_dir=scope_dir,
-                        arduino_mode=arduino_mode, use_idf5=use_idf5,
+                        arduino_mode=arduino_mode,
                         pure_idf=pure_idf, board_fqbn=board_fqbn,
                         custom_wifi_ssids=custom_wifi_ssids,
                         cpu_nice=cpu_nice, for_hardware=for_hardware,
@@ -7497,7 +7389,6 @@ class ESPIDFCompiler:
         allowed_libraries: set[str] | None = None,
         libraries_dir: Path | None = None,
         arduino_mode: Optional[bool] = None,
-        use_idf5: Optional[bool] = None,
         pure_idf: bool = False,
         board_fqbn: str | None = None,
         custom_wifi_ssids: list[str] | None = None,
@@ -7511,8 +7402,8 @@ class ESPIDFCompiler:
         creating `project_dir` (with the template tree already copied in)
         and for managing its lifecycle (persistent vs tempfile).
 
-        ``arduino_mode`` / ``use_idf5`` are decided by compile(); the
-        defensive defaults below only serve direct test callers.
+        ``arduino_mode`` is decided by compile(); the defensive default
+        below only serves direct test callers.
 
         pure_idf: the user's files are the IDF main component sources
         (app_main entry point) — no Arduino wrap, no Arduino libraries.
@@ -7533,9 +7424,7 @@ class ESPIDFCompiler:
         if board_options is None:
             board_options = self._normalize_options(None, idf_target)
         if arduino_mode is None:
-            arduino_mode = self._arduino_supports_target(idf_target) and not pure_idf
-        if use_idf5 is None:
-            use_idf5 = self._use_idf5(idf_target, arduino_mode)
+            arduino_mode = self.has_arduino and not pure_idf
 
         # Render sdkconfig.defaults from the templated .in file using the
         # user's options. Overwrites the static file copied from the
@@ -7543,7 +7432,7 @@ class ESPIDFCompiler:
         # CONFIG_* lines reach kconfig on its first read.
         rendered_sdkconfig = self._render_sdkconfig(
             board_options, _TEMPLATE_DIR, idf_target,
-            use_idf5=use_idf5, arduino_mode=arduino_mode,
+            arduino_mode=arduino_mode,
         )
         if pure_idf:
             # Without the arduino-esp32 component the CONFIG_ARDUINO_* /
@@ -7692,12 +7581,10 @@ class ESPIDFCompiler:
                 files = [copies.get(id(f), f) for f in files]
                 entry_file = copies.get(id(entry_file), entry_file)
 
-        # Arduino-as-component only when compile() decided so: the core must
-        # support the target (esp32c6 needs an arduino-esp32 3.x core the
-        # server doesn't ship) AND the code must be an actual sketch (plain
-        # ESP-IDF programs with their own app_main build pure-IDF on v5).
-        # Which arduino core this build uses (3.x on v5, 2.x on v4.4).
-        arduino_core_path = self._arduino_path_for(use_idf5) if arduino_mode else ''
+        # Arduino-as-component only when compile() decided so: a core must be
+        # there AND the code must be an actual sketch (plain ESP-IDF programs
+        # with their own app_main build without it).
+        arduino_core_path = self.arduino_path if arduino_mode else ''
 
         if pure_idf:
             # Pure ESP-IDF mode (issue #139): the user's files ARE the main
@@ -7748,22 +7635,9 @@ class ESPIDFCompiler:
         elif arduino_mode:
             # Arduino-as-component mode: copy sketch as .cpp
             sketch_cpp = project_dir / 'main' / 'sketch.ino.cpp'
-            # Prepend Arduino.h, and — ONLY on the 2.x core — velxio_compat.h,
-            # which shims the 3.x LEDC API (ledcAttach, …) onto 2.0.17. On the
-            # 3.x core those APIs are real functions, so including the shim
-            # would REDEFINE ledcAttach (its `#if !defined(ledcAttach)` guard
-            # doesn't fire — a function isn't a macro) and break the build.
-            compat_include = '' if use_idf5 else '#include "velxio_compat.h"\n'
+            # Prepend Arduino.h.
             if '#include' not in main_content or 'Arduino.h' not in main_content:
-                main_content = (
-                    '#include "Arduino.h"\n' + compat_include + main_content
-                )
-            elif compat_include:
-                main_content = main_content.replace(
-                    '#include "Arduino.h"',
-                    '#include "Arduino.h"\n' + compat_include.rstrip('\n'),
-                    1,
-                )
+                main_content = '#include "Arduino.h"\n' + main_content
             # arduino-cli injects ctags prototypes; this path must too, or
             # helpers defined after loop() fail with "not declared in this
             # scope". Applied AFTER the prepends so #line stays accurate.
@@ -7855,7 +7729,6 @@ class ESPIDFCompiler:
                         denied=denied_libraries,
                         speculative_out=speculative_out,
                         idf_target=idf_target,
-                        idf5=bool(use_idf5),
                     )
                 except PrecompiledLibraryError as exc:
                     # A library whose archive cannot link here (#214): say so
@@ -7928,31 +7801,11 @@ class ESPIDFCompiler:
                 logger.info(
                     '[espidf] app_main detected — compiling as plain ESP-IDF C'
                 )
-            elif self.has_arduino:
-                # An Arduino core IS installed, it just cannot build this
-                # target (arduino-esp32 2.x has no esp32c6 support). Refuse
-                # honestly instead of pattern-translating the sketch into
-                # something that doesn't do what the user wrote.
-                core_ver = self._arduino_core_version() or 'unknown'
-                return {
-                    'success': False,
-                    'error': (
-                        f'Arduino sketches are not supported on {idf_target} '
-                        f'yet: the installed arduino-esp32 core '
-                        f'(v{core_ver}) has no {idf_target} support — that '
-                        f'needs arduino-esp32 3.x (ESP-IDF 5.x based), which '
-                        f'is not installed on this server. Meanwhile you can '
-                        f'write the program as plain ESP-IDF C: define '
-                        f'`void app_main(void)` and use IDF APIs '
-                        f'(driver/gpio.h, freertos/task.h, ...) — those '
-                        f'compile and run today.'
-                    ),
-                    'stdout': '',
-                    'stderr': '',
-                }
             else:
-                # Legacy fallback: no Arduino component installed at all —
-                # translate the common Arduino WiFi/WebServer patterns.
+                # Legacy fallback: no Arduino component installed at all (a
+                # sketch on a server that has one is an Arduino build, decided
+                # in compile()) — translate the common Arduino WiFi/WebServer
+                # patterns.
                 translated = self._translate_sketch_to_espidf(main_content)
                 (project_dir / 'main' / 'sketch_translated.c').write_text(
                     translated, encoding='utf-8'
@@ -8050,7 +7903,7 @@ class ESPIDFCompiler:
             and (build_dir / 'CMakeCache.txt').is_file()
         )
         env = self._build_env(
-            idf_target, use_idf5=use_idf5, arduino_mode=arduino_mode,
+            idf_target, arduino_mode=arduino_mode,
             pure_idf=pure_idf,
         )
         if for_hardware:
@@ -8087,7 +7940,7 @@ class ESPIDFCompiler:
 
         # IDF 5.x configure does more work per cold run (component manager,
         # per-target tool checks) — give it more headroom than the 4.4 flow.
-        cmake_timeout = int(os.environ.get('VELXIO_CMAKE_TIMEOUT_S') or (300 if use_idf5 else 120))
+        cmake_timeout = int(os.environ.get('VELXIO_CMAKE_TIMEOUT_S') or (120 if self._idf4() else 300))
 
         def _run_cmake():
             return _run_with_streaming(
