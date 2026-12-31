@@ -8159,7 +8159,7 @@ class ESPIDFCompiler:
 
         # IDF 5.x configure does more work per cold run (component manager,
         # per-target tool checks) — give it more headroom than the 4.4 flow.
-        cmake_timeout = 300 if use_idf5 else 120
+        cmake_timeout = int(os.environ.get('VELXIO_CMAKE_TIMEOUT_S') or (300 if use_idf5 else 120))
 
         def _run_cmake():
             return _run_with_streaming(
@@ -8282,7 +8282,7 @@ class ESPIDFCompiler:
         # 5-7 minutes on modest hardware. 300s used to cut them off at 98%;
         # bump to 600s so first-run cold compiles complete. Subsequent
         # builds reuse ninja's cache and finish in seconds.
-        NINJA_TIMEOUT_S = 600
+        NINJA_TIMEOUT_S = int(os.environ.get('VELXIO_NINJA_TIMEOUT_S') or 600)
 
         def _run_ninja():
             return _run_with_streaming(
