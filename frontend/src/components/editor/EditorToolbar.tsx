@@ -5,7 +5,7 @@ import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
 import { useSimulatorStore, piRerunScript, keepWireShapes } from '../../store/useSimulatorStore';
-import { decideEngine } from '../../lib/instantEngine';
+import { cancelDeferredStart, decideEngine } from '../../lib/instantEngine';
 import { blockedByBoardGate } from '../../lib/proBoardGate';
 import { boardFlashSupport, requestFlashDialog } from '../../lib/flashRequest';
 import { onWebFlashImplChange } from '../../lib/proWebFlash';
@@ -1104,10 +1104,16 @@ export const EditorToolbar = ({
     }
     // Stop EVERY running board — Run-All can start several, and leaving any
     // running keeps chips ticking (their gate is boards.some(running)).
-    const runningBoards = useSimulatorStore.getState().boards.filter((b) => b.running);
+    const allBoards = useSimulatorStore.getState().boards;
+    const runningBoards = allBoards.filter((b) => b.running);
     if (runningBoards.length > 0) runningBoards.forEach((b) => stopBoard(b.id));
     else if (activeBoardId) stopBoard(activeBoardId);
     else stopSimulation();
+    // A Raspberry Pi whose start waits for the engine in the tab does not run
+    // yet, so it is in no list above: Stop gives that start up too, or the
+    // board would start by itself once the engine has loaded. (With no board
+    // running the button is off; the menu's Stop gets here all the same.)
+    allBoards.forEach((b) => cancelDeferredStart(b.id));
     // A chip wired to a board drives its LEDs via its own SPICE sources, which
     // stopBoard doesn't touch — clear them so those LEDs also go dark.
     clearAllChipDrives();
@@ -1396,24 +1402,45 @@ export const EditorToolbar = ({
     }
 
     // Start every board (compiledProgram may have changed during compile).
-    const refreshed = useSimulatorStore.getState().boards;
-    for (const board of refreshed) {
-      if (board.running) continue;
-      if (isQemuBoardKind(board.boardKind) || board.compiledProgram || board.languageMode === 'micropython') {
-        // MicroPython boards get their firmware + project (re)loaded before
-        // every start, exactly like single Run does: the pending-program slot
-        // is consumed by each boot, so a re-run that skipped compileAllBoards
-        // (nothing changed) would otherwise boot into a bare REPL. The load
-        // is a setter, so doing it again right after compile-all is harmless.
-        if (board.languageMode === 'micropython') {
-          const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
-          const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
-          await loadMicroPythonProgram(board.id, pyFiles);
-        }
-        trackRunSimulation(board.boardKind);
-        reportRun(board.boardKind);
-        startBoard(board.id);
+    const toStart = useSimulatorStore
+      .getState()
+      .boards.filter(
+        (board) =>
+          !board.running &&
+          (isQemuBoardKind(board.boardKind) ||
+            board.compiledProgram ||
+            board.languageMode === 'micropython'),
+      );
+    // MicroPython boards get their firmware + project (re)loaded before
+    // every start, exactly like single Run does: the pending-program slot
+    // is consumed by each boot, so a re-run that skipped compileAllBoards
+    // (nothing changed) would otherwise boot into a bare REPL. The load
+    // is a setter, so doing it again right after compile-all is harmless.
+    //
+    // All of them before the first board starts. The load is awaited, and
+    // with a board already running the canvas took that wait to bring the
+    // remote boards along: an ESP32 further down the list was started before
+    // its program was in, started once more by the loop below, and counted as
+    // a board the canvas had started (velxio/velxio-prod#735).
+    for (const board of toStart) {
+      if (board.languageMode !== 'micropython') continue;
+      const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
+      const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
+      try {
+        await loadMicroPythonProgram(board.id, pyFiles);
+      } catch (err) {
+        // As when a board fails to build: nothing starts.
+        setMessage({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Failed to load MicroPython',
+        });
+        return;
       }
+    }
+    for (const board of toStart) {
+      trackRunSimulation(board.boardKind);
+      reportRun(board.boardKind);
+      startBoard(board.id);
     }
 
     // Run the chips: re-attach so they pick up the freshly compiled WASM/ROM.
@@ -1671,6 +1698,12 @@ export const EditorToolbar = ({
       const { loadFiles } = useEditorStore.getState();
       const { setComponents, setWires, setBoardType, setBoardPosition, stopSimulation } =
         useSimulatorStore.getState();
+      // Every board that runs, not only the selected one, and every start
+      // that still waits: the circuit under all of them is replaced.
+      for (const b of useSimulatorStore.getState().boards) {
+        if (b.running) stopBoard(b.id);
+        else cancelDeferredStart(b.id);
+      }
       stopSimulation();
       // The scope's channels belong to the circuit going away. A Wokwi diagram
       // names its parts r1, led1..., so a channel probed at r1:2 would follow

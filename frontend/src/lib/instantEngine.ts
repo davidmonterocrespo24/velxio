@@ -68,7 +68,8 @@ let loading: Promise<unknown> | null = null;
 /** The load announced last, kept after `loading` is cleared. */
 let lastLoad: Promise<unknown> | null = null;
 const announced = new Set<() => void>();
-const waiting = new Set<string>();
+/** The start that waits for each board: one a board. */
+const waiting = new Map<string, () => void>();
 
 /** Longest a start waits for an announced engine before it goes on without. */
 export const INSTANT_ENGINE_WAIT_MS = 20_000;
@@ -105,13 +106,15 @@ function lastLoadSettled(): Promise<void> {
 /**
  * True when the start of `boardId` is put off until the announced engine has
  * loaded, failed to, or INSTANT_ENGINE_WAIT_MS has passed: `start` runs then,
- * once, however many times the board was started meanwhile. False, with
- * nothing scheduled, when an engine is registered or none is being loaded.
+ * once, however many times the board was started meanwhile, unless the start
+ * was given up first (`cancelDeferredStart`). One given up and asked again
+ * runs when the wait of the first ask ends. False, with nothing scheduled,
+ * when an engine is registered or none is being loaded.
  */
 export function deferUntilInstantEngine(boardId: string, start: () => void): boolean {
   if (engine || !loading) return false;
   if (waiting.has(boardId)) return true;
-  waiting.add(boardId);
+  waiting.set(boardId, start);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, INSTANT_ENGINE_WAIT_MS);
@@ -120,10 +123,24 @@ export function deferUntilInstantEngine(boardId: string, start: () => void): boo
     clearTimeout(timer);
     // Loaded, failed or late: either way the next start does not wait again.
     loading = null;
+    // Given up meanwhile: a board that was stopped stays stopped. Given up
+    // and asked again, it is the later ask that starts it.
+    const asked = waiting.get(boardId);
+    if (!asked) return;
     waiting.delete(boardId);
-    start();
+    asked();
   });
   return true;
+}
+
+/**
+ * The start of `boardId` that was put off is given up. Said when the board is
+ * stopped or leaves the canvas, and by whatever stops every board (the
+ * toolbar's Stop, a project file that replaces the circuit): the start waited
+ * for the engine, and it used to run when the engine landed, after the stop.
+ */
+export function cancelDeferredStart(boardId: string): void {
+  waiting.delete(boardId);
 }
 
 /**

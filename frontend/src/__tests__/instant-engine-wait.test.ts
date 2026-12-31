@@ -68,6 +68,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('deferUntilInstantEngine', () => {
@@ -98,6 +99,36 @@ describe('deferUntilInstantEngine', () => {
     load.resolve();
     await flush();
     expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts nothing when the start was given up meanwhile', async () => {
+    const { seam } = await fresh();
+    const load = deferred();
+    seam.expectInstantEngine(load.promise);
+    const start = vi.fn();
+    const other = vi.fn();
+    expect(seam.deferUntilInstantEngine('b', start)).toBe(true);
+    expect(seam.deferUntilInstantEngine('other', other)).toBe(true);
+    seam.cancelDeferredStart('b');
+    load.resolve();
+    await flush();
+    expect(start).not.toHaveBeenCalled();
+    expect(other, 'the start of another board is not given up with it').toHaveBeenCalledTimes(1);
+  });
+
+  it('runs the later start, once, when the start is given up and asked for again while the engine loads', async () => {
+    const { seam } = await fresh();
+    const load = deferred();
+    seam.expectInstantEngine(load.promise);
+    const givenUp = vi.fn();
+    const askedAgain = vi.fn();
+    expect(seam.deferUntilInstantEngine('b', givenUp)).toBe(true);
+    seam.cancelDeferredStart('b');
+    expect(seam.deferUntilInstantEngine('b', askedAgain)).toBe(true);
+    load.resolve();
+    await flush();
+    expect(givenUp).not.toHaveBeenCalled();
+    expect(askedAgain).toHaveBeenCalledTimes(1);
   });
 
   it('goes on without the engine when the load fails, and does not wait again', async () => {
@@ -196,6 +227,99 @@ describe('startBoard on a Pi while the engine loads', () => {
     expect(store.useSimulatorStore.getState().boards.find((b) => b.id === id)?.engineMode).toBe(
       'instant',
     );
+  });
+
+  it('does not start a board that was stopped while it waited', async () => {
+    // The board did not run yet, so nothing showed that a start was on its
+    // way: it ran by itself when the engine landed, after the Stop.
+    const { seam, store } = await fresh();
+    const sim = () => store.useSimulatorStore.getState();
+    const id = sim().addBoard('raspberry-pi-3', 10, 10);
+    const load = deferred();
+    seam.expectInstantEngine(load.promise);
+
+    sim().startBoard(id);
+    sim().stopBoard(id);
+
+    const engine = fakeEngine();
+    seam.registerInstantEngine(engine);
+    load.resolve();
+    await flush();
+
+    expect(engine.run).not.toHaveBeenCalled();
+    expect(opened).toEqual([]);
+    expect(sim().boards.find((b) => b.id === id)?.running).toBeFalsy();
+  });
+
+  it('starts a board that was stopped and started again while it waited, once', async () => {
+    const { seam, store } = await fresh();
+    const sim = () => store.useSimulatorStore.getState();
+    const id = sim().addBoard('raspberry-pi-3', 10, 10);
+    const load = deferred();
+    seam.expectInstantEngine(load.promise);
+
+    sim().startBoard(id);
+    sim().stopBoard(id);
+    sim().startBoard(id);
+
+    const engine = fakeEngine();
+    seam.registerInstantEngine(engine);
+    load.resolve();
+    await flush();
+
+    expect(engine.run).toHaveBeenCalledTimes(1);
+    expect(engine.run).toHaveBeenCalledWith(id);
+  });
+
+  it('does not start the board that comes under the id of one that was removed while it waited', async () => {
+    // What opening another example does: the boards leave, and those of the
+    // next project take ids made from their kinds, the same ones.
+    const { seam, store } = await fresh();
+    const sim = () => store.useSimulatorStore.getState();
+    const id = sim().addBoard('raspberry-pi-4', 10, 10);
+    const load = deferred();
+    seam.expectInstantEngine(load.promise);
+
+    sim().startBoard(id);
+    sim().removeBoard(id);
+    expect(sim().addBoard('raspberry-pi-4', 10, 10)).toBe(id);
+
+    const engine = fakeEngine();
+    seam.registerInstantEngine(engine);
+    load.resolve();
+    await flush();
+
+    expect(engine.run).not.toHaveBeenCalled();
+    expect(opened).toEqual([]);
+    expect(sim().boards.find((b) => b.id === id)?.running).toBeFalsy();
+  });
+
+  it('does not start a board of the project that is loaded while a start waited', async () => {
+    const { seam, store } = await fresh();
+    const sim = () => store.useSimulatorStore.getState();
+    const id = sim().addBoard('raspberry-pi-4', 10, 10);
+    const load = deferred();
+    seam.expectInstantEngine(load.promise);
+    sim().startBoard(id);
+
+    // The load asks for a frame to place the wires in: there is none here.
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    const saved = { ...sim().boards.find((b) => b.id === id)! };
+    sim().loadProjectState({
+      boards: [saved],
+      fileGroups: { [saved.activeFileGroupId]: [{ name: 'main.py', content: 'print(1)\n' }] },
+      components: [],
+      wires: [],
+      activeBoardId: id,
+    });
+
+    const engine = fakeEngine();
+    seam.registerInstantEngine(engine);
+    load.resolve();
+    await flush();
+
+    expect(engine.run).not.toHaveBeenCalled();
+    expect(sim().boards.map((b) => [b.id, !!b.running])).toEqual([[id, false]]);
   });
 
   it('boots Linux at once when the project pins Linux mode', async () => {
