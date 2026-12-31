@@ -4389,10 +4389,26 @@ class ESPIDFCompiler:
         does.
         """
         lines: list[str] = []
+        text = str(result.get('stderr') or '')
+        # A header written with a folder (<driver/mcpwm.h>) that no library
+        # has is a header of ESP-IDF or of the core that this version does not
+        # have, not a library to install: ESP-IDF's own hint, when it has one
+        # (the build put it into stderr), says what took its place.
+        hints = [l.strip() for l in text.splitlines() if l.startswith('HINT: ')]
+        in_folder = {
+            m.group(1).split('/')[-1]: m.group(1)
+            for m in re.finditer(r'fatal error:\s*([A-Za-z0-9_.+-]+/[A-Za-z0-9_./+-]+\.h(?:pp)?)\s*:\s*No such file', text)
+        }
         for h in missing:
             w = why.get(h) or {}
             if w.get('chosen'):
                 continue  # it was added; whatever failed below is the story
+            if h in in_folder and not w.get('rejected') and not w.get('ambiguous'):
+                lines.append(
+                    f'<{in_folder[h]}> does not exist in this version of ESP-IDF and the Arduino core'
+                    + (', and no library of this project has it.' if not hints else ':')
+                )
+                continue
             line = f'<{h}>: none of the libraries in this project provides it.'
             if w.get('rejected'):
                 line += ' Installed libraries that have one but cannot build for ESP32: ' + '; '.join(
@@ -4404,6 +4420,8 @@ class ESPIDFCompiler:
                 line += ' No installed library provides it — install the one it belongs to.'
             lines.append(line)
         if lines:
+            if in_folder and hints:
+                lines += hints
             result['error'] = '\n'.join(lines) + '\n\n' + str(result.get('error') or '')
             result['missing_headers'] = list(missing)
         return result

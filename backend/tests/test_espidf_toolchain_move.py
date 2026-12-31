@@ -311,6 +311,26 @@ def test_https_note_needs_httpclient():
     assert messages.https_without_trust('const char *u = "https://example.com/";\n') is False
 
 
+def test_a_removed_driver_header_is_not_called_a_missing_library():
+    """ESP32Servo 3.2.1 on an ESP32-S3 includes <driver/mcpwm.h>, which ESP-IDF 6 removed. The answer used to be
+    "install the library it belongs to"."""
+    stderr = (
+        'user_libs/ESP32Servo/src/ESP32PWM.h:52:10: fatal error: driver/mcpwm.h: No such file or directory\n'
+        "HINT: The legacy MCPWM driver is removed. It should be replaced by 'driver/mcpwm_prelude' in the 'esp_driver_mcpwm' component.\n"
+    )
+    out = ESPIDFCompiler._explain_missing_headers({'error': 'build failed', 'stderr': stderr}, ['mcpwm.h'], {'mcpwm.h': {}})
+    first, second = out['error'].splitlines()[:2]
+    assert first == '<driver/mcpwm.h> does not exist in this version of ESP-IDF and the Arduino core:'
+    assert second.startswith('HINT: The legacy MCPWM driver is removed.')
+    assert 'install the one it belongs to' not in out['error']
+
+
+def test_a_missing_library_header_still_says_so():
+    stderr = 'sketch.ino.cpp:3:10: fatal error: Button.h: No such file or directory\n'
+    out = ESPIDFCompiler._explain_missing_headers({'error': 'build failed', 'stderr': stderr}, ['Button.h'], {'Button.h': {}})
+    assert out['error'].startswith('<Button.h>: none of the libraries in this project provides it. No installed library provides it')
+
+
 def test_our_hints(tmp_path):
     hints = messages.build_hints("main.c:5:3: error: 'ADC_ATTEN_DB_11' undeclared (first use in this function)", str(tmp_path))
     assert hints == ["HINT: 'ADC_ATTEN_DB_11' was removed in ESP-IDF 6. Use ADC_ATTEN_DB_12."]
