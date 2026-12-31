@@ -2419,6 +2419,11 @@ class ESPIDFCompiler:
                     self.idf5_path = candidate
                     break
 
+        # One toolchain: an image carries one ESP-IDF, in /opt/esp-idf. When no
+        # second tree is named, that one builds every chip.
+        if not self.idf5_path and self.idf_path and int((_idf_tree_version(self.idf_path) or '0').split('.')[0]) >= 5:
+            self.idf5_path = self.idf_path
+
         if self.idf_path:
             logger.info(f'[espidf] IDF_PATH={self.idf_path}')
             if self.has_arduino:
@@ -2450,6 +2455,9 @@ class ESPIDFCompiler:
                 if candidate and os.path.isdir(candidate):
                     self.arduino5_path = os.path.abspath(candidate)
                     break
+        # The same for the core: one tree, in /opt/arduino-esp32.
+        if not self.arduino5_path and self.has_arduino and int((_core_tree_version(self.arduino_path) or '0').split('.')[0]) >= 3:
+            self.arduino5_path = self.arduino_path
         self.has_arduino5 = (
             bool(self.arduino5_path) and os.path.isdir(self.arduino5_path)
         )
@@ -4040,7 +4048,9 @@ class ESPIDFCompiler:
             for i in idfs:
                 if next(Path(i).glob(f'components/*/include/{header}'), None):
                     return True
-                if (Path(i) / 'components' / 'newlib' / 'platform_include' / header).exists():
+                # The C library's own headers: esp_libc since ESP-IDF 6, newlib before.
+                if any((Path(i) / 'components' / c / 'platform_include' / header).exists()
+                       for c in ('esp_libc', 'newlib')):
                     return True
             return False
         include_re = re.compile(r'^\s*#\s*include\s*<([^>]+)>')
@@ -4958,7 +4968,14 @@ class ESPIDFCompiler:
                       'esp_netif', 'esp_partition', 'esp_http_server',
                       'http_parser', 'esp_mm', 'esp_hw_support', 'heap',
                       'esp_system', 'esp_rom', 'log', 'app_update', 'bt',
-                      'esp_psram', 'esp_pm'):
+                      'esp_psram', 'esp_pm',
+                      # In ESP-IDF 6 `driver` holds the legacy I2C, touch and
+                      # TWAI drivers only and passes none of the new ones on.
+                      # Most still arrive through the core; these do not, and a
+                      # library reached them until now (driver/pulse_cnt.h,
+                      # driver/mcpwm_prelude.h, driver/sdmmc_host.h, ...).
+                      'esp_driver_pcnt', 'esp_driver_mcpwm', 'esp_driver_sdmmc',
+                      'esp_driver_sdspi', 'esp_driver_twai', 'esp_driver_ana_cmpr'):
             for _root in filter(None, (self.idf5_path, self.idf_path)):
                 if os.path.isdir(os.path.join(_root, 'components', _comp)):
                     extra_requires += f' {_comp}'
