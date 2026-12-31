@@ -21,9 +21,15 @@ esp32s3.menu.CDCOnBoot.cdc.build.cdc_on_boot=1
 esp32s31.build.mcu=esp32s31
 esp32s31.build.board=ESP32S31_DEV
 esp32s31.build.cdc_on_boot=0
+esp32s31.build.usb_mode=1
 esp_mosaico.build.mcu=esp32s31
 esp_mosaico.build.board=ESP_MOSAICO
 esp_mosaico.build.cdc_on_boot=1
+esp_mosaico.build.usb_mode=0
+esp_mosaico.menu.USBMode.default=USB-OTG (TinyUSB)
+esp_mosaico.menu.USBMode.default.build.usb_mode=0
+esp_mosaico.menu.USBMode.hwcdc=Hardware CDC and JTAG
+esp_mosaico.menu.USBMode.hwcdc.build.usb_mode=1
 esp_mosaico.menu.CDCOnBoot.cdc=Enabled
 esp_mosaico.menu.CDCOnBoot.cdc.build.cdc_on_boot=1
 esp_mosaico.menu.CDCOnBoot.default=Disabled
@@ -185,6 +191,30 @@ def test_unknown_board_needs_a_core_to_say_so(compiler, tmp_path, monkeypatch):
 )
 def test_cdc_on_boot(compiler, fqbn, on):
     assert compiler._arduino_board_flags(fqbn)['cdc_on_boot'] is on
+
+
+@pytest.mark.parametrize(
+    ('fqbn', 'mode'),
+    [
+        ('esp32:esp32:esp_mosaico', '0'),                  # USB OTG (TinyUSB), the board's own default
+        ('esp32:esp32:esp_mosaico:USBMode=hwcdc', '1'),
+        ('esp32:esp32:esp_mosaico:USBMode=default,CDCOnBoot=default', '0'),
+        ('esp32:esp32:esp32s31', '1'),
+    ],
+)
+def test_usb_mode_is_the_boards(compiler, fqbn, mode):
+    assert compiler._arduino_board_flags(fqbn)['usb_mode'] == mode
+
+
+def test_tinyusb_goes_into_the_builds_of_the_chip_that_has_the_port(compiler, tmp_path, monkeypatch):
+    component = tmp_path / 'arduino_tinyusb'
+    component.mkdir()
+    (component / 'CMakeLists.txt').write_text('')
+    monkeypatch.setenv('ARDUINO_TINYUSB_PATH', str(component))
+    compiler.arduino_path = compiler.arduino5_path = str(tmp_path / 'core')
+    assert compiler._build_env('esp32s31', use_idf5=True, arduino_mode=True)['ARDUINO_TINYUSB_PATH'] == str(component)
+    assert 'ARDUINO_TINYUSB_PATH' not in compiler._build_env('esp32s3', use_idf5=True, arduino_mode=True)
+    assert 'ARDUINO_TINYUSB_PATH' not in compiler._build_env('esp32s31', use_idf5=True, arduino_mode=False)
 
 
 # ── Log levels ───────────────────────────────────────────────────────────────

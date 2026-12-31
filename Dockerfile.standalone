@@ -274,6 +274,7 @@ ENV QEMU_RISCV32_LIB=/app/lib/libqemu-riscv32.so
 COPY --from=espidf-builder /opt/esp-idf /opt/esp-idf
 COPY --from=espidf-builder /root/.espressif /root/.espressif
 COPY --from=espidf-builder /opt/arduino-esp32 /opt/arduino-esp32
+COPY --from=espidf-builder /opt/arduino-tinyusb /opt/arduino-tinyusb
 COPY docker/espidf/finish-toolchain.sh backend/scripts/ldgen_cache.py /opt/velxio-espidf/
 RUN /opt/velxio-espidf/finish-toolchain.sh /opt/velxio-espidf/ldgen_cache.py
 

@@ -60,6 +60,9 @@ fi
 cp "$here/core-idf_component.yml" idf_component.yml
 rm -rf .git
 
+# TinyUSB, for a board whose Serial is the USB OTG port.
+"$here/fetch-tinyusb.sh" /opt/arduino-tinyusb
+
 # mkspiffs (the arduino-esp32 0.2.3 flavour) writes uploaded files into the SPIFFS image at compile time. Without it the
 # service ships an empty partition, SPIFFS.begin() formats it, and the user's files never appear. The service looks for
 # it under IDF_TOOLS_PATH at tools/mkspiffs/*/mkspiffs/mkspiffs.

@@ -76,7 +76,21 @@ static void velxioLoopTask(void *) {
     }
 }
 
+// A board whose Serial is a TinyUSB CDC port on the USB OTG socket (the
+// ESP-Mosaico as the core defines it): the core's own app_main starts that
+// port and the USB device before the sketch, so the computer sees the board
+// although the sketch never calls USB.begin(). The same two calls here.
+#if CONFIG_TINYUSB_ENABLED && defined(ARDUINO_USB_MODE) && !ARDUINO_USB_MODE \
+    && defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT
+#include "USB.h"
+#define VELXIO_USB_OTG_SERIAL 1
+#endif
+
 extern "C" void app_main(void) {
+#ifdef VELXIO_USB_OTG_SERIAL
+    Serial.begin();
+    USB.begin();
+#endif
     initArduino();
     xTaskCreateUniversal(velxioLoopTask, "loopTask", getArduinoLoopTaskStackSize(), NULL, 1,
                          &loopTaskHandle, VELXIO_LOOP_CORE);

@@ -3,6 +3,11 @@ cmake_minimum_required(VERSION 3.22)
 # Arduino as ESP-IDF component (optional — only if ARDUINO_ESP32_PATH is set)
 if(DEFINED ENV{ARDUINO_ESP32_PATH})
     set(EXTRA_COMPONENT_DIRS $ENV{ARDUINO_ESP32_PATH})
+    # TinyUSB as Espressif's library builder packs it for the core, for a chip
+    # whose boards can have Serial on the USB OTG port (set by espidf_compiler).
+    if(DEFINED ENV{ARDUINO_TINYUSB_PATH})
+        list(APPEND EXTRA_COMPONENT_DIRS $ENV{ARDUINO_TINYUSB_PATH})
+    endif()
 endif()
 
 # User libraries — each subdirectory is a proper IDF component generated at build time

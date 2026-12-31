@@ -2488,6 +2488,11 @@ class ESPIDFCompiler:
         'esp32s31': 0x2000,
     }
 
+    # Chips whose builds carry TinyUSB, so that a board's `Serial` can be the
+    # USB OTG port as its definition says. Only the chip whose engine has that
+    # port: the others keep Hardware CDC whatever the board says.
+    _USB_OTG_SERIAL_TARGETS: frozenset[str] = frozenset({'esp32s31'})
+
     # Chips with a RISC-V CPU: riscv32-esp-elf builds them, xtensa-esp-elf the others.
     _RISCV_TARGETS: frozenset[str] = frozenset({'esp32c3', 'esp32c5', 'esp32c6', 'esp32p4', 'esp32s31'})
     # CPU speeds that Kconfig offers per chip (components/esp_system/port/soc/<chip>/Kconfig.cpu),
@@ -2706,6 +2711,15 @@ class ESPIDFCompiler:
         """Return True if FQBN targets ESP32-C5 (RISC-V, IDF v5.x only)."""
         f = board_fqbn.lower()
         return 'esp32c5' in f or 'esp32-c5' in f
+
+    def _tinyusb_component(self, idf_target: str) -> str:
+        """The folder of the component `arduino_tinyusb` for an Arduino build
+        of this chip, '' when the chip's builds carry none or the image has
+        none."""
+        if idf_target not in self._USB_OTG_SERIAL_TARGETS:
+            return ''
+        path = os.environ.get('ARDUINO_TINYUSB_PATH') or '/opt/arduino-tinyusb/arduino_tinyusb'
+        return path if os.path.isfile(os.path.join(path, 'CMakeLists.txt')) else ''
 
     def _idf_root(self, use_idf5: bool) -> str:
         """The ESP-IDF tree a compile builds against."""
@@ -2990,6 +3004,11 @@ class ESPIDFCompiler:
                 elif line.startswith(f'{board_id}.menu.CDCOnBoot.') and '.build.cdc_on_boot=' in line:
                     choice, value = line.split('.menu.CDCOnBoot.', 1)[1].split('.build.cdc_on_boot=', 1)
                     flags.setdefault('cdc_menu', {})[choice] = value.strip() == '1'
+                elif line.startswith(f'{board_id}.build.usb_mode='):
+                    flags['usb_mode'] = line.split('=', 1)[1].strip()
+                elif line.startswith(f'{board_id}.menu.USBMode.') and '.build.usb_mode=' in line:
+                    choice, value = line.split('.menu.USBMode.', 1)[1].split('.build.usb_mode=', 1)
+                    flags.setdefault('usb_menu', {})[choice] = value.strip()
             if flags['board'] is not None:
                 break
         self._board_flags_cache[board_id] = flags
@@ -3009,6 +3028,9 @@ class ESPIDFCompiler:
         the board's value. Returns a copy so the per-board cache never holds
         an override.
         """
+        usb = menu_opts.get('USBMode')
+        if usb is not None and usb in (flags.get('usb_menu') or {}):
+            flags = {**flags, 'usb_mode': flags['usb_menu'][usb]}
         cdc = menu_opts.get('CDCOnBoot')
         if cdc is None:
             return flags
@@ -6101,12 +6123,20 @@ class ESPIDFCompiler:
             # but keep this defensive so a future minor bump doesn't hard-
             # fail the configure before we notice.
             env['ARDUINO_SKIP_IDF_VERSION_CHECK'] = '1'
+            # The component `arduino_tinyusb` (Espressif's library builder), which
+            # the core links when it is in the build. The template adds it.
+            tinyusb = self._tinyusb_component(idf_target)
+            if tinyusb:
+                env['ARDUINO_TINYUSB_PATH'] = tinyusb
+            else:
+                env.pop('ARDUINO_TINYUSB_PATH', None)
         else:
             # The project template switches to Arduino-as-component whenever
             # ARDUINO_ESP32_PATH is defined — make sure an ambient value
             # can't drag a pure-IDF build (or an unsupported target such as
             # esp32c6 with no 3.x core) into that mode.
             env.pop('ARDUINO_ESP32_PATH', None)
+            env.pop('ARDUINO_TINYUSB_PATH', None)
         if pure_idf:
             # Only the explicit language mode takes the pure glob; see the
             # docstring for why arduino_mode alone must not.
@@ -6756,6 +6786,10 @@ class ESPIDFCompiler:
             )
         if idf_target == 'esp32s31' and arduino_mode:
             rendered += 'CONFIG_BT_NIMBLE_ENABLED=y\n'
+        if arduino_mode and self._tinyusb_component(idf_target):
+            # TinyUSB is on by itself where its component is in the build; the
+            # one value of the official package that is not the default.
+            rendered += 'CONFIG_TINYUSB_CDC_MAX_PORTS=2\n'
         if arduino_mode:
             # The official core's level. ESP-IDF projects keep ESP-IDF's (INFO).
             rendered += 'CONFIG_LOG_DEFAULT_LEVEL_ERROR=y\n'
@@ -7392,6 +7426,9 @@ class ESPIDFCompiler:
                     # never share a configured build/ — the cmake cache and
                     # every object file are tied to the IDF tree.
                     + f'|idf:{_idf_version_signature()}|ard:{int(arduino_mode)}'
+                    # A component more in the build: a folder configured
+                    # without it is not this build's.
+                    + ('|tinyusb' if arduino_mode and self._tinyusb_component(idf_target) else '')
                     # The user-libs layout changes every object path and the
                     # component's include list, so the two modes must never
                     # share a configured build/ (stale objects + cmake cache).
@@ -7738,11 +7775,24 @@ class ESPIDFCompiler:
                 board_cmake_lines.append(
                     f'add_compile_definitions(ARDUINO_{macro})'
                 )
-            if flags['cdc_on_boot']:
+            if idf_target in self._USB_OTG_SERIAL_TARGETS:
+                # The board as its definition has it, and as its "USB Mode"
+                # menu says: `Serial` of the ESP-Mosaico is a TinyUSB CDC port
+                # on its Type-C socket (USB OTG), the only port a user plugs
+                # in, and the engine of this chip has that port. The four
+                # definitions are the core's own (platform.txt,
+                # build.extra_flags.<chip>).
+                board_cmake_lines.append(
+                    'add_compile_definitions('
+                    f"ARDUINO_USB_MODE={1 if str(flags.get('usb_mode', '1')) == '1' else 0} "
+                    f"ARDUINO_USB_CDC_ON_BOOT={int(bool(flags['cdc_on_boot']))} "
+                    'ARDUINO_USB_MSC_ON_BOOT=0 ARDUINO_USB_DFU_ON_BOOT=0)'
+                )
+            elif flags['cdc_on_boot']:
                 # USB_MODE is FORCED to 1 (HWCDC over USB-Serial-JTAG, the
                 # boards.txt "USBMode=hwcdc" menu choice) even when the board's
-                # default is 0 (USB-OTG/TinyUSB): the engine models the
-                # Serial-JTAG console; the OTG device stack it does not.
+                # default is 0 (USB-OTG/TinyUSB): the engines of these chips
+                # model the Serial-JTAG console; the OTG device stack they do not.
                 board_cmake_lines.append(
                     'add_compile_definitions(ARDUINO_USB_CDC_ON_BOOT=1 ARDUINO_USB_MODE=1)'
                 )
