@@ -83,6 +83,17 @@ export interface NetResolver {
   /** Whether two pins of one board are on one node (a jumper from MOSI to MISO). */
   joined?(boardId: string, a: number, b: number): boolean;
   /**
+   * What the nets are made of: the same values while no wire has changed and
+   * the parts and the boards are the same ones, where they were (a board is on
+   * a socket by where the two are). The store tells of a change at every line
+   * a board prints, and at every property of a part that moves (a level a part
+   * shows, a slider), and what is kept of the circuit is kept over those.
+   * Optional: without it every change told is one of the circuit.
+   */
+  drawn?(): { readonly wires: unknown; readonly parts: unknown; readonly boards?: unknown };
+  /** Whether a wire is on a part's pin at all. Optional: without it nobody can say. */
+  wired?(ref: ComponentPinRef): boolean;
+  /**
    * Every pad of every board on the line of a part's pin, and whether a supply
    * or ground holds it. Optional: without it no line goes over two boards.
    */
@@ -571,6 +582,8 @@ export interface UartConfig {
   baud?: number;
   /** Frame the guest configured, Arduino style ('8N1'); undefined when the engine cannot say. */
   frame?: string;
+  /** Whether its receiver is on. An engine that cannot say leaves it out, and it is taken to be. */
+  receives?: boolean;
 }
 
 /** Pins a UART controller is routed to right now, when the engine knows it. */
@@ -872,11 +885,22 @@ export type BusDiagnosticCode =
   | 'uart-wiring'
   | 'uart-no-clock'
   | 'uart-no-baud'
-  | 'bus-remote-responder-missing';
+  | 'bus-remote-responder-missing'
+  /** A part that is no device of the bus is on one of its lines (leftOut.ts). */
+  | 'bus-plain-part'
+  /** The select of a slave board comes from a part, not from a pin of its master. */
+  | 'spi-cs-from-part'
+  /** An SPI device on the bus of one board is clocked by another as well. */
+  | 'spi-device-shared'
+  /** A board is wired as the slave of another, and its emulator has no slave for that bus. */
+  | 'bus-slave-unmodelled'
+  /** A wire between two boards, one of which has no clock in the tab. */
+  | 'line-no-clock';
 
 export interface BusDiagnostic {
   code: BusDiagnosticCode;
-  bus: BusKind;
+  /** `line`: a wire between two boards that is no bus. */
+  bus: BusKind | 'line';
   boardId: string | null;
   /** Devices involved, by owner. */
   owners: string[];

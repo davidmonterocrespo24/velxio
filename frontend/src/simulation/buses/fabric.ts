@@ -27,6 +27,7 @@
 
 import { inputLevel } from './boardPins';
 import { I2cBus } from './i2cBus';
+import type { BusUse } from './leftOut';
 import { nameOf } from './nameOf';
 import { controllerOf, getBoardPinFunctions } from './pinFunctions';
 import { SoftI2cDecoder } from './softI2c';
@@ -66,6 +67,14 @@ interface PortSlot {
   assumed?: boolean;
   /** MOSI and MISO are one node, by a wire: asked once for a routing and a circuit. */
   jumper?: boolean;
+  /**
+   * Its pins are the board table's, and its engine does not say whether the
+   * guest left them there: `assumed`, and the port of a guest in a backend
+   * worker on any board.
+   */
+  guessed?: boolean;
+  /** Its first frame since its lines were last looked at has been told (lookAgain). */
+  looked?: boolean;
 }
 
 interface I2cSlot {
@@ -73,6 +82,12 @@ interface I2cSlot {
   bus: I2cBus | null;
   sda?: number;
   scl?: number;
+  /** Its pins are the board table's, which the guest may have left (PortSlot.guessed). */
+  guessed?: boolean;
+  /** Its first address since its lines were last looked at has been told (lookAgain). */
+  looked?: boolean;
+  /** And the first that nothing answered. */
+  nacked?: boolean;
 }
 
 interface UartSlot {
@@ -80,10 +95,21 @@ interface UartSlot {
   ref: UartControllerRef;
   tx?: number;
   rx?: number;
+  /** Its pins are the board table's, which the guest may have left (PortSlot.guessed). */
+  guessed?: boolean;
+  /** Its first byte since its lines were last looked at has been told (lookAgain). */
+  looked?: boolean;
+  /** And the first signal on its RX pad (watchRx). */
+  heard?: boolean;
+  /** The lows on its RX pad that were too short for a bit, since it was last looked at. */
+  glitches?: number;
 }
 
 const firstPin = (v: number | number[] | undefined): number | undefined =>
   Array.isArray(v) ? v[0] : v;
+
+/** The lows shorter than half a bit after which an RX pad is taken for no serial line (watchRx). */
+const RX_GLITCHES = 256;
 
 /** A hardware controller's line on a board pin (BoardBusFabric.hardwareSignalOf). */
 export interface HardwareBusSignal {
@@ -118,6 +144,8 @@ export class BoardBusFabric {
   private readonly hwWatchers = new Map<number, Set<() => void>>();
   private readonly resetListeners = new Set<(runsOn: boolean) => void>();
   private readonly bindListeners = new Set<() => void>();
+  /** What listens on the RX pads of the UARTs (watchRx). */
+  private rxWatch: Array<() => void> = [];
 
   readonly boardId: string;
   private readonly kind: () => string | undefined;
@@ -125,6 +153,9 @@ export class BoardBusFabric {
   private readonly i2cChanged: () => void;
   private readonly uartChanged: () => void;
   private readonly joined: (a: number, b: number) => boolean;
+  private readonly firstUse: (use: BusUse) => void;
+  private readonly heldBy: (pin: number) => readonly string[];
+  private readonly moved: () => void;
 
   /**
    * `onI2cChange` hears every change that can move what a remote worker must
@@ -133,7 +164,11 @@ export class BoardBusFabric {
    * the published map really changes; the listener compares. `onUartChange`
    * is the same for the UART map (an endpoint on or off a net, a controller
    * bound or rerouted). `joined` says whether two of the board's pins are one
-   * node (NetResolver.joined).
+   * node (NetResolver.joined). `firstUse` hears the first thing each controller
+   * does on its lines since they were last looked at (lookAgain). `heldBy`
+   * says which parts hold a pin of the board right now, or cannot say. `moved`
+   * hears an SPI or I2C controller that is on other pins than it was: what
+   * another board was told of those pins, or was not, is of the pins before.
    */
   constructor(
     boardId: string,
@@ -142,6 +177,9 @@ export class BoardBusFabric {
     onI2cChange?: () => void,
     onUartChange?: () => void,
     joined?: (a: number, b: number) => boolean,
+    firstUse?: (use: BusUse) => void,
+    heldBy?: (pin: number) => readonly string[],
+    moved?: () => void,
   ) {
     this.boardId = boardId;
     this.kind = kind;
@@ -149,6 +187,9 @@ export class BoardBusFabric {
     this.i2cChanged = onI2cChange ?? (() => {});
     this.uartChanged = onUartChange ?? (() => {});
     this.joined = joined ?? (() => false);
+    this.firstUse = firstUse ?? (() => {});
+    this.heldBy = heldBy ?? (() => []);
+    this.moved = moved ?? (() => {});
   }
 
   get pins(): BoardPins | null {
@@ -201,10 +242,12 @@ export class BoardBusFabric {
       this.slots = binding.spi.map((port) => ({ port, bus: null, cs: [] }));
       for (const slot of this.slots) {
         const { port } = slot;
-        port.setFrameHandler(
-          (mosi, bits) => slot.bus?.frame(mosi, bits) ?? this.quietMiso(slot, bits) ?? mosi,
-        );
+        port.setFrameHandler((mosi, bits) => {
+          if (!slot.looked) this.lookSpi(slot);
+          return slot.bus?.frame(mosi, bits) ?? this.quietMiso(slot, bits) ?? mosi;
+        });
         port.setBlockHandler?.((mosi, miso) => {
+          if (!slot.looked) this.lookSpi(slot);
           if (!miso) {
             slot.bus?.block(mosi);
             return;
@@ -227,7 +270,12 @@ export class BoardBusFabric {
         // without re-installing anything. No bus = nothing on those pins:
         // every address NACKs and a read sees the pull-up.
         slot.port.setTransactionHandler({
-          start: (address, read) => (slot.bus ? slot.bus.start(address, read) : false),
+          start: (address, read) => {
+            if (!slot.looked) this.lookI2c(slot);
+            const answered = slot.bus ? slot.bus.start(address, read) : false;
+            if (!answered && !slot.nacked) this.lookI2c(slot, address);
+            return answered;
+          },
           write: (byte) => (slot.bus ? slot.bus.write(byte) : false),
           read: () => (slot.bus ? slot.bus.read() : 0xff),
           stop: () => slot.bus?.stop(),
@@ -257,7 +305,10 @@ export class BoardBusFabric {
         // Looked up per byte, like the I2C slot's bus: a controller the
         // sketch moves to other pins is followed without re-installing.
         const wire = () => (slot.tx !== undefined ? this.uartNets.get(slot.tx) : undefined);
-        port.setTxHandler((byte) => wire()?.fromController(slot.ref, byte));
+        port.setTxHandler((byte) => {
+          if (!slot.looked) this.lookUart(slot);
+          wire()?.fromController(slot.ref, byte);
+        });
         port.setBreakHandler?.((seconds) => wire()?.breakFromController(slot.ref, seconds));
         port.setRoutingChangeHandler?.(() => this.route());
         return slot;
@@ -303,6 +354,127 @@ export class BoardBusFabric {
     for (const slot of this.slots) slot.jumper = undefined;
   }
 
+  // ── What the bus leaves out (leftOut.ts) ──────────────────────────────────
+
+  /**
+   * What is on the lines of the controllers may have changed: the next thing
+   * each of them does there is told again. Until then a transfer costs one
+   * flag read, and a board with nothing odd on its lines is told about once.
+   *
+   * The registry calls it when the circuit is drawn anew, when a board starts
+   * or stops, when a part that no bus carries comes, goes or starts, and when
+   * another board has a controller on other pins than it had (an ESP32 has
+   * none until its program sets the controller up, which is after the first
+   * address of a master that starts faster). A controller that the program
+   * moves to other pins is looked at again by itself (routingOf and its
+   * likes). A line the board prints changes none of that, and costs nothing
+   * here.
+   */
+  lookAgain(): void {
+    for (const slot of this.slots) slot.looked = false;
+    for (const slot of this.i2cSlots) slot.looked = slot.nacked = false;
+    for (const slot of this.uartSlots) {
+      slot.looked = false;
+      this.listenAgain(slot);
+    }
+  }
+
+  /** What was heard on the RX pad of a UART is forgotten (watchRx). */
+  private listenAgain(slot: UartSlot): void {
+    slot.heard = false;
+    slot.glitches = 0;
+  }
+
+  private lookSpi(slot: PortSlot): void {
+    slot.looked = true;
+    const { sck, mosi, miso } = slot;
+    const assumed = slot.guessed === true;
+    this.firstUse({ bus: 'spi', controller: slot.port.name, assumed, sck, mosi, miso });
+  }
+
+  /** `unanswered`: the address that nothing answered; none for the first address of all. */
+  private lookI2c(slot: I2cSlot, unanswered?: number): void {
+    if (unanswered === undefined) slot.looked = true;
+    else slot.nacked = true;
+    const { sda, scl } = slot;
+    const assumed = slot.guessed === true;
+    this.firstUse({ bus: 'i2c', controller: slot.port.name, assumed, sda, scl, unanswered });
+  }
+
+  private lookUart(slot: UartSlot): void {
+    slot.looked = true;
+    // Its engine moves the pads itself, and hears them: nothing is left out there.
+    if (slot.port.hasOwnWires) return;
+    const assumed = slot.guessed === true;
+    this.firstUse({ bus: 'uart', controller: slot.port.name, assumed, tx: slot.tx });
+  }
+
+  /**
+   * A receiver takes bytes from what the bus has on its wire, and reads no pad.
+   * So each RX pad is watched for the one thing that tells of a signal it will
+   * not take: once the program has set a rate and its receiver is on, something
+   * outside holds the pad low for the time of a frame's bits and lets it go. A
+   * pad that is only pulled down, by a reset or by a part that settles, is no
+   * frame.
+   *
+   * A pulse costs one read of the rate, as the pad falls. On a port that takes
+   * frames it costs a read of the clock as well, and of who holds the pad then
+   * (a part that lets go of the line to end the pulse holds it no more once
+   * the pulse is over): a pad that a program reads as a pin, with no rate set
+   * or the receiver off, asks nothing of the parts on it. A pad that is moved
+   * faster than any frame, again and again, is no serial line, and is left
+   * alone after RX_GLITCHES of them.
+   */
+  private watchRx(): void {
+    for (const off of this.rxWatch) off();
+    this.rxWatch = [];
+    const pins = this.pins;
+    if (!pins) return;
+    this.refreshUartSlots();
+    for (const slot of this.uartSlots) {
+      const rx = slot.rx;
+      if (rx === undefined || slot.port.hasOwnWires) continue;
+      /** The cycle at which the pad last went low, the rate then, and the parts that held it. */
+      let fell = -1;
+      let rate = 0;
+      let movers: readonly string[] = [];
+      this.rxWatch.push(
+        pins.onPinChange(rx, (_pin, level, source) => {
+          if (slot.heard || source === 'mcu') return;
+          const clock = this.clock;
+          if (!clock) return;
+          if (!level) {
+            fell = -1;
+            const { baud, receives } = slot.port.config();
+            if (baud === undefined || receives === false) return;
+            fell = clock.now();
+            rate = baud;
+            movers = this.heldBy(rx);
+            return;
+          }
+          if (fell < 0) return;
+          const low = clock.now() - fell;
+          fell = -1;
+          // Low for the start bit, and for nine more at most.
+          const bits = (low / clock.clockHz()) * rate;
+          if (bits < 0.5) {
+            slot.glitches = (slot.glitches ?? 0) + 1;
+            if (slot.glitches >= RX_GLITCHES) slot.heard = true;
+            return;
+          }
+          if (!(bits <= 10.5)) return;
+          slot.heard = true;
+          // What sends on this wire is of the bus: its bytes come as bytes, and these are
+          // its own edges.
+          const net = this.uartNets.get(rx);
+          if (net && (net.peers.size > 0 || net.drivers.size > 0)) return;
+          const assumed = slot.guessed === true;
+          this.firstUse({ bus: 'uart', controller: slot.port.name, assumed, rx, movers });
+        }),
+      );
+    }
+  }
+
   /** Called after every bind (the registry re-watches chip selects). */
   onBind(cb: () => void): () => void {
     this.bindListeners.add(cb);
@@ -327,6 +499,8 @@ export class BoardBusFabric {
       slot.port.setBreakHandler?.(null);
       slot.port.setRoutingChangeHandler?.(null);
     }
+    for (const off of this.rxWatch) off();
+    this.rxWatch = [];
     this.binding?.setResetHandler?.(null);
     this.slots = [];
     this.i2cSlots = [];
@@ -705,16 +879,28 @@ export class BoardBusFabric {
   }
 
   private uartRoutingOf(slot: UartSlot): void {
+    const { tx, rx } = slot;
     const r: UartRouting | 'static' = slot.port.routing();
     if (r === 'static') {
       const kind = this.kind();
       const def = kind ? controllerOf(kind, 'uart', slot.port.unit) : undefined;
       slot.tx = firstPin(def?.defaultPins.tx);
       slot.rx = firstPin(def?.defaultPins.rx);
+      slot.guessed = this.tableIsAGuess(kind) || slot.port.remote === true;
     } else {
       slot.tx = r.tx;
       slot.rx = r.rx;
+      // The port of a guest in a backend worker gives the table's pads as its own (liveUartPad).
+      slot.guessed = slot.port.remote === true;
     }
+    // On other pins than it was: what is on them has not been looked at.
+    if (slot.tx !== tx) slot.looked = false;
+    if (slot.rx !== rx) this.listenAgain(slot);
+  }
+
+  /** On a GPIO-matrix board a controller is on the table's pads unless the guest moved it. */
+  private tableIsAGuess(kind: string | undefined): boolean {
+    return kind !== undefined && getBoardPinFunctions(kind)?.routing === 'matrix';
   }
 
   /**
@@ -744,6 +930,7 @@ export class BoardBusFabric {
     // to another board is linked to that board's net first.
     this.uartChanged();
     for (const net of this.uartNets.values()) this.refreshUart(net);
+    this.watchRx();
   }
 
   /** Give `net` the controllers whose routed TX or RX pin is its pin. */
@@ -807,8 +994,10 @@ export class BoardBusFabric {
    * engine that moves no pin for a transfer, and does not draw one, shows a
    * flat line there however busy the bus is (velxio/velxio-prod#160). An SPI
    * controller counts while it is enabled; an I2C one has no such bit here.
+   * `whenOff`: an SPI controller that is not enabled counts too, for what is
+   * wired to its lines before its program has said a word.
    */
-  hardwareSignalOf(pin: number): HardwareBusSignal | null {
+  hardwareSignalOf(pin: number, whenOff = false): HardwareBusSignal | null {
     // Each line is resolved now, not read from the last route(): addBoard
     // binds a board's engine before the board is in the store, so a
     // controller the board table places ('static', the QEMU lanes) had no
@@ -834,7 +1023,7 @@ export class BoardBusFabric {
       const mosi = isStatic ? firstPin(def?.mosi) : r.mosi;
       const miso = isStatic ? firstPin(def?.miso) : r.miso;
       const signal = sck === pin ? 'sck' : mosi === pin ? 'mosi' : miso === pin ? 'miso' : null;
-      if (!signal || !slot.port.config().enabled) continue;
+      if (!signal || (!whenOff && !slot.port.config().enabled)) continue;
       // As routingOf decides it: only a GPIO-matrix board's defaults are a guess.
       const assumed = isStatic && kind !== undefined && getBoardPinFunctions(kind)?.routing === 'matrix';
       return { bus: 'spi', signal, controller: slot.port.name, assumed };
@@ -846,6 +1035,7 @@ export class BoardBusFabric {
 
   private routingOf(slot: PortSlot): void {
     slot.jumper = undefined;
+    const { sck, mosi, miso } = slot;
     const r: SpiRouting | 'static' = slot.port.routing();
     if (r === 'static') {
       const kind = this.kind();
@@ -861,13 +1051,20 @@ export class BoardBusFabric {
       // MOSI on 21 through the matrix while the fabric said "GPSPI2 drives
       // MOSI on pin 11" (velxio/velxio-prod#210). An engine that reports its
       // routing resolves both paths, and is checked against that.
-      slot.assumed = kind !== undefined && getBoardPinFunctions(kind)?.routing === 'matrix';
+      slot.assumed = this.tableIsAGuess(kind);
+      slot.guessed = slot.assumed || slot.port.remote === true;
     } else {
       slot.sck = r.sck;
       slot.mosi = r.mosi;
       slot.miso = r.miso;
       slot.cs = r.cs ?? [];
       slot.assumed = false;
+      slot.guessed = false;
+    }
+    // On other pins than it was: what is on them has not been looked at.
+    if (slot.sck !== sck || slot.mosi !== mosi || slot.miso !== miso) {
+      slot.looked = false;
+      this.moved();
     }
   }
 
@@ -910,15 +1107,23 @@ export class BoardBusFabric {
   }
 
   private i2cRoutingOf(slot: I2cSlot): void {
+    const { sda, scl } = slot;
     const r: I2cRouting | 'static' = slot.port.routing();
     if (r === 'static') {
       const kind = this.kind();
       const def = kind ? controllerOf(kind, 'i2c', slot.port.unit) : undefined;
       slot.sda = firstPin(def?.defaultPins.sda);
       slot.scl = firstPin(def?.defaultPins.scl);
+      slot.guessed = this.tableIsAGuess(kind) || slot.port.remote === true;
     } else {
       slot.sda = r.sda;
       slot.scl = r.scl;
+      slot.guessed = false;
+    }
+    // On other pins than it was: what is on them has not been looked at.
+    if (slot.sda !== sda || slot.scl !== scl) {
+      slot.looked = slot.nacked = false;
+      this.moved();
     }
   }
 

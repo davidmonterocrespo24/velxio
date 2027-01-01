@@ -36,9 +36,11 @@ import {
 import { isDark } from '../supplyCuts';
 import { BoardBusFabric, type HardwareBusSignal } from './fabric';
 import type { I2cBus, I2cMember } from './i2cBus';
+import { leftOut, type Around, type BusUse, type SpiOnBus } from './leftOut';
 import { nameOf } from './nameOf';
+import { PlainPads, type PlainPart } from './plainPads';
 import { I2cSlaveLink, SlaveTime, SpiSlaveLink } from './slaveLink';
-import { hasRemoteModel, type SpiBus, type SpiMember } from './spiBus';
+import { drives as answersOnMiso, hasRemoteModel, type SpiBus, type SpiMember } from './spiBus';
 import type {
   BusDiagnostic,
   BusDiagnosticCode,
@@ -137,6 +139,8 @@ interface SlaveLink {
   time: SlaveTime;
   /** The slave's select pad, which the bus drives (padDriver), or -1. */
   ss: number;
+  /** Of an SPI slave: the pins of its own that its unit has its data on right now. */
+  dataPins?(): { readonly mosi: number; readonly miso: number };
   attach(): BusHandle;
   /** Its place on the bus, once it has one. */
   handle?: BusHandle;
@@ -255,6 +259,7 @@ export class BusRegistry {
 
   setResolver(resolver: NetResolver | null): void {
     this.resolver = resolver ?? NO_RESOLVER;
+    this.drawn = null;
     this.netlistChanged();
   }
 
@@ -267,12 +272,51 @@ export class BusRegistry {
     return this.resolver.resolve({ kind: 'component', componentId, pinName });
   }
 
+  /** What the nets were last made of, and the boards that ran (redrawn). */
+  private drawn: { wires: unknown; parts: unknown; placed: unknown; boards: string } | null =
+    null;
+
+  /**
+   * Whether the circuit is another one than at the last change told. The store
+   * tells of a change at every line a board prints as well, and at every level
+   * that a part shows, and those are none: the same wires, the same parts and
+   * boards where they were, and the same boards running.
+   */
+  private redrawn(present: ReadonlySet<string>): boolean {
+    const made = this.resolver.drawn?.();
+    if (!made) return true;
+    let boards = '';
+    for (const id of present) {
+      boards += `${id}|${this.resolver.boardKind(id) ?? ''}|${this.runs(id) ? 1 : 0};`;
+    }
+    const was = this.drawn;
+    const same =
+      was &&
+      was.wires === made.wires &&
+      was.parts === made.parts &&
+      was.placed === made.boards &&
+      was.boards === boards;
+    if (same) return false;
+    this.drawn = { wires: made.wires, parts: made.parts, placed: made.boards, boards };
+    return true;
+  }
+
+  /** Whether a board runs its program. One that a resolver cannot say it of is taken to. */
+  private runs(boardId: string): boolean {
+    return this.resolver.running ? this.resolver.running(boardId) : true;
+  }
+
   /** The circuit changed (wires, components, boards): recompute membership. */
   netlistChanged(): void {
     const present = new Set(this.resolver.boards());
+    const redrawn = this.redrawn(present);
+    if (redrawn) this.plain.forget();
     for (const [id, f] of this.fabrics) {
       if (!present.has(id) && !f.bound) this.dropFabric(id);
-      else f.circuitChanged();
+      else {
+        f.circuitChanged();
+        if (redrawn) f.lookAgain();
+      }
     }
     // A board that just started runs its firmware against the circuit as it
     // is NOW, so what was said about it on an earlier run is forgotten and
@@ -474,6 +518,7 @@ export class BusRegistry {
         key: [sck.pin, mosi?.pin, miso?.pin, cs?.boardId, cs?.pin, lines.ss, mode, bitOrder].join(),
         time,
         ss: select === null ? -1 : lines.ss,
+        dataPins: () => port.pins,
         attach: () => {
           if (select !== null && master.level(select)) drive(true); // high already: no edge tells
           let cut = false;
@@ -498,6 +543,23 @@ export class BusRegistry {
       });
     }
     if (selected || masters.length === 0) return;
+    // A part that only listens there holds nothing: the line is open.
+    const part = this.plain.on(id, lines.ss).find((p) => p.drives() === true);
+    if (part) {
+      // The line is not open: a part holds it, which the bus does not follow.
+      this.emitWiring({
+        code: 'spi-cs-from-part',
+        bus: 'spi',
+        boardId: id,
+        owners: [`spi-slave:${id}:${index}`, part.componentId],
+        message:
+          `${label}: its SS is wired to ${part.label} (its ${part.pad}), a part, and to no pin ` +
+          `of the board that clocks it. The bus takes the select of a slave board from a pin of ` +
+          `its master, not from a part, so it is never selected. Wire SS straight to a GPIO of ` +
+          `that board.`,
+      });
+      return;
+    }
     this.emitWiring({
       code: 'spi-cs-floating',
       bus: 'spi',
@@ -618,6 +680,9 @@ export class BusRegistry {
         () => this.i2cMapChanged(boardId),
         () => this.uartMapChanged(boardId),
         (a, b) => this.resolver.joined?.(boardId, a, b) ?? false,
+        (use) => this.firstUse(boardId, use),
+        (pin) => this.heldBy(boardId, pin),
+        () => this.controllerMoved(boardId),
       );
       const fab = f;
       const hooks = [
@@ -713,7 +778,222 @@ export class BusRegistry {
    * bus's: the handle withholds them.
    */
   attachDigital(desc: DigitalPartDescriptor): DigitalPartHandle {
-    return this.lines.attach(desc);
+    const { componentId, label, drives } = desc;
+    // Not started: until its setup has run it has not said which pads a bus takes.
+    const noted = this.plain.note(
+      { componentId, label, pads: desc.pins.map((p) => p.pad), drives, home: desc.boardId },
+      false,
+    );
+    const handle = this.lines.attach(desc);
+    return {
+      withhold: (pads, onBus) => {
+        noted.withhold(pads, onBus);
+        handle.withhold(pads, onBus);
+      },
+      settle: (begin) => {
+        handle.settle(begin);
+        noted.started();
+      },
+      dispose: () => {
+        noted.dispose();
+        handle.dispose();
+      },
+    };
+  }
+
+  // ── What the buses leave out (leftOut.ts) ─────────────────────────────────
+
+  /** The pads of the parts that no bus carries. */
+  private readonly plain = new PlainPads(
+    () => this.resolver,
+    () => {
+      for (const f of this.fabrics.values()) f.lookAgain();
+    },
+  );
+
+  /**
+   * A part that hears its pins itself and has none on a line between boards (a
+   * logic gate): the buses carry none of its pads, and a board says so when
+   * one of them is on a line of its bus. What comes back forgets the part.
+   */
+  notePlainPads(part: PlainPart): () => void {
+    return this.plain.note(part).dispose;
+  }
+
+  private readonly around: Around = {
+    boardName: (id) => this.boardName(id),
+    plainPads: (id, pin) => this.plain.on(id, pin),
+    reach: (componentId) => this.plain.reach(componentId),
+    devices: (id, bus) => {
+      const found = new Set<string>();
+      const part = (desc: { owner: string; componentId?: string }) =>
+        found.add(desc.componentId ?? desc.owner);
+      if (bus === 'spi') {
+        for (const e of this.spi.values()) if (e.bus?.boardId === id) part(e.desc);
+      } else if (bus === 'i2c') {
+        for (const e of this.i2c.values()) {
+          if (e.placements.some((p) => p.bus.boardId === id)) part(e.desc);
+        }
+      } else {
+        for (const e of this.uart.values()) {
+          if (e.rx?.net.boardId === id || e.tx?.net.boardId === id) part(e.desc);
+        }
+      }
+      return found;
+    },
+    i2cTargetWired: (id) => {
+      // On its bus or not: one with no supply, or with one line on the board only, is on none.
+      // Every pad, as in legOn(): the line may come past a second pad of another board.
+      for (const { desc } of this.i2c.values()) {
+        for (const pin of [desc.pins.sda, desc.pins.scl]) {
+          const ref = this.ref(desc, pin);
+          const reached = this.resolver.resolveAll?.(ref, true) ?? [this.resolver.resolve(ref)];
+          if (reached.some((r) => r.kind === 'board' && r.boardId === id)) return true;
+        }
+      }
+      return false;
+    },
+    beyond: (id, pin) => (this.resolver.resolveAll ? this.netBeyond(id, pin).pins : []),
+    engine: (id) => {
+      const f = this.fabrics.get(id);
+      // A board that does not run has the engine of its last run, or none yet.
+      if (!f?.bound || !this.runs(id)) return null;
+      return {
+        signalOf: (pin) => f.hardwareSignalOf(pin, true),
+        i2cSlaves: f.i2cPeripherals.length,
+        spiSlaves: f.spiPeripherals.length,
+      };
+    },
+    spiDevices: (id, sck) => {
+      const bus = this.fabrics.get(id)?.spiBuses.get(sck);
+      const found: SpiOnBus[] = [];
+      if (!bus) return found;
+      for (const { desc, member, bus: on } of this.spi.values()) {
+        if (on !== bus) continue;
+        const link = this.slaveLinks.get(desc.owner);
+        const data = link?.dataPins?.();
+        const slave = link && data && { boardId: link.slave, mosi: data.mosi, miso: data.miso };
+        const leg = desc.pins.mosi;
+        // A slave board has its MOSI on its master's pin or elsewhere.
+        let dataIn: SpiOnBus['dataIn'] = 'elsewhere';
+        if (member.mosiPin !== undefined) dataIn = 'board';
+        else if (!slave) dataIn = leg === undefined ? 'none' : this.legOn(this.ref(desc, leg), id);
+        found.push({
+          owner: desc.owner,
+          name: nameOf(desc),
+          ...(slave && { slave }),
+          dataIn,
+          answers: answersOnMiso(member),
+        });
+      }
+      return found;
+    },
+    spiDevicesElsewhere: (id, sck) => {
+      const found: Array<{ owner: string; name: string; boardId: string }> = [];
+      for (const { desc, bus } of this.spi.values()) {
+        // A board that is the slave of two masters is linked to each: it is no device that
+        // one of them has.
+        if (!bus || bus.boardId === id || this.slaveLinks.has(desc.owner)) continue;
+        const ref = this.ref(desc, desc.pins.sck);
+        const reached = this.resolver.resolveAll?.(ref, true) ?? [];
+        if (reached.some((r) => r.kind === 'board' && r.boardId === id && r.pin === sck))
+          found.push({ owner: desc.owner, name: nameOf(desc), boardId: bus.boardId });
+      }
+      return found;
+    },
+  };
+
+  /**
+   * A board has an SPI or I2C controller on other pins than it had: the other boards look at
+   * their lines again, for what they were told of its pins was of the pins before. It looks at
+   * that controller again by itself.
+   */
+  private controllerMoved(boardId: string): void {
+    for (const [id, f] of this.fabrics) if (id !== boardId) f.lookAgain();
+  }
+
+  /**
+   * Where a leg of a device is, as the board that clocks it sees it (SpiOnBus.dataIn). The net of
+   * a leg may reach the pads of two boards, of which `resolve` names the first it meets, and the
+   * walk goes on from the pads it names only: every pad that a wire joins to one it names is
+   * asked for, or a leg that comes past the second pad of another board would be on no pin of
+   * this one. Past a pin of another board the walk crosses no resistor, so a leg that a wire
+   * joins to this board is always found, and one that is not may still reach it. A leg that no
+   * resolver can say is unwired is taken to be on something.
+   *
+   * On a rail only when the walk names one and no pin of any board: then its pad is on the
+   * leg's own node. `resolve` names a rail past a resistor too, and the walk names the one past
+   * a resistor on a board pin it found: both are a pull, on a leg that takes what drives it.
+   */
+  private legOn(ref: PinRef, boardId: string): 'board' | 'gnd' | 'vcc' | 'elsewhere' | 'open' {
+    const walked = this.resolver.resolveAll?.(ref, true);
+    const reached = walked ?? [this.resolver.resolve(ref)];
+    if (reached.some((r) => r.kind === 'board' && r.boardId === boardId)) return 'board';
+    if (walked && !walked.some((r) => r.kind === 'board')) {
+      for (const r of walked) if (r.kind === 'rail') return r.rail;
+    }
+    if (ref.kind === 'component' && this.resolver.wired?.(ref) === false) return 'open';
+    return 'elsewhere';
+  }
+
+  /** The parts with a plain pad on the net of a board's pin that hold it now, or cannot say. */
+  private heldBy(boardId: string, pin: number): readonly string[] {
+    const held: string[] = [];
+    try {
+      for (const pad of this.plain.on(boardId, pin)) {
+        if (pad.drives() !== false) held.push(pad.componentId);
+      }
+    } catch (err) {
+      // Asked inside an edge of the pad: a part that cannot be asked must not break it.
+      console.warn(`[busRegistry] ${boardId}: who holds pin ${pin} is not known`, err);
+    }
+    return held;
+  }
+
+  /** A controller of a board did the first thing on its lines since they were last looked at. */
+  private firstUse(boardId: string, use: BusUse): void {
+    let said: BusDiagnostic[];
+    try {
+      said = leftOut(boardId, use, this.around);
+    } catch (err) {
+      // This runs inside the transfer it is about: a note that fails must not break it.
+      console.warn(`[busRegistry] ${boardId}: what its ${use.bus} leaves out is not known`, err);
+      return;
+    }
+    for (const d of said) this.emitWiring(d);
+  }
+
+  /** Counts the runs: what says a thing once a run compares it (Interconnect). */
+  run = 0;
+
+  /**
+   * A signal went over a wire between two boards that run (edges closer than
+   * such a wire keeps apart), and the engine of one of them gives no clock to
+   * time a wire by: what goes between the two has lost its time.
+   */
+  lineWithoutClock(from: string, to: string, closerThanS: number): void {
+    // A board that does not run reads nothing, and has the engine of its last run.
+    if (from === to || !this.runs(from) || !this.runs(to)) return;
+    const clockless = [from, to].filter((id) => {
+      const f = this.fabrics.get(id);
+      return f?.bound === true && f.clock === null;
+    });
+    if (clockless.length === 0) return;
+    const names = clockless.map((id) => this.boardName(id));
+    const other = clockless.length === 1 ? this.boardName(clockless[0] === from ? to : from) : null;
+    const message =
+      (names.length > 1
+        ? `The emulators of ${names.join(' and ')} give`
+        : `The emulator of ${names[0]} gives`) +
+      ` no clock to time a wire by. A level, and the bytes of a serial port, go ` +
+      (other ? `between it and ${other}` : 'between them') +
+      `. Edges less than ${Math.round(closerThanS * 1000)} ms apart, and anything that is read ` +
+      `by its timing (a bus moved pin by pin, a pulse width, a PWM), do not arrive as they ` +
+      `were sent.`;
+    const owners = [from, to].sort();
+    for (const boardId of [from, to]) {
+      this.emitWiring({ code: 'line-no-clock', bus: 'line', boardId, owners, message });
+    }
   }
 
   /** Whether two pads of boards are on one of those lines, which then carries what the first does to the second. */
@@ -818,7 +1098,7 @@ export class BusRegistry {
     return () => this.attrListeners.delete(listener);
   }
 
-  private ref(desc: SpiDeviceDescriptor, pin: DevicePin): PinRef {
+  private ref(desc: { componentId?: string; owner: string }, pin: DevicePin): PinRef {
     return typeof pin === 'string'
       ? { kind: 'component', componentId: desc.componentId ?? desc.owner, pinName: pin }
       : pin;
@@ -1549,11 +1829,14 @@ export class BusRegistry {
 
   /** Forget reported diagnostics (a new Run reports them again, once). */
   resetDiagnostics(): void {
+    this.run++;
     this.seenDiag.clear();
+    for (const f of this.fabrics.values()) f.lookAgain();
   }
 
   /** Forget what was reported about one board, for its next run. */
   private forgetDiagnostics(boardId: string): void {
+    this.run++;
     for (const key of Array.from(this.seenDiag)) {
       if (key.split('|')[1] === boardId) this.seenDiag.delete(key);
     }
@@ -1731,6 +2014,8 @@ export class BusRegistry {
     for (const owner of Array.from(this.i2c.keys())) this.detachI2c(owner);
     for (const owner of Array.from(this.uart.keys())) this.detachUart(owner);
     for (const id of Array.from(this.fabrics.keys())) this.dropFabric(id);
+    this.plain.clear();
+    this.run++;
     this.seenDiag.clear();
     this.wasRunning.clear();
     this.mapListeners.clear();
