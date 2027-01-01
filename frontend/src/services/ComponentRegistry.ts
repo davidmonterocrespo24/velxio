@@ -6,6 +6,7 @@
  */
 
 import { prepareSearchFields, rankBySearch, type PreparedSearchFields } from '../utils/searchMatch';
+import { currentPartId } from '../lib/legacyPartIds';
 import { componentSearchKeywords } from '../data/componentSearchKeywords';
 import type {
   ComponentMetadata,
@@ -339,7 +340,7 @@ export class ComponentRegistry {
    * Get component by ID
    */
   getById(id: string): ComponentMetadata | undefined {
-    const hit = this.metadata.get(id);
+    const hit = this.metadata.get(id) ?? this.metadata.get(currentPartId(id));
     if (hit) return hit;
     // A part some program saved without a name is a part we do not have. It
     // used to throw here, while drawing, and left the page black.

@@ -3022,7 +3022,7 @@
       "tagName": "velxio-tp4056",
       "name": "TP4056 LiPo Charger",
       "category": "analog",
-      "description": "TP4056 single-cell Li-ion/LiPo charger module with protection (4.2 V, CC/CV). 5 V goes on IN+/IN−, the cell on B+/B−, and the load on OUT+/OUT−, which runs from the cell when there is no input. chargeCurrent is what R3 sets on the real board (1.2 kΩ is 1 A).",
+      "description": "TP4056 single-cell Li-ion/LiPo charger module with protection (4.2 V, CC/CV). 5 V goes on IN+/IN\u2212, the cell on B+/B\u2212, and the load on OUT+/OUT\u2212, which runs from the cell when there is no input. chargeCurrent is what R3 sets on the real board (1.2 k\u03a9 is 1 A).",
       "properties": [
         {
           "name": "chargeCurrent",
@@ -3052,6 +3052,99 @@
         "analog"
       ],
       "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/><rect x=\"5\" y=\"15\" width=\"54\" height=\"34\" rx=\"1.5\" fill=\"#1552a0\" stroke=\"#0c3266\"/><rect x=\"3\" y=\"24.5\" width=\"13\" height=\"15\" rx=\"1.2\" fill=\"#d5d9dd\" stroke=\"#767c84\" stroke-width=\".6\"/><g fill=\"#cfd3d8\"><rect x=\"20\" y=\"17\" width=\"6\" height=\"3\"/><rect x=\"28\" y=\"17\" width=\"6\" height=\"3\"/><path d=\"M21.5 24.5h1.4v16h-1.4zM24.4 24.5h1.4v16h-1.4zM27.3 24.5h1.4v16h-1.4zM30.2 24.5h1.4v16h-1.4z\"/></g><rect x=\"20.5\" y=\"27\" width=\"12\" height=\"11\" fill=\"#15181e\"/><rect x=\"42\" y=\"21\" width=\"7\" height=\"5\" fill=\"#15181e\"/><rect x=\"42.5\" y=\"30\" width=\"6\" height=\"12\" fill=\"#15181e\"/><rect x=\"36\" y=\"28\" width=\"2.6\" height=\"5\" fill=\"#b08a5c\"/><g fill=\"#dfe2e5\"><rect x=\"6\" y=\"16.5\" width=\"4\" height=\"4\"/><rect x=\"6\" y=\"43.5\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"16.5\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"23\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"37\" width=\"4\" height=\"4\"/><rect x=\"54\" y=\"43.5\" width=\"4\" height=\"4\"/></g></svg>"
+    },
+    {
+      "id": "gnd",
+      "tagName": "velxio-ground-symbol",
+      "name": "Ground (GND symbol)",
+      "category": "passive",
+      "description": "The schematic ground reference: its one pin, GND, makes the net it touches node 0 (0 V). Wire it to a battery's minus in a circuit with no board, so the solve has a reference. With a board, its GND pins are node 0 already. Never on a supply.",
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='14' width='36' height='38' rx='4' fill='#eaefea' stroke='#2a2a2a' stroke-width='1.2'/><line x1='30' y1='4' x2='30' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='18' y1='26' x2='42' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='22.5' y1='32' x2='37.5' y2='32' stroke='#1a1a1a' stroke-width='2.4'/><line x1='27' y1='38' x2='33' y2='38' stroke='#1a1a1a' stroke-width='2.4'/><text x='30' y='48.5' font-family='sans-serif' font-size='7' font-weight='700' fill='#1a1a1a' text-anchor='middle'>GND</text></svg>",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 1,
+      "tags": [
+        "ground",
+        "gnd",
+        "ground symbol",
+        "reference",
+        "node 0",
+        "0v",
+        "earth",
+        "common",
+        "symbol",
+        "ground reference",
+        "ground node",
+        "reference node",
+        "earth reference",
+        "zero volts",
+        "return"
+      ]
+    },
+    {
+      "id": "vcc",
+      "tagName": "velxio-vcc-symbol",
+      "name": "Supply (VCC symbol)",
+      "category": "passive",
+      "description": "The schematic supply: its one pin, VCC, puts the net it touches on the logic rail, the board's supply voltage (5 V or 3.3 V). Use it in place of a wire back to the board's 5V or 3V3 pin. A battery or a bench supply on the same net wins over it. Never on a ground.",
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='6' width='36' height='38' rx='4' fill='#f3ecea' stroke='#2a2a2a' stroke-width='1.2'/><text x='30' y='18' font-family='sans-serif' font-size='8' font-weight='700' fill='#b03a2e' text-anchor='middle'>VCC</text><line x1='18' y1='24' x2='42' y2='24' stroke='#b03a2e' stroke-width='2.4'/><line x1='30' y1='24' x2='30' y2='56' stroke='#b03a2e' stroke-width='2.4'/></svg>",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 1,
+      "tags": [
+        "vcc",
+        "supply",
+        "power",
+        "5v",
+        "3v3",
+        "vdd",
+        "power symbol",
+        "rail",
+        "symbol",
+        "supply symbol",
+        "power rail",
+        "vcc symbol",
+        "positive supply",
+        "logic supply",
+        "wokwi vcc"
+      ]
+    },
+    {
+      "id": "text",
+      "tagName": "velxio-text-label",
+      "name": "Text label",
+      "category": "other",
+      "description": "A line or a block of text on the canvas, to name a part, a wire or a section of the circuit. It has no pins and is not part of the simulation.",
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='6' y='12' width='48' height='36' rx='4' fill='#f4f4f1' stroke='#2a2a2a' stroke-width='1.2'/><path d='M14 21 H30 M22 21 V39' stroke='#1a1a1a' stroke-width='3' fill='none'/><line x1='34' y1='25' x2='47' y2='25' stroke='#6b6b6b' stroke-width='2'/><line x1='34' y1='31' x2='47' y2='31' stroke='#6b6b6b' stroke-width='2'/><line x1='34' y1='37' x2='43' y2='37' stroke='#6b6b6b' stroke-width='2'/></svg>",
+      "properties": [
+        {
+          "name": "text",
+          "type": "string",
+          "defaultValue": "Text",
+          "control": "text",
+          "label": "Text",
+          "description": "What the label says"
+        }
+      ],
+      "defaultValues": {
+        "text": "Text"
+      },
+      "pinCount": 0,
+      "tags": [
+        "text",
+        "label",
+        "note",
+        "comment",
+        "annotation",
+        "caption",
+        "title",
+        "text label",
+        "canvas note",
+        "comment",
+        "annotation",
+        "write text",
+        "wokwi text"
+      ]
     }
   ],
   "led": {

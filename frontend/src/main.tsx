@@ -27,6 +27,7 @@ import './components/velxio-components/OpAmpElements';
 import './components/velxio-components/PowerElements';
 import './components/velxio-components/DiodeElements';
 import './components/velxio-components/RelayElements';
+import './components/velxio-components/SymbolElements';
 import './components/velxio-components/LogicICElements';
 import './components/velxio-components/MotorDriverElements';
 import './components/velxio-components/FlipFlopElements';

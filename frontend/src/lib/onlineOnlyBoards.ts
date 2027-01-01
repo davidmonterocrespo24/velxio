@@ -738,15 +738,6 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><path d='M2 30 H12 M48 30 H58' stroke='#b0b4b8' stroke-width='2'/><rect x='16' y='22' width='28' height='16' rx='2.5' fill='#e3f2fd' stroke='#90a4ae' stroke-width='1'/><path d='M17 30 C24 23 28 37 30 30 S38 23 43 30' fill='none' stroke='#9e9e9e' stroke-width='1.2'/><rect x='9' y='20' width='9' height='20' rx='1.5' fill='#cfd8dc' stroke='#90a4ae' stroke-width='0.8'/><rect x='42' y='20' width='9' height='20' rx='1.5' fill='#cfd8dc' stroke='#90a4ae' stroke-width='0.8'/><text x='46.5' y='32' font-family='sans-serif' font-size='5' font-weight='700' fill='#37474f' text-anchor='middle'>1A</text></svg>",
   },
   {
-    id: 'pro-ground',
-    label: "Ground (GND symbol)",
-    description:
-      "The schematic ground symbol that makes its net node 0, so a circuit with no board has a 0 V reference - available in the online editor",
-    category: 'passive',
-    thumbnailSvg:
-      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='14' width='36' height='38' rx='4' fill='#eaefea' stroke='#2a2a2a' stroke-width='1.2'/><line x1='30' y1='4' x2='30' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='18' y1='26' x2='42' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='22.5' y1='32' x2='37.5' y2='32' stroke='#1a1a1a' stroke-width='2.4'/><line x1='27' y1='38' x2='33' y2='38' stroke='#1a1a1a' stroke-width='2.4'/><text x='30' y='48.5' font-family='sans-serif' font-size='7' font-weight='700' fill='#1a1a1a' text-anchor='middle'>GND</text></svg>",
-  },
-  {
     id: 'pro-ina219',
     label: "INA219 Current and Power Sensor (I2C)",
     description:

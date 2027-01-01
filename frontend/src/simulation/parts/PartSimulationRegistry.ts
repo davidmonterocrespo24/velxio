@@ -1,4 +1,5 @@
 import { AVRSimulator } from '../AVRSimulator';
+import { currentPartId } from '../../lib/legacyPartIds';
 import { RP2040Simulator } from '../RP2040Simulator';
 import type { PinResolver } from '../PinResolver';
 
@@ -63,7 +64,7 @@ class PartRegistry {
   }
 
   get(metadataId: string): PartSimulationLogic | undefined {
-    return this.parts.get(metadataId);
+    return this.parts.get(metadataId) ?? this.parts.get(currentPartId(metadataId));
   }
 
   /**
