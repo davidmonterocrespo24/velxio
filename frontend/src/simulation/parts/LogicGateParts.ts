@@ -8,8 +8,33 @@
  * NOT gate:      A    → Y
  */
 
+import { busRegistry } from '../buses/registry';
 import { PartSimulationRegistry } from './PartSimulationRegistry';
 import type { PartSimulationLogic } from './PartSimulationRegistry';
+
+/** The pads a gate or a flip-flop drives. It listens on every other one. */
+const OUTPUTS: ReadonlySet<string> = new Set(['Y', 'Q', 'Qbar']);
+const drives = (pad: string): boolean => OUTPUTS.has(pad);
+
+/**
+ * Register a gate, and have the buses know its pads. No bus carries them: a
+ * gate hears its inputs on its board and drives its output there. So a gate on
+ * a line of a hardware UART, SPI or I2C sees no signal, and its board says so
+ * when the line is used (buses/plainPads).
+ */
+function register(metadataId: string, pads: readonly string[], logic: PartSimulationLogic): void {
+  PartSimulationRegistry.register(metadataId, {
+    ...logic,
+    attachEvents: (element, simulator, getPin, componentId, getPinResolver) => {
+      const detach = logic.attachEvents!(element, simulator, getPin, componentId, getPinResolver);
+      const forget = busRegistry.notePlainPads({ componentId, pads, drives });
+      return () => {
+        forget();
+        detach();
+      };
+    },
+  });
+}
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
@@ -71,38 +96,44 @@ function twoInputGate(compute: (a: boolean, b: boolean) => boolean): PartSimulat
 }
 
 // ─── AND ──────────────────────────────────────────────────────────────────────
-PartSimulationRegistry.register(
+register(
   'logic-gate-and',
+  ['A', 'B', 'Y'],
   twoInputGate((a, b) => a && b),
 );
 
 // ─── NAND ─────────────────────────────────────────────────────────────────────
-PartSimulationRegistry.register(
+register(
   'logic-gate-nand',
+  ['A', 'B', 'Y'],
   twoInputGate((a, b) => !(a && b)),
 );
 
 // ─── OR ───────────────────────────────────────────────────────────────────────
-PartSimulationRegistry.register(
+register(
   'logic-gate-or',
+  ['A', 'B', 'Y'],
   twoInputGate((a, b) => a || b),
 );
 
 // ─── NOR ──────────────────────────────────────────────────────────────────────
-PartSimulationRegistry.register(
+register(
   'logic-gate-nor',
+  ['A', 'B', 'Y'],
   twoInputGate((a, b) => !(a || b)),
 );
 
 // ─── XOR ──────────────────────────────────────────────────────────────────────
-PartSimulationRegistry.register(
+register(
   'logic-gate-xor',
+  ['A', 'B', 'Y'],
   twoInputGate((a, b) => a !== b),
 );
 
 // ─── XNOR ─────────────────────────────────────────────────────────────────────
-PartSimulationRegistry.register(
+register(
   'logic-gate-xnor',
+  ['A', 'B', 'Y'],
   twoInputGate((a, b) => a === b),
 );
 
@@ -244,14 +275,16 @@ function edgeTriggeredFF(
 }
 
 // D flip-flop: Q ← D on rising CLK
-PartSimulationRegistry.register(
+register(
   'flip-flop-d',
+  ['CLK', 'D', 'Q', 'Qbar'],
   edgeTriggeredFF(['D'], false, (_q, [d]) => d),
 );
 
 // T flip-flop: Q ← Q ⊕ T on rising CLK (toggle when T=1)
-PartSimulationRegistry.register(
+register(
   'flip-flop-t',
+  ['CLK', 'T', 'Q', 'Qbar'],
   edgeTriggeredFF(['T'], false, (q, [t]) => (t ? !q : q)),
 );
 
@@ -260,8 +293,9 @@ PartSimulationRegistry.register(
 //   J=1, K=0 → set (Q=1)
 //   J=0, K=1 → reset (Q=0)
 //   J=1, K=1 → toggle
-PartSimulationRegistry.register(
+register(
   'flip-flop-jk',
+  ['CLK', 'J', 'K', 'Q', 'Qbar'],
   edgeTriggeredFF(['J', 'K'], false, (q, [j, k]) => {
     if (j && k) return !q;
     if (j) return true;
@@ -270,17 +304,17 @@ PartSimulationRegistry.register(
   }),
 );
 
-PartSimulationRegistry.register('logic-gate-and-3', nInputGate(['A', 'B', 'C'], allTrue));
-PartSimulationRegistry.register('logic-gate-or-3', nInputGate(['A', 'B', 'C'], anyTrue));
-PartSimulationRegistry.register('logic-gate-nand-3', nInputGate(['A', 'B', 'C'], notAll));
-PartSimulationRegistry.register('logic-gate-nor-3', nInputGate(['A', 'B', 'C'], notAny));
-PartSimulationRegistry.register('logic-gate-and-4', nInputGate(['A', 'B', 'C', 'D'], allTrue));
-PartSimulationRegistry.register('logic-gate-or-4', nInputGate(['A', 'B', 'C', 'D'], anyTrue));
-PartSimulationRegistry.register('logic-gate-nand-4', nInputGate(['A', 'B', 'C', 'D'], notAll));
-PartSimulationRegistry.register('logic-gate-nor-4', nInputGate(['A', 'B', 'C', 'D'], notAny));
+register('logic-gate-and-3', ['A', 'B', 'C', 'Y'], nInputGate(['A', 'B', 'C'], allTrue));
+register('logic-gate-or-3', ['A', 'B', 'C', 'Y'], nInputGate(['A', 'B', 'C'], anyTrue));
+register('logic-gate-nand-3', ['A', 'B', 'C', 'Y'], nInputGate(['A', 'B', 'C'], notAll));
+register('logic-gate-nor-3', ['A', 'B', 'C', 'Y'], nInputGate(['A', 'B', 'C'], notAny));
+register('logic-gate-and-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C', 'D'], allTrue));
+register('logic-gate-or-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C', 'D'], anyTrue));
+register('logic-gate-nand-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C', 'D'], notAll));
+register('logic-gate-nor-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C', 'D'], notAny));
 
 // ─── NOT (inverter) ───────────────────────────────────────────────────────────
-PartSimulationRegistry.register('logic-gate-not', {
+register('logic-gate-not', ['A', 'Y'], {
   attachEvents: (element, simulator, getPin, _componentId, getPinResolver) => {
     const pinY = getPin('Y');
     if (pinY === null) return () => {};

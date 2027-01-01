@@ -427,6 +427,52 @@ export const LINK_MAX_AHEAD_S = 0.075;
  */
 const LINK_MIN_QUIET_S = 0.005;
 
+/**
+ * On a link with no clock (one of the two boards runs on the server) a level
+ * arrives, and the time between two edges does not: the tab runs a frame of
+ * its board in a burst, and what that board did over those milliseconds goes
+ * out at once. Edges closer than a frame are therefore a signal that is lost.
+ */
+const UNTIMED_TOO_CLOSE_S = 0.02;
+
+/**
+ * So many of them one after another are a signal. Fewer are what a board does
+ * to a pin as it starts, or a line that was moved twice.
+ */
+const UNTIMED_SIGNAL_EDGES = 3;
+
+/**
+ * Tells when the edges that a board sends over a link with no clock have become
+ * a signal (UNTIMED_SIGNAL_EDGES gaps in a row shorter than
+ * UNTIMED_TOO_CLOSE_S): once a run, which `run` numbers. What comes back takes
+ * the time of each edge in the sender's own seconds.
+ *
+ * Only a sender that has a clock is asked. The edges of a board on the server
+ * come at the host's time, a second's worth at once after any pause of the page
+ * (a tab in the background), and how close they arrive says nothing of how they
+ * were sent.
+ */
+export function closeEdges(run: () => number): (at: number) => boolean {
+  let last = NaN;
+  let counted = -1;
+  let close = 0;
+  return (at) => {
+    // A clock that went back (a reset) gives no gap.
+    const gap = at - last;
+    last = at;
+    if (counted !== run()) {
+      counted = run();
+      close = 0;
+    }
+    // An edge that comes later than that arrives as it was sent, and the count starts again.
+    if (!(gap >= 0 && gap < UNTIMED_TOO_CLOSE_S)) {
+      close = 0;
+      return false;
+    }
+    return ++close === UNTIMED_SIGNAL_EDGES;
+  };
+}
+
 // ── The edges on the wires, by the pad they started on (#74) ────────────────
 //
 // A receiver reports a level the interconnect handed one of its pads as a
@@ -685,6 +731,8 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
   let lastAt = 0;
   /** The last level this link gave the receiver. */
   let sent: boolean | undefined;
+  /** Whether what goes the untimed way has become a signal (closeEdges). */
+  const untimedSignal = closeEdges(() => busRegistry.run);
   return (state: boolean, pulled = false) => {
     if (busRegistry.padDriver(toBoardId, toPin) !== null) return;
     if (busRegistry.padDriver(fromBoardId, fromPin) === toBoardId) return;
@@ -710,6 +758,11 @@ function makeTimedPush(fromBoardId: string, fromPin: number, toBoardId: string, 
         const edge = edgeOf(fromPad, src.getCurrentCycles(), nanosOf(src), srcHz, state);
         if (hasEdge(pad, edge)) return;
         keepEdge(pad, edge);
+        // The level arrives. What is read by its timing does not, and that is said of a
+        // signal this board sends: its edges have their time, which the other end loses.
+        if (untimedSignal(src.getCurrentCycles() / srcHz)) {
+          busRegistry.lineWithoutClock(fromBoardId, toBoardId, UNTIMED_TOO_CLOSE_S);
+        }
       }
       pad.count++;
       sent = state;

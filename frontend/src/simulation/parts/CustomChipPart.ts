@@ -314,6 +314,13 @@ export function splitAttrs(raw: Record<string, unknown>): {
   return { attrs, strAttrs };
 }
 
+/** What a note of the buses calls a chip: the name its author gave it and its id on the canvas. */
+function chipLabel(componentId: string): string {
+  const component = useSimulatorStore.getState().components.find((c) => c.id === componentId);
+  const name = (component?.properties as Record<string, unknown> | undefined)?.chipName;
+  return typeof name === 'string' && name.trim() ? `${name.trim()} (${componentId})` : componentId;
+}
+
 /**
  * The custom chip's model, read from its component's properties, or null
  * when there is nothing to run (no component, no compiled WASM yet, a
@@ -930,6 +937,9 @@ function hostChip(
       ? null
       : attachDigitalPins({
           componentId,
+          label: chipLabel(componentId),
+          // As the chip has it now: a pad it has not registered goes neither way.
+          drives: (pad) => instance?.padModes().find((m) => m.pad === pad)?.output,
           boardId,
           pins: [...wires].map(([name, key]) => ({ pad: padOf(name), key })),
         });

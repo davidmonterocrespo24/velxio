@@ -52,6 +52,11 @@ export function createStoreNetResolver(
       wires: Array.isArray(s.wires) ? s.wires : [],
     };
   };
+  /** The lists of the store that `parts` and `placed` were made of (drawn). */
+  let listed: unknown = null;
+  let parts = '';
+  let boarded: unknown = null;
+  let placed = '';
   return {
     resolve(ref: PinRef): ResolvedPin {
       if (ref.kind === 'board') return { kind: 'board', boardId: ref.boardId, pin: ref.pin };
@@ -145,6 +150,33 @@ export function createStoreNetResolver(
       return getState().boards.find((b) => b.id === boardId)?.running === true;
     },
     joined: (boardId, a, b) => padsJoined(getState(), boardId, a, b),
+    drawn: () => {
+      const { wires, components, boards } = readState();
+      // The nets are made of the wires, and of which parts and boards there are and where: a
+      // board is on a socket by where the two are. PinTrace reads nothing else of them, and
+      // the store has a new list at every property that moves and at every line printed.
+      if (components !== listed) {
+        listed = components;
+        parts = Array.isArray(components)
+          ? components
+              .map((c) => `${c.id}:${c.metadataId}:${c.x}:${c.y}:${c.properties?.rotation ?? 0}`)
+              .join('|')
+          : '';
+      }
+      if (boards !== boarded) {
+        boarded = boards;
+        placed = Array.isArray(boards)
+          ? boards
+              .map((b) => `${b.id}:${b.boardKind}:${b.x}:${b.y}:${b.rotation ?? 0}:${b.scale ?? 1}`)
+              .join('|')
+          : '';
+      }
+      return { wires, parts, boards: placed };
+    },
+    wired: ({ componentId, pinName }) =>
+      getState().wires.some((w) =>
+        [w.start, w.end].some((end) => end.componentId === componentId && end.pinName === pinName),
+      ),
     line: (ref) => pinLine(getState(), ref.componentId, ref.pinName),
     ...(seat && { seat }),
   };

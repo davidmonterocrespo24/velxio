@@ -1441,7 +1441,11 @@ class AvrUartPort implements UartControllerPort {
     // receiver (Serial.begin does both); the reset value of UBRR is not a rate.
     if (!usart || !(usart.rxEnable || usart.txEnable)) return {};
     const parity = usart.parityEnabled ? (usart.parityOdd ? 'O' : 'E') : 'N';
-    return { baud: usart.baudRate, frame: `${usart.bitsPerChar}${parity}${usart.stopBits}` };
+    return {
+      baud: usart.baudRate,
+      frame: `${usart.bitsPerChar}${parity}${usart.stopBits}`,
+      receives: usart.rxEnable,
+    };
   }
 
   routing(): UartRouting | 'static' {

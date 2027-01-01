@@ -20,6 +20,10 @@ import type { NetResolver } from './types';
 /** A part whose pins may be on several boards. */
 export interface DigitalPartDescriptor {
   readonly componentId: string;
+  /** What a note calls the part; its id when it has no name. */
+  readonly label?: string;
+  /** Whether it drives a pad now; undefined for a pad it cannot say it of (PlainPart.drives). */
+  readonly drives?: (pad: string) => boolean | undefined;
   /** The board whose PinManager it keeps its pins on. */
   readonly boardId: string;
   /** Its pads, and the key each has there: the board's own pin, or one of its own. */
