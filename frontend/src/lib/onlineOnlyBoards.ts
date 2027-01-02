@@ -390,6 +390,15 @@ export const ONLINE_ONLY_COMPONENT_ADS: OnlineOnlyComponentAd[] = [
       "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='14' y='14' width='32' height='32' rx='3' fill='#5c3a12' stroke='#3f280c' stroke-width='1'/><rect x='23' y='22' width='14' height='14' rx='2' fill='#cfd3d9'/><text x='30' y='44' font-family='monospace' font-size='6' fill='#f2ece0' text-anchor='middle'>BME688</text></svg>",
   },
   {
+    id: 'bmp180',
+    label: "BMP180 Pressure Sensor",
+    description:
+      "Bosch BMP180 barometric pressure and temperature sensor over I2C, read by Adafruit_BMP085 and the MicroPython bmp180 module - available in the online editor",
+    category: 'sensors',
+    thumbnailSvg:
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='10' width='36' height='42' rx='4' fill='#1f4f9c' stroke='#173b76' stroke-width='1.2'/><circle cx='18' cy='16' r='2.2' fill='#c9a23a'/><circle cx='24' cy='16' r='2.2' fill='#c9a23a'/><circle cx='30' cy='16' r='2.2' fill='#c9a23a'/><circle cx='36' cy='16' r='2.2' fill='#c9a23a'/><circle cx='42' cy='16' r='2.2' fill='#c9a23a'/><rect x='23' y='25' width='14' height='14' rx='2' fill='#c7cad1' stroke='#8a8f97' stroke-width='1'/><circle cx='33' cy='29' r='1.3' fill='#3a3d44'/><text x='30' y='48' font-family='monospace' font-size='6' font-weight='700' fill='#e6eefc' text-anchor='middle'>BMP180</text></svg>",
+  },
+  {
     id: 'pro-bme280',
     label: 'BME280 Sensor',
     description:
