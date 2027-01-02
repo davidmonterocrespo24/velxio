@@ -96,6 +96,18 @@ function behindTheLink(boardId: string, gpio: number, level: boolean): boolean {
   });
 }
 
+let review: (() => void) | null = null;
+
+/**
+ * Put what the last solve says on the boards' inputs once more, with no new
+ * solve: the pads that are driven are not the ones of that pass any more (a
+ * pad was let go of, its pull came on), and the deck that was solved has them
+ * as they are now, so nothing is solved again (CircuitSimulationService.tick).
+ */
+export function reviewDigitalInputs(): void {
+  review?.();
+}
+
 export function connectDigitalInputsToMcu(): () => void {
   // Last logic level pushed per `${boardId}:${gpio}`, so we only emit edges
   // and the hysteresis band can hold the previous level. This connector is
@@ -423,7 +435,9 @@ export function connectDigitalInputsToMcu(): () => void {
   });
   // Initial pass for examples that pre-populate the store before mount.
   injectDigitalInputs();
+  review = injectDigitalInputs;
   return () => {
+    if (review === injectDigitalInputs) review = null;
     unsubResult();
     unsubBoards();
     unsubGivenBack();

@@ -80,7 +80,8 @@ export class PinManager {
   private pwmValues: Map<number, number> = new Map();
   private pinVolts: Map<number, PinVolts> = new Map();
   private pinVoltsListeners: Map<number, Set<PinVoltsCallback>> = new Map();
-  // Pins the MCU has driven (digitalWrite / PWM / port-listener fire).
+  // Pins the MCU drives now (digitalWrite / PWM / port-listener fire), until it
+  // lets go of them (letsGo, setPinDirection).
   // Consumed by collectPinStates.ts to emit a SPICE V-source only for
   // real outputs — leaving INPUT pins floating so external sensors
   // (NTC + divider on A0, photoresistor, etc.) don't get clamped to
@@ -156,9 +157,42 @@ export class PinManager {
    * a real change of drive or pull. Does NOT touch `pinStates` or fire
    * `onPinChange` — the level channel keeps its own semantics, and the two
    * must not double fire for a plain digitalWrite.
+   *
+   * A pad that the guest drove and lets go of is none of its outputs from
+   * here on (letsGo). It is one again by the door that made it one: the edge,
+   * the port write or the direction of its next drive.
    */
   reportPad(pin: number, drive: PadDrive, pull: PadPull, cycle: number): void {
+    const letGo = this.letsGo(pin, drive);
     this.pads.report(pin, drive, pull, cycle);
+    if (letGo) this.toldLetGo(pin);
+  }
+
+  /**
+   * The guest lets go of a pad that it drove (pinMode(INPUT) on an output):
+   * the pad leaves the outputs, and answers whether it was one. Its pull and
+   * the circuit decide it from here on, not a source at the level its latch
+   * holds: a line pulled low and let go of stayed at 0 V for everybody else
+   * on it (velxio/velxio-prod#818).
+   *
+   * Asked before the pad channel hears of `drive`, which is how it knows that
+   * the pad was driven. A pad that is among the outputs by another door, and
+   * that the guest never drove, is left there: the duty of a chip on it.
+   */
+  private letsGo(pin: number, drive: PadDrive): boolean {
+    if (drive !== 'z') return false;
+    const before = this.pads.peek(pin)?.drive;
+    if (before === undefined || before === 'z') return false;
+    // The direction said of it is of before: the next one is news (setPinDirection).
+    if (this.pinDirections.get(pin) === 1) this.pinDirections.delete(pin);
+    return this.outputPins.delete(pin);
+  }
+
+  /** After letsGo and the pad channel: the circuit, and who paints from the pad. */
+  private toldLetGo(pin: number): void {
+    // The netlist has a source of this pad, and the input connector leaves it alone.
+    requestElectricalResolve('pads');
+    this.fireConfig(pin);
   }
 
   // ── Digital pin API ──────────────────────────────────────────────────────
@@ -221,6 +255,8 @@ export class PinManager {
     // deck with sixteen pads instead of a rebuild per pin as the scan
     // reaches it (the Mega 16-LED bar spent its first seconds rebuilding).
     let newlyDriven = false;
+    // The pads that were driven and are let go of by this write (letsGo).
+    let letGo = 0;
     // The pads whose level the simulator has just seen to (onPullChange).
     let placed = 0;
     // The pads that moved with no PORT bit written: held at the other level
@@ -239,16 +275,21 @@ export class PinManager {
           this.pinDirections.delete(arduinoPin);
           newlyDriven = true;
         }
+        // Before its pull: the simulator gives the level of a pull to a pad
+        // that is no output (onPullChange), and pinMode(INPUT_PULLUP) on an
+        // output read LOW for good.
+        if (isInput && this.letsGo(arduinoPin, 'z')) letGo |= mask;
         if (!isInput && this.pads.peek(arduinoPin)?.drive !== (portBit ? 'high' : 'low')) {
           if (this.pinStates.get(arduinoPin) === !portBit) taken |= mask;
         }
         if (this.setPinPull(arduinoPin, isInput && portBit ? 1 : 0)) placed |= mask;
-        this.reportPad(
+        this.pads.report(
           arduinoPin,
           isInput ? 'z' : portBit ? 'high' : 'low',
           isInput && portBit ? 1 : 0,
           cycle,
         );
+        if (letGo & mask) this.fireConfig(arduinoPin);
       }
     }
 
@@ -290,10 +331,12 @@ export class PinManager {
         }
       }
     }
-    // The deck must grow a V-source for a pad that just became driven; the
-    // resolve hook is throttled, so sixteen DDR bits in one setup() cost one
-    // rebuild. Same door triggerPinChange uses for the other engines.
-    if (newlyDriven) requestElectricalResolve();
+    // The deck must grow a V-source for a pad that just became driven, and
+    // lose the one of a pad that is let go of; the resolve hook is throttled,
+    // so sixteen DDR bits in one setup() cost one rebuild, and a pad that is
+    // taken and let go of before the tick costs none ('pads'). Same door
+    // triggerPinChange uses for the other engines.
+    if (newlyDriven || letGo) requestElectricalResolve('pads');
   }
 
   getPinState(arduinoPin: number): boolean {
@@ -353,7 +396,7 @@ export class PinManager {
     const current = this.pinStates.get(pin);
     if (current === state) {
       if (source === 'mcu') this.outputPins.add(pin);
-      if (newlyClassified) requestElectricalResolve();
+      if (newlyClassified) requestElectricalResolve('pads');
       return;
     }
     this.pinStates.set(pin, state);
@@ -367,11 +410,11 @@ export class PinManager {
     // emits its V-source, after which connectMcuEdgesToService owns updates.
     // Gated to 'mcu' so the solver's own input feedback (source 'external')
     // can't create a solve loop.
-    if (newlyClassified) requestElectricalResolve();
+    if (newlyClassified) requestElectricalResolve('pads');
   }
 
-  /** Pins the MCU is driving: every pad it has written, plus every pad whose
-   *  direction it has declared an OUTPUT and not released. */
+  /** Pins the MCU is driving: every pad it has written or declared an OUTPUT,
+   *  and not let go of since (setPinDirection, letsGo). */
   getOutputPins(): ReadonlySet<number> {
     return this.outputPins;
   }
@@ -403,13 +446,13 @@ export class PinManager {
       // The netlist has to grow a V-source for a pad that is now driven, and
       // the input connector has to stop driving it. Both read the set above,
       // and both only look again when a solve is asked for.
-      requestElectricalResolve();
+      requestElectricalResolve('pads');
     } else if (this.outputPins.delete(pin)) {
       // Released: the pad is an input again — its pull and the circuit decide
       // it, not a V-source at whatever level the latch happened to hold. This
       // is the one-wire shape (a DHT22's DATA line) as much as a sketch
       // calling pinMode(INPUT) in the middle of a run.
-      requestElectricalResolve();
+      requestElectricalResolve('pads');
     }
     this.fireConfig(pin);
   }
@@ -452,6 +495,10 @@ export class PinManager {
     else this.pinPulls.set(pin, pull);
     if (prev === pull) return false;
     const placed = this.onPullChange?.(pin, pull) ?? false;
+    // The netlist has a resistor for the pull of an input. One that goes off
+    // moves no level, so nothing else told the circuit: a pin let go of with
+    // its latch HIGH and then pinMode(INPUT) kept 45k to the supply on its line.
+    requestElectricalResolve('pads');
     this.fireConfig(pin);
     return placed;
   }
@@ -535,6 +582,9 @@ export class PinManager {
       if (duty > 0) wereDriven.push(pin);
     }
     const wereAnalog = [...this.pinVolts.keys()];
+    // What the deck has of this board's pads: a source for each one that it
+    // drove, a resistor for each pull.
+    const hadPads = this.outputPins.size > 0 || this.pinPulls.size > 0;
     this.outputPins.clear();
     this.pinDirections.clear();
     this.reportedLevels.clear();
@@ -560,6 +610,10 @@ export class PinManager {
     for (const pin of wereAnalog) this.tellVolts(pin, null);
     // The deck still has those outputs at the voltage they had (setPinVolts).
     if (wereAnalog.length > 0) requestElectricalResolve();
+    // And every pad that was driven, where the board left it: the levels told
+    // above are of pads that are nobody's by now, and move no source. A reset
+    // that nothing else made a rebuild of left a pad that was HIGH at its volts.
+    if (hadPads) requestElectricalResolve('pads');
     // Every pad is released with no pull now, and a net holding a pin (a
     // module's pull-up, busNets) puts its level back on the wire: a reset
     // button does not cut the module's supply, so its pulled lines stay HIGH.

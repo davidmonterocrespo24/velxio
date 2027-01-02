@@ -2606,7 +2606,10 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
     const data = this.cpu.data;
     for (let i = 0; i < pins.length; i++) {
       const def = pins[i] as PwmPinDef;
-      let duty = pwmDuty(data, def);
+      // A compare unit has its pin only while DDR makes the pin an output: with
+      // pinMode(INPUT) after analogWrite() the timer runs on and the pad is let
+      // go of, as the port has it (avr8js masks the unit's level with DDR).
+      let duty = this.mcuDrives(def.pin) ? pwmDuty(data, def) : 0;
       let hz = this.lastPwmHz[i];
       if (duty > 0) {
         const now = pwmHz(data, def, clockHz);
@@ -2629,7 +2632,7 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
    */
   timerDrives(pin: number): boolean {
     const data = this.cpu?.data;
-    if (!data) return false;
+    if (!data || !this.mcuDrives(pin)) return false;
     const drives = (def: PwmPinDef) =>
       def.pin === pin && pwmDuty(data, def) > 0 && isAveraged(data, def, pwmHz(data, def, this.getClockHz()));
     return this.pwmPins.some(drives);
@@ -3099,12 +3102,11 @@ export class AVRSimulator implements LineCapable, BusCapableSimulator, ReadBackB
   /**
    * Is the sketch DRIVING this pad right now?
    *
-   * Asked of the DDR register rather than `pinManager.getOutputPins()`,
-   * because that set is sticky by design — "pins the MCU has driven this
-   * session" — and a bidirectional line stays in it for ever. A DHT22's DATA
+   * Asked of the DDR register, which is what the chip goes by. A DHT22's DATA
    * pin is driven low by the sketch's start signal and then released for the
-   * sensor to answer on; with the sticky set as the guard, every bit of that
-   * answer would be dropped on the way to the scope.
+   * sensor to answer on, and every bit of that answer has to reach the scope.
+   * `pinManager.getOutputPins()` follows the same register (updatePort), and
+   * has besides the pads that something else gave a duty.
    */
   private mcuDrives(pin: number): boolean {
     const cpu = this.cpu;

@@ -11,6 +11,8 @@
  *   2. Hands every edge to `service.handleMcuEdge(boardId, pinName,
  *      state, vcc, guestMs)` as it happens, stamped with the board's own
  *      clock when the engine has one.
+ *   3. Tells it of a pad that its board takes without a level moving
+ *      (`service.handlePadTaken`).
  *
  * Nothing is coalesced here any more. Until 2026-10 this module kept the
  * last state per pin for 16 ms and the service queued last-state-wins on
@@ -171,9 +173,35 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
         if (pm.getPwmValue(pin) > 0) return;
         // An analog output is at its volts, whatever level its pad reads.
         if (pm.getPinVolts(pin)) return;
-        void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim), isFromSolve());
+        // Whether the level is the board's own: of a pad that it drives.
+        const driven = pm.getOutputPins().has(pin);
+        const solved = isFromSolve();
+        void service.handleMcuEdge(boardId, pinName, state, vcc, guestMsOf(sim), solved, driven);
       });
       subs.push(unsub);
+      // A pad that its board takes moves no level when the pin reads what the
+      // board drives already, and the circuit has to hear of it as of an edge
+      // (handlePadTaken). By the pad channel for the engines that have one, at
+      // the level it says; by the direction for the others, at the level that
+      // a netlist built now would give the pad (collectPinStates).
+      const taken = (state: boolean) => {
+        // A timer's pad is its duty's, which is told as it changes (below).
+        if (pm.getPwmValue(pin) > 0) return;
+        void service.handlePadTaken(boardId, pinName, state, vcc, guestMsOf(sim));
+      };
+      subs.push(
+        pm.onPadChange(pin, (pad) => {
+          if (pad.prev.drive === 'z' && pad.drive !== 'z') taken(pad.drive === 'high');
+        }),
+      );
+      let output = pm.getPinDirection(pin) === 1;
+      subs.push(
+        pm.onPinConfigChange(pin, () => {
+          const was = output;
+          output = pm.getPinDirection(pin) === 1;
+          if (output && !was && pm.peekPad(pin) === undefined) taken(pm.getPinState(pin));
+        }),
+      );
       // A DAC moves its pad as an edge does, to any voltage. One that lets go
       // of it asks for another deck (PinManager.setPinVolts).
       subs.push(
@@ -195,7 +223,7 @@ export function connectMcuEdgesToService(service: CircuitSimulationService): () 
       const unsubPwm = pm.onPwmChange(pin, () => {
         // The new duty starts now on the board's clock, not when the
         // rebuild gets to it (a reactive circuit steps from here).
-        service.notePadChange(boardId, guestMsOf(sim));
+        service.notePadChange(boardId, guestMsOf(sim), pinName);
         if (pwmTickPending) return;
         pwmTickPending = true;
         setTimeout(() => {

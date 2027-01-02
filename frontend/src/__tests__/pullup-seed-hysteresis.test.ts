@@ -50,7 +50,9 @@ vi.mock('../store/useElectricalStore', () => ({
   },
 }));
 
-const { connectDigitalInputsToMcu } = await import('../simulation/spice/connectDigitalInputsToMcu');
+const { connectDigitalInputsToMcu, reviewDigitalInputs } = await import(
+  '../simulation/spice/connectDigitalInputsToMcu'
+);
 const { notePullSeed } = await import('../simulation/pullSeeds');
 
 /** One connector for the whole test, so the hysteresis band can hold a level. */
@@ -93,5 +95,33 @@ describe('a pull-up seed and the input band (#259)', () => {
     notePullSeed(sims.uno, 2);
     expect(solve(4.9)).toBe(true);
     expect(solve(2.3)).toBeUndefined();
+  });
+});
+
+describe('a pull-up seed that no solve comes for (velxio/velxio-prod#818)', () => {
+  // The program took a pad for a moment and let go of it onto its pull-up: the
+  // deck that is loaded has the pad as it is again, so nothing is solved
+  // (CircuitSimulationService.tick), and the level the simulator placed stood.
+  it('is decided by the solve there is, once the connector is told to look again', () => {
+    const solve = mount();
+    expect(solve(0.3)).toBe(false);
+    notePullSeed(sims.uno, 2);
+    sims.uno.setPinState.mockClear();
+    reviewDigitalInputs();
+    expect(sims.uno.setPinState.mock.calls).toEqual([[2, false]]);
+    // Once: the seed is taken, and the level is the one the connector has.
+    reviewDigitalInputs();
+    expect(sims.uno.setPinState.mock.calls).toEqual([[2, false]]);
+  });
+
+  it('stands once the connector is gone: there is nobody to look', () => {
+    listeners.length = 0;
+    electrical = { ...electrical, nodeVoltages: { n_uno: 0.3 } };
+    const gone = connectDigitalInputsToMcu();
+    notePullSeed(sims.uno, 2);
+    sims.uno.setPinState.mockClear();
+    gone();
+    reviewDigitalInputs();
+    expect(sims.uno.setPinState).not.toHaveBeenCalled();
   });
 });

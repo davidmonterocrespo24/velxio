@@ -500,6 +500,36 @@ describe('a press on a circuit that stores energy is followed in time (velxio/ve
   );
 });
 
+describe('an edge of a pad that the netlist was kept for began nothing', () => {
+  it(
+    'a press after it begins at the press (velxio/velxio-prod#818)',
+    { timeout: 120_000 },
+    async () => {
+      // A program that scans takes a pin for a moment: its edge asks for a netlist
+      // with a source for it, and by the time the service looks the pin is an input
+      // again, so the netlist stays. The next rebuild is not that edge's.
+      const t = serviceOnStore(() => ({ '13': { type: 'digital', v: 5 } }));
+      useSimulatorStore.getState().loadProjectState(boardRc());
+      await t.settle();
+      await sleep(100);
+      const builds = t.service.rebuildCount;
+      void t.service.handleMcuEdge('uno', '2', false, 5, null);
+      await t.service.whenPublished();
+      expect(t.service.rebuildCount).toBe(builds);
+      expect(t.service.keptDeckCount).toBe(1);
+      await sleep(600);
+
+      const n0 = t.log.length;
+      const pressedAt = performance.now();
+      setProps('btn', { pressed: true });
+      await sleep(400);
+      const onset = t.log.slice(n0)[0]?.s.stepWaveforms?.oneShot?.wallMs;
+      expect(onset, 'the press published a step').toBeDefined();
+      expect(Math.abs(onset! - pressedAt)).toBeLessThan(50);
+    },
+  );
+});
+
 describe('Stop holds a board-less circuit where it is', () => {
   it(
     'a step being followed stops with it, and Run carries it on from there',

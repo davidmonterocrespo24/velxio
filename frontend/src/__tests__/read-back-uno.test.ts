@@ -114,7 +114,11 @@ describe('an Uno that scans a matrix of single buttons', () => {
     await now(0, 1);
     bench.set('key2', { pressed: true });
     await now(0, 1, 2, 3);
-  }, 60_000);
+    // A scan as fast as the chip can runs here at a thirtieth of its speed,
+    // and at a fortieth since a row that is let go of tells the circuit so
+    // (velxio/velxio-prod#818): 33 to 40 s before and 38 to 48 s now on a
+    // quiet machine, and 49 to 59 s next to other work.
+  }, 180_000);
 
   it('sees a click that is over before its circuit is solved', async () => {
     const engine = new GatedEngine();
