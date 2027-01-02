@@ -23,6 +23,7 @@
  * single solver-error warning and the rest of the rules are skipped.
  */
 import { lineGaps } from '../line/requestLine';
+import { tCatalogVerifier } from '../../i18n/catalog';
 import {
   GROUND_PIN_RE,
   VCC_PIN_RE,
@@ -211,7 +212,7 @@ function pinList(pins: Array<[string, string]>): string {
  * named nothing the user could find (velxio/velxio-prod#21).
  */
 function powerShortMessage(input: BuildNetlistInput, boardId: string, pin: string): string {
-  const fallback = `Power is shorted to ground — the ${pin} supply pin of ${boardId} is wired to ground (GND). Remove that connection; it would dump the full supply current through the wire.`;
+  const fallback = tCatalogVerifier('powerShort', 'Power is shorted to ground — the {{pin}} supply pin of {{boardId}} is wired to ground (GND). Remove that connection; it would dump the full supply current through the wire.', { pin, boardId });
   const meta = new Map<string, string>();
   for (const c of input.components) meta.set(c.id, c.metadataId);
   const boardGround = new Map<string, Set<string>>();
@@ -381,8 +382,7 @@ export async function verifyCircuit(
           code: 'invalid-value',
           componentId: comp.id,
           message:
-            `${comp.metadataId} ${comp.id}: its ${bad.field.label} is empty, so it runs with ${fallback}, ` +
-            `the part's default. Type a value to set it.`,
+            tCatalogVerifier('fieldEmpty', '{{part}} {{id}}: its {{field}} is empty, so it runs with {{fallback}}, the part\'s default. Type a value to set it.', { part: comp.metadataId, id: comp.id, field: bad.field.label, fallback }),
         });
         continue;
       }
@@ -391,8 +391,7 @@ export async function verifyCircuit(
         code: 'invalid-value',
         componentId: comp.id,
         message:
-          `${comp.metadataId} ${comp.id}: its ${bad.field.label} "${String(bad.raw)}" is not a value ` +
-          `the simulator can read (${bad.why}). It runs with ${fallback} until the field is fixed.`,
+          tCatalogVerifier('fieldInvalid', '{{part}} {{id}}: its {{field}} "{{raw}}" is not a value the simulator can read ({{why}}). It runs with {{fallback}} until the field is fixed.', { part: comp.metadataId, id: comp.id, field: bad.field.label, raw: String(bad.raw), why: bad.why, fallback }),
       });
     }
   }
@@ -489,10 +488,7 @@ export async function verifyCircuit(
             severity: 'warning',
             code: 'over-voltage',
             componentId: board.id,
-            message: `${rating.label} ${board.id} has ${formatVoltsAgainst(info.volts, sp.absMaxVoltage)} wired to its ${boardEnd.pinName} pin — above its ${formatVoltsAgainst(
-              sp.absMaxVoltage,
-              sp.absMaxVoltage,
-            )} maximum. Real hardware would likely be damaged. Use the correct supply voltage (a regulator or level shifter).`,
+            message: tCatalogVerifier('boardOverVoltage', '{{label}} {{boardId}} has {{volts}} wired to its {{pin}} pin — above its {{maxVolts}} maximum. Real hardware would likely be damaged. Use the correct supply voltage (a regulator or level shifter).', { label: rating.label, boardId: board.id, volts: formatVoltsAgainst(info.volts, sp.absMaxVoltage), pin: boardEnd.pinName, maxVolts: formatVoltsAgainst(sp.absMaxVoltage, sp.absMaxVoltage) }),
             metric: info.volts,
           });
           break;
@@ -523,8 +519,7 @@ export async function verifyCircuit(
         code: 'over-voltage',
         componentId: board.id,
         message:
-          `${label} ${board.id} has ${whose} ${from.pin} pin (${formatVolts(volts)}) wired to its ${pin} pin, ` +
-          `${against}. Real hardware would likely be damaged. Wire together only supply pins of the same voltage.`,
+          tCatalogVerifier('boardSupplyConflict', '{{label}} {{boardId}} has {{whose}} {{fromPin}} pin ({{volts}}) wired to its {{pin}} pin, {{against}}. Real hardware would likely be damaged. Wire together only supply pins of the same voltage.', { label, boardId: board.id, whose, fromPin: from.pin, volts: formatVolts(volts), pin, against }),
         metric: volts,
       });
       break;
@@ -563,8 +558,8 @@ export async function verifyCircuit(
         code: 'missing-connection',
         componentId: comp.id,
         message: rating.railWhenUnwired
-          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation runs it from the ${formatVolts(railVolts)} ${input.boards.length > 0 ? 'board rail' : 'default rail'}, but a real one would have no supply. Wire ${pin} to the supply it should run from.`
-          : `${rating.label} ${comp.id} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.`,
+          ? tCatalogVerifier('missingVccRail', "{{label}} {{id}}'s {{pin}} pin isn't wired: the simulation runs it from the {{volts}} {{railKind}}, but a real one would have no supply. Wire {{pin}} to the supply it should run from.", { label: rating.label, id: comp.id, pin, volts: formatVolts(railVolts), railKind: input.boards.length > 0 ? 'board rail' : 'default rail' })
+          : tCatalogVerifier('missingVcc', "{{label}} {{id}} is wired up but its power (VCC) pin isn't connected — connect it to a supply or it won't work.", { label: rating.label, id: comp.id }),
       });
     }
     if (!rating.gndPins.some((g) => pinWired(set, g))) {
@@ -574,8 +569,8 @@ export async function verifyCircuit(
         code: 'missing-connection',
         componentId: comp.id,
         message: rating.railWhenUnwired
-          ? `${rating.label} ${comp.id}'s ${pin} pin isn't wired: the simulation ties it to ground, but a real one would have no return. Wire ${pin} to ground (or to the negative supply).`
-          : `${rating.label} ${comp.id} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.`,
+          ? tCatalogVerifier('missingGndRail', "{{label}} {{id}}'s {{pin}} pin isn't wired: the simulation ties it to ground, but a real one would have no return. Wire {{pin}} to ground (or to the negative supply).", { label: rating.label, id: comp.id, pin })
+          : tCatalogVerifier('missingGnd', "{{label}} {{id}} is wired up but its ground (GND) pin isn't connected — connect GND or it won't work.", { label: rating.label, id: comp.id }),
       });
     }
   }
@@ -623,9 +618,7 @@ export async function verifyCircuit(
         code: 'missing-connection',
         componentId: comp.id,
         message:
-          `${comp.metadataId} ${comp.id} is wired up but its ${pin} pin connects to nothing (no wire, ` +
-          `or a breadboard column with nothing else in it), so the chip has no ${what}: a real one ` +
-          `would do nothing, though the simulation runs it anyway. Wire ${pin} to ${fix}.`,
+          tCatalogVerifier('chipPinUnwired', '{{part}} {{id}} is wired up but its {{pin}} pin connects to nothing (no wire, or a breadboard column with nothing else in it), so the chip has no {{what}}: a real one would do nothing, though the simulation runs it anyway. Wire {{pin}} to {{fix}}.', { part: comp.metadataId, id: comp.id, pin, what, fix }),
       });
     }
   }
@@ -642,7 +635,7 @@ export async function verifyCircuit(
         severity: 'warning',
         code: 'missing-connection',
         componentId: comp.id,
-        message: `${comp.metadataId} ${comp.id} is connected on only one side — its other terminal is floating, so no current can flow through it.`,
+        message: tCatalogVerifier('floatingTerminal', '{{part}} {{id}} is connected on only one side — its other terminal is floating, so no current can flow through it.', { part: comp.metadataId, id: comp.id }),
       });
     }
   }
@@ -689,7 +682,7 @@ export async function verifyCircuit(
         severity: 'warning',
         code: 'shorted-component',
         componentId: comp.id,
-        message: `${comp.metadataId} ${comp.id} has both terminals on the same node — it is shorted out and has no effect on the circuit.`,
+        message: tCatalogVerifier('shortedAcrossSelf', '{{part}} {{id}} has both terminals on the same node — it is shorted out and has no effect on the circuit.', { part: comp.metadataId, id: comp.id }),
       });
     }
   }
@@ -902,7 +895,7 @@ export async function verifyCircuit(
           severity: 'warning',
           code: 'unpowered-net',
           componentId: comp.id,
-          message: `${comp.metadataId} ${comp.id} has its ${pinName} pin on a net with no power source — no battery, power supply, or board supply pin reaches that net, so the part stays unpowered. Wire the net to a real supply.`,
+          message: tCatalogVerifier('unpoweredPin', '{{part}} {{id}} has its {{pinName}} pin on a net with no power source — no battery, power supply, or board supply pin reaches that net, so the part stays unpowered. Wire the net to a real supply.', { part: comp.metadataId, id: comp.id, pinName }),
         });
         break; // one unpowered warning per part
       }
@@ -942,7 +935,7 @@ export async function verifyCircuit(
         severity: 'warning',
         code: 'unpowered-net',
         componentId: ids[0],
-        message: `No power source reaches ${shown}${suffix} — that part of the circuit never connects to a battery, power supply, or board pin, so no current can flow through it.`,
+        message: tCatalogVerifier('unpoweredSubcircuit', 'No power source reaches {{shown}}{{suffix}} — that part of the circuit never connects to a battery, power supply, or board pin, so no current can flow through it.', { shown, suffix }),
       });
     }
 
@@ -964,7 +957,7 @@ export async function verifyCircuit(
           severity: 'warning',
           code: 'no-return-path',
           componentId: src.id,
-          message: `${src.metadataId} ${src.id} has only its ${wired} terminal wired. Current needs a closed loop back into the ${missing} terminal — with it floating, no current can flow anywhere in this circuit.`,
+          message: tCatalogVerifier('sourceOneTerminal', '{{part}} {{id}} has only its {{wired}} terminal wired. Current needs a closed loop back into the {{missing}} terminal — with it floating, no current can flow anywhere in this circuit.', { part: src.metadataId, id: src.id, wired, missing }),
         });
         continue;
       }
@@ -978,7 +971,7 @@ export async function verifyCircuit(
           severity: 'warning',
           code: 'no-return-path',
           componentId: src.id,
-          message: `Current leaving ${src.metadataId} ${src.id}'s ${posPin} terminal has no path back to its ${negPin} terminal — the loop never closes, so no current can flow. Check the return (GND) side of the circuit for a missing wire.`,
+          message: tCatalogVerifier('sourceOpenLoop', "Current leaving {{part}} {{id}}'s {{posPin}} terminal has no path back to its {{negPin}} terminal — the loop never closes, so no current can flow. Check the return (GND) side of the circuit for a missing wire.", { part: src.metadataId, id: src.id, posPin, negPin }),
         });
       }
     }
@@ -1075,7 +1068,7 @@ export async function verifyCircuit(
           code: 'voltage-mismatch',
           componentId: comp.id,
           metric: supplyV,
-          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${supplyText} supply — at or under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${supplyText} coil, or feed the coil ${formatVolts(coilV)}.`,
+          message: tCatalogVerifier('relayUnderVoltage', 'Relay {{id}} has a {{coilVolts}} coil{{coilField}} but its coil is fed from a {{supplyText}} supply — at or under {{pct}}% of its rating ({{thresholdVolts}}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a {{supplyText}} coil, or feed the coil {{coilVolts}}.', { id: comp.id, coilVolts: formatVolts(coilV), coilField, supplyText, pct, thresholdVolts: formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V') }),
         });
       } else if (supplyV > coilV * 1.5) {
         warnings.push({
@@ -1083,7 +1076,7 @@ export async function verifyCircuit(
           code: 'voltage-mismatch',
           componentId: comp.id,
           metric: supplyV,
-          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from ${formatVolts(supplyV)} — far above its rating. A real coil would overheat and burn out; use a ${formatVolts(supplyV)}-rated coil or the matching ${formatVolts(coilV)} supply.`,
+          message: tCatalogVerifier('relayOverVoltage', 'Relay {{id}} has a {{coilVolts}} coil{{coilField}} but its coil is fed from {{supplyVolts}} — far above its rating. A real coil would overheat and burn out; use a {{supplyVolts}}-rated coil or the matching {{coilVolts}} supply.', { id: comp.id, coilVolts: formatVolts(coilV), coilField, supplyVolts: formatVolts(supplyV) }),
         });
       }
     }
@@ -1101,7 +1094,7 @@ export async function verifyCircuit(
       errors.push({
         severity: 'error',
         code: 'solver-failed',
-        message: `The circuit solver rejected this circuit (${reason.trim()}). Nothing on the canvas will solve until it is fixed. Check for voltage sources wired against each other.`,
+        message: tCatalogVerifier('solverRejected', 'The circuit solver rejected this circuit ({{reason}}). Nothing on the canvas will solve until it is fixed. Check for voltage sources wired against each other.', { reason: reason.trim() }),
       });
       return { errors, warnings, componentsChecked: 0, solve };
     }
@@ -1133,9 +1126,7 @@ export async function verifyCircuit(
     warnings.push({
       severity: 'warning',
       code: 'solver-failed',
-      message: `Circuit solver could not converge (${
-        err instanceof Error ? err.message : String(err)
-      }). Pre-flight checks were skipped.`,
+      message: tCatalogVerifier('solverNotConverged', 'Circuit solver could not converge ({{reason}}). Pre-flight checks were skipped.', { reason: err instanceof Error ? err.message : String(err) }),
     });
     return { errors, warnings, componentsChecked: 0, solve };
   }
@@ -1219,7 +1210,7 @@ export async function verifyCircuit(
         severity: 'error',
         code: 'unstable-solve',
         componentId: src.id,
-        message: `Could not solve a stable current for ${src.metadataId} ${src.id} — the circuit has no stable operating point. This usually means a short circuit, or a part driven with no current limit (for example an LED with no series resistor). Check the wiring or add a series resistor.`,
+        message: tCatalogVerifier('sourceUnstable', 'Could not solve a stable current for {{part}} {{id}} — the circuit has no stable operating point. This usually means a short circuit, or a part driven with no current limit (for example an LED with no series resistor). Check the wiring or add a series resistor.', { part: src.metadataId, id: src.id }),
       });
       continue;
     }
@@ -1264,9 +1255,7 @@ export async function verifyCircuit(
           code: 'source-overload',
           componentId: src.id,
           message:
-            `${src.metadataId} ${src.id} is delivering ${formatAmps(i)}${fromWave ? ' RMS' : ''}, above the ` +
-            `${formatAmps(ratedLimit)} it is rated for: the load asks for more than it is made to deliver. ` +
-            'Reduce the load, check for power tied to GND, or use a source rated for more current.',
+            tCatalogVerifier('sourceOverRated', '{{part}} {{id}} is delivering {{current}}{{rms}}, above the {{ratedLimit}} it is rated for: the load asks for more than it is made to deliver. Reduce the load, check for power tied to GND, or use a source rated for more current.', { part: src.metadataId, id: src.id, current: formatAmps(i), rms: fromWave ? ' RMS' : '', ratedLimit: formatAmps(ratedLimit) }),
           metric: i,
         });
         continue;
@@ -1277,9 +1266,9 @@ export async function verifyCircuit(
         componentId: src.id,
         message: isPsu
           ? fromWave
-            ? `Power supply ${src.id} reaches its ${formatAmps(threshold)} current limit at the peaks of its waveform: the load asks for more, so the supply holds the current there and its output is clipped (constant current). Raise the currentLimit or add more series resistance to the load.`
-            : `Power supply ${src.id} is at its ${formatAmps(threshold)} current limit: the load asks for more, so the supply holds ${formatAmps(i)} and lets its voltage drop (constant current). Raise the currentLimit or add more series resistance to the load.`
-          : `Possible short circuit — ${src.metadataId} ${src.id} is delivering ${formatAmps(i)}${fromWave ? ' RMS' : ''} (threshold ${formatAmps(threshold)}). Check for power tied directly to GND.`,
+            ? tCatalogVerifier('psuPeakLimit', 'Power supply {{id}} reaches its {{threshold}} current limit at the peaks of its waveform: the load asks for more, so the supply holds the current there and its output is clipped (constant current). Raise the currentLimit or add more series resistance to the load.', { id: src.id, threshold: formatAmps(threshold) })
+            : tCatalogVerifier('psuCurrentLimit', 'Power supply {{id}} is at its {{threshold}} current limit: the load asks for more, so the supply holds {{current}} and lets its voltage drop (constant current). Raise the currentLimit or add more series resistance to the load.', { id: src.id, threshold: formatAmps(threshold), current: formatAmps(i) })
+          : tCatalogVerifier('possibleShort', 'Possible short circuit — {{part}} {{id}} is delivering {{current}}{{rms}} (threshold {{threshold}}). Check for power tied directly to GND.', { part: src.metadataId, id: src.id, current: formatAmps(i), rms: fromWave ? ' RMS' : '', threshold: formatAmps(threshold) }),
         metric: i,
       });
     }
@@ -1295,7 +1284,7 @@ export async function verifyCircuit(
         severity: 'error',
         code: 'unstable-solve',
         componentId: led.id,
-        message: `LED ${led.id} could not be solved — its forward current has no stable value. This almost always means the LED is wired with no series resistor (a near-short across the supply). Add a series resistor between the supply and the LED.`,
+        message: tCatalogVerifier('ledUnstable', 'LED {{id}} could not be solved — its forward current has no stable value. This almost always means the LED is wired with no series resistor (a near-short across the supply). Add a series resistor between the supply and the LED.', { id: led.id }),
       });
       continue;
     }
@@ -1311,8 +1300,8 @@ export async function verifyCircuit(
         // trillions of amperes (velxio/velxio-prod#21).
         message:
           i > LED_UNLIMITED_AMPS
-            ? `LED ${led.id} has nothing limiting its current (no series resistor) — a real LED would burn out at once. Add a series resistor.`
-            : `LED ${led.id} is carrying ${formatAmps(i)} — above the 20 mA absolute maximum. Add or increase the series resistor.`,
+            ? tCatalogVerifier('ledUnlimited', 'LED {{id}} has nothing limiting its current (no series resistor) — a real LED would burn out at once. Add a series resistor.', { id: led.id })
+            : tCatalogVerifier('ledOverCurrent', 'LED {{id}} is carrying {{current}} — above the 20 mA absolute maximum. Add or increase the series resistor.', { id: led.id, current: formatAmps(i) }),
         metric: i,
       });
     } else if (i < config.ledMinAmps) {
@@ -1339,11 +1328,7 @@ export async function verifyCircuit(
           code: 'led-reverse-biased',
           componentId: led.id,
           message:
-            `LED ${led.id} is reverse-biased by ${formatVolts(-bias)}: its cathode (C) is above its anode (A), ` +
-            `so it stays dark. If it should light, it is wired backwards; swap its pins.` +
-            (-bias > LED_REVERSE_RATED_VOLTS
-              ? ` That is also more than the ${LED_REVERSE_RATED_VOLTS} V most LEDs withstand backwards.`
-              : ''),
+            tCatalogVerifier('ledReverseBiased', 'LED {{id}} is reverse-biased by {{volts}}: its cathode (C) is above its anode (A), so it stays dark. If it should light, it is wired backwards; swap its pins.{{extra}}', { id: led.id, volts: formatVolts(-bias), extra: -bias > LED_REVERSE_RATED_VOLTS ? tCatalogVerifier('ledReverseRatedExtra', ' That is also more than the {{maxVolts}} V most LEDs withstand backwards.', { maxVolts: LED_REVERSE_RATED_VOLTS }) : '' }),
           metric: bias,
         });
       } else if (forward >= config.ledOffAmps && !(await fedByAnInstrument(senseBranchKey(led.id)))) {
@@ -1352,8 +1337,7 @@ export async function verifyCircuit(
           code: 'led-no-current',
           componentId: led.id,
           message:
-            `LED ${led.id} carries only ${formatAmps(i)}: far too little to light visibly. Something in series ` +
-            `with it limits the current; check the value of its series resistor.`,
+            tCatalogVerifier('ledLowCurrent', 'LED {{id}} carries only {{current}}: far too little to light visibly. Something in series with it limits the current; check the value of its series resistor.', { id: led.id, current: formatAmps(i) }),
           metric: i,
         });
       }
@@ -1378,7 +1362,7 @@ export async function verifyCircuit(
           severity: 'error',
           code: 'unstable-solve',
           componentId: rgb.id,
-          message: `${what} could not be solved — its forward current has no stable value. This almost always means that colour is wired with no series resistor. Add a series resistor to its pin.`,
+          message: tCatalogVerifier('rgbLedUnstable', '{{what}} could not be solved — its forward current has no stable value. This almost always means that colour is wired with no series resistor. Add a series resistor to its pin.', { what }),
         });
         continue;
       }
@@ -1392,8 +1376,8 @@ export async function verifyCircuit(
           componentId: rgb.id,
           message:
             i > LED_UNLIMITED_AMPS
-              ? `${what} has nothing limiting its current (no series resistor) — a real LED would burn out at once. Add a series resistor to its pin.`
-              : `${what} is carrying ${formatAmps(i)} — above its 20 mA absolute maximum. Add or increase its series resistor.`,
+              ? tCatalogVerifier('rgbLedUnlimited', '{{what}} has nothing limiting its current (no series resistor) — a real LED would burn out at once. Add a series resistor to its pin.', { what })
+              : tCatalogVerifier('rgbLedOverCurrent', '{{what}} is carrying {{current}} — above its 20 mA absolute maximum. Add or increase its series resistor.', { what, current: formatAmps(i) }),
           metric: i,
         });
       } else if (
@@ -1410,8 +1394,7 @@ export async function verifyCircuit(
           code: 'led-no-current',
           componentId: rgb.id,
           message:
-            `${what} carries only ${formatAmps(i)}: far too little to light visibly. Something in series ` +
-            `with it limits the current; check the value of its series resistor.`,
+            tCatalogVerifier('rgbLedLowCurrent', '{{what}} carries only {{current}}: far too little to light visibly. Something in series with it limits the current; check the value of its series resistor.', { what, current: formatAmps(i) }),
           metric: i,
         });
       }
@@ -1447,8 +1430,7 @@ export async function verifyCircuit(
         code: 'unstable-solve',
         componentId: display.id,
         message:
-          `7-segment display ${display.id} could not be solved: the current through its ${unstable} has no stable value. ` +
-          'This almost always means the segment is wired with no series resistor. Add a series resistor to each segment pin.',
+          tCatalogVerifier('sevenSegUnstable', '7-segment display {{id}} could not be solved: the current through its {{segment}} has no stable value. This almost always means the segment is wired with no series resistor. Add a series resistor to each segment pin.', { id: display.id, segment: unstable }),
       });
     } else if (worst) {
       errors.push({
@@ -1457,8 +1439,8 @@ export async function verifyCircuit(
         componentId: display.id,
         message:
           worst.amps > LED_UNLIMITED_AMPS
-            ? `7-segment display ${display.id} has nothing limiting the current through its ${worst.what} (no series resistor): a real display would burn out at once. Add a series resistor to each segment pin.`
-            : `7-segment display ${display.id} is carrying ${formatAmps(worst.amps)} through its ${worst.what}, above the 20 mA absolute maximum of a segment. Add or increase the series resistor of each segment pin.`,
+            ? tCatalogVerifier('sevenSegUnlimited', '7-segment display {{id}} has nothing limiting the current through its {{segment}} (no series resistor): a real display would burn out at once. Add a series resistor to each segment pin.', { id: display.id, segment: worst.what })
+            : tCatalogVerifier('sevenSegOverCurrent', '7-segment display {{id}} is carrying {{current}} through its {{segment}}, above the 20 mA absolute maximum of a segment. Add or increase the series resistor of each segment pin.', { id: display.id, current: formatAmps(worst.amps), segment: worst.what }),
         metric: worst.amps,
       });
     }
@@ -1500,9 +1482,7 @@ export async function verifyCircuit(
         severity: 'warning',
         code: 'resistor-overpower',
         componentId: id,
-        message: `Resistor ${id} (${formatResistance(R)}) is dissipating ${formatPower(
-          power,
-        )}${averaged ? ' on average' : ''} — above the ${formatPower(rating)} rating. A real ${formatResistance(R)} resistor at this current would overheat; pick a higher power rating in its properties, or a larger resistance.`,
+        message: tCatalogVerifier('resistorOverPower', 'Resistor {{id}} ({{resistance}}) is dissipating {{power}}{{averaged}} — above the {{rating}} rating. A real {{resistance}} resistor at this current would overheat; pick a higher power rating in its properties, or a larger resistance.', { id, resistance: formatResistance(R), power: formatPower(power), averaged: averaged ? ' on average' : '', rating: formatPower(rating) }),
         metric: power,
       });
     }
@@ -1539,9 +1519,7 @@ export async function verifyCircuit(
           severity: 'warning',
           code: 'over-voltage',
           componentId: comp.id,
-          message: `${rating.label} ${comp.id} is seeing ${formatVolts(v)} on its ${sp.name} pin — above its ${formatVolts(
-            sp.absMaxVoltage,
-          )} absolute maximum. Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or the correct supply voltage.`,
+          message: tCatalogVerifier('componentOverVoltage', '{{label}} {{id}} is seeing {{volts}} on its {{pin}} pin — above its {{maxVolts}} absolute maximum. Real hardware would likely be damaged; this voltage is not emulated accurately. Use a level shifter or the correct supply voltage.', { label: rating.label, id: comp.id, volts: formatVolts(v), pin: sp.name, maxVolts: formatVolts(sp.absMaxVoltage) }),
           metric: v,
         });
         break; // one over-voltage warning per part is enough
@@ -1603,9 +1581,7 @@ export async function verifyCircuit(
         severity: 'warning',
         code: 'over-voltage',
         componentId: c.id,
-        message: `Electrolytic capacitor ${c.id} has ${formatVolts(highest)} across it${peakNote} — above its ${formatVolts(
-          rating,
-        )} rating. A real capacitor would vent or burst; use a higher-voltage part.`,
+        message: tCatalogVerifier('capacitorOverVoltage', 'Electrolytic capacitor {{id}} has {{volts}} across it{{peakNote}} — above its {{rating}} rating. A real capacitor would vent or burst; use a higher-voltage part.', { id: c.id, volts: formatVolts(highest), peakNote, rating: formatVolts(rating) }),
         metric: highest,
       });
     } else if (lowest < -0.5) {
@@ -1613,9 +1589,7 @@ export async function verifyCircuit(
         severity: 'warning',
         code: 'reverse-polarity',
         componentId: c.id,
-        message: `Electrolytic capacitor ${c.id} is reverse-biased (${formatVolts(
-          Math.abs(lowest),
-        )} backwards${peakNote}). Polarized capacitors are destroyed when connected backwards — swap its + and - terminals.`,
+        message: tCatalogVerifier('capacitorReverseBiased', 'Electrolytic capacitor {{id}} is reverse-biased ({{volts}} backwards{{peakNote}}). Polarized capacitors are destroyed when connected backwards — swap its + and - terminals.', { id: c.id, volts: formatVolts(Math.abs(lowest)), peakNote }),
         metric: lowest,
       });
     }
@@ -2434,7 +2408,7 @@ export function findSourceConflicts(
         severity: 'error',
         code: 'source-conflict',
         componentId: who.componentId,
-        message: `${who.text} is wired back onto its own reference (both terminals on net ${card.a}), so the circuit has no solution. Remove the wire that shorts it.`,
+        message: tCatalogVerifier('sourceShortedToSelf', '{{who}} is wired back onto its own reference (both terminals on net {{net}}), so the circuit has no solution. Remove the wire that shorts it.', { who: who.text, net: card.a }),
       });
       continue;
     }
@@ -2452,7 +2426,7 @@ export function findSourceConflicts(
       severity: 'error',
       code: 'source-conflict',
       componentId: parts.find((p) => p.componentId)?.componentId,
-      message: `${names.join(', ')} and ${last} are both driving the same net, so the circuit has no solution: the simulator cannot solve any voltage on the canvas until one of them is removed. Typical cause: a regulator or battery output wired straight into a board supply pin.`,
+      message: tCatalogVerifier('sourcesFighting', '{{names}} and {{last}} are both driving the same net, so the circuit has no solution: the simulator cannot solve any voltage on the canvas until one of them is removed. Typical cause: a regulator or battery output wired straight into a board supply pin.', { names: names.join(', '), last }),
     });
   }
   return out;
@@ -2528,10 +2502,7 @@ export function findPinDriveConflicts(
           code: 'source-conflict',
           componentId: part.id,
           message:
-            `${own} and ${pin} are both driving the same net: ${driven}. On hardware the two fight, and the ` +
-            `pin's output stage carries whatever current ${who} pushes into it or draws from it, which can ` +
-            `damage it. To read ${who}, leave the pin as an input (analogRead or digitalRead); to drive that ` +
-            `net from the pin, remove ${who}.`,
+            tCatalogVerifier('outputPinFighting', "{{own}} and {{pin}} are both driving the same net: {{driven}}. On hardware the two fight, and the pin's output stage carries whatever current {{who}} pushes into it or draws from it, which can damage it. To read {{who}}, leave the pin as an input (analogRead or digitalRead); to drive that net from the pin, remove {{who}}.", { own, pin, driven, who }),
         });
       }
     }

@@ -8,6 +8,12 @@
 import { prepareSearchFields, rankBySearch, type PreparedSearchFields } from '../utils/searchMatch';
 import { currentPartId } from '../lib/legacyPartIds';
 import { componentSearchKeywords } from '../data/componentSearchKeywords';
+import { i18n } from '../i18n';
+import {
+  tCatalogCategory,
+  tCatalogComponentDescription,
+  tCatalogComponentName,
+} from '../i18n/catalog';
 import type {
   ComponentMetadata,
   ComponentCategory,
@@ -367,15 +373,29 @@ export class ComponentRegistry {
     return rankBySearch(this.allComponents, query, (c) => this.searchFieldsOf(c));
   }
 
-  /** Normalised once per metadata object; mergeComponents() replaces the
-   *  objects it touches, so a stale entry can never be served. */
-  private _searchFields = new WeakMap<ComponentMetadata, PreparedSearchFields>();
+  /** Normalised once per (locale, metadata object); mergeComponents() replaces
+   *  the objects it touches, so a stale entry can never be served. */
+  private _searchFieldsByLang = new Map<string, WeakMap<ComponentMetadata, PreparedSearchFields>>();
 
   private searchFieldsOf(component: ComponentMetadata): PreparedSearchFields {
-    const hit = this._searchFields.get(component);
+    const lang = i18n.language || 'en';
+    let cache = this._searchFieldsByLang.get(lang);
+    if (!cache) {
+      cache = new WeakMap<ComponentMetadata, PreparedSearchFields>();
+      this._searchFieldsByLang.set(lang, cache);
+    }
+    const hit = cache.get(component);
     if (hit) return hit;
+    const localizedName = tCatalogComponentName(component.id, component.name);
+    const localizedDesc = tCatalogComponentDescription(component.id, component.description) ?? '';
+    const nameText = localizedName === component.name
+      ? component.name
+      : `${localizedName} ${component.name}`;
+    const descText = localizedDesc === (component.description ?? '')
+      ? (component.description ?? '')
+      : `${localizedDesc} ${component.description ?? ''}`;
     const prepared = prepareSearchFields([
-      { text: component.name, weight: 3 },
+      { text: nameText, weight: 3 },
       { text: component.id, weight: 2.5 },
       { text: component.tags.join(' '), weight: 2.5 },
       {
@@ -386,9 +406,9 @@ export class ComponentRegistry {
         text: `${component.category} ${ComponentRegistry.getCategoryDisplayName(component.category)}`,
         weight: 1,
       },
-      { text: component.description ?? '', weight: 1 },
+      { text: descText, weight: 1 },
     ]);
-    this._searchFields.set(component, prepared);
+    cache.set(component, prepared);
     return prepared;
   }
 
@@ -433,7 +453,7 @@ export class ComponentRegistry {
       electromech: 'Electromechanical',
       other: 'Other',
     };
-    return displayNames[category] || category;
+    return tCatalogCategory(category, displayNames[category] || category);
   }
 }
 

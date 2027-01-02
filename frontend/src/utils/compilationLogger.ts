@@ -5,6 +5,7 @@
 import type { CompileResult } from '../services/compilation';
 import { compilerLocation, type BuildLocation } from '../lib/compileDiagnostics';
 import type { WorkspaceFile } from '../store/useEditorStore';
+import { tCatalogConsole } from '../i18n/catalog';
 
 /** Which run target a log line belongs to — lets the console group output by
  *  board / chip, the way multiple Arduinos already stream. Optional: lines with
@@ -38,7 +39,9 @@ export const CIRCUIT_CHECK_TARGET_ID = 'circuit-check';
  *  (velxio/velxio-prod#294). */
 export const CIRCUIT_CHECK_TARGET: CompileTarget = {
   id: CIRCUIT_CHECK_TARGET_ID,
-  label: 'Circuit check',
+  get label() {
+    return tCatalogConsole('circuitCheck', 'Circuit check');
+  },
   kind: 'check',
 };
 
@@ -88,7 +91,11 @@ export function parseCompileResult(
   const logs: CompilationLog[] = [];
   const now = new Date();
 
-  logs.push({ timestamp: now, type: 'info', message: `Compiling for ${board}...` });
+  logs.push({
+    timestamp: now,
+    type: 'info',
+    message: tCatalogConsole('compiling', 'Compiling for {{board}}...', { board }),
+  });
 
   // Core install log
   if (result.core_install_log) {
@@ -169,7 +176,11 @@ export function parseCompileResult(
 
   // Final status
   if (result.success) {
-    logs.push({ timestamp: now, type: 'success', message: '✓ Compilation successful' });
+    logs.push({
+      timestamp: now,
+      type: 'success',
+      message: tCatalogConsole('compileSuccess', '✓ Compilation successful'),
+    });
   } else {
     const errorMsg = result.error || 'Compilation failed';
     logs.push({ timestamp: now, type: 'error', message: `✕ ${errorMsg}` });

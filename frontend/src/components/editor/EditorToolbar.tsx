@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { CircleAlert, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { tCatalogConsole } from '../../i18n/catalog';
 import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
 import { useEditorStore, chipFileGroupId } from '../../store/useEditorStore';
@@ -565,12 +566,12 @@ export const EditorToolbar = ({
 
     // MicroPython mode — no backend compilation needed
     if (activeBoard?.languageMode === 'micropython' && activeBoardId) {
-      blog('info', 'MicroPython: loading firmware and user files...');
+      blog('info', tCatalogConsole('micropythonLoading', 'MicroPython: loading firmware and user files...'));
       try {
         const groupFiles = useEditorStore.getState().getGroupFiles(activeBoard.activeFileGroupId);
         const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
         await loadMicroPythonProgram(activeBoardId, pyFiles);
-        blog('success', 'MicroPython firmware loaded successfully');
+        blog('success', tCatalogConsole('micropythonLoaded', 'MicroPython firmware loaded successfully'));
         noteBluetooth(kind, pyFiles, boardTarget);
         setMessage({ type: 'success', text: 'MicroPython ready' });
       } catch (err) {
@@ -592,7 +593,7 @@ export const EditorToolbar = ({
       return;
     }
 
-    blog('info', `Starting compilation for ${boardLabel} (${fqbn})...`);
+    blog('info', tCatalogConsole('startingCompilation', 'Starting compilation for {{boardLabel}} ({{fqbn}})...', { boardLabel, fqbn }));
 
     // Board-less projects still compile (a sketch with no board on the canvas),
     // but there is no board id to key the progress card on. Null = no card,
@@ -934,12 +935,12 @@ export const EditorToolbar = ({
         };
         const mlog = (type: CompilationLog['type'], message: string) =>
           addLog({ timestamp: new Date(), type, message, target: mpyTarget });
-        mlog('info', 'MicroPython: loading firmware and user files...');
+        mlog('info', tCatalogConsole('micropythonLoading', 'MicroPython: loading firmware and user files...'));
         try {
           const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
           const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
           await loadMicroPythonProgram(activeBoardId, pyFiles);
-          mlog('success', 'MicroPython firmware loaded');
+          mlog('success', tCatalogConsole('micropythonLoadedShort', 'MicroPython firmware loaded'));
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : 'Failed to load MicroPython';
           mlog('error', errMsg);
@@ -1219,12 +1220,12 @@ export const EditorToolbar = ({
       // this, fqbnForLanguage falls back to the Arduino FQBN and the board's
       // main.py is compiled as sketch.ino.cpp (issue #269).
       if (board.languageMode === 'micropython') {
-        blog('info', 'MicroPython: loading firmware and user files...');
+        blog('info', tCatalogConsole('micropythonLoading', 'MicroPython: loading firmware and user files...'));
         try {
           const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
           const pyFiles = groupFiles.map((f) => ({ name: f.name, content: f.content }));
           await loadMicroPythonProgram(board.id, pyFiles);
-          blog('success', 'MicroPython firmware loaded successfully');
+          blog('success', tCatalogConsole('micropythonLoaded', 'MicroPython firmware loaded successfully'));
           noteBluetooth(board.boardKind, pyFiles, boardTarget);
           ok++;
         } catch (err) {

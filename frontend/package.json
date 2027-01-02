@@ -11,6 +11,7 @@
     "generate:sitemap": "node scripts/generate-sitemap.mjs",
     "generate:component-svgs": "node ../scripts/generate-component-svgs.cjs",
     "translate:i18n": "node scripts/translate-i18n.mjs",
+    "check:catalog-i18n": "node scripts/check-catalog-i18n.mjs",
     "dev": "npm run generate:metadata && npm run generate:component-svgs && vite",
     "build": "npm run generate:metadata && npm run generate:component-svgs && npm run generate:sitemap && tsc -b && vite build && node scripts/prerender-seo.mjs",
     "build:docker": "npm run generate:component-svgs && npm run generate:sitemap && vite build && node scripts/prerender-seo.mjs",
