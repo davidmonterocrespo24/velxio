@@ -86,9 +86,10 @@ describe('PinManager — digital pins', () => {
     pm.onPinChange(14, seen);
     pm.updatePort('PORTC', 0b1, 0, undefined, 0); // pinMode(A0, INPUT_PULLUP)
     pm.updatePort('PORTB', 0xff, 0, undefined, 0xff); // PB6 and PB7 are the crystal's
-    pm.updatePort('PORTB', 0, 0xff, undefined, 0);
-    expect(pm.getPinPull(14)).toBe(1);
     expect([...pm.getOutputPins()]).toEqual([8, 9, 10, 11, 12, 13]);
+    pm.updatePort('PORTB', 0, 0xff, undefined, 0); // and inputs again: none of them is one
+    expect([...pm.getOutputPins()]).toEqual([]);
+    expect(pm.getPinPull(14)).toBe(1);
     expect(seen.mock.calls).toEqual([[14, true]]);
   });
 

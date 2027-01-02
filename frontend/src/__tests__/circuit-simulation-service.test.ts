@@ -786,11 +786,13 @@ describe('the publish window keeps every state the pads went through', () => {
     expect(fake.calls.solve.length - before).toBeLessThanOrEqual(2);
   });
 
-  it('an unwired output pin scanned every step rebuilds the deck a few times a second, not per edge', async () => {
+  it('an unwired output pin scanned every step rebuilds no deck', async () => {
     // The Mega bar scans pins 22-37 with LEDs on 22-29 only: every edge on
     // an unwired pin took the self-heal and rebuilt the whole netlist,
     // sixteen rebuilds per sweep, which is where the solve time that lost
-    // the pulses above came from. A pad asks again only after HEAL_RETRY_MS.
+    // the pulses above came from. Then such a pad got one four times a second.
+    // Its turn keeps the deck: that was built with the pad driven, and one
+    // built again would be the same (velxio/velxio-prod#818).
     const fake = new FakeSolverAdapter({ vectors: { 'v(vcc_rail)': 5 }, solveDelayMs: 2 });
     __setSchedulerSolverFactoryForTests(() => fake);
     const sim = makeSimStore(simpleBoardWithBoard);
@@ -810,8 +812,7 @@ describe('the publish window keeps every state the pads went through', () => {
       await new Promise((r) => setTimeout(r, 40));
     }
     await new Promise((r) => setTimeout(r, 100));
-    // 400 ms of edges at one heal per 250 ms: two, three with the trailing one.
-    expect(fake.calls.solve.length - before).toBeLessThanOrEqual(3);
+    expect(fake.calls.solve.length - before).toBe(0);
   });
 
   it('a pad whose first rebuild ran during a reset is healed by the next edge', async () => {
@@ -839,9 +840,9 @@ describe('the publish window keeps every state the pads went through', () => {
     );
     startTracked(service);
     await new Promise((r) => setTimeout(r, 30));           // rebuild 1: no outputs
-    void service.handleMcuEdge('uno', '9', true, 5);       // heal -> rebuild 2: still none (reset)
-    await new Promise((r) => setTimeout(r, 300));          // past HEAL_RETRY_MS
-    void service.handleMcuEdge('uno', '9', true, 5);       // asks again -> rebuild 3 carries the pad
+    void service.handleMcuEdge('uno', '9', true, 5);       // asks: none yet (reset), the deck stays
+    await new Promise((r) => setTimeout(r, 300));
+    void service.handleMcuEdge('uno', '9', true, 5);       // asks again: this deck has the pad
     await new Promise((r) => setTimeout(r, 100));
     const deck = fake.calls.loadCircuit.at(-1) ?? '';
     expect(deck).toMatch(/V_uno_9 \S+ 0 DC 5/);

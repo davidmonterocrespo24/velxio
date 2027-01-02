@@ -1764,7 +1764,7 @@ export class RP2040Simulator implements LineCapable, BusCapableSimulator, ReadBa
             const kept = state === GPIOPinState.InputBusKeeper && rpPadLevel(gpio);
             this.seedInputLevel(pin, this.outside.get(pin) ?? kept);
           }
-          requestElectricalResolve();
+          requestElectricalResolve('pads');
           // The pad was RELEASED. This is the event the level channel above
           // cannot carry (no level moved, so `triggerPinChange` must stay
           // silent, or every LED on a pin that goes input would flip), and it

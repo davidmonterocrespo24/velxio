@@ -32,7 +32,7 @@ import {
   type ElectricalSnapshot,
 } from './CircuitSimulationService';
 import { connectAnalogInputsToMcu } from './connectAnalogInputsToMcu';
-import { connectDigitalInputsToMcu } from './connectDigitalInputsToMcu';
+import { connectDigitalInputsToMcu, reviewDigitalInputs } from './connectDigitalInputsToMcu';
 import { connectResetPinsToMcu } from './connectResetPinsToMcu';
 import { connectChipInputsToSolve } from './connectChipInputsToSolve';
 import { connectMcuEdgesToService } from './connectMcuEdgesToService';
@@ -99,6 +99,9 @@ export function startSimulation(): () => void {
       // The toolbar's Stop of a board-less circuit holds a step being
       // followed where it is (velxio/velxio-prod#107).
       paused: () => useElectricalStore.getState().paused,
+      // No rebuild, so no publish: a pad whose pull came on as it was let go
+      // of has the circuit's word in what is published already.
+      deckKept: reviewDigitalInputs,
     },
   );
   // Phase 1d #3 — pre-boot the WASM engine the moment the editor
@@ -132,21 +135,32 @@ export function startSimulation(): () => void {
   // ticks — under a sustained edge stream it still runs back-to-back full
   // rebuild+solve cycles with no idle gap, which starves the main thread.
   // One trailing tick per window keeps the last state without the storm.
+  //
+  // A caller that only says a pad was taken or let go of ('pads') gets a
+  // rebuild if the pads are not the loaded deck's when the tick comes; one
+  // that says no more than that it wants a solve gets its rebuild, and so
+  // does everybody who asked in the same window.
   const RESOLVE_THROTTLE_MS = 33;
   let lastResolveAt = 0;
   let trailingResolve: ReturnType<typeof setTimeout> | null = null;
-  setElectricalResolveHook(() => {
+  let onlyPads = true;
+  const resolveNow = (): void => {
+    lastResolveAt = Date.now();
+    const ifPadsChanged = onlyPads;
+    onlyPads = true;
+    void service.tick(ifPadsChanged);
+  };
+  setElectricalResolveHook((reason) => {
+    if (reason !== 'pads') onlyPads = false;
     const now = Date.now();
     if (now - lastResolveAt >= RESOLVE_THROTTLE_MS) {
-      lastResolveAt = now;
-      void service.tick();
+      resolveNow();
       return;
     }
     if (trailingResolve !== null) return;
     trailingResolve = setTimeout(() => {
       trailingResolve = null;
-      lastResolveAt = Date.now();
-      void service.tick();
+      resolveNow();
     }, RESOLVE_THROTTLE_MS - (now - lastResolveAt));
   });
 

@@ -159,6 +159,8 @@ describe('the circuit', () => {
         void told.push(`${board} ${pin} ${v}`),
       handleMcuEdge: async (board: string, pin: string, level: boolean) =>
         void told.push(`${board} ${pin} ${level}`),
+      handlePadTaken: async (board: string, pin: string, level: boolean) =>
+        void told.push(`${board} ${pin} taken ${level}`),
       notePadChange: () => {},
       tick: async () => {},
     } as unknown as CircuitSimulationService);
@@ -171,10 +173,10 @@ describe('the circuit', () => {
     // It has the pad no longer: the next deck is without it.
     out(null);
     expect(told.splice(0).filter((s) => !s.endsWith('false'))).toEqual([]);
-    // Behind a digital output nobody sees it.
+    // Behind a digital output nobody sees it: the pad is told as taken, and no voltage.
     pm.setPinDirection(25, 1);
     pm.setPinVolts(25, volts(2));
-    expect(told).toEqual([]);
+    expect(told).toEqual(['esp 25 taken false']);
   });
 });
 

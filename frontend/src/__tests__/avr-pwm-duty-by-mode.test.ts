@@ -27,6 +27,11 @@ const HEX = readFileSync(
   'utf-8',
 );
 const EMPTY_HEX = ':00000001FF\n';
+/** The DDR registers: B, C and D, and A to L of the ATmega2560. */
+const DDRS = {
+  uno: [0x24, 0x27, 0x2a],
+  mega: [0x21, 0x24, 0x27, 0x2a, 0x2d, 0x30, 0x33, 0x101, 0x104, 0x107, 0x10a],
+};
 
 interface Rig {
   sim: AVRSimulator;
@@ -40,6 +45,9 @@ function rig(hex: string, variant: 'uno' | 'mega' = 'uno'): Rig {
   const sim = new AVRSimulator(pm, variant);
   sim.loadHex(hex);
   const data = (sim as unknown as { cpu: { data: Uint8Array } }).cpu.data;
+  // The tests that write a timer's registers write no pinMode(): every pin is an
+  // output, as analogWrite() makes its own before it connects the compare unit.
+  if (hex === EMPTY_HEX) for (const ddr of DDRS[variant]) data[ddr] = 0xff;
   const poll = () => (sim as unknown as { pollPwmRegisters(): void }).pollPwmRegisters();
   return { sim, pm, data, poll };
 }

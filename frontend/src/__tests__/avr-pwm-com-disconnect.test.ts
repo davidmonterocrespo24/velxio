@@ -11,6 +11,7 @@ const OCR1AL = 0x88;
 const TCCR1A = 0x80;
 const TCCR1B = 0x81;
 const COM1A1 = 0x80;
+const DDRB = 0x24;
 
 describe('AVR PWM duty follows the compare unit, not OCR alone', () => {
   let sim: AVRSimulator;
@@ -22,6 +23,7 @@ describe('AVR PWM duty follows the compare unit, not OCR alone', () => {
     sim.loadHex(EMPTY_HEX);
     const cpu = (sim as any).cpu as { data: Uint8Array };
     cpu.data[TCCR1B] = 0x03; // over 64, as init() leaves it
+    cpu.data[DDRB] = 0x06; // pins 9 and 10 are outputs, as analogWrite() makes its pin
     const poll = () => (sim as any).pollPwmRegisters();
     return { pm, cpu, poll };
   }
@@ -66,6 +68,7 @@ const TINY_TCCR1 = 0x50;
 const TINY_OCR1A = 0x4e; // OC1A -> PB1
 const TINY_GTCCR = 0x4c;
 const TINY_OCR1B = 0x4b; // OC1B -> PB4
+const TINY_DDRB = 0x37;
 
 describe('ATtiny85 PWM duty follows the compare unit, not OCR alone', () => {
   let sim: AVRSimulator;
@@ -79,6 +82,7 @@ describe('ATtiny85 PWM duty follows the compare unit, not OCR alone', () => {
     // The clocks of ATTinyCore's init(): Timer0 over 64, Timer1 over 4.
     cpu.data[TINY_TCCR0B] = 0x03;
     cpu.data[TINY_TCCR1] = 0x80 | 0x40 | 0x03;
+    cpu.data[TINY_DDRB] = 0x1f; // every pin is an output, as analogWrite() makes its pin
     const poll = () => (sim as any).pollPwmRegisters();
     return { pm, cpu, poll };
   }

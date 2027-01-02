@@ -463,8 +463,8 @@ export class Esp32BridgeShim {
   private reportExternalLevel(pin: number, state: boolean): void {
     if (this.bridge.ownsSensorPin(pin)) return;
     // The pad lives in another process, so its drive can only be asked of the
-    // sticky "has driven this session" set — the same gate the connector uses
-    // to decide what to inject in the first place.
+    // set of pads the engine has said it drives, the same gate the connector
+    // uses to decide what to inject in the first place.
     if (this.pinManager.getOutputPins().has(pin)) return;
     // The wire's level channel hears it too: a chip in this tab watching the
     // pin (an in-browser ESP32 engine hosts chips here) reads the

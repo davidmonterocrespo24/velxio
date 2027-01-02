@@ -108,6 +108,29 @@ describe('a line on two pads in the solve', () => {
     expect(netlist.match(/^R_b_PA5.*_out .*$/gm)).toHaveLength(1);
   });
 
+  it('the deck lists the source of each of them, for the edges that alter it', () => {
+    // A name that stopped at the dot left 'V_b_A4.2' off the list: the pad was
+    // none the service knew, and its edges built the netlist again.
+    const ofPads = (input: ReturnType<typeof inputOf>) =>
+      buildNetlist(input).voltageSources.filter((name) => name.startsWith('V_b_'));
+    const load = [resistor('r1', 1000)];
+    const wires = [wire('w1', 'b:A4.2', 'r1:1'), wire('w2', 'r1:2', 'b:GND.1')];
+    expect(ofPads(inputOf('arduino-uno', { 'A4.2': DIGITAL(5) }, load, wires))).toEqual([
+      'V_b_A4.2',
+    ]);
+
+    const both = { PA5: DIGITAL(3.3), 'PA5.1': DIGITAL(3.3) };
+    const onTwo = [
+      wire('w1', 'b:PA5', 'r1:1'),
+      wire('w2', 'r1:2', 'b:GND'),
+      wire('w3', 'b:PA5.1', 'r1:1'),
+    ];
+    expect(ofPads(inputOf('stm32-olimex-h405', both, load, onTwo))).toEqual([
+      'V_b_PA5',
+      'V_b_PA5.1',
+    ]);
+  });
+
   it('one internal pull-up: a 45k to ground on the other pad halves it', async () => {
     const pull: PinSourceState = { type: 'input', pull: 1 };
     const { volts, netlist } = await solve('stm32-olimex-h405', { PA5: pull, 'PA5.1': pull }, [resistor('r1', 45_000), resistor('r2', 1e9)], [

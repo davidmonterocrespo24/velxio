@@ -57,6 +57,55 @@ describe('edgeSolveHold', () => {
     end();
     expect(ran).toBe(1);
   });
+
+  it('a solve that is no longer to come ends when somebody asks, for who waits too', () => {
+    // A pad that asked for a rebuild and was let go of again (velxio/velxio-prod#818).
+    let toCome = true;
+    const end = beginEdgeSolve('uno', () => toCome);
+    const ran: string[] = [];
+    whenEdgeSolvesSettle('uno', 1000, () => ran.push('uno'));
+    expect(edgeSolvePending('uno')).toBe(true);
+    expect(ran).toEqual([]);
+    toCome = false;
+    expect(edgeSolvePending('uno')).toBe(false);
+    expect(ran).toEqual(['uno']);
+    end(); // its own end, later, changes nothing
+    expect(edgeSolvePending('uno')).toBe(false);
+  });
+
+  it('one that is to come keeps the wait, beside one that is not', () => {
+    const edge = beginEdgeSolve('uno');
+    beginEdgeSolve('uno', () => false);
+    const other = beginEdgeSolve('pico', () => true);
+    expect(edgeSolvePending('uno')).toBe(true);
+    edge();
+    expect(edgeSolvePending('uno')).toBe(false);
+    expect(edgeSolvePending('pico')).toBe(true);
+    other();
+    expect(edgeSolvePending('pico')).toBe(false);
+  });
+
+  it('asks once the solves that ask the same thing', () => {
+    let asked = 0;
+    const toCome = () => {
+      asked++;
+      return true;
+    };
+    beginEdgeSolve('uno', toCome);
+    beginEdgeSolve('uno', toCome);
+    expect(edgeSolvePending('uno')).toBe(true);
+    expect(asked).toBe(1);
+  });
+
+  it('an end that comes after everything was forgotten ends nothing of what came since', () => {
+    const old = beginEdgeSolve('uno');
+    __resetEdgeSolves();
+    const now = beginEdgeSolve('uno');
+    old();
+    expect(edgeSolvePending('uno')).toBe(true);
+    now();
+    expect(edgeSolvePending('uno')).toBe(false);
+  });
 });
 
 describe('RP2040Simulator.holdGuest', () => {

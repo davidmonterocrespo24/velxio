@@ -17,33 +17,70 @@
  * time the conversion started. A sketch that reads no ADC is never held. A
  * hold is capped in wall time: a solve that never answers ends it with what
  * the circuit holds then.
+ *
+ * Not every edge that asks for a solve gets one. A pad that the deck has no
+ * source for asks for the deck to be built again, and a program that scans
+ * has let go of it some microseconds later: the deck that is loaded is the
+ * circuit again, and the conversion that follows has nothing to wait for. So
+ * who starts such a solve says how to ask whether it is still to come
+ * (`wanted`), and it is asked when a conversion finds it under way.
  */
 
-const inFlight = new Map<string, number>();
-const waiters = new Map<string, Set<() => void>>();
-
-/** A solve that answers an edge of `boardId` starts; call the result when it is published (or given up). */
-export function beginEdgeSolve(boardId: string): () => void {
-  inFlight.set(boardId, (inFlight.get(boardId) ?? 0) + 1);
-  let ended = false;
-  return () => {
-    if (ended) return;
-    ended = true;
-    const left = (inFlight.get(boardId) ?? 1) - 1;
-    if (left > 0) {
-      inFlight.set(boardId, left);
-      return;
-    }
-    inFlight.delete(boardId);
-    const ws = waiters.get(boardId);
-    waiters.delete(boardId);
-    for (const w of ws ?? []) w();
-  };
+interface Solve {
+  /** Still to come? Absent: it is, until it is ended. */
+  wanted?: () => boolean;
+  end: () => void;
 }
 
-/** True while a solve answering an edge of `boardId` has not been published. */
+const inFlight = new Map<string, Set<Solve>>();
+const waiters = new Map<string, Set<() => void>>();
+
+/**
+ * A solve that answers an edge of `boardId` starts; call the result when it
+ * is published (or given up). `wanted` is asked by a conversion that finds
+ * the solve under way: false ends it there.
+ */
+export function beginEdgeSolve(boardId: string, wanted?: () => boolean): () => void {
+  let solves = inFlight.get(boardId);
+  if (!solves) inFlight.set(boardId, (solves = new Set()));
+  const mine = solves;
+  let ended = false;
+  const solve: Solve = {
+    wanted,
+    end: () => {
+      if (ended) return;
+      ended = true;
+      mine.delete(solve);
+      // Gone already (__resetEdgeSolves), or another one is under way.
+      if (mine.size > 0 || inFlight.get(boardId) !== mine) return;
+      inFlight.delete(boardId);
+      const ws = waiters.get(boardId);
+      waiters.delete(boardId);
+      for (const w of ws ?? []) w();
+    },
+  };
+  mine.add(solve);
+  return solve.end;
+}
+
+/**
+ * True while a solve answering an edge of `boardId` has not been published.
+ * One that is no longer to come (`wanted`) ends here, for who waits too.
+ */
 export function edgeSolvePending(boardId: string): boolean {
-  return (inFlight.get(boardId) ?? 0) > 0;
+  const solves = inFlight.get(boardId);
+  if (!solves) return false;
+  // One question for the solves that ask the same thing: every pad that asked
+  // its service for a rebuild asks whether the deck is still not the pads'.
+  const answers = new Map<() => boolean, boolean>();
+  for (const solve of [...solves]) {
+    const { wanted } = solve;
+    if (!wanted) continue;
+    let answer = answers.get(wanted);
+    if (answer === undefined) answers.set(wanted, (answer = wanted()));
+    if (!answer) solve.end();
+  }
+  return inFlight.get(boardId) === solves;
 }
 
 /**
@@ -51,7 +88,7 @@ export function edgeSolvePending(boardId: string): boolean {
  * after `maxMs` of wall time, whichever comes first; at once when none is.
  */
 export function whenEdgeSolvesSettle(boardId: string, maxMs: number, fn: () => void): void {
-  if (!edgeSolvePending(boardId)) {
+  if (!inFlight.has(boardId)) {
     fn();
     return;
   }

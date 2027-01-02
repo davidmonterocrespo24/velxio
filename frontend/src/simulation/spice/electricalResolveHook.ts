@@ -10,16 +10,27 @@
  * safe to call frequently.
  */
 
-let hook: (() => void) | null = null;
+/**
+ * What a caller knows of why it asks. 'pads': a board took a pad, let go of
+ * one or turned its pull, and that is all. The netlist has a source for a pad
+ * that is driven and none for one that is not, so it is built again only if
+ * its pads are not those of the deck that is loaded by then
+ * (CircuitSimulationService.tick): a sketch that scans a key matrix takes a
+ * pad and lets go of it a thousand times a second, and the deck it leaves is
+ * the one it found.
+ */
+export type ResolveReason = 'pads';
 
-export function setElectricalResolveHook(fn: (() => void) | null): void {
+let hook: ((reason?: ResolveReason) => void) | null = null;
+
+export function setElectricalResolveHook(fn: ((reason?: ResolveReason) => void) | null): void {
   hook = fn;
 }
 
-export function requestElectricalResolve(): void {
+export function requestElectricalResolve(reason?: ResolveReason): void {
   if (!hook) return;
   try {
-    hook();
+    hook(reason);
   } catch {
     /* a failed solve must never break the chip's execution loop */
   }

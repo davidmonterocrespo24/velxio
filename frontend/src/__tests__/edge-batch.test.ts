@@ -71,19 +71,30 @@ async function circuit() {
     '4': { type: 'digital', v: 0 },
     '5': { type: 'digital', v: 0 },
   };
+  /** The level an edge put each pin at last, by board: a pin is at what its program drove. */
+  const put: Record<string, Record<string, number>> = { one: {}, two: {} };
   const store: SimulatorStorePort = { getState: () => state, subscribe: () => () => {} };
   const service = new CircuitSimulationService(
     store,
     { publish: (s) => published.push(s) },
     getMixedModeScheduler() as unknown as MixedModeSchedulerPort,
-    { collectBoardPinStates: () => ({ ...known }) },
+    {
+      collectBoardPinStates: (board) => {
+        const pads = Object.entries(known);
+        return Object.fromEntries(
+          pads.map(([pin, pad]) => [pin, { ...pad, v: put[board]?.[pin] ?? pad.v }]),
+        );
+      },
+    },
   );
   running.push(service);
   service.start();
   await vi.advanceTimersByTimeAsync(200);
   published.length = 0;
-  const edge = (pin: string, high: boolean, boardMs: number | null, board = 'one') =>
-    service.handleMcuEdge(board, pin, high, 3.3, boardMs);
+  const edge = (pin: string, high: boolean, boardMs: number | null, board = 'one') => {
+    put[board][pin] = high ? 3.3 : 0;
+    return service.handleMcuEdge(board, pin, high, 3.3, boardMs);
+  };
   /** The window that closes next: how long each state of the pads was held in it. */
   const nextWindow = async () => {
     const n = published.length;
@@ -343,7 +354,7 @@ describe('an edge, in a batch or not', () => {
     delete known['4'];
     void edge('9', true, 100); // of a pin that has no source either: the deck is built again
     await vi.advanceTimersByTimeAsync(20);
-    void edge('4', true, 120); // asks for a deck too, once
+    void edge('4', true, 120); // asks too, once: the deck is the pads' by then, and stays
     await vi.advanceTimersByTimeAsync(20);
     void edge('5', false, 130); // the window is open, and 10 ms of it have gone by, when the batch comes
     await vi.advanceTimersByTimeAsync(10);
@@ -357,12 +368,13 @@ describe('an edge, in a batch or not', () => {
   });
 
   it('that a solve put on a pad is followed by a source, and asks for nothing where there is none', async () => {
-    const { service, edge, nextWindow } = await circuit();
+    const { service, known, edge, nextWindow } = await circuit();
     const decks = service.rebuildCount;
     void service.handleMcuEdge('one', '9', true, 3.3, 100, true);
     await vi.advanceTimersByTimeAsync(2 * WINDOW);
     expect(service.rebuildCount - decks).toBe(0);
-    void edge('9', true, 200); // the program's own
+    known['9'] = { type: 'digital', v: 3.3 }; // the program's own: the pad is an output by then
+    void edge('9', true, 200);
     await vi.advanceTimersByTimeAsync(2 * WINDOW);
     expect(service.rebuildCount - decks).toBe(1);
     void service.handleMcuEdge('one', '4', true, 3.3, 300, true);

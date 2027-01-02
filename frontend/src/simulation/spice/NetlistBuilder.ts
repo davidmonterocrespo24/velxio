@@ -534,8 +534,8 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   }
 
   // ── 5. Board GPIO sources ─────────────────────────────────────────────────
-  // Hyphens are kept in the V-source name (NetlistBuilder regex on line 206
-  // captures `[_\w-]*`), so ngspice itself can parse + load the source and
+  // Hyphens are kept in the V-source name (the regex of step 10 captures
+  // `[_\w.-]*`), so ngspice itself can parse + load the source and
   // expose the branch current as `v_<board>-<pin>#branch` — visible in the
   // canvas voltmeters / branch-current map. BUT ngspice's *interactive*
   // `alter` command treats `-` as an operator and silently no-ops on
@@ -1034,9 +1034,15 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // lookup returns undefined ⇒ LED brightness stays at zero even though
   // the circuit conducts correctly. Single-character fix, but it
   // unblocks every hyphenated id across every existing project.
+  //
+  // And `.`: the second pad of a line is told from the first by a suffix
+  // ('A4.2' beside AREF on an Uno, 'PA5.1' on a Nucleo), and a name that
+  // stopped at the dot left the source of such a pad off the list. The
+  // service then had no pad for it: each of its edges built the netlist
+  // again, a quarter of a second late, where an edge alters a source.
   const voltageSources: string[] = [];
   for (const card of cards) {
-    const m = card.match(/^([Vv][_\w-]*)\s/);
+    const m = card.match(/^([Vv][_\w.-]*)\s/);
     if (m) voltageSources.push(m[1]);
   }
 

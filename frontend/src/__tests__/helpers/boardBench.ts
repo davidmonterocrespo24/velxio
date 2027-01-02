@@ -140,7 +140,9 @@ export async function boardBench(
       store.getState().stopBoard(id);
       store.getState().removeBoard(id);
     }
-    store.setState({ components: [], wires: [] } as never);
+    // A part that burned out here is whole in the bench after it, which may
+    // give one of its own the same name.
+    store.setState({ components: [], wires: [], burntComponents: new Set() } as never);
     useElectricalStore.getState().reset();
   });
   await vi.waitUntil(() => useElectricalStore.getState().pinNetMap.size > 0, { timeout: 30_000 });

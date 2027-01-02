@@ -20,6 +20,12 @@ import { useSimulatorStore } from '../store/useSimulatorStore';
 /** avr-pwm-fast-phase.ino: analogWrite(6, 64), (5, 1), (9, 64) and (10, 1). */
 const ANALOG_WRITE = readFileSync(join(__dirname, 'fixtures/avr-pwm-fast-phase/avr-pwm-fast-phase.ino.hex'), 'utf-8');
 const EMPTY = ':00000001FF\n';
+/** The DDR registers: B, C and D, A to L of the ATmega2560, and the ATtiny85's one. */
+const DDRS = {
+  uno: [0x24, 0x27, 0x2a],
+  mega: [0x21, 0x24, 0x27, 0x2a, 0x2d, 0x30, 0x33, 0x101, 0x104, 0x107, 0x10a],
+  tiny85: [0x37],
+};
 
 function rig(hex = EMPTY, variant: 'uno' | 'mega' | 'tiny85' = 'uno') {
   const pm = new PinManager();
@@ -30,6 +36,9 @@ function rig(hex = EMPTY, variant: 'uno' | 'mega' | 'tiny85' = 'uno') {
     pollPwmRegisters(): void;
   };
   const { data } = inside.cpu;
+  // The tests that write a timer's registers write no pinMode(): every pin is an
+  // output, as analogWrite() and tone() make theirs before they start its timer.
+  if (hex === EMPTY) for (const ddr of DDRS[variant]) data[ddr] = 0xff;
   return {
     pm,
     sim,

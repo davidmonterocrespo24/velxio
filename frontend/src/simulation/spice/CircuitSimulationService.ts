@@ -244,6 +244,13 @@ export interface ServiceOptions {
    * outlives the canvas it was set on.
    */
   paused?: () => boolean;
+  /**
+   * A tick that only a pad asked for found the loaded deck to be the pads'
+   * (tick): nothing is solved and nothing published. Whoever waits for the
+   * circuit's word on a pad, its pull having come on as the program let go of
+   * it (pullSeeds), reads it in what is published already.
+   */
+  deckKept?: () => void;
 }
 
 /**
@@ -299,6 +306,31 @@ function deckShapeOf(netlist: string, padNames: ReadonlySet<string>): string {
       return padNames.has(name) ? line.replace(/\sDC\s+\S+\s*$/, ' DC *') : line;
     })
     .join('\n');
+}
+
+/**
+ * What the netlist makes of the boards' pads, without the levels that an edge
+ * moves: each wired pad that is driven and by what (a level, a duty, a DAC),
+ * and each pull. While nothing else of the canvas changes, two collections of
+ * one key build decks of one shape (deckShapeOf).
+ */
+function padsKeyOf(boards: ReadonlyArray<{ id: string; pinStates: unknown }>): string {
+  const pads: string[] = [];
+  for (const board of boards) {
+    const states = board.pinStates as Record<
+      string,
+      { type: string; duty?: number; pull?: number; buffered?: boolean }
+    >;
+    for (const pinName of Object.keys(states).sort()) {
+      const pad = states[pinName]!;
+      let how: unknown = '';
+      if (pad.type === 'pwm') how = pad.duty;
+      else if (pad.type === 'input') how = pad.pull ?? 0;
+      else if (pad.type === 'analog') how = pad.buffered;
+      pads.push(`${board.id}|${pinName}|${pad.type}|${how}`);
+    }
+  }
+  return pads.join('\n');
 }
 
 /**
@@ -602,18 +634,35 @@ interface Onset {
   guestMs?: number | null;
 }
 
+/** An onset that a rebuild is told of beside the pads that asked for it, with
+ *  the pad (`board|pin`) whose change it is (healEdge). */
+type NotedOnset = Onset & { pad: string };
+
 /** One pin of a board, as its edges tell of it. */
 interface Pad {
   board: string;
   /** Its source among the deck's (padSources), or -1: it has none. */
   index: number;
   /**
-   * The last level it reported, and when. A rebuild collects pin states before
-   * it solves; an edge that lands while it solves is in neither the deck nor
-   * the new timeline, and this is what puts it back.
+   * The netlist that a rebuild built has no source of it, though the deck
+   * that is loaded has (`index`, which goes with the pads of the new deck).
+   * Its source is about to leave (hasSource).
+   */
+  leaving: boolean;
+  /**
+   * The last level it reported, and when: on the page's clock (`at`) and on
+   * its board's (`guestMs`). A rebuild collects pin states before it solves;
+   * an edge that lands while it solves is in neither the deck nor the new
+   * timeline, and this is what puts it back (loadPads).
    */
   volts: number;
   at: number;
+  guestMs: number | null;
+  /**
+   * Its network of parts holds a capacitor or an inductor, as the loaded
+   * deck has it (loadPads): a charge begins when it moves.
+   */
+  stores: boolean;
 }
 
 /** The answer to an edge that nobody waits for: it is on the timeline. */
@@ -674,6 +723,9 @@ export class CircuitSimulationService {
   private chain: Promise<void> = Promise.resolve();
   /** A tick is already queued behind the running work; more fold into it. */
   private tickQueued = false;
+  /** One of the ticks folded into the queued one asked for its rebuild
+   *  whatever the pads are (tick). */
+  private tickAnyway = false;
 
   /**
    * Last loaded circuit context — what a solve's vectors are read with.
@@ -789,8 +841,27 @@ export class CircuitSimulationService {
    *  arrival read again: the page takes the edges of so short a time in less
    *  than a window can show. */
   private static readonly ARRIVAL_STEP_MS = 0.25;
-  /** The edge that asked for the rebuild under way, if one did. */
-  private healEdge: Onset | null = null;
+  /** What began the state that the next rebuild solves, when that is no edge
+   *  of a pad that asks (asking): a new duty (notePadChange), or an edge that
+   *  came before any deck. */
+  private healEdge: NotedOnset | null = null;
+  /** The state of the pads that the rebuild of this turn solved and
+   *  published (loadPads); null until it loads them (tick). */
+  private rebuiltKey: string | null = null;
+  /**
+   * The edge that began a charge while the rebuild of this turn ran: the last
+   * one, since the rebuild read the pads, of a pad that reaches a part that
+   * stores energy (loadPads, padMoved). The answer that the turn ends with
+   * begins there (tick), whatever a pad that reaches no such part did after
+   * it. Null when no such edge came, and outside a rebuild's turn.
+   */
+  private owedOnset: Onset | null = null;
+  /**
+   * The state of the pads as it was read last to be answered outside a
+   * window (publishInstant). A window that closed before that read is older
+   * than the answer (closeWindow).
+   */
+  private answered: WindowState | null = null;
   /** The step published last, by pad state: a window that publishes that
    *  state again publishes the step beside its operating point. */
   private step: StepRun | null = null;
@@ -865,6 +936,9 @@ export class CircuitSimulationService {
   /** The loaded deck with its pad levels blanked (deckShapeOf): a rebuild
    *  of the same shape keeps the state cache (see loadPads). */
   private deckShape: string | null = null;
+  /** The pads the loaded deck was built from (padsKeyOf); null with no deck,
+   *  and while one is being built. */
+  private deckPads: string | null = null;
   /** What the solver's pad sources hold right now; null = unknown, alter all. */
   private solverLevels: number[] | null = null;
   /** The levels the pads held over time since the last publish. */
@@ -885,19 +959,28 @@ export class CircuitSimulationService {
   /** Solves by pad state, insertion-ordered so eviction drops the oldest. */
   private cache = new Map<string, StateVectors>();
   /**
-   * When each pad without a source in the deck last asked for a rebuild.
-   * A rebuild may run at a moment the pad is not an output (the board is
-   * being reset for Run, the engine has not started) and learn nothing, so
-   * "once per deck" left a pad unhealed for good: on the Mega 16-LED bar
-   * the first burst of edges landed during the Run reset, the deck that
-   * followed had no pads, and no edge was ever let through again. A pad
-   * asks again after HEAL_RETRY_MS; an unwired pin can only cost a
-   * rebuild that often, and in steady state the connector does not even
-   * subscribe to unwired pins (pinsInCircuit), so the storm this bounds is
-   * the window before the first solve.
+   * The pads without a source in the deck that asked for a rebuild which has
+   * not had its turn (healPad): such a pad asks once. Forgotten at the turn,
+   * whatever comes of it. A rebuild may run at a moment the pad is not an
+   * output (the board is being reset for Run, the engine has not started)
+   * and learn nothing, and "once per deck" left a pad unhealed for good: on
+   * the Mega 16-LED bar the first burst of edges landed during the Run
+   * reset, the deck that followed had no pads, and no edge was ever let
+   * through again. A pad that the deck was built with as driven and gave no
+   * source, being on a rail or on no net, asks too: its turn keeps the deck
+   * (padsOfDeck), where it was a rebuild every quarter of a second.
+   *
+   * Each with its last edge: the state that the rebuild solves began there
+   * (takeOf).
    */
-  private healRequests = new Map<string, number>();
-  private static readonly HEAL_RETRY_MS = 250;
+  private asking = new Map<string, Onset>();
+  /**
+   * A rebuild is under way (runSolve). Its deck is the pads' from its first
+   * solve on (padsOfDeck), and what a board reads is what is published, which
+   * the rebuild does last: a step, or the deck's own transient, is run between
+   * the two.
+   */
+  private rebuilding = false;
   private rebuildStartedAt = 0;
 
   // ── Memory: the parts that keep a state between solves ────────────────
@@ -989,6 +1072,8 @@ export class CircuitSimulationService {
    *  supply voltages, or a pin that seems to ignore its edges, is usually
    *  one of these climbing when it should not. */
   rebuildCount = 0;
+  /** Ticks that a pad asked for and that found the deck to be the pads' (tick). */
+  keptDeckCount = 0;
   edgeCount = 0;
   stateSolveCount = 0;
   /** Steps run from a carried state (see `step`), and how long the last took. */
@@ -1028,8 +1113,10 @@ export class CircuitSimulationService {
     this.cache.clear();
     this.mixMemo = null;
     this.deckShape = null;
+    this.deckPads = null;
+    this.tickAnyway = false;
     this.pwmPads = [];
-    this.healRequests.clear();
+    this.asking.clear();
     this.pads.clear();
     if (this.memoryRebuildTimer !== null) {
       clearTimeout(this.memoryRebuildTimer);
@@ -1079,7 +1166,10 @@ export class CircuitSimulationService {
       lastStateSolveMs: Math.round(this.lastStateSolveMs),
       lastStateSolveBreakdown: this.lastStateSolveBreakdown,
       maxStateSolveMs: Math.round(this.maxStateSolveMs),
-      healRequests: [...this.healRequests.keys()],
+      asking: [...this.asking.keys()],
+      rebuilding: this.rebuilding,
+      lastEdge: this.lastEdge ? { wallMs: this.lastEdge.wallMs, guestMs: this.lastEdge.guestMs ?? null } : null,
+      keptDeckCount: this.keptDeckCount,
       stopped: this.stopped,
       trace: this.trace,
     };
@@ -1135,15 +1225,36 @@ export class CircuitSimulationService {
     };
   }
 
-  /** Full rebuild + solve of the deck, coalesced: ticks asked for while one
-   *  runs fold into a single one after it. */
-  async tick(): Promise<void> {
+  /**
+   * Full rebuild + solve of the deck, coalesced: ticks asked for while one
+   * runs fold into a single one after it.
+   *
+   * `ifPadsChanged`: all the caller knows is that a board took a pad or let
+   * go of one, or turned a pull (requestElectricalResolve('pads'), an edge of
+   * a pad the deck has no source for). Such a tick rebuilds only if the pads
+   * are not the ones the loaded deck was built from when its turn comes
+   * (padsOfDeck). The scan of a key matrix takes each column for some
+   * microseconds a hundred times a second and leaves the pads as they were:
+   * every one of those was a rebuild, which loads the same deck again, starts
+   * its timeline anew (an LED blinked fast beside it showed on or off, not its
+   * share) and kept the solver busy for as long as the sketch ran. One tick
+   * that is asked for without it makes the folded one a rebuild.
+   *
+   * The pads are looked at once, when the turn comes, and a deck is built for
+   * what they are then. To wait and look again, so that a column the look
+   * happened to land in got no deck, also left out every pad that was driven
+   * for less than the wait: an LED strobed for a frame stayed dark.
+   */
+  async tick(ifPadsChanged = false): Promise<void> {
     if (this.stopped) return;
     if (this.canvasOwner().engine) return;
+    if (!ifPadsChanged) this.tickAnyway = true;
     if (this.tickQueued) return;
     this.tickQueued = true;
     await this.run(async () => {
       this.tickQueued = false;
+      const anyway = this.tickAnyway;
+      this.tickAnyway = false;
       if (this.stopped) return;
       // Asked again when its turn comes: a project loads in several writes
       // (its boards, its parts, its wires), and a solve asked for between
@@ -1155,14 +1266,120 @@ export class CircuitSimulationService {
       // board canvas of gates should get is another question.
       const owner = this.canvasOwner();
       if (owner.engine && owner.boardless) return;
+      // This is the turn of every pad that asked (healPad): one that still has
+      // no source after it asks again.
+      const asked = new Map(this.asking);
+      this.asking.clear();
       try {
-        await this.runSolve();
+        if (!anyway && this.padsOfDeck() === 'same') this.keepDeck();
+        else {
+          this.rebuiltKey = null;
+          await this.runSolve(asked);
+          // The pads may hold other levels by now than the ones that deck
+          // was solved with: what a pad did while it loaded went on its
+          // timeline (loadPads), for a window to publish some tens of
+          // milliseconds later. Whoever waits for this turn reads the
+          // circuit as it ends, so it answers those levels first, as the
+          // edge that opens a window is answered. A pin that was made an
+          // output and driven HIGH while its deck loaded was read, 3 ms
+          // after, as the deck had found it: LOW.
+          //
+          // That state began at the last edge of a pad that reaches a part
+          // that stores energy (owedOnset), and at the last edge of all only
+          // when no such pad moved. A pin that began to charge a capacitor
+          // while its deck loaded had the charge counted from the edge of
+          // another pin, 18 ms later, that lights an LED.
+          const timeline = this.timeline;
+          if (this.rebuiltKey !== null && timeline && timeline.currentKey() !== this.rebuiltKey) {
+            const begins = this.owedOnset ?? this.lastEdge;
+            this.note({ answered: this.rebuildCount, began: begins?.guestMs ?? null });
+            const read = timeline.currentKey();
+            await this.publishInstant(begins);
+            // That answer read the pads as its solve began, and the turn is
+            // not over until it is published: a pad that reaches a part that
+            // stores energy and moved meanwhile is answered too, once, from
+            // its own edge. In a run of edges that went on over this rebuild
+            // (loadPads) nothing else answered it, and with a window open
+            // nothing does in any case (padMoved): on an Uno whose solver
+            // takes 25 ms longer, a pin that began to charge a capacitor then
+            // was read 3 ms after as that answer had found it, LOW, in 8 of
+            // 44 readings.
+            //
+            // Once: a pad that goes on moving has its windows, and a turn
+            // that answered each of its edges would never end. And only for
+            // such a pad: the edge of any other is the circuit at one
+            // instant, which its window gives by the share of its time.
+            const since = this.owedOnset;
+            if (since && since !== begins && timeline.currentKey() !== read) {
+              this.note({ answered: this.rebuildCount, began: since.guestMs ?? null });
+              await this.publishInstant(since);
+            }
+          }
+        }
       } catch (err) {
         // eslint-disable-next-line no-console
         console.warn('[circuit-sim] solve failed:', err);
+      } finally {
+        this.rebuilding = false;
+        this.owedOnset = null;
       }
     });
   }
+
+  /**
+   * Whether a rebuild would find the boards' pads as the loaded deck has
+   * them ('same'): the same ones driven, with the same pulls and duties
+   * (padsKeyOf), each at the level the timeline holds for it. A level that
+   * did not come as an edge is a reason to rebuild, as it always was. A
+   * driven pad that the deck has no source for has no level in it either (it
+   * is on a rail, or on no net): nothing of it is compared.
+   * 'none': no deck is loaded, or it is another circuit's.
+   */
+  private padsOfDeck(): 'same' | 'other' | 'none' {
+    if (!this.loadedContext || !this.timeline || this.deckPads === null) return 'none';
+    const state = this.simStore.getState();
+    if (state.hydrationSeq !== this.memoryHydrationSeq) return 'none';
+    const boards = state.boards.map((b) => ({
+      id: b.id,
+      pinStates: this.options.collectBoardPinStates(b.id, b.boardKind, state.wires as never),
+    }));
+    if (padsKeyOf(boards) !== this.deckPads) return 'other';
+    const levels = this.timeline.current();
+    for (const board of boards) {
+      const pads = board.pinStates as Record<string, { type: string; v?: number }>;
+      for (const [pinName, pad] of Object.entries(pads)) {
+        if (pad.type !== 'digital') continue;
+        const index = this.pads.get(board.id)?.get(pinName)?.index ?? -1;
+        if (index >= 0 && levels[index] !== pad.v) return 'other';
+      }
+    }
+    return 'same';
+  }
+
+  /** A tick that found the loaded deck to be the pads' (tick). */
+  private keepDeck(): void {
+    this.keptDeckCount++;
+    this.options.deckKept?.();
+  }
+
+  /**
+   * Is the rebuild that an edge asked for still to come (edgeSolveHold.ts)?
+   * Asked by a conversion of the board's ADC that finds it under way. Not if
+   * the deck is the pads' by now: the pad was taken and let go of, a scan,
+   * and the conversion reads the circuit that is loaded. Nothing began then,
+   * and the pad that is taken next asks again, for a rebuild its board's ADC
+   * waits for. Held for every scan instead, an Uno that scanned a pin and
+   * read its ADC ran a fourteenth of its time.
+   *
+   * One that is under way is to come until it is done (rebuilding): asked in
+   * the time of its step, the deck was the pads' already and the conversion
+   * read the circuit of before the edge.
+   */
+  private readonly rebuildToCome = (): boolean => {
+    if (this.rebuilding || this.padsOfDeck() !== 'same') return true;
+    this.asking.clear();
+    return false;
+  };
 
   /**
    * An MCU pad took a new level.
@@ -1177,13 +1394,20 @@ export class CircuitSimulationService {
    * `settled`).
    *
    * A pad with no source in the deck (the netlist was built before the
-   * sketch wrote it, or it is wired to nothing) asks for a rebuild, at
-   * most once per HEAL_RETRY_MS: the rebuild reads the live pin states,
-   * so it carries the level. See `healRequests` for why not once per deck.
+   * sketch wrote it) asks for a rebuild, once until it has had its turn:
+   * the rebuild reads the live pin states, so it carries the level.
    *
    * `solved`: the level is one that a solve of the circuit put on the pad.
    * That is no news here. Only a source that the deck still has on such a pad
    * has to follow it, or it would hold the net where the program left it.
+   *
+   * `driven`: the board drives the pad, which is what gives it a source
+   * (collectPinStates). The level of a pad that it does not drive is not the
+   * board's: the latch of a pad that is an input by now, the seed of its
+   * pull. The source that the deck has of such a pad until it is built again
+   * stays where the board left it. It followed that level: a pin that had
+   * charged a capacitor and was made an input went to 0 V with its latch,
+   * and emptied it.
    */
   handleMcuEdge(
     boardId: string,
@@ -1192,9 +1416,40 @@ export class CircuitSimulationService {
     vcc: number,
     guestMs: number | null = null,
     solved = false,
+    driven = true,
   ): Promise<void> {
-    if (solved && this.padOf(boardId, pinName).index < 0) return TAKEN;
+    const sourced = this.hasSource(this.padOf(boardId, pinName));
+    if (sourced ? !solved && !driven : solved) return TAKEN;
     return this.padMoved(boardId, pinName, state ? vcc : 0, guestMs, false);
+  }
+
+  /**
+   * A board takes a pad: it drives one that it did not, at `state`.
+   *
+   * No level need move with that, so no edge tells of it: pinMode(OUTPUT) on
+   * a pin that reads what its latch holds. For the circuit it is an edge all
+   * the same. The source that the deck still has of a pad that was let go of
+   * stays where the board left it (handleMcuEdge, `driven`), so a pin that was
+   * HIGH, was made an input and is driven LOW kept its line at the supply
+   * until the next netlist. And a pad that the deck has no source of asks for
+   * its netlist here, at the time of the take, which its board's ADC waits
+   * for. Left to the throttled request of the pin manager, that netlist came
+   * with nobody waiting and began when it was built: a capacitor that the pin
+   * pulled down through 10 k was read full 3 ms after the take, or settled,
+   * as the throttle fell.
+   */
+  handlePadTaken(
+    boardId: string,
+    pinName: string,
+    state: boolean,
+    vcc: number,
+    guestMs: number | null = null,
+  ): Promise<void> {
+    const pad = this.padOf(boardId, pinName);
+    const volts = state ? vcc : 0;
+    // Its source is there already: an edge told the level, or nothing moved it.
+    if (this.hasSource(pad) && this.timeline?.current()[pad.index] === volts) return TAKEN;
+    return this.padMoved(boardId, pinName, volts, guestMs, false);
   }
 
   /**
@@ -1226,11 +1481,12 @@ export class CircuitSimulationService {
   ): Promise<void> {
     if (this.stopped) return TAKEN;
     const pad = this.padOf(boardId, pinName);
-    const timeline = pad.index < 0 ? null : this.timeline;
+    const timeline = this.hasSource(pad) ? this.timeline : null;
     const opens = timeline !== null && this.windowTimer === null;
     const at = this.arrivedAt(boardId, guestMs, opens);
     pad.volts = volts;
     pad.at = at;
+    pad.guestMs = guestMs;
     const edge: PadEdge = {
       index: pad.index,
       volts,
@@ -1240,11 +1496,16 @@ export class CircuitSimulationService {
       analog,
       batch: this.arrival.batch,
     };
-    this.lastEdge = edge;
     if (!timeline) {
       this.healPad(boardId, pinName, edge);
       return TAKEN;
     }
+    // Not the edge of a pad with no source, which began no state of the
+    // sources: it dated the answer to an edge that came before it in the same
+    // frame, and the charge that a pin had started began at the take of
+    // another pin, some milliseconds later.
+    this.lastEdge = edge;
+    if (this.rebuilding && pad.stores) this.owedOnset = edge;
     this.edgeCount++;
     // The first edge after a settled spell starts the window it opens: from
     // the last close it was mostly the state before the edge, and the LED of
@@ -1293,35 +1554,107 @@ export class CircuitSimulationService {
 
   /** An edge of a pad that has no source in the deck, or came before there was one. */
   private healPad(boardId: string, pinName: string, edge: Onset): void {
+    const key = `${boardId}|${pinName}`;
     if (!this.loadedContext) {
       // The rebuild this asks for starts the new state at this edge.
-      this.healEdge ??= edge;
+      this.healEdge ??= { wallMs: edge.wallMs, board: edge.board, guestMs: edge.guestMs, pad: key };
       this.tickForEdge(boardId);
       return;
     }
-    const key = `${boardId}|${pinName}`;
-    const asked = this.healRequests.get(key);
-    if (asked !== undefined && edge.wallMs - asked < CircuitSimulationService.HEAL_RETRY_MS) return;
-    this.healRequests.set(key, edge.wallMs);
-    this.healEdge ??= edge;
+    const asked = this.asking.has(key);
+    // Its last edge, not the first: a pad that is scanned and then taken for
+    // good before its turn is driven from that take on (takeOf).
+    this.asking.set(key, edge);
+    if (asked) return;
     this.note({ heal: key, tickQueued: this.tickQueued, busy: this.busy });
     this.tickForEdge(boardId);
+  }
+
+  /**
+   * When the state that a deck with `sources` solves began: at the last edge
+   * among the pads that asked (`asked`, each with its last edge) and have a
+   * source in it, or at what was noted beside them (`noted`: a new duty, or
+   * the edge that came before any deck), whichever came last. A pad that
+   * asked and has no source by now began nothing: it was scanned, or it is on
+   * a rail, and so did what was noted of a pad that has none. The first edge
+   * of all stood here, and a pin scanned some
+   * milliseconds before another was taken for good had the charge of a
+   * capacitor start at the scan.
+   *
+   * Among those, the pads that reach a part that stores energy come first
+   * (`staticPads` has the others): the take of a pad that reaches none, and
+   * the new duty of one, began nothing that lasts. Some milliseconds after
+   * the pin that charges a capacitor, either moved the start of the charge to
+   * itself. Two pads that both reach such a part and change apart in one turn
+   * still get one date, the last.
+   */
+  private takeOf(
+    asked: ReadonlyMap<string, Onset>,
+    noted: NotedOnset | null,
+    sources: ReadonlySet<string>,
+    staticPads: ReadonlySet<string>,
+  ): Onset | null {
+    const sourceOf = (key: string): string => {
+      const bar = key.indexOf('|');
+      return `v_${sanitizeSpiceId(key.slice(0, bar))}_${sanitizeSpiceId(key.slice(bar + 1))}`.toLowerCase();
+    };
+    const heard: Array<{ edge: Onset; stores: boolean }> = [];
+    for (const [key, edge] of asked) {
+      const source = sourceOf(key);
+      if (sources.has(source)) heard.push({ edge, stores: !staticPads.has(source) });
+    }
+    // What was noted of a pad that this deck has no source of began nothing
+    // either: a pin that faded a load and was made an input since. It counted
+    // as one that reaches a part that stores, and dated the deck.
+    const notedSource = noted ? sourceOf(noted.pad) : null;
+    if (noted && sources.has(notedSource!)) {
+      heard.push({ edge: noted, stores: !staticPads.has(notedSource!) });
+    }
+    let last: Onset | null = null;
+    let lastStatic: Onset | null = null;
+    for (const { edge, stores } of heard) {
+      if (!stores) {
+        if (!lastStatic || edge.wallMs > lastStatic.wallMs) lastStatic = edge;
+      } else if (!last || edge.wallMs > last.wallMs) last = edge;
+    }
+    return last ?? lastStatic;
+  }
+
+  /**
+   * Whether an edge of `pad` has a source to move. Its index is the loaded
+   * deck's, and while a rebuild loads another one, that one says too
+   * (`leaving`): a pad that was let go of before the rebuild collected the
+   * pads, and is taken again while it runs, has a source that is about to
+   * leave. Its edge asks for a deck then, as the edge of any pad with no
+   * source does (healPad). Told to the source that was leaving, it was lost
+   * with it: the deck with the pad came at the pin manager's throttled
+   * request, with nobody waiting for it and dated when it was built.
+   */
+  private hasSource(pad: Pad): boolean {
+    return pad.index >= 0 && !pad.leaving;
   }
 
   private padOf(boardId: string, pinName: string): Pad {
     let board = this.pads.get(boardId);
     if (!board) this.pads.set(boardId, (board = new Map()));
     let pad = board.get(pinName);
-    if (!pad) board.set(pinName, (pad = { board: boardId, index: -1, volts: 0, at: -Infinity }));
+    if (!pad) {
+      board.set(
+        pinName,
+        (pad = { board: boardId, index: -1, leaving: false, volts: 0, at: -Infinity, guestMs: null, stores: false }),
+      );
+    }
     return pad;
   }
 
-  /** A rebuild that answers an edge of `boardId`: its ADC waits for it
-   *  (edgeSolveHold.ts), until the work on the chain then is done (a tick
-   *  asked for while one is queued folds into that one). */
+  /** A rebuild that answers an edge of `boardId`, if the pad is one the deck
+   *  is to have a source for by then (tick): its ADC waits for it
+   *  (edgeSolveHold.ts) while it is to come (rebuildToCome), until the work
+   *  on the chain then is done (a tick asked for while one is queued folds
+   *  into that one). */
   private tickForEdge(boardId: string): void {
-    const done = beginEdgeSolve(boardId);
-    void this.tick();
+    const done = beginEdgeSolve(boardId, this.rebuildToCome);
+    void this.tick(true);
     void this.chain.then(done, done);
   }
 
@@ -1329,23 +1662,27 @@ export class CircuitSimulationService {
    * A pad changed in a way that rebuilds the deck rather than moving along
    * the timeline (a new PWM duty): the state the rebuild solves began here,
    * at `guestMs` of `boardId`'s own clock when it keeps one. A step the
-   * rebuild runs starts its curve at this moment (see `step`).
+   * rebuild runs starts its curve at this moment (see `step`), unless a pad
+   * that reaches more than this one does was taken for it too (takeOf).
    */
-  notePadChange(boardId: string, guestMs: number | null): void {
-    this.healEdge = { wallMs: nowMs(), board: boardId, guestMs };
+  notePadChange(boardId: string, guestMs: number | null, pinName: string): void {
+    this.healEdge = { wallMs: nowMs(), board: boardId, guestMs, pad: `${boardId}|${pinName}` };
   }
 
-  /** Answer the pads' current state now, outside any window. */
-  private async publishInstant(): Promise<void> {
+  /** Answer the pads' current state now, outside any window. It began at
+   *  `begins` when the caller knows (the turn of a rebuild: tick), else at the
+   *  last edge. */
+  private async publishInstant(begins: Onset | null = null): Promise<void> {
     if (this.stopped || !this.timeline || !this.loadedContext) return;
     const levels = this.timeline.current();
     const key = stateKey(levels);
+    this.answered = { key, levels, ms: 0 };
     const split = this.pwmSplit(levels);
     if (split) {
       // Entered at an edge, it starts where the circuit is, as any state
       // does (pwmStepFrom).
       if (this.step?.key !== key) {
-        const onset = this.lastEdge ?? { wallMs: nowMs() };
+        const onset = begins ?? this.lastEdge ?? { wallMs: nowMs() };
         const step = await this.pwmStepFrom(split, key, onset, this.stateAt(onset), this.loadedContext.settleS);
         if (step) this.step = step;
       }
@@ -1356,7 +1693,7 @@ export class CircuitSimulationService {
     // A new state of the pads starts where the circuit is (see `step`), and
     // carries a step being followed on (see `following`): its operating
     // point is where that step ends (holdPins).
-    const onset = this.step?.key !== key ? (this.lastEdge ?? { wallMs: nowMs() }) : null;
+    const onset = this.step?.key !== key ? (begins ?? this.lastEdge ?? { wallMs: nowMs() }) : null;
     const follow = onset ? this.followingAt(onset) : this.step?.follow === true;
     if (follow) this.holdPins();
     const vec = await this.vectorsFor(levels, key);
@@ -1694,12 +2031,38 @@ export class CircuitSimulationService {
     // added gets `undefined` ("no such vector undefined"). The rebuild already
     // published the state the pads hold, and anything recorded during it went
     // onto the new timeline, so a stale window has nothing left to say.
-    void this.run(() => (this.timeline === timeline ? this.publishWindow(w) : Promise.resolve()));
+    //
+    // It can be an answer to an edge too (publishInstant), asked before this
+    // window closed and given after: it answers the pads as they are by
+    // then. When an edge came in between, that is a later state than the one
+    // this window closed on, and the window, published after it, put the
+    // older state back as the one the pads hold and ended the step that the
+    // answer had started: with a slow solver a pin that went HIGH 18 ms
+    // after the one that charges a capacitor left the ADC the voltage that
+    // the capacitor settles at. Such a window publishes the states of its
+    // own time with the answered one as the state the pads hold.
+    //
+    // It is published all the same, for it is the window that says whether
+    // a run of edges goes on (publishWindow). Dropped, it left the next edge
+    // of the run to be answered by itself, and that answer came after the
+    // next window had closed, which was dropped in its turn: on an Uno that
+    // counts on six pins, with a solver that takes 10 ms longer, one window
+    // in three was dropped once another pin had been made an output, and the
+    // LED of the counter showed lit or dark, where it glows by the share of
+    // its time that it is lit, in one frame of three.
+    const before = this.answered;
+    void this.run(() => {
+      if (this.timeline !== timeline) return Promise.resolve();
+      const since = this.answered !== before ? this.answered : null;
+      return this.publishWindow(w, since ?? w.latest);
+    });
   }
 
-  private async publishWindow(w: WindowResult): Promise<void> {
+  /** Publish a window that closed, with `latest` as the state the pads hold:
+   *  its own, or the one an answer given since found them in (closeWindow). */
+  private async publishWindow(w: WindowResult, latest: WindowState): Promise<void> {
     if (this.stopped || !this.loadedContext) return;
-    if (!(await this.publishStates(w.states, w.latest, w.endMs - w.startMs))) return;
+    if (!(await this.publishStates(w.states, latest, w.endMs - w.startMs))) return;
     // Another window follows when this one mixed states or edges already
     // arrived for the next: the publish after a pulse must land on the
     // level the pads hold, not stay on the mix that included the pulse.
@@ -2054,7 +2417,10 @@ export class CircuitSimulationService {
     const samePads = sameShape && sources.length === this.padSources.length && sources.every((s, i) => s === this.padSources[i]);
     this.padSources = sources;
     for (const board of this.pads.values()) for (const pad of board.values()) pad.index = -1;
-    pads.forEach((pad, index) => (pad.index = index));
+    pads.forEach((pad, index) => {
+      pad.index = index;
+      pad.stores = !staticPads.has(sources[index]!.toLowerCase());
+    });
     this.pwmPads = pwm;
     this.solverLevels = levels.slice();
     if (!samePads) {
@@ -2063,15 +2429,52 @@ export class CircuitSimulationService {
     }
     const now = nowMs();
     this.timeline = new PadTimeline(levels, now);
-    for (const { board, index, volts, at } of pads) {
+    this.rebuiltKey = stateKey(levels);
+    let last: Pad | null = null;
+    let lastStoring: Pad | null = null;
+    let moved = false;
+    for (const pad of pads) {
+      const { board, index, volts, at } = pad;
+      if (at >= this.rebuildStartedAt) moved = true;
       if (at >= this.rebuildStartedAt && volts !== levels[index]) {
         this.timeline.record({ index, volts, wallMs: now, guestMs: null, board });
+        if (!last || at > last.at) last = pad;
+        if (pad.stores && (!lastStoring || at > lastStoring.at)) lastStoring = pad;
       }
     }
+    // The state that those bring began at the last of them, at its own time,
+    // and the turn of this rebuild answers it (tick). The edge of a pad that
+    // had no source until this deck was no edge of a timeline (padMoved) and
+    // dated nothing: the answer to an edge of another pad, which waited
+    // behind the rebuild, took the charge that this pad began for one begun
+    // at that other edge.
+    const onsetOf = (pad: Pad): Onset => ({ wallMs: pad.at, board: pad.board, guestMs: pad.guestMs });
+    if (last) this.lastEdge = onsetOf(last);
+    // Among them, the last of a pad that reaches a part that stores energy is
+    // where that answer begins (owedOnset), as it is for the deck (takeOf).
+    this.owedOnset = lastStoring ? onsetOf(lastStoring) : null;
     // The rebuild publishes the state the pads hold, unless an edge it put
     // back opens a window of its own.
     this.settled = this.timeline.pending() === 0;
-    if (this.timeline.pending() > 0 && this.windowTimer === null && !this.stopped) {
+    // A run of edges on the timeline before goes on when a pad moved while
+    // this deck loaded, and the first window of the new timeline says what
+    // follows (publishWindow). Ended at every deck, the run had its next
+    // edges answered one by one until a window was published again, and each
+    // answer is the circuit at one instant: on an Uno that counts on six
+    // pins, with a solver that takes 10 ms longer, the LED of the counter
+    // showed lit or dark in one frame of six after another pin was made an
+    // output, where it does in one of forty when the run goes on.
+    //
+    // With no pad that moved, the run ended with its timeline. Its last
+    // window is dropped when it closes while this deck loads (closeWindow),
+    // and that is the one that would have said so: the flag stayed, and no
+    // edge was answered at once from there on, until a window was published
+    // again. A pin that stays an output was read, 3 ms after it went HIGH,
+    // as it was before, when another pin had been let go of some time
+    // earlier.
+    this.streaming = this.streaming && moved;
+    const opens = this.timeline.pending() > 0 || this.streaming;
+    if (opens && this.windowTimer === null && !this.stopped) {
       this.windowTimer = setTimeout(() => this.closeWindow(), CircuitSimulationService.PUBLISH_WINDOW_MS);
     }
   }
@@ -2084,13 +2487,17 @@ export class CircuitSimulationService {
   maxStateSolveMs = 0;
   lastStateSolveBreakdown: Record<string, number> | null = null;
 
-  private async runSolve(): Promise<void> {
+  private async runSolve(askedPads: ReadonlyMap<string, Onset> = new Map()): Promise<void> {
+    // Until the turn that runs it is over (tick).
+    this.rebuilding = true;
     this.rebuildCount++;
     // This rebuild starts the memory where the last solves left it.
     this.memoryStale = false;
     this.lastRebuildAt = Date.now();
     const previousRebuildAt = this.rebuildStartedAt;
     this.rebuildStartedAt = nowMs();
+    // Until this deck is loaded, no tick may take the one before for it.
+    this.deckPads = null;
     const state = this.simStore.getState();
     // Another circuit was loaded: it powers up anew, and no step of the one
     // before carries on into it.
@@ -2118,6 +2525,7 @@ export class CircuitSimulationService {
       })),
     };
     const input = buildInputFromStore(snap as Parameters<typeof buildInputFromStore>[0]);
+    const pads = padsKeyOf(snap.boards);
     // The analysis the deck's card runs, with the start-up a periodic source
     // settles through before the stored window (velxio/velxio-prod#143).
     const seq = state.hydrationSeq;
@@ -2141,6 +2549,14 @@ export class CircuitSimulationService {
     const { netlist, pinNetMap, nets, voltageSources, sourcedNets, netHold, staticPads, memoryCells, nodeMemoryCells } =
       built;
     let analysis = built.analysis;
+    // From here on an edge goes to a source only if this deck has it too
+    // (hasSource).
+    const sources = new Set(voltageSources.map((vs) => vs.toLowerCase()));
+    for (const board of this.pads.values()) {
+      for (const pad of board.values()) {
+        pad.leaving = pad.index >= 0 && !sources.has(this.padSources[pad.index]!.toLowerCase());
+      }
+    }
     const padNames = new Set<string>();
     for (const b of input.boards) {
       for (const [pin, st] of Object.entries(b.pins)) {
@@ -2158,19 +2574,22 @@ export class CircuitSimulationService {
       this.memoryShape !== null &&
       memoryShape !== this.memoryShape &&
       contactShape === this.contactShape;
+    // What began the state this deck solves: the last take among the pads that
+    // asked for it, or a new duty (takeOf).
+    const edge = this.takeOf(askedPads, this.healEdge, sources, staticPads);
     this.note({
       rebuild: this.rebuildCount,
       collected: Object.fromEntries(snap.boards.map((b) => [b.id, Object.keys(b.pinStates as object).length])),
       sources: voltageSources.length,
       ...(handOnly ? { hand: true } : {}),
+      ...(edge ? { began: edge.guestMs ?? null } : {}),
     });
     // Where the circuit is when the new deck takes over: the pad edge that
-    // asked for the rebuild began the new state, or now. Read off the old
+    // asked for the rebuild began the new state (`edge`), or now. Read off the old
     // deck, by device name, so an edit to a charging RC carries its charge.
     // A press or a flip began it when the canvas changed, if that was after
     // the last rebuild read the canvas: a solver busy with the step before
     // must not move the release of a button to when it gets to it.
-    const edge = this.healEdge;
     const changedAt = this.circuitChangedAt;
     const handAt =
       handOnly && changedAt !== null && changedAt > previousRebuildAt && changedAt <= this.rebuildStartedAt
@@ -2234,14 +2653,6 @@ export class CircuitSimulationService {
     if (this.lastRebuildMs > this.maxRebuildMs) this.maxRebuildMs = this.lastRebuildMs;
     this.note({ rebuilt: this.rebuildCount, ms: Math.round(this.lastRebuildMs), loadMs: Math.round(loadMs) });
 
-    // A pad that could not be healed on the old deck gets another chance
-    // right away when the deck's sources change.
-    const sourcesChanged =
-      this.loadedContext === null ||
-      this.loadedContext.voltageSources.length !== voltageSources.length ||
-      this.loadedContext.voltageSources.some((vs, i) => vs !== voltageSources[i]);
-    if (sourcesChanged) this.healRequests.clear();
-
     this.loadedContext = {
       pinNetMap,
       nets,
@@ -2270,6 +2681,7 @@ export class CircuitSimulationService {
     this.nodeMemory = new Map(nodeMemoryCells.map((c) => [c.key, c.seed] as const));
     const sameShape = shape === this.deckShape;
     this.deckShape = shape;
+    this.deckPads = pads;
     this.memoryShape = memoryShape;
     this.contactShape = contactShape;
     this.loadPads(
