@@ -5417,12 +5417,11 @@
         "logic analyzer",
         "instrument",
         "probe",
-        "scope",
-        "oscilloscope",
         "debug",
         "signal",
         "digital",
-        "analyzer"
+        "analyzer",
+        "capture"
       ],
       "properties": [
         {
@@ -5431,7 +5430,7 @@
           "defaultValue": "",
           "control": "text",
           "label": "Channel names",
-          "description": "Comma-separated names for D0 to D7, as shown on the oscilloscope"
+          "description": "Comma-separated names for D0 to D7, as the signal panel shows them"
         }
       ],
       "defaultValues": {
@@ -5442,7 +5441,7 @@
       "tagName": "velxio-logic-analyzer",
       "name": "Logic Analyzer (8 channels)",
       "category": "other",
-      "description": "Eight-channel logic analyzer. Each wired channel (D0 to D7) appears on the oscilloscope panel, at the board pin that drives it or as the voltage of its net. It loads nothing on the lines it watches."
+      "description": "Eight-channel logic analyzer. Each wired channel (D0 to D7) is drawn live on the signal panel of the app, at the board pin that drives it or as the voltage of its net. It loads nothing on the lines it watches."
     }
   ]
 }

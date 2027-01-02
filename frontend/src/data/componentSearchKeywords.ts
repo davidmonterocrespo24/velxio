@@ -99,7 +99,7 @@ const KEYWORDS: Record<string, string> = {
   'breadboard-mini': 'breadboard protoboard prototype small',
   junction: 'junction wire node net',
   gnd: 'ground gnd symbol reference node 0 earth common 0v',
-  'logic-analyzer': 'logic analyzer analyser instrument probe scope oscilloscope signal capture debug',
+  'logic-analyzer': 'logic analyzer analyser instrument probe signal capture debug',
   vcc: 'vcc supply power symbol rail 5v 3v3 vdd positive',
   text: 'text label note comment annotation caption title write',
   resistor: 'resistor ohm custom value',
