@@ -180,6 +180,15 @@ export async function boardBench(
     store.getState().startBoard(id);
   }
   let wall = 1000;
+  // Its test is over, and what still waits here waits for ever. A wait that
+  // the time limit of its test had cut went on behind the tests after it, and
+  // ran their frames beside them: one slow test took the rest of its file
+  // with it, each to its own limit.
+  let over = false;
+  cleanups.push(() => {
+    over = true;
+  });
+  const gone = () => new Promise<never>(() => {});
   const bench: BoardBench = {
     get text() {
       return textOf(ID);
@@ -201,12 +210,13 @@ export async function boardBench(
     async run(ms) {
       const end = bench.guestMs() + ms;
       while (bench.guestMs() < end) {
+        if (over) await gone();
         const from = performance.now();
         bench.frame();
         await turn();
         if (held()) {
           const since = performance.now();
-          while (held()) await turn();
+          while (held() && !over) await turn();
           bench.heldMs += performance.now() - since;
         }
         const left = FRAME_MS - (performance.now() - from);
@@ -216,6 +226,7 @@ export async function boardBench(
     async until(find, ms = 2000) {
       const end = bench.guestMs() + ms;
       for (;;) {
+        if (over) await gone();
         const found = find();
         if (found !== null && found !== undefined && found !== false) return found;
         if (bench.guestMs() > end)
