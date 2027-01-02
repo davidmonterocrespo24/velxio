@@ -160,9 +160,9 @@ function dAsyncClass(asyncPins: readonly string[], partLabel: string) {
 }
 
 if (!customElements.get('velxio-flip-flop-dr'))
-  customElements.define('velxio-flip-flop-dr', dAsyncClass(['R'], 'D-FF R'));
+  customElements.define('velxio-flip-flop-dr', dAsyncClass(['R'], 'DR-FF'));
 if (!customElements.get('velxio-flip-flop-dsr'))
-  customElements.define('velxio-flip-flop-dsr', dAsyncClass(['S', 'R'], 'D-FF SR'));
+  customElements.define('velxio-flip-flop-dsr', dAsyncClass(['S', 'R'], 'DSR-FF'));
 if (!customElements.get('velxio-flip-flop-d'))
   customElements.define('velxio-flip-flop-d', DFlipFlopElement);
 if (!customElements.get('velxio-flip-flop-t'))

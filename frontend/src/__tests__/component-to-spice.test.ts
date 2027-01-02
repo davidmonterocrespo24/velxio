@@ -125,6 +125,8 @@ const MINIMAL_FIXTURES: Record<string, Fixture> = {
   'logic-gate-xor': { pins: ['A', 'B', 'Y'], topology: { A: 'vcc', B: 'vcc', Y: 'load' } },
   'logic-gate-xnor': { pins: ['A', 'B', 'Y'], topology: { A: 'vcc', B: 'vcc', Y: 'load' } },
   'logic-gate-not': { pins: ['A', 'Y'], topology: { A: 'vcc', Y: 'load' } },
+  'logic-gate-buffer': { pins: ['A', 'Y'], topology: { A: 'vcc', Y: 'load' } },
+  'logic-gate-mux': { pins: ['A', 'B', 'SEL', 'Y'], topology: { A: 'vcc', B: 'gnd', SEL: 'gnd', Y: 'load' } },
   'logic-gate-and-3': {
     pins: ['A', 'B', 'C', 'Y'],
     topology: { A: 'vcc', B: 'vcc', C: 'vcc', Y: 'load' },
