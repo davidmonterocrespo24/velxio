@@ -3225,6 +3225,39 @@
         "logic"
       ],
       "thumbnail": ""
+    },
+    {
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8' y='10' width='44' height='40' rx='4' fill='#23282f' stroke='#10141a' stroke-width='1.5'/><rect x='14' y='15' width='32' height='30' rx='2' fill='#0d1117' stroke='#3a424d' stroke-width='1'/><path d='M17 24 H23 V19 H29 V24 H35 V19 H43' fill='none' stroke='#4fc3f7' stroke-width='1.6'/><path d='M17 33 H27 V28 H37 V33 H43' fill='none' stroke='#81c784' stroke-width='1.6'/><path d='M17 41 H21 V37 H25 V41 H33 V37 H43' fill='none' stroke='#ffb74d' stroke-width='1.6'/></svg>",
+      "tags": [
+        "logic analyzer",
+        "instrument",
+        "probe",
+        "scope",
+        "oscilloscope",
+        "debug",
+        "signal",
+        "digital",
+        "analyzer"
+      ],
+      "properties": [
+        {
+          "name": "channelNames",
+          "type": "string",
+          "defaultValue": "",
+          "control": "text",
+          "label": "Channel names",
+          "description": "Comma-separated names for D0 to D7, as shown on the oscilloscope"
+        }
+      ],
+      "defaultValues": {
+        "channelNames": ""
+      },
+      "pinCount": 9,
+      "id": "logic-analyzer",
+      "tagName": "velxio-logic-analyzer",
+      "name": "Logic Analyzer (8 channels)",
+      "category": "other",
+      "description": "Eight-channel logic analyzer. Each wired channel (D0 to D7) appears on the oscilloscope panel, at the board pin that drives it or as the voltage of its net. It loads nothing on the lines it watches."
     }
   ],
   "led": {

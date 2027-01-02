@@ -33,6 +33,7 @@ import './components/velxio-components/RaspberryPi4Element';
 import './components/velxio-components/RaspberryPi5Element';
 import './components/velxio-components/RelayElements';
 import './components/velxio-components/SymbolElements';
+import './components/velxio-components/LogicAnalyzerElement';
 import './components/velxio-components/Ssd1306I2cElement';
 import './components/velxio-components/Stm32BluePillElement';
 import './components/velxio-components/TransistorElements';
