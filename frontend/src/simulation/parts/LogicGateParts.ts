@@ -201,6 +201,12 @@ function edgeTriggeredFF(
   dataPins: string[],
   initial: boolean,
   sample: (state: boolean, inputs: boolean[]) => boolean,
+  /**
+   * Asynchronous inputs, active high, that hold the output whatever the
+   * clock does: R holds Q low, S holds it high, and R wins over S. A pad that
+   * is not wired reads low, so a flip-flop with only its R used works.
+   */
+  asyncPins: readonly ('S' | 'R')[] = [],
 ): PartSimulationLogic {
   return {
     attachEvents: (element, simulator, getPin, _componentId, getPinResolver) => {
@@ -220,6 +226,41 @@ function edgeTriggeredFF(
 
       const unsubs: Array<() => void> = [];
 
+      // The asynchronous inputs: while one is high the output is held, and a
+      // clock edge changes nothing.
+      const held = { S: false, R: false };
+      const forced = (): boolean | null => (held.R ? false : held.S ? true : null);
+      const applyForced = () => {
+        const f = forced();
+        if (f !== null && f !== q) {
+          q = f;
+          emit();
+        }
+      };
+      for (const name of asyncPins) {
+        const res = useResolver ? getPinResolver!(name) : null;
+        if (res) {
+          held[name] = res.getCurrentState() === 'HIGH';
+          unsubs.push(
+            res.onChange((state) => {
+              held[name] = state === 'HIGH';
+              applyForced();
+            }),
+          );
+          continue;
+        }
+        const pin = getPin(name);
+        if (pin === null) continue;
+        unsubs.push(
+          simulator.pinManager.onPinChange(pin, (_: number, s: boolean) => {
+            held[name] = s;
+            applyForced();
+          }),
+        );
+      }
+      const f0 = forced();
+      if (f0 !== null) q = f0;
+
       if (useResolver) {
         const resClk = getPinResolver!('CLK');
         const resData = dataPins.map((n) => getPinResolver!(n));
@@ -231,7 +272,7 @@ function edgeTriggeredFF(
         unsubs.push(
           resClk.onChange((state) => {
             const s = state === 'HIGH';
-            if (!prevClk && s) {
+            if (!prevClk && s && forced() === null) {
               q = sample(q, dataStates);
               emit();
             }
@@ -251,7 +292,7 @@ function edgeTriggeredFF(
         if (clkPin === null || dataPinIds.some((p) => p === null)) return () => {};
         unsubs.push(
           simulator.pinManager.onPinChange(clkPin, (_: number, s: boolean) => {
-            if (!prevClk && s) {
+            if (!prevClk && s && forced() === null) {
               q = sample(q, dataStates);
               emit();
             }
@@ -279,6 +320,18 @@ register(
   'flip-flop-d',
   ['CLK', 'D', 'Q', 'Qbar'],
   edgeTriggeredFF(['D'], false, (_q, [d]) => d),
+);
+
+// D flip-flops with asynchronous reset, and with set and reset (active high)
+register(
+  'flip-flop-dr',
+  ['CLK', 'D', 'R', 'Q', 'Qbar'],
+  edgeTriggeredFF(['D'], false, (_q, [d]) => d, ['R']),
+);
+register(
+  'flip-flop-dsr',
+  ['CLK', 'D', 'S', 'R', 'Q', 'Qbar'],
+  edgeTriggeredFF(['D'], false, (_q, [d]) => d, ['S', 'R']),
 );
 
 // T flip-flop: Q ← Q ⊕ T on rising CLK (toggle when T=1)
@@ -312,6 +365,11 @@ register('logic-gate-and-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C
 register('logic-gate-or-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C', 'D'], anyTrue));
 register('logic-gate-nand-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C', 'D'], notAll));
 register('logic-gate-nor-4', ['A', 'B', 'C', 'D', 'Y'], nInputGate(['A', 'B', 'C', 'D'], notAny));
+
+// ─── Buffer and 2:1 multiplexer ──────────────────────────────────────────────
+// Buffer: Y = A. Multiplexer: Y = A while SEL is low, B while it is high.
+register('logic-gate-buffer', ['A', 'Y'], nInputGate(['A'], ([a]) => a));
+register('logic-gate-mux', ['A', 'B', 'SEL', 'Y'], nInputGate(['A', 'B', 'SEL'], ([a, b, sel]) => (sel ? b : a)));
 
 // ─── NOT (inverter) ───────────────────────────────────────────────────────────
 register('logic-gate-not', ['A', 'Y'], {

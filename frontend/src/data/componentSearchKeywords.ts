@@ -149,6 +149,10 @@ const KEYWORDS: Record<string, string> = {
   'ic-74hc86': 'logic ic chip xor gate 7486',
   'flip-flop-d': 'flip flop latch register memory',
   'flip-flop-jk': 'flip flop latch memory',
+  'flip-flop-dr': 'flip flop latch register memory reset clear',
+  'flip-flop-dsr': 'flip flop latch register memory set reset preset clear',
+  'logic-gate-buffer': 'buffer gate driver repeater',
+  'logic-gate-mux': 'mux multiplexer selector 2 to 1 switch',
   'flip-flop-t': 'flip flop toggle latch memory',
 };
 

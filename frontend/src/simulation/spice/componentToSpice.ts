@@ -364,6 +364,9 @@ const GATE_LINKS: Record<string, GateLink[]> = (() => {
   const INVERTS: Record<string, boolean | undefined> = { and: false, or: false, nand: true, nor: true, xor: undefined, xnor: undefined };
   for (const g of ['and', 'or', 'nand', 'nor', 'xor', 'xnor']) t[`logic-gate-${g}`] = [{ inverts: INVERTS[g], inputs: ['A', 'B'], output: 'Y' }];
   t['logic-gate-not'] = [{ inverts: true, inputs: ['A'], output: 'Y' }];
+  t['logic-gate-buffer'] = [{ inverts: false, inputs: ['A'], output: 'Y' }];
+  // A 2:1 multiplexer's output follows whichever input SEL picks.
+  t['logic-gate-mux'] = [{ inverts: false, inputs: ['A', 'B', 'SEL'], output: 'Y' }];
   for (const g of ['and', 'or', 'nand', 'nor']) {
     t[`logic-gate-${g}-3`] = [{ inverts: INVERTS[g], inputs: ['A', 'B', 'C'], output: 'Y' }];
     t[`logic-gate-${g}-4`] = [{ inverts: INVERTS[g], inputs: ['A', 'B', 'C', 'D'], output: 'Y' }];
@@ -1679,6 +1682,13 @@ const MAPPERS: Record<string, Mapper> = {
       'logic-gate-or-4': multiGate(['A', 'B', 'C', 'D'], orExpr),
       'logic-gate-nand-4': multiGate(['A', 'B', 'C', 'D'], nandExpr),
       'logic-gate-nor-4': multiGate(['A', 'B', 'C', 'D'], norExpr),
+      // Buffer: Y = A. 2:1 multiplexer: Y = A while SEL is low, B while it is high.
+      'logic-gate-buffer': multiGate(['A'], ([a], T, vcc) => `${vcc} * ${logicStep(a, T)}`),
+      'logic-gate-mux': multiGate(
+        ['A', 'B', 'SEL'],
+        ([a, b, sel], T, vcc) =>
+          `${vcc} * (${logicStep(a, T)} * (1-${logicStep(sel, T)}) + ${logicStep(b, T)} * ${logicStep(sel, T)})`,
+      ),
     };
   })(),
 

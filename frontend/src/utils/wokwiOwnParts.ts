@@ -4,7 +4,7 @@
  * its own translation through registerWokwiPartTranslator, and that one is
  * asked first.)
  *
- * Two cases so far:
+ * The cases so far:
  *
  *  - The character LCDs. In Wokwi the I2C backpack is an attribute of the one
  *    part: `wokwi-lcd1602` (or `wokwi-lcd2004`) with `pins: "i2c"` has the
@@ -20,6 +20,9 @@
  *    logic side) and GND.2 (beside VMOT); this catalogue's part names the one
  *    beside VMOT `GND` and the one beside VDD `GND.2`. A wire to GND.1 named
  *    no pin and hung from the part's corner (2,885 corpus projects).
+ *
+ *  - Four logic parts: the buffer, the 2:1 multiplexer and the D flip-flops
+ *    with reset, and with set and reset (see LOGIC below).
  *
  * Both directions are here, so that a project exported to Wokwi names the
  * part and its pins as Wokwi does.
@@ -53,6 +56,22 @@ const LCD_I2C_ADDRESS = '0x27';
 const A4988_IN: Readonly<Record<string, string>> = { 'GND.1': 'GND.2', 'GND.2': 'GND' };
 const A4988_OUT: Readonly<Record<string, string>> = { 'GND.2': 'GND.1', GND: 'GND.2' };
 
+/**
+ * The logic parts Wokwi names another way: its buffer and its 2:1 multiplexer
+ * call the output OUT (and the buffer's input IN), its flip-flops the
+ * inverted output NOTQ. Each row is the Velxio part and Wokwi's pin -> ours.
+ */
+const LOGIC: Readonly<Record<string, { id: string; pins: Readonly<Record<string, string>> }>> = {
+  'wokwi-gate-buffer': { id: 'logic-gate-buffer', pins: { IN: 'A', OUT: 'Y' } },
+  'wokwi-mux-2': { id: 'logic-gate-mux', pins: { OUT: 'Y' } },
+  'wokwi-flip-flop-dr': { id: 'flip-flop-dr', pins: { NOTQ: 'Qbar' } },
+  'wokwi-flip-flop-dsr': { id: 'flip-flop-dsr', pins: { NOTQ: 'Qbar' } },
+};
+const inverse = (pins: Readonly<Record<string, string>>) =>
+  Object.fromEntries(Object.entries(pins).map(([wokwi, ours]) => [ours, wokwi]));
+const LOGIC_OUT: Readonly<Record<string, { type: string; pins: Readonly<Record<string, string>> }>> =
+  Object.fromEntries(Object.entries(LOGIC).map(([type, row]) => [row.id, { type, pins: inverse(row.pins) }]));
+
 const rename = (table: Readonly<Record<string, string>>) => (pin: string) => table[pin] ?? pin;
 
 /** What a Wokwi part of this catalogue's own is imported as, or null for the part of the same name. */
@@ -67,6 +86,8 @@ export function importOwnWokwiPart(type: string, attrs: Attrs): OwnPartImport | 
   if (type === 'wokwi-a4988') {
     return { metadataId: 'a4988', properties: { ...attrs }, pin: rename(A4988_IN) };
   }
+  const logic = LOGIC[type];
+  if (logic) return { metadataId: logic.id, properties: { ...attrs }, pin: rename(logic.pins) };
   return null;
 }
 
@@ -75,5 +96,7 @@ export function exportOwnWokwiPart(metadataId: string, attrs: Attrs): OwnPartExp
   const lcd = I2C_LCD_TYPE[metadataId];
   if (lcd) return { type: lcd, attrs: { ...attrs, pins: 'i2c' } };
   if (metadataId === 'a4988') return { type: 'wokwi-a4988', attrs, pin: rename(A4988_OUT) };
+  const logic = LOGIC_OUT[metadataId];
+  if (logic) return { type: logic.type, attrs, pin: rename(logic.pins) };
   return null;
 }

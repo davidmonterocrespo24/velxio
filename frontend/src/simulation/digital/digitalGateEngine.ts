@@ -92,6 +92,8 @@ const OPS: Record<string, (b: boolean[]) => boolean> = {
   xnor: (b) => b.filter(Boolean).length % 2 === 0,
   not: (b) => !b[0],
   buffer: (b) => !!b[0],
+  // 2:1 multiplexer: inputs A, B, SEL.
+  mux: (b) => (b[2] ? !!b[1] : !!b[0]),
 };
 
 /** Parse a normalised gate kind `logic-gate-<base>(-<n>)?` into pins + fn. */
@@ -102,6 +104,7 @@ function parseGate(kind: string): { inputs: string[]; fn: (b: boolean[]) => bool
   const fn = OPS[base];
   if (!fn) return null;
   if (base === 'not' || base === 'buffer') return { inputs: ['A'], fn };
+  if (base === 'mux') return { inputs: ['A', 'B', 'SEL'], fn };
   const n = m[2] ? Number(m[2]) : 2;
   const inputs = ['A', 'B', 'C', 'D'].slice(0, n);
   return { inputs, fn };
@@ -111,8 +114,15 @@ function parseGate(kind: string): { inputs: string[]; fn: (b: boolean[]) => bool
 // sample the data inputs on the rising edge of CLK, drive Q + Qbar. They hold
 // state between edges and so break combinational loops (a counter / shift
 // register feeds Q back without the settle kernel oscillating).
-const FF: Record<string, { data: string[]; sample: (q: boolean, inputs: boolean[]) => boolean }> = {
+// `async` names the asynchronous inputs (active high): R holds Q low, S holds
+// it high, R wins, and a clock edge changes nothing while one is high.
+const FF: Record<
+  string,
+  { data: string[]; sample: (q: boolean, inputs: boolean[]) => boolean; async?: readonly ('S' | 'R')[] }
+> = {
   'flip-flop-d': { data: ['D'], sample: (_q, [d]) => d },
+  'flip-flop-dr': { data: ['D'], sample: (_q, [d]) => d, async: ['R'] },
+  'flip-flop-dsr': { data: ['D'], sample: (_q, [d]) => d, async: ['S', 'R'] },
   'flip-flop-t': { data: ['T'], sample: (q, [t]) => (t ? !q : q) },
   'flip-flop-jk': { data: ['J', 'K'], sample: (q, [j, k]) => (j && k ? !q : j ? true : k ? false : q) },
 };
@@ -903,8 +913,23 @@ export function buildDigitalNetwork(
       drive(qbarNet, `${c.id}::Qbar`, STRONG(q ? 0 : 1));
     };
     dataNets.forEach((n, i) => pm.onPinChange(n, (_p, s) => { dataSt[i] = s; }));
+    // Asynchronous set / reset: only a pad that is wired can hold the output.
+    const held = { S: false, R: false };
+    const forced = (): boolean | null => (held.R ? false : held.S ? true : null);
+    for (const name of spec.async ?? []) {
+      if (!wiredPins.has(epKey(c.id, name))) continue;
+      const net = netKey(c.id, name);
+      held[name] = pm.getPinState(net);
+      pm.onPinChange(net, (_p, s) => {
+        held[name] = s;
+        const f = forced();
+        if (f !== null && f !== q) { q = f; emit(); }
+      });
+    }
+    const f0 = forced();
+    if (f0 !== null) q = f0;
     pm.onPinChange(clkNet, (_p, s) => {
-      if (!prevClk && s) { q = spec.sample(q, dataSt); emit(); }
+      if (!prevClk && s && forced() === null) { q = spec.sample(q, dataSt); emit(); }
       prevClk = s;
     });
     emit(); // drive initial Q / Qbar

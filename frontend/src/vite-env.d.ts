@@ -100,6 +100,10 @@ declare namespace JSX {
     'velxio-flip-flop-d': any;
     'velxio-flip-flop-t': any;
     'velxio-flip-flop-jk': any;
+    'velxio-flip-flop-dr': any;
+    'velxio-flip-flop-dsr': any;
+    'velxio-logic-buffer': any;
+    'velxio-logic-mux': any;
     'velxio-motor-driver-l293d': any;
   }
 }

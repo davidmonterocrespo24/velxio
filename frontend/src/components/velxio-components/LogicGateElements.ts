@@ -12,6 +12,8 @@
  *   velxio-logic-xor  — 2-input XOR gate
  *   velxio-logic-xnor — 2-input XNOR gate
  *   velxio-logic-not  — 1-input NOT (inverter)
+ *   velxio-logic-buffer — 1-input buffer
+ *   velxio-logic-mux  — 2:1 multiplexer (A, B, SEL)
  *
  * Pin layout (in CSS pixels, used by PinOverlay):
  *   2-input gates (72 × 48 px): A(0,14)  B(0,34)  Y(72,24)
@@ -202,6 +204,51 @@ class NotGateElement extends HTMLElement {
   }
 }
 
+// ─── Buffer (56×36): the NOT gate's triangle with no bubble ─────────────────────
+class BufferGateElement extends HTMLElement {
+  readonly pinInfo = [
+    { name: 'A', x: 0, y: 18, number: 1, signals: [] },
+    { name: 'Y', x: 56, y: 18, number: 2, signals: [] },
+  ];
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' }).innerHTML = `
+      <style>${STYLE}</style>
+      <svg width="56" height="36" xmlns="http://www.w3.org/2000/svg">
+        <line x1="0" y1="18" x2="4" y2="18" stroke="${LEAD}" stroke-width="2"/>
+        <path d="M4,4 L44,18 L4,32 Z"
+              fill="${FILL}" stroke="${STROKE}" stroke-width="1.5"/>
+        <line x1="44" y1="18" x2="56" y2="18" stroke="${LEAD}" stroke-width="2"/>
+        ${label(10, 22, '1')}
+      </svg>`;
+  }
+}
+
+// ─── 2:1 multiplexer (72×64): A and B on the left, SEL below, Y on the right ───
+class MuxGateElement extends HTMLElement {
+  readonly pinInfo = [
+    { name: 'A', x: 0, y: 16, number: 1, signals: [] },
+    { name: 'B', x: 0, y: 40, number: 2, signals: [] },
+    { name: 'SEL', x: 36, y: 64, number: 3, signals: [] },
+    { name: 'Y', x: 72, y: 28, number: 4, signals: [] },
+  ];
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' }).innerHTML = `
+      <style>${STYLE}</style>
+      <svg width="72" height="64" xmlns="http://www.w3.org/2000/svg">
+        <line x1="0" y1="16" x2="20" y2="16" stroke="${LEAD}" stroke-width="2"/>
+        <line x1="0" y1="40" x2="20" y2="40" stroke="${LEAD}" stroke-width="2"/>
+        <line x1="36" y1="49" x2="36" y2="64" stroke="${LEAD}" stroke-width="2"/>
+        <line x1="52" y1="28" x2="72" y2="28" stroke="${LEAD}" stroke-width="2"/>
+        <path d="M20,2 L52,12 L52,44 L20,54 Z"
+              fill="${FILL}" stroke="${STROKE}" stroke-width="1.5"/>
+        ${label(24, 19, '0')}
+        ${label(24, 43, '1')}
+      </svg>`;
+  }
+}
+
 // ─── Register custom elements ─────────────────────────────────────────────────
 
 if (!customElements.get('velxio-logic-and'))
@@ -215,6 +262,9 @@ if (!customElements.get('velxio-logic-xor'))
   customElements.define('velxio-logic-xor', XorGateElement);
 if (!customElements.get('velxio-logic-xnor'))
   customElements.define('velxio-logic-xnor', XnorGateElement);
+if (!customElements.get('velxio-logic-buffer'))
+  customElements.define('velxio-logic-buffer', BufferGateElement);
+if (!customElements.get('velxio-logic-mux')) customElements.define('velxio-logic-mux', MuxGateElement);
 if (!customElements.get('velxio-logic-not'))
   customElements.define('velxio-logic-not', NotGateElement);
 

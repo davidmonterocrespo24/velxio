@@ -3145,6 +3145,86 @@
         "write text",
         "wokwi text"
       ]
+    },
+    {
+      "id": "logic-gate-buffer",
+      "tagName": "velxio-logic-buffer",
+      "name": "Buffer Gate",
+      "category": "logic",
+      "description": "1-input buffer. Output Y = A.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "tags": [
+        "logic",
+        "gate",
+        "buffer",
+        "driver",
+        "digital"
+      ],
+      "thumbnail": ""
+    },
+    {
+      "id": "logic-gate-mux",
+      "tagName": "velxio-logic-mux",
+      "name": "2:1 Multiplexer",
+      "category": "logic",
+      "description": "2-to-1 multiplexer. Output Y = A while SEL is low, B while SEL is high.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "tags": [
+        "logic",
+        "gate",
+        "mux",
+        "multiplexer",
+        "selector",
+        "digital"
+      ],
+      "thumbnail": ""
+    },
+    {
+      "id": "flip-flop-dr",
+      "tagName": "velxio-flip-flop-dr",
+      "name": "D Flip-Flop with Reset",
+      "category": "logic",
+      "description": "Edge-triggered D-type flip-flop with an asynchronous reset. On rising edge of CLK, Q = D; while R is high, Q is held low. Digital simulation only.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "tags": [
+        "flip-flop",
+        "ff",
+        "d",
+        "reset",
+        "register",
+        "sequential",
+        "digital",
+        "logic"
+      ],
+      "thumbnail": ""
+    },
+    {
+      "id": "flip-flop-dsr",
+      "tagName": "velxio-flip-flop-dsr",
+      "name": "D Flip-Flop with Set and Reset",
+      "category": "logic",
+      "description": "Edge-triggered D-type flip-flop with asynchronous set and reset. On rising edge of CLK, Q = D; while S is high Q is held high, while R is high it is held low (R wins). Digital simulation only.",
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 6,
+      "tags": [
+        "flip-flop",
+        "ff",
+        "d",
+        "set",
+        "reset",
+        "register",
+        "sequential",
+        "digital",
+        "logic"
+      ],
+      "thumbnail": ""
     }
   ],
   "led": {
