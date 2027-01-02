@@ -55,7 +55,7 @@ function deepMerge(
   return out;
 }
 
-const NAMESPACES = ["common"] as const;
+const NAMESPACES = ["common", "catalog"] as const;
 type Namespace = (typeof NAMESPACES)[number];
 
 const SUPPORTED_LANGS = LOCALES as readonly string[];
@@ -115,12 +115,17 @@ void i18n
 export async function loadLocale(locale: Locale): Promise<void> {
   if (locale === DEFAULT_LOCALE) return;
   if (i18n.hasResourceBundle(locale, "common")) return;
-  const [commonMod, common2Mod] = await Promise.all([
+  const [commonMod, common2Mod, catalogMod] = await Promise.all([
     import(`./locales/${locale}/common.json`),
     import(`./locales/${locale}/common2.json`).catch(() => ({ default: {} })),
+    import(`./locales/${locale}/catalog.json`).catch(() => ({ default: {} })),
   ]);
   const merged = deepMerge(commonMod.default ?? commonMod, common2Mod.default ?? common2Mod);
   i18n.addResourceBundle(locale, "common", merged, true, true);
+  const catalog = catalogMod.default ?? catalogMod;
+  if (catalog && Object.keys(catalog).length > 0) {
+    i18n.addResourceBundle(locale, "catalog", catalog, true, true);
+  }
 }
 
 export { i18n };

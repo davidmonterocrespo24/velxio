@@ -2,6 +2,7 @@ import { BoardFallbackIcon } from '../ui/CustomIcons';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { tCatalogBoardDescription } from '../../i18n/catalog';
 import type { BoardKind } from '../../types/board';
 import { BOARD_KIND_LABELS } from '../../types/board';
 
@@ -135,7 +136,7 @@ export const BoardPickerModal = ({ isOpen, onClose, onSelectBoard }: BoardPicker
               <div>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{BOARD_KIND_LABELS[kind]}</div>
                 <div style={{ fontSize: 11, color: 'var(--wb-10)', marginTop: 2 }}>
-                  {BOARD_DESCRIPTIONS[kind]}
+                  {tCatalogBoardDescription(kind, BOARD_DESCRIPTIONS[kind])}
                 </div>
               </div>
             </button>

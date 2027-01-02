@@ -12,6 +12,12 @@
 import React, { useState, useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import {
+  tCatalogBoardDescription,
+  tCatalogComponentDescription,
+  tCatalogComponentName,
+  tCatalogItemCount,
+} from '../i18n/catalog';
 import { X } from 'lucide-react';
 import { SearchBar } from './ui/SearchBar';
 import { ComponentRegistry } from '../services/ComponentRegistry';
@@ -264,7 +270,7 @@ export const ComponentPickerModal: React.FC<ComponentPickerModalProps> = ({
   onSelectComponent,
   onSelectBoard,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const categoriesLabelId = useId();
   const [searchQuery, setSearchQuery] = useState('');
   // Which branch of the left rail is active. 'all' / 'boards' / 'recent', or
@@ -384,7 +390,7 @@ export const ComponentPickerModal: React.FC<ComponentPickerModalProps> = ({
 
     return components;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, registry, isLoading, registryVersion, proBoardsVersion]);
+  }, [searchQuery, registry, isLoading, registryVersion, proBoardsVersion, i18n.language]);
 
   /** The parts actually on screen: the search set narrowed by the rail. */
   const filteredComponents = useMemo(
@@ -874,7 +880,7 @@ export const ComponentPickerModal: React.FC<ComponentPickerModalProps> = ({
             </div>
             <div className="modal-footer">
               <span className="component-count">
-                {shownCount} {shownCount === 1 ? 'item' : 'items'}
+                {tCatalogItemCount(shownCount)}
               </span>
             </div>
           </div>
@@ -1057,9 +1063,9 @@ const ComponentCard: React.FC<ComponentCardProps> = ({ component, onSelect, hove
   const hover = useCardHover(
     () => ({
       id: component.id,
-      name: component.name,
+      name: tCatalogComponentName(component.id, component.name),
       category: ComponentRegistry.getCategoryDisplayName(component.category),
-      description: component.description,
+      description: tCatalogComponentDescription(component.id, component.description),
       pinCount: component.pinCount,
       properties: component.properties,
       tags: component.tags,
@@ -1164,8 +1170,8 @@ const ComponentCard: React.FC<ComponentCardProps> = ({ component, onSelect, hove
       ref={cardRef}
       onClick={onSelect}
       hover={hover}
-      name={component.name}
-      description={component.description || null}
+      name={tCatalogComponentName(component.id, component.name)}
+      description={tCatalogComponentDescription(component.id, component.description) || null}
       badge={component.custom ? <CustomBadge /> : isProBoardKind(component.id) && <ProBadge />}
       thumbnail={
         boardArt ? (
@@ -1185,7 +1191,9 @@ const ComponentCard: React.FC<ComponentCardProps> = ({ component, onSelect, hove
       }
     >
       <div className="card-meta">
-        <span className="card-category">{component.category}</span>
+        <span className="card-category">
+          {ComponentRegistry.getCategoryDisplayName(component.category)}
+        </span>
         {component.pinCount > 0 && <span className="card-pins">{component.pinCount} pins</span>}
       </div>
     </PickerCard>
@@ -1234,8 +1242,11 @@ const BoardCard: React.FC<BoardCardProps> = ({ kind, onSelect, hoverApi }) => {
     () => ({
       id: kind,
       name: BOARD_KIND_LABELS[kind],
-      category: 'Boards',
-      description: BOARD_DESCRIPTIONS[kind] ?? getProBoard(kind)?.description ?? '',
+      category: ComponentRegistry.getCategoryDisplayName('boards'),
+      description: tCatalogBoardDescription(
+        kind,
+        BOARD_DESCRIPTIONS[kind] ?? getProBoard(kind)?.description ?? '',
+      ),
       pinCount: 0,
       properties: [],
       tags: [],
@@ -1321,7 +1332,10 @@ const BoardCard: React.FC<BoardCardProps> = ({ kind, onSelect, hoverApi }) => {
       onClick={onSelect}
       hover={hover}
       name={BOARD_KIND_LABELS[kind]}
-      description={BOARD_DESCRIPTIONS[kind] ?? getProBoard(kind)?.description ?? ''}
+      description={tCatalogBoardDescription(
+        kind,
+        BOARD_DESCRIPTIONS[kind] ?? getProBoard(kind)?.description ?? '',
+      )}
       badge={isProBoardKind(kind) && <ProBadge />}
       thumbnail={reactThumbnail ?? <div ref={thumbnailRef} className="component-preview" />}
     />

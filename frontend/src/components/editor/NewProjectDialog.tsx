@@ -18,6 +18,7 @@
 import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { tCatalogBoardDescription } from '../../i18n/catalog';
 import type { BoardKind } from '../../types/board';
 import { BOARD_KIND_LABELS, isStm32BoardKind } from '../../types/board';
 import { blockedByBoardGate, isProBoardKind } from '../../lib/proBoardGate';
@@ -239,10 +240,13 @@ export interface StarterSection {
  * cards, and a section left with no entries is not rendered at all.
  */
 export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
-  const oss = (k: BoardKind) => ({ kind: k as string, blurb: BOARD_BLURBS[k] ?? '' });
+  const oss = (k: BoardKind) => ({
+    kind: k as string,
+    blurb: tCatalogBoardDescription(k, BOARD_BLURBS[k] ?? ''),
+  });
   const pro = (k: string) => {
     const d = defs.find((x) => x.kind === k);
-    return d ? [{ kind: d.kind, blurb: d.description }] : [];
+    return d ? [{ kind: d.kind, blurb: tCatalogBoardDescription(d.kind, d.description) }] : [];
   };
   const sections: StarterSection[] = [
     {
@@ -305,7 +309,7 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
         ...STM32_BOARDS.map(oss),
         ...defs
           .filter((d) => isStm32BoardKind(d.kind))
-          .map((d) => ({ kind: d.kind, blurb: d.description })),
+          .map((d) => ({ kind: d.kind, blurb: tCatalogBoardDescription(d.kind, d.description) })),
       ],
     },
     {
@@ -326,7 +330,7 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
     if (!d.starter || listed.has(d.kind)) continue;
     let section = sections.find((s) => s.title === d.starter!.section);
     if (!section) sections.push((section = { title: d.starter.section, entries: [] }));
-    section.entries.push({ kind: d.kind, blurb: d.description });
+    section.entries.push({ kind: d.kind, blurb: tCatalogBoardDescription(d.kind, d.description) });
   }
   return sections;
 }
@@ -338,7 +342,7 @@ const ProPill: React.FC = () => (
 );
 
 export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onClose }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   // Late-overlay registrations (the @pro import is dynamic) must re-render an
   // already-mounted dialog — same contract as the component picker.
@@ -349,7 +353,7 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onCl
   );
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const sections = useMemo(() => buildStarterSections(listProBoards()), [proBoardsVersion]);
+  const sections = useMemo(() => buildStarterSections(listProBoards()), [proBoardsVersion, i18n.language]);
 
   useEffect(() => {
     if (!isOpen) return;

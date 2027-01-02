@@ -44,7 +44,7 @@ export function normalizeSearchText(text: string): string {
     .replace(COMBINING_MARKS, '')
     .replace(/µ/g, 'u')
     .replace(/[ωΩ]/g, 'ohm')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 
@@ -96,6 +96,8 @@ export interface SearchField {
   text: string;
   /** Relative importance. Name-like fields around 3, tags 2, descriptions 1. */
   weight?: number;
+  /** Eligible for whole-phrase name bonuses (e.g. localized + English aliases). */
+  primary?: boolean;
 }
 
 interface PreparedField {
@@ -107,8 +109,10 @@ interface PreparedField {
 
 export interface PreparedSearchFields {
   fields: PreparedField[];
-  /** The first field, used for whole-phrase bonuses ("exactly this name"). */
+  /** The first primary field, kept for backward compatibility. */
   primary: PreparedField | null;
+  /** All name-like fields eligible for whole-phrase bonuses. */
+  primaries: PreparedField[];
 }
 
 /**
@@ -117,18 +121,23 @@ export interface PreparedSearchFields {
  */
 export function prepareSearchFields(fields: SearchField[]): PreparedSearchFields {
   const prepared: PreparedField[] = [];
+  const explicitPrimaries: PreparedField[] = [];
   for (const f of fields) {
     if (!f.text) continue;
     const text = normalizeSearchText(f.text);
     if (!text) continue;
-    prepared.push({
+    const entry: PreparedField = {
       text,
       compact: text.replace(/ /g, ''),
       words: text.split(' '),
       weight: f.weight ?? 1,
-    });
+    };
+    prepared.push(entry);
+    if (f.primary) explicitPrimaries.push(entry);
   }
-  return { fields: prepared, primary: prepared[0] ?? null };
+  const primaries =
+    explicitPrimaries.length > 0 ? explicitPrimaries : prepared[0] ? [prepared[0]] : [];
+  return { fields: prepared, primary: primaries[0] ?? null, primaries };
 }
 
 // ── Query ─────────────────────────────────────────────────────────────────
@@ -250,21 +259,28 @@ export function scoreSearch(query: ParsedSearchQuery, prepared: PreparedSearchFi
   }
   if (total === 0) return 0;
 
-  // Phrase bonuses on the primary (name) field: "led" should list the part
-  // called LED before the 40 parts that merely mention one.
-  const primary = prepared.primary;
-  if (primary) {
+  // Phrase bonuses on primary (name) fields: "led" should list the part
+  // called LED before the 40 parts that merely mention one, even when a
+  // localized display name sits alongside the original English name.
+  if (prepared.primaries.length > 0) {
     const phrase = query.phrase;
-    if (primary.text === phrase || primary.compact === phrase.replace(/ /g, '')) {
-      total += 3 * primary.weight;
-    } else if (primary.text.startsWith(phrase)) {
-      total += 2 * primary.weight;
-    } else if (primary.text.includes(phrase)) {
-      total += 1 * primary.weight;
+    const compactPhrase = phrase.replace(/ /g, '');
+    let bestBonus = 0;
+    for (const primary of prepared.primaries) {
+      let bonus = 0;
+      if (primary.text === phrase || primary.compact === compactPhrase) {
+        bonus += 3 * primary.weight;
+      } else if (primary.text.startsWith(phrase)) {
+        bonus += 2 * primary.weight;
+      } else if (primary.text.includes(phrase)) {
+        bonus += 1 * primary.weight;
+      }
+      // Shorter names are the more specific hit for the same score ("LED"
+      // over "LED Ring" over "Led Bar Graph").
+      bonus += 1 / (1 + primary.words.length);
+      if (bonus > bestBonus) bestBonus = bonus;
     }
-    // Shorter names are the more specific hit for the same score ("LED"
-    // over "LED Ring" over "Led Bar Graph").
-    total += 1 / (1 + primary.words.length);
+    total += bestBonus;
   }
   return total;
 }
