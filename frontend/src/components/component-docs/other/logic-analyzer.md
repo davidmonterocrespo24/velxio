@@ -1,4 +1,4 @@
-An eight-channel logic analyzer. Wire its channels to the lines you want to watch and they appear on the **oscilloscope panel**, which is the instrument's screen.
+An eight-channel logic analyzer. Wire its channels to the lines you want to watch and they appear on the app's **signal panel** (View menu, or the scope button on the canvas), which is the instrument's screen.
 
 | Pin | Role |
 | --- | --- |
