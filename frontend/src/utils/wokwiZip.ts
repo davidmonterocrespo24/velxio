@@ -666,6 +666,8 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
     chipFiles.set(m[1], slot);
   }
 
+  // Parts whose reference pad the importer ties to a ground symbol of its own.
+  const grounded: Array<{ id: string; pin: string; x: number; y: number }> = [];
   // A translated part's pins, by its id: its wires are renamed with them below.
   const partPins = new Map<string, (wokwiPin: string) => string>();
 
@@ -709,6 +711,8 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
       const translated =
         translatePart(p.type, { ...(p.attrs ?? {}) }) ?? importOwnWokwiPart(p.type, { ...(p.attrs ?? {}) });
       if (translated?.pin) partPins.set(p.id, translated.pin);
+      const groundPin = (translated as { groundPin?: string } | null)?.groundPin;
+      if (groundPin) grounded.push({ id: p.id, pin: groundPin, x: p.left + offsetX, y: p.top + offsetY });
       return {
         id: p.id,
         metadataId: translated?.metadataId ?? wokwiTypeToMetadataId(p.type),
@@ -780,6 +784,22 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
       ...(isSeating ? { bb: true as const } : {}),
     };
   });
+
+  // The ground symbols of the parts that need one (see OwnPartImport.groundPin).
+  const takenIds = new Set(diagram.parts.map((p) => p.id));
+  for (const g of grounded) {
+    let groundId = `${g.id}-gnd`;
+    while (takenIds.has(groundId)) groundId += '-';
+    takenIds.add(groundId);
+    components.push({ id: groundId, metadataId: 'gnd', x: g.x, y: g.y + 90, properties: {} });
+    wires.push({
+      id: `wire-gnd-${groundId}-${Date.now()}`,
+      start: { componentId: g.id, pinName: g.pin, x: 0, y: 0 },
+      end: { componentId: groundId, pinName: 'GND', x: 0, y: 0 },
+      waypoints: [],
+      color: '#000000',
+    });
+  }
 
   // A connection naming a part the diagram never defines attaches to nothing.
   // Diagrams written by Velxio before #268 are exactly this: the board part

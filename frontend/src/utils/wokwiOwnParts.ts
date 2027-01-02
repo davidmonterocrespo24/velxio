@@ -24,6 +24,10 @@
  *  - Four logic parts: the buffer, the 2:1 multiplexer and the D flip-flops
  *    with reset, and with set and reset (see LOGIC below).
  *
+ *  - The clock generator, which is the signal generator set to a square with
+ *    its reference on a ground symbol (import only: a signal generator is
+ *    written out as what it is).
+ *
  * Both directions are here, so that a project exported to Wokwi names the
  * part and its pins as Wokwi does.
  */
@@ -34,6 +38,12 @@ export interface OwnPartImport {
   metadataId: string;
   properties: Attrs;
   pin?: (wokwiPin: string) => string;
+  /**
+   * A pin of the imported part that the importer wires to a ground symbol it
+   * adds beside it: the Wokwi part is referenced to ground with no pin for
+   * it, and the part here has its reference on a pad.
+   */
+  groundPin?: string;
 }
 
 export interface OwnPartExport {
@@ -72,6 +82,23 @@ const inverse = (pins: Readonly<Record<string, string>>) =>
 const LOGIC_OUT: Readonly<Record<string, { type: string; pins: Readonly<Record<string, string>> }>> =
   Object.fromEntries(Object.entries(LOGIC).map(([type, row]) => [row.id, { type, pins: inverse(row.pins) }]));
 
+/**
+ * Wokwi's clock generator is one pin, CLK, a square wave between ground and
+ * the logic supply at `frequency` ("10k" when it says none; "k" and "m" are
+ * kHz and MHz). Here that is the signal generator set to a square, with its
+ * GND pad on a ground symbol. The swing is 0 to 3.3 V: a logic 1 for a 5 V
+ * board and for the gates, and within what a 3.3 V board's pins take.
+ */
+const CLOCK_SWING_V = 3.3;
+const CLOCK_DEFAULT_HZ = 10_000;
+export function clockHz(frequency: unknown): number {
+  const m = /^\s*([0-9]*\.?[0-9]+)\s*([kKmM]?)/.exec(String(frequency ?? ''));
+  if (!m) return CLOCK_DEFAULT_HZ;
+  const scale = m[2] === '' ? 1 : m[2].toLowerCase() === 'k' ? 1e3 : 1e6;
+  const hz = parseFloat(m[1]) * scale;
+  return hz > 0 ? hz : CLOCK_DEFAULT_HZ;
+}
+
 const rename = (table: Readonly<Record<string, string>>) => (pin: string) => table[pin] ?? pin;
 
 /** What a Wokwi part of this catalogue's own is imported as, or null for the part of the same name. */
@@ -85,6 +112,19 @@ export function importOwnWokwiPart(type: string, attrs: Attrs): OwnPartImport | 
   }
   if (type === 'wokwi-a4988') {
     return { metadataId: 'a4988', properties: { ...attrs }, pin: rename(A4988_IN) };
+  }
+  if (type === 'wokwi-clock-generator') {
+    return {
+      metadataId: 'signal-generator',
+      properties: {
+        waveform: 'square',
+        frequency: clockHz(attrs.frequency),
+        amplitude: CLOCK_SWING_V / 2,
+        offset: CLOCK_SWING_V / 2,
+      },
+      pin: rename({ CLK: 'SIG' }),
+      groundPin: 'GND',
+    };
   }
   const logic = LOGIC[type];
   if (logic) return { metadataId: logic.id, properties: { ...attrs }, pin: rename(logic.pins) };

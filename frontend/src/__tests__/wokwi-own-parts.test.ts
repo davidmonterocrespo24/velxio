@@ -145,3 +145,66 @@ describe('a consumer translator', () => {
     expect(byId).toEqual({ lcd1: 'their-lcd', lcd2: 'lcd2004-i2c' });
   });
 });
+
+describe('the clock generator', () => {
+  it('reads Wokwi frequencies: plain Hz, k, m, and 10 kHz when it says none', async () => {
+    const { clockHz } = await import('../utils/wokwiOwnParts');
+    expect(clockHz('1')).toBe(1);
+    expect(clockHz('10000')).toBe(10000);
+    expect(clockHz('1k')).toBe(1000);
+    expect(clockHz('1.3m')).toBe(1_300_000);
+    expect(clockHz(25)).toBe(25);
+    expect(clockHz(undefined)).toBe(10000);
+    expect(clockHz('fast')).toBe(10000);
+    expect(clockHz('0')).toBe(10000);
+  });
+
+  it('is a square signal generator on CLK, with a ground symbol of its own on GND', async () => {
+    const file = await zipOf(
+      [
+        UNO,
+        { type: 'wokwi-clock-generator', id: 'clk1', top: 0, left: 300, attrs: { frequency: '2' } },
+        { type: 'wokwi-clock-generator', id: 'clk2', top: 100, left: 300, attrs: {} },
+      ],
+      [['clk1:CLK', 'uno:2', 'green', []]],
+    );
+    const result = await mod.importFromWokwiZip(file);
+    const byId = Object.fromEntries(result.components.map((c) => [c.id, c]));
+    expect(byId.clk1).toMatchObject({
+      metadataId: 'signal-generator',
+      properties: { waveform: 'square', frequency: 2, amplitude: 1.65, offset: 1.65 },
+    });
+    expect(byId.clk2.properties.frequency).toBe(10000);
+    expect(byId['clk1-gnd'].metadataId).toBe('gnd');
+    expect(byId['clk2-gnd'].metadataId).toBe('gnd');
+    expect(ends(result.wires)).toEqual([
+      'clk1:SIG arduino-uno:2',
+      'clk1:GND clk1-gnd:GND',
+      'clk2:GND clk2-gnd:GND',
+    ]);
+  });
+
+  it('clocks a flip-flop on a canvas with no board', async () => {
+    const { buildDigitalNetwork } = await import('../simulation/digital/digitalGateEngine');
+    const { importOwnWokwiPart } = await import('../utils/wokwiOwnParts');
+    const clk = importOwnWokwiPart('wokwi-clock-generator', { frequency: '1' })!;
+    const net = buildDigitalNetwork(
+      [
+        { id: 'rail', metadataId: 'signal-generator', properties: { waveform: 'dc', offset: 5, amplitude: 0, frequency: 1 } },
+        { id: 'clk', metadataId: clk.metadataId, properties: clk.properties },
+        { id: 'ff', metadataId: 'flip-flop-t' },
+      ],
+      [
+        { start: { componentId: 'rail', pinName: 'SIG' }, end: { componentId: 'ff', pinName: 'T' } },
+        { start: { componentId: 'clk', pinName: clk.pin!('CLK') }, end: { componentId: 'ff', pinName: 'CLK' } },
+      ],
+    );
+    const Q = net.netOf('ff', 'Q')!;
+    const seen = new Set<number>();
+    for (let i = 1; i <= 40; i++) {
+      net.advance(i * 0.1);
+      seen.add(net.readNet(Q));
+    }
+    expect([...seen].sort()).toEqual([0, 1]);
+  });
+});
