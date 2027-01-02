@@ -1,0 +1,9 @@
+# Serial plotter recommendation
+
+Add a **Text / Plot** switch to each board’s Serial Monitor. A sketch printing `21.5,48.0` per loop would produce two traces with sample number on the horizontal axis. Users could switch back to text to see diagnostic messages and send commands. [Design spike #251](https://github.com/davidmonterocrespo24/velxio/issues/251)
+
+The oscilloscope measures pin signals in volts against simulation time and supports triggering. Serial columns can represent anything from temperature to a loop counter. Several rows can arrive in the same UART batch, so assigning each row its arrival time would obscure the spacing between samples. Reuse the scope’s canvas sizing and dense-trace drawing techniques, and keep serial series and axis labels in the monitor. [Oscilloscope drawing code](../../frontend/src/components/simulator/oscilloscopeDraw.ts) · [Serial Monitor](../../frontend/src/components/simulator/SerialMonitor.tsx)
+
+The standalone GPL-3.0 **web-serial-plotter** illustrates multi-series plotting, but its connection flow opens a physical Web Serial port. Velxio already delivers board-specific UART chunks. Parse each chunk once after the terminal baud model, carry incomplete rows across flushes, and retain a bounded sample history per board. This also works in browsers without a hardware serial port. [Reference application](https://github.com/atomic14/web-serial-plotter) · [Velxio serial batcher](../../frontend/src/store/serialBatcher.ts)
+
+Allow **2–3 developer days** for the parser and its tests, the monitor view, and checks for board switching, clear/reset, and sustained output. The implementation ticket covers comma-, space-, and tab-separated rows and defines how to handle mixed-in log messages. [Implementation scope #444](https://github.com/davidmonterocrespo24/velxio/issues/444)
