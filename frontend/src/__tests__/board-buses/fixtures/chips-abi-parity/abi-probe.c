@@ -24,12 +24,17 @@
  *   UART    one handle on RX/TX at 9600.
  *   pins    IN (watched, both edges), OUT (output, low at reset), DIR
  *           (an input the test flips to output and back: the tri-state idiom).
- *   timer   one, whose callback records vx_sim_now_nanos at the fire.
+ *   timers  two. The first records vx_sim_now_nanos at each fire and, on
+ *           demand (timer_chain), re-arms itself from its own callback: the
+ *           usual way to chain events, which must not be undone when the
+ *           callback returns. The second records its fire and stops the
+ *           first, so a host that fires two due timers out of deadline order,
+ *           or fires one an earlier callback stopped, shows it here.
  *   attrs   a number (gain, default 3) and a string (label, default "abc").
  *   blob    "card", reached through the same three calls as blob-probe.c.
  *
  * The probe surface is what the tests call: arm or stop a transfer, write or
- * read a pin, start the timer, read the trace. The chip never re-arms from
+ * read a pin, start a timer, read the trace. The chip never re-arms from
  * inside on_done, on purpose: a host that reports one completion twice shows
  * it here as two records.
  */
@@ -49,7 +54,7 @@ enum {
   T_UART_RX     = 8,   /* a: byte */
   T_UART_TXDONE = 9,
   T_PIN         = 10,  /* a: which (see pick_pin), b: level */
-  T_TIMER       = 11,  /* a: now low 32, b: now high 32 */
+  T_TIMER       = 11,  /* a: now low 32, b: now high 32, c: which timer (0, 1) */
 };
 
 typedef struct { uint32_t kind, a, b, c; } rec_t;
@@ -86,7 +91,8 @@ static vx_i2c  i2c[2];
 static uint8_t i2c_reg[2];
 
 static vx_uart  uart;
-static vx_timer tmr;
+static vx_timer tmr, tmr2;
+static uint32_t chain_left, chain_us;   /* timer_chain: re-arms still to do */
 static vx_attr  a_gain, a_label;
 
 #define SCRATCH_LEN 64u
@@ -175,6 +181,17 @@ static void on_tick(void* ud) {
   (void)ud;
   uint64_t now = vx_sim_now_nanos();
   rec(T_TIMER, (uint32_t)(now & 0xFFFFFFFFu), (uint32_t)(now >> 32), 0);
+  if (chain_left) {
+    chain_left--;
+    vx_timer_start(tmr, (uint64_t)chain_us * 1000ull, false);
+  }
+}
+
+static void on_tick2(void* ud) {
+  (void)ud;
+  uint64_t now = vx_sim_now_nanos();
+  rec(T_TIMER, (uint32_t)(now & 0xFFFFFFFFu), (uint32_t)(now >> 32), 1);
+  vx_timer_stop(tmr);
 }
 
 /* ── Setup ──────────────────────────────────────────────────────────────── */
@@ -237,6 +254,7 @@ void chip_setup(void) {
   vx_pin_watch(pins[P_CS2], VX_EDGE_BOTH, on_pin, (void*)(uintptr_t)P_CS2);
 
   tmr = vx_timer_create(on_tick, 0);
+  tmr2 = vx_timer_create(on_tick2, 0);
   vx_log("abi probe ready");
 }
 
@@ -349,6 +367,19 @@ void probe_timer_start(uint32_t period_us, uint32_t repeat) {
 
 __attribute__((export_name("timer_stop")))
 void probe_timer_stop(void) { vx_timer_stop(tmr); }
+
+/* The first timer's next `count` fires each re-arm it, one-shot, `us` on. */
+__attribute__((export_name("timer_chain")))
+void probe_timer_chain(uint32_t count, uint32_t us) {
+  chain_left = count;
+  chain_us = us;
+}
+
+/* The second timer, one-shot: its fire stops the first. */
+__attribute__((export_name("timer2_start")))
+void probe_timer2_start(uint32_t us) {
+  vx_timer_start(tmr2, (uint64_t)us * 1000ull, false);
+}
 
 __attribute__((export_name("now_lo")))
 uint32_t probe_now_lo(void) { return (uint32_t)(vx_sim_now_nanos() & 0xFFFFFFFFu); }

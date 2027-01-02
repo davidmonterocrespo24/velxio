@@ -292,8 +292,12 @@ what it said in the last run leaves the panel.
   ADCs work.
 - ✅ **`vx_timer_create` / `vx_timer_start` / `vx_timer_stop`** — a dedicated
   scheduler thread (`_chip_timer_thread`) wakes on the soonest deadline,
-  acquires the QEMU IO-thread lock, and fires every due timer. The lock means
-  a timer callback can safely call `vx_pin_write` etc. without races.
+  acquires the QEMU IO-thread lock, and fires the due timers earliest
+  deadline first, looking again at what is due after each callback (one can
+  stop another, or re-arm its own: that start stands, and counts from the
+  guest clock as the thread finds it, so a chain is as late as the thread
+  rather than catching up in a burst). The lock means a timer callback can
+  safely call `vx_pin_write` etc. without races.
 - ✅ **`vx_pin_watch` (firmware-driven, edge-triggered)** — chip subscribes
   to a pin via `vx_pin_watch(handle, edge, cb, ud)`. The worker's
   `_on_pin_change` dispatches to every runtime that has a watch on the

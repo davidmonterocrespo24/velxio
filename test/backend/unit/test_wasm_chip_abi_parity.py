@@ -138,3 +138,26 @@ def test_the_runtime_reads_the_clock_it_was_given():
     assert h.probe.trace() == []
     h.clock(7_250_000)
     assert h.probe.trace() == ["timer now=7250000"]
+
+
+def test_a_chain_the_timer_thread_gets_to_late_counts_from_when_it_got_there():
+    """A one-shot re-armed from its own callback counts from the guest clock
+    as the worker's timer thread finds it, not from the deadline the callback
+    reads as its now. The thread wakes up to a nap late (esp32_worker's
+    _chip_timer_thread), and a chain counted from its deadlines would fire
+    every step it missed in a burst, each under the iothread lock; a chip that
+    batches (a fast clock run in windows of a few microseconds) covers the gap
+    in its next fire instead. The tab, never late on a guest clock, keeps the
+    deadlines: the table's chain row, where no host is late."""
+    host = make_host()
+    host.clock(7_000_000)
+    host.probe.call("timer_chain", 2, 300)
+    host.probe.call("timer_start", 100, 0)
+    host.clock(8_000_000)  # the thread gets to the 7.1 ms deadline at 8 ms
+    assert host.probe.trace() == ["timer now=7100000"]
+    host.clock(8_300_000)
+    assert host.probe.trace() == ["timer now=8300000"]
+    host.clock(8_600_000)
+    assert host.probe.trace() == ["timer now=8600000"]
+    host.clock(9_000_000)
+    assert host.probe.trace() == []

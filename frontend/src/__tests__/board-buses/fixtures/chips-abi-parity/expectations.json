@@ -1102,6 +1102,102 @@
       "why_only": "the Linux-board host forwards I2C transactions and SPI chip enables to a chip and nothing else: no pad, no UART, no timer scheduler reaches it"
     },
     {
+      "name": "timers from callbacks: a one-shot re-armed from its callback stays armed, and timers due together fire earliest first",
+      "steps": [
+        {
+          "op": "clock",
+          "ns": 7000000
+        },
+        {
+          "op": "call",
+          "fn": "timer_chain",
+          "args": [
+            2,
+            300
+          ]
+        },
+        {
+          "op": "call",
+          "fn": "timer_start",
+          "args": [
+            100,
+            0
+          ]
+        },
+        {
+          "op": "clock",
+          "ns": 7100000
+        },
+        {
+          "op": "trace",
+          "expect": [
+            "timer now=7100000"
+          ]
+        },
+        {
+          "op": "clock",
+          "ns": 7400000
+        },
+        {
+          "op": "trace",
+          "expect": [
+            "timer now=7400000"
+          ],
+          "why": "its callback re-armed the one-shot: that start stands when the callback returns"
+        },
+        {
+          "op": "clock",
+          "ns": 7700000
+        },
+        {
+          "op": "trace",
+          "expect": [
+            "timer now=7700000"
+          ]
+        },
+        {
+          "op": "clock",
+          "ns": 9000000
+        },
+        {
+          "op": "trace",
+          "expect": [],
+          "why": "the chain is spent: its last fire re-armed nothing, so the one-shot is done"
+        },
+        {
+          "op": "call",
+          "fn": "timer_start",
+          "args": [
+            100,
+            0
+          ]
+        },
+        {
+          "op": "call",
+          "fn": "timer2_start",
+          "args": [
+            50
+          ]
+        },
+        {
+          "op": "clock",
+          "ns": 10000000
+        },
+        {
+          "op": "trace",
+          "expect": [
+            "timer2 now=9050000"
+          ],
+          "why": "both are due by 10 ms: the earlier deadline fires first, and the timer its callback stopped does not fire"
+        }
+      ],
+      "only": [
+        "browser",
+        "worker"
+      ],
+      "why_only": "the Linux-board host forwards I2C transactions and SPI chip enables to a chip and nothing else: no pad, no UART, no timer scheduler reaches it"
+    },
+    {
       "name": "attributes: the number and the string, defaults and live values",
       "steps": [
         {
