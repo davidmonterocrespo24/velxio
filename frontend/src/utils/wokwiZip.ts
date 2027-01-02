@@ -16,6 +16,7 @@
  */
 
 import type { Wire } from '../types/wire';
+import { exportOwnWokwiPart, importOwnWokwiPart } from './wokwiOwnParts';
 
 // ── Type definitions ──────────────────────────────────────────────────────────
 
@@ -424,6 +425,8 @@ export function buildWokwiDiagram(
   // Build parts — board first, then user components
   // Subtract boardPosition so coords are relative to the board
   const chipNames = assignChipExportNames(components);
+  /** Pin renames of the parts Wokwi names the pins of differently, by component id. */
+  const exportPins = new Map<string, (pin: string) => string>();
   const parts: WokwiPart[] = [
     { type: boardWokwiType, id: boardId, top: 0, left: 0, attrs: {} },
     ...components.map((c) => {
@@ -447,13 +450,15 @@ export function buildWokwiDiagram(
           ) as Record<string, unknown>,
         };
       }
+      const own = exportOwnWokwiPart(c.metadataId, attrs);
+      if (own?.pin) exportPins.set(c.id, own.pin);
       return {
-        type: metadataIdToWokwiType(c.metadataId),
+        type: own?.type ?? metadataIdToWokwiType(c.metadataId),
         id: c.id,
         top: Math.round(c.y - boardPosition.y),
         left: Math.round(c.x - boardPosition.x),
         ...(rotate ? { rotate } : {}),
-        attrs,
+        attrs: own?.attrs ?? attrs,
       };
     }),
   ];
@@ -468,12 +473,15 @@ export function buildWokwiDiagram(
     const startId = w.start.componentId === boardCanvasId ? boardId : w.start.componentId;
     const endId = w.end.componentId === boardCanvasId ? boardId : w.end.componentId;
     // Breadboard seating wires round-trip as Wokwi's hidden `["$bb"]` entries.
+    // A part Wokwi names the pins of differently is written with Wokwi's names.
+    const startPin = exportPins.get(w.start.componentId)?.(w.start.pinName) ?? w.start.pinName;
+    const endPin = exportPins.get(w.end.componentId)?.(w.end.pinName) ?? w.end.pinName;
     if (w.bb) {
-      return [`${startId}:${w.start.pinName}`, `${endId}:${w.end.pinName}`, '', ['$bb']];
+      return [`${startId}:${startPin}`, `${endId}:${endPin}`, '', ['$bb']];
     }
     return [
-      `${startId}:${w.start.pinName}`,
-      `${endId}:${w.end.pinName}`,
+      `${startId}:${startPin}`,
+      `${endId}:${endPin}`,
       hexToColorName(w.color ?? '#888888'),
       [],
     ];
@@ -696,7 +704,10 @@ export async function importFromWokwiZip(file: File): Promise<ImportResult> {
           },
         };
       }
-      const translated = translatePart(p.type, { ...(p.attrs ?? {}) });
+      // The consumer's translation first; then what this catalogue knows of
+      // its own parts (wokwiOwnParts.ts).
+      const translated =
+        translatePart(p.type, { ...(p.attrs ?? {}) }) ?? importOwnWokwiPart(p.type, { ...(p.attrs ?? {}) });
       if (translated?.pin) partPins.set(p.id, translated.pin);
       return {
         id: p.id,

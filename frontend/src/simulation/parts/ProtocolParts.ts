@@ -2882,6 +2882,11 @@ const LCD_BACKPACK_PORT = 0xf7;
  * Works on AVR, RP2040, and the ESP32 backend (same trifurcation
  * pattern as other I2C parts above).
  */
+/** Whether an LCD's `pins` property asks for the four-pin I2C header. */
+export function isI2cHeader(pins: unknown): boolean {
+  return String(pins ?? '').trim().toLowerCase() === 'i2c';
+}
+
 function makeI2cLcdAttach(cols: number, rows: number) {
   return (
     element: HTMLElement,
@@ -2965,3 +2970,31 @@ PartSimulationRegistry.register('lcd1602-i2c', {
 PartSimulationRegistry.register('lcd2004-i2c', {
   attachEvents: makeI2cLcdAttach(20, 4),
 });
+
+/**
+ * The parallel LCDs set to the I2C header (`pins: "i2c"`) are the backpack
+ * too. That is how Wokwi writes an I2C LCD (`wokwi-lcd1602` with the
+ * attribute), and how every import of one was stored before the importer
+ * learned to bring it in as `lcd1602-i2c` (utils/wokwiOwnParts.ts). The
+ * element then draws the four pins of the backpack and the wires go to them,
+ * while the model was the parallel one, reading six pins the part did not
+ * have: the screen stayed blank and nothing answered at 0x27.
+ *
+ * ComplexParts registers the parallel models first (parts/index.ts); loaded
+ * alone, this file leaves them as they are.
+ */
+for (const [id, cols, rows] of [
+  ['lcd1602', 16, 2],
+  ['lcd2004', 20, 4],
+] as const) {
+  const parallel = PartSimulationRegistry.get(id);
+  if (!parallel?.attachEvents) continue;
+  const overI2c = makeI2cLcdAttach(cols, rows);
+  PartSimulationRegistry.register(id, {
+    ...parallel,
+    attachEvents: (element, simulator, getPin, componentId) =>
+      isI2cHeader((element as { pins?: unknown }).pins)
+        ? overI2c(element, simulator, getPin, componentId)
+        : parallel.attachEvents!(element, simulator, getPin, componentId),
+  });
+}

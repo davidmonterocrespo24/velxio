@@ -27,6 +27,7 @@ import { PinManager } from '../simulation/PinManager';
 import { VirtualPCF8574 } from '../simulation/I2CBusManager';
 import { HD44780Decoder } from '../simulation/HD44780Decoder';
 import { PartSimulationRegistry } from '../simulation/parts/PartSimulationRegistry';
+import '../simulation/parts/ComplexParts';
 import '../simulation/parts/ProtocolParts';
 import { busRegistry } from '../simulation/buses';
 import { bareBoard, putI2cDevice, wireI2cPins, clearBench } from './helpers/i2cBench';
@@ -304,9 +305,9 @@ describe('SSD1306 over I2C under U8g2 page buffer on an Arduino Uno, compiled: t
 
 // ── LCD with the PCF8574 backpack ────────────────────────────────────────────
 
-function lcdElement() {
+function lcdElement(pins = 'full') {
   return {
-    pins: 'full',
+    pins,
     characters: new Uint8Array(32),
     backlight: true,
     i2cAddress: '0x27',
@@ -318,12 +319,12 @@ function lcdElement() {
 const row = (c: Uint8Array, r: number) => String.fromCharCode(...c.slice(r * 16, r * 16 + 16)).trimEnd();
 
 /** The sketch against the lcd1602-i2c part, as the canvas attaches it. */
-function runOnPart(fixture: string) {
-  const el = lcdElement();
+function runOnPart(fixture: string, partId = 'lcd1602-i2c', pins = 'full') {
+  const el = lcdElement(pins);
   let detach = () => {};
   const b = bench(firmware(fixture), 0x27, () => {
     wireI2cPins('lcd', SDA, SCL);
-    detach = PartSimulationRegistry.get('lcd1602-i2c')!.attachEvents!(
+    detach = PartSimulationRegistry.get(partId)!.attachEvents!(
       el as unknown as HTMLElement,
       {} as never,
       () => null,
@@ -380,5 +381,17 @@ describe('LCD 16x2 I2C under hd44780_I2Cexp on an Arduino Uno, compiled', () => 
     expect(before.done).toBe('DONE');
     expect(before.rows).toEqual(['Hello', 'World']);
     expect(before.backlight).toBe(false);
+  }, 120_000);
+});
+
+// A project saved with Wokwi's shape of the same thing: the part `lcd1602`
+// with `pins: "i2c"` (what every Wokwi import stored before the importer
+// learned the backpack is a part of its own here).
+describe('LCD 16x2 saved as `lcd1602` with pins = "i2c"', () => {
+  it('is the backpack too: LiquidCrystal_I2C shows Hello / World on it', () => {
+    const now = runOnPart('avr-lcd-liquidcrystal-i2c', 'lcd1602', 'i2c');
+    expect(now.done).toBe('DONE');
+    expect(now.rows).toEqual(['Hello', 'World']);
+    expect(now.backlight).toBe(true);
   }, 120_000);
 });

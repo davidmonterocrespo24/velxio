@@ -65,6 +65,14 @@ export function modulePulls(part: {
 }): readonly ModulePull[] {
   const said = modules.get(part.metadataId);
   if (said) return said;
+  // A parallel LCD set to its I2C header is the backpack, pull-ups included
+  // (how Wokwi writes an I2C LCD; see ProtocolParts).
+  if (
+    (part.metadataId === 'lcd1602' || part.metadataId === 'lcd2004') &&
+    String(part.properties?.pins ?? '').trim().toLowerCase() === 'i2c'
+  ) {
+    return modules.get(`${part.metadataId}-i2c`) ?? [];
+  }
   if (part.metadataId === CUSTOM_CHIP_ID) {
     try {
       return byPad(normalizeChipPulls(JSON.parse(String(part.properties?.chipJson || '{}')).pulls));
