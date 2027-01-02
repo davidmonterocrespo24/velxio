@@ -126,7 +126,12 @@ for (const locale of localeDirs) {
 }
 
 if (foundPacks === 0) {
-  console.log('No catalog.json locale packs found (all locales fall back to English).');
+  if (onlyLocale) {
+    console.error(`No catalog.json locale pack found for "${onlyLocale}".`);
+    errors += 1;
+  } else {
+    console.log('No catalog.json locale packs found (all locales fall back to English).');
+  }
 }
 
 if (errors > 0) {

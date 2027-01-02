@@ -181,11 +181,31 @@ const LED_REVERSE_RATED_VOLTS = 5;
 function stripLabel(componentId: string, metadataId: string, key: string): string {
   if (isBreadboard(metadataId)) {
     const col = /^col(\d+)([tb])$/.exec(key);
-    if (col) return `strip ${col[1]}${col[2]} of breadboard ${componentId} (column ${col[1]}, holes ${col[2] === 't' ? 'a-e' : 'f-j'})`;
+    if (col) {
+      return tCatalogVerifier(
+        'stripBreadboardCol',
+        'strip {{col}}{{side}} of breadboard {{id}} (column {{col}}, holes {{holes}})',
+        { col: col[1], side: col[2], id: componentId, holes: col[2] === 't' ? 'a-e' : 'f-j' },
+      );
+    }
     const rail = /^rail([tb])([pn])$/.exec(key);
-    if (rail) return `the ${rail[1] === 't' ? 'top' : 'bottom'} ${rail[2] === 'p' ? '+' : '−'} rail of breadboard ${componentId}`;
+    if (rail) {
+      const pos =
+        rail[1] === 't'
+          ? tCatalogVerifier('railTop', 'top')
+          : tCatalogVerifier('railBottom', 'bottom');
+      return tCatalogVerifier(
+        'stripBreadboardRail',
+        'the {{pos}} {{sign}} rail of breadboard {{id}}',
+        { pos, sign: rail[2] === 'p' ? '+' : '−', id: componentId },
+      );
+    }
   }
-  return `the internally joined pins ${key} of ${componentId}`;
+  return tCatalogVerifier(
+    'stripInternalPins',
+    'the internally joined pins {{key}} of {{id}}',
+    { key, id: componentId },
+  );
 }
 
 /** "lcd1's GND, VCC, SDA and SCL pins", grouped per part in the order met. */
@@ -197,9 +217,18 @@ function pinList(pins: Array<[string, string]>): string {
     byPart.set(comp, list);
   }
   const and = (xs: string[]): string =>
-    xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+    xs.length <= 1
+      ? (xs[0] ?? '')
+      : tCatalogVerifier('listAnd', '{{head}} and {{last}}', {
+          head: xs.slice(0, -1).join(', '),
+          last: xs[xs.length - 1],
+        });
   return and(
-    Array.from(byPart, ([comp, names]) => `${comp}'s ${and(names)} pin${names.length > 1 ? 's' : ''}`),
+    Array.from(byPart, ([comp, names]) =>
+      names.length > 1
+        ? tCatalogVerifier('pinListPlural', "{{comp}}'s {{pins}} pins", { comp, pins: and(names) })
+        : tCatalogVerifier('pinListSingle', "{{comp}}'s {{pins}} pin", { comp, pins: and(names) }),
+    ),
   );
 }
 
@@ -636,12 +665,20 @@ export async function verifyCircuit(
     const supplyPads = pads.filter((pad) => CHIP_SUPPLY_PAD_RE.test(pad));
     const groundPads = pads.filter((pad) => GROUND_PIN_RE.test(pad));
     const missing: Array<[string[], string, string]> = [
-      [supplyPads, 'power', "the supply its logic runs from, the board's 5V or 3V3 pin"],
-      [groundPads, 'ground', "the board's GND"],
+      [
+        supplyPads,
+        tCatalogVerifier('chipMissingPower', 'power'),
+        tCatalogVerifier('chipFixPower', "the supply its logic runs from, the board's 5V or 3V3 pin"),
+      ],
+      [
+        groundPads,
+        tCatalogVerifier('chipMissingGround', 'ground'),
+        tCatalogVerifier('chipFixGround', "the board's GND"),
+      ],
     ];
     for (const [group, what, fix] of missing) {
       if (group.length === 0 || group.some(connected)) continue;
-      const pin = group.join(' or ');
+      const pin = group.join(tCatalogVerifier('pinOr', ' or '));
       warnings.push({
         severity: 'warning',
         code: 'missing-connection',
@@ -2395,9 +2432,19 @@ function describeSourceCard(
   synthesizedPins?: ReadonlySet<string>,
 ): { text: string; componentId?: string } {
   const lower = card.name.toLowerCase();
-  if (lower === 'v_vcc_rail') return { text: "the board's main supply rail (5V / VCC / 3V3 pins)" };
+  if (lower === 'v_vcc_rail') {
+    return {
+      text: tCatalogVerifier('sourceMainRail', "the board's main supply rail (5V / VCC / 3V3 pins)"),
+    };
+  }
   const aux = /^v_aux_rail_(.+)$/.exec(lower);
-  if (aux) return { text: `the board's ${railVolts(aux[1]!)} supply pin` };
+  if (aux) {
+    return {
+      text: tCatalogVerifier('sourceAuxRail', "the board's {{volts}} supply pin", {
+        volts: railVolts(aux[1]!),
+      }),
+    };
+  }
   for (const board of input.boards) {
     const prefix = `v_${sanitizeSpiceId(board.id)}_`.toLowerCase();
     if (lower.startsWith(prefix)) {
@@ -2411,8 +2458,16 @@ function describeSourceCard(
       const invented = synthesizedPins?.has(`${board.id}:${pinName}`) ?? false;
       return {
         text: invented
-          ? `board ${board.id} pin ${pinName} (assumed HIGH by the circuit check, as an output the sketch may drive)`
-          : `board ${board.id} pin ${pinName} (driven by the MCU)`,
+          ? tCatalogVerifier(
+              'sourceBoardPinAssumed',
+              'board {{boardId}} pin {{pinName}} (assumed HIGH by the circuit check, as an output the sketch may drive)',
+              { boardId: board.id, pinName },
+            )
+          : tCatalogVerifier(
+              'sourceBoardPinMcu',
+              'board {{boardId}} pin {{pinName}} (driven by the MCU)',
+              { boardId: board.id, pinName },
+            ),
         componentId: board.id,
       };
     }
@@ -2422,16 +2477,16 @@ function describeSourceCard(
     const id = sanitizeSpiceId(comp.id).toLowerCase();
     if (body === id || body.startsWith(`${id}_`)) {
       const role = comp.metadataId.startsWith('reg-')
-        ? 'output (VOUT)'
+        ? tCatalogVerifier('sourceRoleVout', 'output (VOUT)')
         : comp.metadataId.startsWith('battery') || comp.metadataId === 'power-supply' || comp.metadataId === 'signal-generator'
-          ? 'output'
+          ? tCatalogVerifier('sourceRoleOutput', 'output')
           : comp.metadataId.startsWith('instr-')
-            ? 'sense terminal'
-            : 'output';
+            ? tCatalogVerifier('sourceRoleSense', 'sense terminal')
+            : tCatalogVerifier('sourceRoleOutput', 'output');
       return { text: `${comp.metadataId} ${comp.id} ${role}`, componentId: comp.id };
     }
   }
-  return { text: `source ${card.name}` };
+  return { text: tCatalogVerifier('sourceCardFallback', 'source {{name}}', { name: card.name }) };
 }
 
 /**
@@ -2485,17 +2540,19 @@ function heldLevel(part: BuildNetlistInput['components'][number], wired: Readonl
   if (part.metadataId === 'power-supply') {
     const set = readValueField(part, 'voltage');
     return String(part.properties.mode ?? 'dc').toLowerCase() === 'ac'
-      ? `drives that net with a ${v(Math.abs(set))} sine`
-      : `holds that net at ${v(set)}`;
+      ? tCatalogVerifier('heldSine', 'drives that net with a {{volts}} sine', { volts: v(Math.abs(set)) })
+      : tCatalogVerifier('heldAt', 'holds that net at {{volts}}', { volts: v(set) });
   }
   if (part.metadataId === 'signal-generator') {
     const waveform = String(part.properties.waveform ?? 'sine').toLowerCase();
     return waveform === 'dc'
-      ? `holds that net at ${v(readValueField(part, 'offset'))}`
-      : `drives that net with its ${waveform} wave`;
+      ? tCatalogVerifier('heldAt', 'holds that net at {{volts}}', { volts: v(readValueField(part, 'offset')) })
+      : tCatalogVerifier('heldWave', 'drives that net with its {{waveform}} wave', { waveform });
   }
   const info = sourceInfo(part, wired);
-  return info ? `holds that net at ${v(info.volts)}` : 'holds that net';
+  return info
+    ? tCatalogVerifier('heldAt', 'holds that net at {{volts}}', { volts: v(info.volts) })
+    : tCatalogVerifier('heldGeneric', 'holds that net');
 }
 
 /**
@@ -2538,11 +2595,23 @@ export function findPinDriveConflicts(
         const pinCard: SourceCard = { name: `V_${sanitizeSpiceId(board.id)}_${sanitizeSpiceId(pinName)}`, a: net, b: '0' };
         const pin = describeSourceCard(pinCard, input, synthesizedPins).text;
         const who = `${part.metadataId} ${part.id}`;
-        const own = `${who} ${part.metadataId.startsWith('reg-') ? 'output (VOUT)' : 'output'}`;
+        const own = `${who} ${
+          part.metadataId.startsWith('reg-')
+            ? tCatalogVerifier('sourceRoleVout', 'output (VOUT)')
+            : tCatalogVerifier('sourceRoleOutput', 'output')
+        }`;
         const holds = heldLevel(part, wired.get(part.id) ?? NO_PINS);
         const driven = synthesizedPins?.has(`${board.id}:${pinName}`)
-          ? `the check assumed the pin is an output the sketch may drive, while ${who} ${holds}`
-          : `the sketch drives the pin as an output while ${who} ${holds}`;
+          ? tCatalogVerifier(
+              'pinDriveAssumed',
+              'the check assumed the pin is an output the sketch may drive, while {{who}} {{holds}}',
+              { who, holds },
+            )
+          : tCatalogVerifier(
+              'pinDriveSketch',
+              'the sketch drives the pin as an output while {{who}} {{holds}}',
+              { who, holds },
+            );
         out.push({
           severity: 'error',
           code: 'source-conflict',

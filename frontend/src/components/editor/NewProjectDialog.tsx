@@ -246,7 +246,7 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
   });
   const pro = (k: string) => {
     const d = defs.find((x) => x.kind === k);
-    return d ? [{ kind: d.kind, blurb: d.description }] : [];
+    return d ? [{ kind: d.kind, blurb: tCatalogBoardDescription(d.kind, d.description) }] : [];
   };
   const sections: StarterSection[] = [
     {
@@ -309,7 +309,7 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
         ...STM32_BOARDS.map(oss),
         ...defs
           .filter((d) => isStm32BoardKind(d.kind))
-          .map((d) => ({ kind: d.kind, blurb: d.description })),
+          .map((d) => ({ kind: d.kind, blurb: tCatalogBoardDescription(d.kind, d.description) })),
       ],
     },
     {
@@ -330,7 +330,7 @@ export function buildStarterSections(defs: ProBoardDef[]): StarterSection[] {
     if (!d.starter || listed.has(d.kind)) continue;
     let section = sections.find((s) => s.title === d.starter!.section);
     if (!section) sections.push((section = { title: d.starter.section, entries: [] }));
-    section.entries.push({ kind: d.kind, blurb: d.description });
+    section.entries.push({ kind: d.kind, blurb: tCatalogBoardDescription(d.kind, d.description) });
   }
   return sections;
 }

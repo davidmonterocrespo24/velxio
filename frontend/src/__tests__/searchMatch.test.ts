@@ -315,3 +315,19 @@ describe('matchesSearch', () => {
     );
   });
 });
+
+describe('bilingual primary name fields', () => {
+  it('awards exact-name phrase bonuses to either localized or English alias', () => {
+    const items = [
+      { id: 'led-ring', names: ['LED Ring'] },
+      { id: 'led', names: ['Leuchtdiode', 'LED'] },
+    ];
+    const rank = (q: string) =>
+      rankBySearch(items, q, (item) =>
+        prepareSearchFields(item.names.map((text) => ({ text, weight: 3, primary: true }))),
+      ).map((i) => i.id);
+
+    expect(rank('led')).toEqual(['led', 'led-ring']);
+    expect(rank('leuchtdiode')).toEqual(['led']);
+  });
+});

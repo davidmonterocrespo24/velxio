@@ -388,14 +388,18 @@ export class ComponentRegistry {
     if (hit) return hit;
     const localizedName = tCatalogComponentName(component.id, component.name);
     const localizedDesc = tCatalogComponentDescription(component.id, component.description) ?? '';
-    const nameText = localizedName === component.name
-      ? component.name
-      : `${localizedName} ${component.name}`;
+    const nameFields =
+      localizedName === component.name
+        ? [{ text: component.name, weight: 3, primary: true }]
+        : [
+            { text: localizedName, weight: 3, primary: true },
+            { text: component.name, weight: 3, primary: true },
+          ];
     const descText = localizedDesc === (component.description ?? '')
       ? (component.description ?? '')
       : `${localizedDesc} ${component.description ?? ''}`;
     const prepared = prepareSearchFields([
-      { text: nameText, weight: 3 },
+      ...nameFields,
       { text: component.id, weight: 2.5 },
       { text: component.tags.join(' '), weight: 2.5 },
       {
