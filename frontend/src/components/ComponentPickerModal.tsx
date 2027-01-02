@@ -270,7 +270,7 @@ export const ComponentPickerModal: React.FC<ComponentPickerModalProps> = ({
   onSelectComponent,
   onSelectBoard,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const categoriesLabelId = useId();
   const [searchQuery, setSearchQuery] = useState('');
   // Which branch of the left rail is active. 'all' / 'boards' / 'recent', or
@@ -390,7 +390,7 @@ export const ComponentPickerModal: React.FC<ComponentPickerModalProps> = ({
 
     return components;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, registry, isLoading, registryVersion, proBoardsVersion]);
+  }, [searchQuery, registry, isLoading, registryVersion, proBoardsVersion, i18n.language]);
 
   /** The parts actually on screen: the search set narrowed by the rail. */
   const filteredComponents = useMemo(

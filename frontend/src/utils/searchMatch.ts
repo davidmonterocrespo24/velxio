@@ -44,7 +44,7 @@ export function normalizeSearchText(text: string): string {
     .replace(COMBINING_MARKS, '')
     .replace(/µ/g, 'u')
     .replace(/[ωΩ]/g, 'ohm')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
 

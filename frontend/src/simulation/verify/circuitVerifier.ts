@@ -277,9 +277,16 @@ function powerShortMessage(input: BuildNetlistInput, boardId: string, pin: strin
     if (at.startsWith('group|')) strips.unshift(at);
   }
   const i = hit.indexOf(':');
-  const ground = `${hit.slice(0, i)}'s ${hit.slice(i + 1)} pin`;
+  const ground = tCatalogVerifier('pinOf', "{{comp}}'s {{pin}} pin", {
+    comp: hit.slice(0, i),
+    pin: hit.slice(i + 1),
+  });
   if (strips.length === 0) {
-    return `Power is shorted to ground — the ${pin} supply pin of ${boardId} is wired to ground (${ground}). Remove that connection; it would dump the full supply current through the wire.`;
+    return tCatalogVerifier(
+      'powerShortDirect',
+      'Power is shorted to ground — the {{pin}} supply pin of {{boardId}} is wired to ground ({{ground}}). Remove that connection; it would dump the full supply current through the wire.',
+      { pin, boardId, ground },
+    );
   }
   const label = (g: string): string => {
     const [, comp, key] = g.split('|');
@@ -293,21 +300,33 @@ function powerShortMessage(input: BuildNetlistInput, boardId: string, pin: strin
   // One pin on the last strip that is the ground pin itself is said already.
   const where =
     held.length > 1
-      ? `, which joins ${pinList(held)}`
+      ? tCatalogVerifier('powerShortWhereJoins', ', which joins {{pins}}', { pins: pinList(held) })
       : held.length === 1 && `${held[0][0]}:${held[0][1]}` !== hit
-        ? `, where ${pinList(held)} is`
+        ? tCatalogVerifier('powerShortWhereSingle', ', where {{pins}} is', { pins: pinList(held) })
         : '';
   const [, comp] = last.split('|');
   const onBreadboard = strips.every((g) => isBreadboard(meta.get(g.split('|')[1]) ?? ''));
   const advice =
     strips.length > 1
-      ? 'A wire between two strips joins them into one connection: remove the wire that carries the supply across, or move those pins apart.'
+      ? tCatalogVerifier(
+          'powerShortAdviceMultiStrip',
+          'A wire between two strips joins them into one connection: remove the wire that carries the supply across, or move those pins apart.',
+        )
       : onBreadboard
-        ? 'All the holes of a breadboard strip or rail are one connection: put those pins in separate strips, or remove the wire that joins them.'
-        : `${comp} joins those pins itself: remove the wire that brings the supply to them.`;
-  return (
-    `Power is shorted to ground — the ${pin} supply pin of ${boardId} reaches ground (${ground}) through ` +
-    `${strips.map(label).join(', then a wire to ')}${where}. ${advice}`
+        ? tCatalogVerifier(
+            'powerShortAdviceBreadboard',
+            'All the holes of a breadboard strip or rail are one connection: put those pins in separate strips, or remove the wire that joins them.',
+          )
+        : tCatalogVerifier(
+            'powerShortAdviceComponent',
+            '{{comp}} joins those pins itself: remove the wire that brings the supply to them.',
+            { comp },
+          );
+  const joiner = tCatalogVerifier('powerShortStripJoin', ', then a wire to ');
+  return tCatalogVerifier(
+    'powerShortViaStrip',
+    'Power is shorted to ground — the {{pin}} supply pin of {{boardId}} reaches ground ({{ground}}) through {{strips}}{{where}}. {{advice}}',
+    { pin, boardId, ground, strips: strips.map(label).join(joiner), where, advice },
   );
 }
 
@@ -512,8 +531,18 @@ export async function verifyCircuit(
       const limit = max ?? (own === undefined ? undefined : own * 1.1);
       if (limit === undefined || volts <= limit) continue;
       const label = rating?.label ?? BOARD_KIND_LABELS[board.boardKind as BoardKind] ?? board.boardKind;
-      const whose = from.board.id === board.id ? 'its own' : `${from.board.id}'s`;
-      const against = max === undefined ? `a ${formatVolts(own!)} supply` : `above its ${formatVolts(max)} maximum`;
+      const whose =
+        from.board.id === board.id
+          ? tCatalogVerifier('boardSupplyWhoseOwn', 'its own')
+          : tCatalogVerifier('boardSupplyWhoseOther', "{{otherBoardId}}'s", {
+              otherBoardId: from.board.id,
+            });
+      const against =
+        max === undefined
+          ? tCatalogVerifier('boardSupplyAgainstOwn', 'a {{own}} supply', { own: formatVolts(own!) })
+          : tCatalogVerifier('boardSupplyAgainstMax', 'above its {{max}} maximum', {
+              max: formatVolts(max),
+            });
       warnings.push({
         severity: 'warning',
         code: 'over-voltage',
@@ -1356,7 +1385,18 @@ export async function verifyCircuit(
       RGB_LED_CHANNELS.some((c) => netlist.includes(`\n${rgbLedSenseSource(rgb.id, c.pin)} ${comNet} `));
     for (const ch of RGB_LED_CHANNELS) {
       const key = rgbLedSenseKey(rgb.id, ch.pin);
-      const what = `RGB LED ${rgb.id}'s ${ch.colour} channel`;
+      const colour =
+        ch.colour === 'red'
+          ? tCatalogVerifier('rgbColourRed', 'red')
+          : ch.colour === 'green'
+            ? tCatalogVerifier('rgbColourGreen', 'green')
+            : ch.colour === 'blue'
+              ? tCatalogVerifier('rgbColourBlue', 'blue')
+              : ch.colour;
+      const what = tCatalogVerifier('rgbLedChannel', "RGB LED {{id}}'s {{colour}} channel", {
+        id: rgb.id,
+        colour,
+      });
       if (nonFiniteBranches.has(key)) {
         errors.push({
           severity: 'error',
@@ -1413,7 +1453,13 @@ export async function verifyCircuit(
     for (let d = 0; d < sevenSegmentWiredDigits(drawn); d++) {
       for (const pin of SEVEN_SEGMENT_PINS) {
         const key = sevenSegmentSenseKey(display.id, d, pin);
-        const what = drawn > 1 ? `segment ${pin} of digit ${d + 1}` : `segment ${pin}`;
+        const what =
+          drawn > 1
+            ? tCatalogVerifier('sevenSegDigitSegment', 'segment {{pin}} of digit {{digit}}', {
+                pin,
+                digit: d + 1,
+              })
+            : tCatalogVerifier('sevenSegSegment', 'segment {{pin}}', { pin });
         if (nonFiniteBranches.has(key)) {
           unstable ??= what;
           continue;

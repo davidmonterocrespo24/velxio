@@ -93,6 +93,8 @@ describe('catalog localization helpers', () => {
     expect(ComponentRegistry.getCategoryDisplayName('motors')).toBe('Motors');
     expect(tCatalogComponentName('led', 'LED')).toBe('Diodo LED');
     expect(tCatalogComponentDescription('led', 'Light-emitting diode')).toBe('Diodo emisor de luz');
+    expect(tCatalogComponentDescription('led', undefined)).toBe('Diodo emisor de luz');
+    expect(tCatalogComponentDescription('resistor', undefined)).toBeUndefined();
     expect(tCatalogBoardDescription('arduino-uno', '8-bit AVR')).toBe('AVR de 8 bits');
     expect(tCatalogItemCount(1)).toBe('1 elemento');
     expect(tCatalogItemCount(3)).toBe('3 elementos');
@@ -126,6 +128,7 @@ if (committedLocales.length > 0) {
     'raspberry-pi-5',
     'instr-voltmeter',
     'instr-ammeter',
+    'custom-chip',
   ]);
 
   const verifierSrc = readFileSync(

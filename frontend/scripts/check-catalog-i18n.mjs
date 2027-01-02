@@ -40,6 +40,7 @@ const validComponentIds = new Set([
   'raspberry-pi-5',
   'instr-voltmeter',
   'instr-ammeter',
+  'custom-chip',
 ]);
 const metaWithDesc = meta.components.filter((c) => c.description);
 

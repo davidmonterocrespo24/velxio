@@ -41,8 +41,11 @@ export function tCatalogComponentName(id: string, fallback: string): string {
 
 /** Component description from catalog.components.<id>.description, falling back to metadata.description. */
 export function tCatalogComponentDescription(id: string, fallback?: string): string | undefined {
-  if (fallback === undefined) return undefined;
-  return i18n.t(`components.${id}.description`, { ns: CATALOG_NS, defaultValue: fallback });
+  const key = `components.${id}.description`;
+  if (i18n.exists(key, { ns: CATALOG_NS })) {
+    return i18n.t(key, { ns: CATALOG_NS });
+  }
+  return fallback;
 }
 
 /** Board blurb/description from catalog.boards.<kind>, falling back to English blurb. */

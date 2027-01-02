@@ -66,6 +66,12 @@ describe('normalizeSearchText', () => {
     expect(normalizeSearchText('Resistor 4.7 kΩ')).toBe('resistor 4 7 kohm');
     expect(normalizeSearchText('Cap. 1 µF')).toBe('cap 1 uf');
   });
+
+  it('preserves non-Latin Unicode letters and digits for localized search', () => {
+    expect(normalizeSearchText('Резистор 10 кОм')).toBe('резистор 10 ком');
+    expect(normalizeSearchText('电阻 (10kΩ)')).toBe('电阻 10kohm');
+    expect(normalizeSearchText('抵抗器 1/4W')).toBe('抵抗器 1 4w');
+  });
 });
 
 describe('editDistance', () => {

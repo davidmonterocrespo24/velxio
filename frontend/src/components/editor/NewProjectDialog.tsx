@@ -342,7 +342,7 @@ const ProPill: React.FC = () => (
 );
 
 export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onClose }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   // Late-overlay registrations (the @pro import is dynamic) must re-render an
   // already-mounted dialog — same contract as the component picker.
@@ -353,7 +353,7 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ isOpen, onCl
   );
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const sections = useMemo(() => buildStarterSections(listProBoards()), [proBoardsVersion]);
+  const sections = useMemo(() => buildStarterSections(listProBoards()), [proBoardsVersion, i18n.language]);
 
   useEffect(() => {
     if (!isOpen) return;
