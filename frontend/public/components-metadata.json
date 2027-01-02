@@ -2019,6 +2019,25 @@
     {
       "thumbnail": "",
       "tags": [
+        "logic",
+        "gate",
+        "mux",
+        "multiplexer",
+        "selector",
+        "digital"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 4,
+      "id": "logic-gate-mux",
+      "tagName": "velxio-logic-mux",
+      "name": "2:1 Multiplexer",
+      "category": "logic",
+      "description": "2-to-1 multiplexer. Output Y = A while SEL is low, B while SEL is high."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "ic",
         "74hc",
         "74hc00",
@@ -2238,6 +2257,24 @@
     {
       "thumbnail": "",
       "tags": [
+        "logic",
+        "gate",
+        "buffer",
+        "driver",
+        "digital"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 2,
+      "id": "logic-gate-buffer",
+      "tagName": "velxio-logic-buffer",
+      "name": "Buffer Gate",
+      "category": "logic",
+      "description": "1-input buffer. Output Y = A."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
         "flip-flop",
         "ff",
         "d",
@@ -2254,6 +2291,49 @@
       "name": "D Flip-Flop",
       "category": "logic",
       "description": "Edge-triggered D-type flip-flop. On rising edge of CLK, Q ← D. Digital simulation only (SPICE cannot do edge detection in .op analysis)."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "flip-flop",
+        "ff",
+        "d",
+        "reset",
+        "register",
+        "sequential",
+        "digital",
+        "logic"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 5,
+      "id": "flip-flop-dr",
+      "tagName": "velxio-flip-flop-dr",
+      "name": "D Flip-Flop with Reset",
+      "category": "logic",
+      "description": "Edge-triggered D-type flip-flop with an asynchronous reset. On rising edge of CLK, Q = D; while R is high, Q is held low. Digital simulation only."
+    },
+    {
+      "thumbnail": "",
+      "tags": [
+        "flip-flop",
+        "ff",
+        "d",
+        "set",
+        "reset",
+        "register",
+        "sequential",
+        "digital",
+        "logic"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 6,
+      "id": "flip-flop-dsr",
+      "tagName": "velxio-flip-flop-dsr",
+      "name": "D Flip-Flop with Set and Reset",
+      "category": "logic",
+      "description": "Edge-triggered D-type flip-flop with asynchronous set and reset. On rising edge of CLK, Q = D; while S is high Q is held high, while R is high it is held low (R wins). Digital simulation only."
     },
     {
       "thumbnail": "",
@@ -3054,6 +3134,38 @@
       ]
     },
     {
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8' y='10' width='44' height='40' rx='4' fill='#23282f' stroke='#10141a' stroke-width='1.5'/><rect x='14' y='15' width='32' height='30' rx='2' fill='#0d1117' stroke='#3a424d' stroke-width='1'/><path d='M17 24 H23 V19 H29 V24 H35 V19 H43' fill='none' stroke='#4fc3f7' stroke-width='1.6'/><path d='M17 33 H27 V28 H37 V33 H43' fill='none' stroke='#81c784' stroke-width='1.6'/><path d='M17 41 H21 V37 H25 V41 H33 V37 H43' fill='none' stroke='#ffb74d' stroke-width='1.6'/></svg>",
+      "tags": [
+        "logic analyzer",
+        "instrument",
+        "probe",
+        "debug",
+        "signal",
+        "digital",
+        "analyzer",
+        "capture"
+      ],
+      "properties": [
+        {
+          "name": "channelNames",
+          "type": "string",
+          "defaultValue": "",
+          "control": "text",
+          "label": "Channel names",
+          "description": "Comma-separated names for D0 to D7, as the signal panel shows them"
+        }
+      ],
+      "defaultValues": {
+        "channelNames": ""
+      },
+      "pinCount": 9,
+      "id": "logic-analyzer",
+      "tagName": "velxio-logic-analyzer",
+      "name": "Logic Analyzer (8 channels)",
+      "category": "other",
+      "description": "Eight-channel logic analyzer. Each wired channel (D0 to D7) is drawn live on the signal panel of the app, at the board pin that drives it or as the voltage of its net. It loads nothing on the lines it watches."
+    },
+    {
       "id": "microsd-card",
       "tagName": "wokwi-microsd-card",
       "name": "microSD Card",
@@ -3330,6 +3442,43 @@
         "sound",
         "sensor"
       ]
+    },
+    {
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='6' y='12' width='48' height='36' rx='4' fill='#f4f4f1' stroke='#2a2a2a' stroke-width='1.2'/><path d='M14 21 H30 M22 21 V39' stroke='#1a1a1a' stroke-width='3' fill='none'/><line x1='34' y1='25' x2='47' y2='25' stroke='#6b6b6b' stroke-width='2'/><line x1='34' y1='31' x2='47' y2='31' stroke='#6b6b6b' stroke-width='2'/><line x1='34' y1='37' x2='43' y2='37' stroke='#6b6b6b' stroke-width='2'/></svg>",
+      "tags": [
+        "text",
+        "label",
+        "note",
+        "comment",
+        "annotation",
+        "caption",
+        "title",
+        "text label",
+        "canvas note",
+        "comment",
+        "annotation",
+        "write text",
+        "wokwi text"
+      ],
+      "properties": [
+        {
+          "name": "text",
+          "type": "string",
+          "defaultValue": "Text",
+          "control": "text",
+          "label": "Text",
+          "description": "What the label says"
+        }
+      ],
+      "defaultValues": {
+        "text": "Text"
+      },
+      "pinCount": 0,
+      "id": "text",
+      "tagName": "velxio-text-label",
+      "name": "Text label",
+      "category": "other",
+      "description": "A line or a block of text on the canvas, to name a part, a wire or a section of the circuit. It has no pins and is not part of the simulation."
     },
     {
       "id": "tilt-switch",
@@ -4199,6 +4348,34 @@
       ]
     },
     {
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='14' width='36' height='38' rx='4' fill='#eaefea' stroke='#2a2a2a' stroke-width='1.2'/><line x1='30' y1='4' x2='30' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='18' y1='26' x2='42' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='22.5' y1='32' x2='37.5' y2='32' stroke='#1a1a1a' stroke-width='2.4'/><line x1='27' y1='38' x2='33' y2='38' stroke='#1a1a1a' stroke-width='2.4'/><text x='30' y='48.5' font-family='sans-serif' font-size='7' font-weight='700' fill='#1a1a1a' text-anchor='middle'>GND</text></svg>",
+      "tags": [
+        "ground",
+        "gnd",
+        "ground symbol",
+        "reference",
+        "node 0",
+        "0v",
+        "earth",
+        "common",
+        "symbol",
+        "ground reference",
+        "ground node",
+        "reference node",
+        "earth reference",
+        "zero volts",
+        "return"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 1,
+      "id": "gnd",
+      "tagName": "velxio-ground-symbol",
+      "name": "Ground (GND symbol)",
+      "category": "passive",
+      "description": "The schematic ground reference: its one pin, GND, makes the net it touches node 0 (0 V). Wire it to a battery's minus in a circuit with no board, so the solve has a reference. With a board, its GND pins are node 0 already. Never on a supply."
+    },
+    {
       "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" fill=\"#1a2332\" rx=\"4\"/>\n    <rect x=\"6\" y=\"29\" width=\"52\" height=\"3\" fill=\"#aaa\"/>\n    <path d=\"M 12 30 Q 16 18 20 30 Q 24 18 28 30 Q 32 18 36 30 Q 40 18 44 30 Q 48 18 52 30\"\n          fill=\"none\" stroke=\"#B23820\" stroke-width=\"2.5\" stroke-linecap=\"round\"/>\n    <text x=\"32\" y=\"56\" text-anchor=\"middle\" font-size=\"10\" font-family=\"sans-serif\" fill=\"#e5e7eb\" font-weight=\"bold\">?mH</text></svg>",
       "tags": [
         "inductor",
@@ -4906,6 +5083,34 @@
       "category": "passive"
     },
     {
+      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='6' width='36' height='38' rx='4' fill='#f3ecea' stroke='#2a2a2a' stroke-width='1.2'/><text x='30' y='18' font-family='sans-serif' font-size='8' font-weight='700' fill='#b03a2e' text-anchor='middle'>VCC</text><line x1='18' y1='24' x2='42' y2='24' stroke='#b03a2e' stroke-width='2.4'/><line x1='30' y1='24' x2='30' y2='56' stroke='#b03a2e' stroke-width='2.4'/></svg>",
+      "tags": [
+        "vcc",
+        "supply",
+        "power",
+        "5v",
+        "3v3",
+        "vdd",
+        "power symbol",
+        "rail",
+        "symbol",
+        "supply symbol",
+        "power rail",
+        "vcc symbol",
+        "positive supply",
+        "logic supply",
+        "wokwi vcc"
+      ],
+      "properties": [],
+      "defaultValues": {},
+      "pinCount": 1,
+      "id": "vcc",
+      "tagName": "velxio-vcc-symbol",
+      "name": "Supply (VCC symbol)",
+      "category": "passive",
+      "description": "The schematic supply: its one pin, VCC, puts the net it touches on the logic rail, the board's supply voltage (5 V or 3.3 V). Use it in place of a wire back to the board's 5V or 3V3 pin. A battery or a bench supply on the same net wins over it. Never on a ground."
+    },
+    {
       "thumbnail": "<svg width=\"64\" height=\"64\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"64\" height=\"64\" rx=\"4\" fill=\"#0d1730\"/><rect x=\"10\" y=\"8\" width=\"44\" height=\"48\" rx=\"2\" fill=\"#172952\"/><circle cx=\"16\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"26\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"36\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><circle cx=\"46\" cy=\"15\" r=\"3\" fill=\"#9a916c\"/><rect x=\"22\" y=\"24\" width=\"14\" height=\"10\" fill=\"#303030\"/><rect x=\"14\" y=\"38\" width=\"18\" height=\"14\" fill=\"#e0e0e0\"/><text x=\"23\" y=\"48\" text-anchor=\"middle\" font-size=\"5\" fill=\"#222\" font-family=\"monospace\" font-weight=\"bold\">BMP280</text><circle cx=\"44\" cy=\"45\" r=\"5\" fill=\"#999\"/></svg>",
       "tags": [
         "sensor",
@@ -5237,211 +5442,6 @@
         "motion",
         "sensor"
       ]
-    },
-    {
-      "id": "gnd",
-      "tagName": "velxio-ground-symbol",
-      "name": "Ground (GND symbol)",
-      "category": "passive",
-      "description": "The schematic ground reference: its one pin, GND, makes the net it touches node 0 (0 V). Wire it to a battery's minus in a circuit with no board, so the solve has a reference. With a board, its GND pins are node 0 already. Never on a supply.",
-      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='14' width='36' height='38' rx='4' fill='#eaefea' stroke='#2a2a2a' stroke-width='1.2'/><line x1='30' y1='4' x2='30' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='18' y1='26' x2='42' y2='26' stroke='#1a1a1a' stroke-width='2.4'/><line x1='22.5' y1='32' x2='37.5' y2='32' stroke='#1a1a1a' stroke-width='2.4'/><line x1='27' y1='38' x2='33' y2='38' stroke='#1a1a1a' stroke-width='2.4'/><text x='30' y='48.5' font-family='sans-serif' font-size='7' font-weight='700' fill='#1a1a1a' text-anchor='middle'>GND</text></svg>",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 1,
-      "tags": [
-        "ground",
-        "gnd",
-        "ground symbol",
-        "reference",
-        "node 0",
-        "0v",
-        "earth",
-        "common",
-        "symbol",
-        "ground reference",
-        "ground node",
-        "reference node",
-        "earth reference",
-        "zero volts",
-        "return"
-      ]
-    },
-    {
-      "id": "vcc",
-      "tagName": "velxio-vcc-symbol",
-      "name": "Supply (VCC symbol)",
-      "category": "passive",
-      "description": "The schematic supply: its one pin, VCC, puts the net it touches on the logic rail, the board's supply voltage (5 V or 3.3 V). Use it in place of a wire back to the board's 5V or 3V3 pin. A battery or a bench supply on the same net wins over it. Never on a ground.",
-      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='12' y='6' width='36' height='38' rx='4' fill='#f3ecea' stroke='#2a2a2a' stroke-width='1.2'/><text x='30' y='18' font-family='sans-serif' font-size='8' font-weight='700' fill='#b03a2e' text-anchor='middle'>VCC</text><line x1='18' y1='24' x2='42' y2='24' stroke='#b03a2e' stroke-width='2.4'/><line x1='30' y1='24' x2='30' y2='56' stroke='#b03a2e' stroke-width='2.4'/></svg>",
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 1,
-      "tags": [
-        "vcc",
-        "supply",
-        "power",
-        "5v",
-        "3v3",
-        "vdd",
-        "power symbol",
-        "rail",
-        "symbol",
-        "supply symbol",
-        "power rail",
-        "vcc symbol",
-        "positive supply",
-        "logic supply",
-        "wokwi vcc"
-      ]
-    },
-    {
-      "id": "text",
-      "tagName": "velxio-text-label",
-      "name": "Text label",
-      "category": "other",
-      "description": "A line or a block of text on the canvas, to name a part, a wire or a section of the circuit. It has no pins and is not part of the simulation.",
-      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='6' y='12' width='48' height='36' rx='4' fill='#f4f4f1' stroke='#2a2a2a' stroke-width='1.2'/><path d='M14 21 H30 M22 21 V39' stroke='#1a1a1a' stroke-width='3' fill='none'/><line x1='34' y1='25' x2='47' y2='25' stroke='#6b6b6b' stroke-width='2'/><line x1='34' y1='31' x2='47' y2='31' stroke='#6b6b6b' stroke-width='2'/><line x1='34' y1='37' x2='43' y2='37' stroke='#6b6b6b' stroke-width='2'/></svg>",
-      "properties": [
-        {
-          "name": "text",
-          "type": "string",
-          "defaultValue": "Text",
-          "control": "text",
-          "label": "Text",
-          "description": "What the label says"
-        }
-      ],
-      "defaultValues": {
-        "text": "Text"
-      },
-      "pinCount": 0,
-      "tags": [
-        "text",
-        "label",
-        "note",
-        "comment",
-        "annotation",
-        "caption",
-        "title",
-        "text label",
-        "canvas note",
-        "comment",
-        "annotation",
-        "write text",
-        "wokwi text"
-      ]
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "logic",
-        "gate",
-        "buffer",
-        "driver",
-        "digital"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 2,
-      "id": "logic-gate-buffer",
-      "tagName": "velxio-logic-buffer",
-      "name": "Buffer Gate",
-      "category": "logic",
-      "description": "1-input buffer. Output Y = A."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "logic",
-        "gate",
-        "mux",
-        "multiplexer",
-        "selector",
-        "digital"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 4,
-      "id": "logic-gate-mux",
-      "tagName": "velxio-logic-mux",
-      "name": "2:1 Multiplexer",
-      "category": "logic",
-      "description": "2-to-1 multiplexer. Output Y = A while SEL is low, B while SEL is high."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "flip-flop",
-        "ff",
-        "d",
-        "reset",
-        "register",
-        "sequential",
-        "digital",
-        "logic"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 5,
-      "id": "flip-flop-dr",
-      "tagName": "velxio-flip-flop-dr",
-      "name": "D Flip-Flop with Reset",
-      "category": "logic",
-      "description": "Edge-triggered D-type flip-flop with an asynchronous reset. On rising edge of CLK, Q = D; while R is high, Q is held low. Digital simulation only."
-    },
-    {
-      "thumbnail": "",
-      "tags": [
-        "flip-flop",
-        "ff",
-        "d",
-        "set",
-        "reset",
-        "register",
-        "sequential",
-        "digital",
-        "logic"
-      ],
-      "properties": [],
-      "defaultValues": {},
-      "pinCount": 6,
-      "id": "flip-flop-dsr",
-      "tagName": "velxio-flip-flop-dsr",
-      "name": "D Flip-Flop with Set and Reset",
-      "category": "logic",
-      "description": "Edge-triggered D-type flip-flop with asynchronous set and reset. On rising edge of CLK, Q = D; while S is high Q is held high, while R is high it is held low (R wins). Digital simulation only."
-    },
-    {
-      "thumbnail": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'><rect x='8' y='10' width='44' height='40' rx='4' fill='#23282f' stroke='#10141a' stroke-width='1.5'/><rect x='14' y='15' width='32' height='30' rx='2' fill='#0d1117' stroke='#3a424d' stroke-width='1'/><path d='M17 24 H23 V19 H29 V24 H35 V19 H43' fill='none' stroke='#4fc3f7' stroke-width='1.6'/><path d='M17 33 H27 V28 H37 V33 H43' fill='none' stroke='#81c784' stroke-width='1.6'/><path d='M17 41 H21 V37 H25 V41 H33 V37 H43' fill='none' stroke='#ffb74d' stroke-width='1.6'/></svg>",
-      "tags": [
-        "logic analyzer",
-        "instrument",
-        "probe",
-        "debug",
-        "signal",
-        "digital",
-        "analyzer",
-        "capture"
-      ],
-      "properties": [
-        {
-          "name": "channelNames",
-          "type": "string",
-          "defaultValue": "",
-          "control": "text",
-          "label": "Channel names",
-          "description": "Comma-separated names for D0 to D7, as the signal panel shows them"
-        }
-      ],
-      "defaultValues": {
-        "channelNames": ""
-      },
-      "pinCount": 9,
-      "id": "logic-analyzer",
-      "tagName": "velxio-logic-analyzer",
-      "name": "Logic Analyzer (8 channels)",
-      "category": "other",
-      "description": "Eight-channel logic analyzer. Each wired channel (D0 to D7) is drawn live on the signal panel of the app, at the board pin that drives it or as the voltage of its net. It loads nothing on the lines it watches."
     }
   ]
 }
