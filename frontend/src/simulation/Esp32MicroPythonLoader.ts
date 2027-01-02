@@ -15,6 +15,15 @@ interface FirmwareConfig {
   fallback: string;
 }
 
+export type Esp32MicroPythonTarget = 'standard' | 'qemu';
+
+// QIO in the official S3 build leaves the QEMU flash driver uninitialised
+// during MicroPython startup (#430). This build uses the same release with DIO.
+const QEMU_S3_IMAGE = {
+  url: '/firmware/micropython-esp32s3-qemu-dio-v1.28.0.bin',
+  cacheKey: 'micropython-esp32s3-qemu-dio-v1.28.0',
+};
+
 const FIRMWARE_MAP: Record<string, FirmwareConfig> = {
   esp32: {
     remote: 'https://micropython.org/resources/firmware/ESP32_GENERIC-20260406-v1.28.0.bin',
@@ -55,11 +64,6 @@ export function installEsp32MicroPythonImages(resolve: Esp32MicroPythonImageReso
   overlayImageFor = resolve ?? (() => null);
 }
 
-function overlayFirmware(boardKind: BoardKind): FirmwareConfig | null {
-  const image = overlayImageFor(boardKind);
-  return image ? { remote: image.url, cacheKey: image.cacheKey, fallback: image.url } : null;
-}
-
 function overlayFlashOffset(boardKind: BoardKind | undefined): number | null {
   return boardKind ? (overlayImageFor(boardKind)?.flashOffset ?? null) : null;
 }
@@ -90,9 +94,14 @@ export function toFirmwareVariant(boardKind: BoardKind): 'esp32' | 'esp32-s3' | 
 export async function getEsp32Firmware(
   boardKind: BoardKind,
   onProgress?: (loaded: number, total: number) => void,
+  target: Esp32MicroPythonTarget = 'standard',
 ): Promise<Uint8Array> {
   const variant = toFirmwareVariant(boardKind);
-  const config = overlayFirmware(boardKind) ?? FIRMWARE_MAP[variant];
+  const image =
+    overlayImageFor(boardKind) ?? (target === 'qemu' && variant === 'esp32-s3' ? QEMU_S3_IMAGE : null);
+  const config = image
+    ? { remote: image.url, fallback: image.url, cacheKey: image.cacheKey }
+    : FIRMWARE_MAP[variant];
   if (!config) throw new Error(`No MicroPython firmware for board: ${boardKind}`);
 
   // 1. Check IndexedDB cache
